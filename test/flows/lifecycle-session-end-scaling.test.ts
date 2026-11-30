@@ -149,7 +149,7 @@ for (const historySize of [8, 256]) {
   });
 }
 
-test("session-end preserves symlinked captures and recaptures dangling links", async () => {
+test("session-end preserves symlinked captures without reading their contents and recaptures dangling links", async () => {
   const somaHome = await fs.mkdtemp(join(tmpdir(), "soma-session-end-capture-link-"));
   const learningDir = join(somaHome, "memory/LEARNING/ALGORITHM");
   try {
@@ -161,11 +161,50 @@ test("session-end preserves symlinked captures and recaptures dangling links", a
     await fs.writeFile(existingTarget, "Original captured learning\n", "utf8");
     await fs.symlink(existingTarget, join(learningDir, "linked.md"));
     await fs.symlink(missingTarget, join(learningDir, "dangling.md"));
-    const result = await runSomaLifecycleSessionEnd({ somaHome, timestamp });
+    const reads = spyOn(fs, "readFile");
+    let result;
+    try {
+      result = await runSomaLifecycleSessionEnd({ somaHome, timestamp });
+      const captureReads = reads.mock.calls.map(([path]) => path).filter((path) =>
+        typeof path === "string" && path.startsWith(`${learningDir}${sep}`),
+      );
+      expect(captureReads).toEqual([]);
+    } finally {
+      reads.mockRestore();
+    }
     expect(result.files).not.toContain(join(learningDir, "linked.md"));
     expect(await fs.readFile(existingTarget, "utf8")).toBe("Original captured learning\n");
     expect(result.files).toContain(join(learningDir, "dangling.md"));
     expect(await fs.readFile(missingTarget, "utf8")).toContain("Lesson from dangling");
+  } finally {
+    await fs.rm(somaHome, { recursive: true, force: true });
+  }
+});
+
+test("session-end reconciles restored run phases with preserved old mtimes", async () => {
+  const somaHome = await fs.mkdtemp(join(tmpdir(), "soma-session-end-restored-"));
+  const runsDir = join(somaHome, "memory/WORK/algorithm-runs");
+  const learningDir = join(somaHome, "memory/LEARNING/ALGORITHM");
+  try {
+    await writeAlgorithmRun(fixture("unchanged"), { somaHome });
+    await writeAlgorithmRun(fixture("restored-complete", false), { somaHome });
+    await writeAlgorithmRun(fixture("restored-active"), { somaHome });
+    await Bun.sleep(10);
+    await runSomaLifecycleSessionEnd({ somaHome, timestamp });
+
+    const oldTime = new Date("2020-01-01T00:00:00.000Z");
+    for (const [id, complete] of [["restored-complete", true], ["restored-active", false]] as const) {
+      const path = join(runsDir, `${id}.json`);
+      await writeAlgorithmRun(fixture(id, complete), { somaHome });
+      await fs.utimes(path, oldTime, oldTime);
+    }
+
+    const result = await runSomaLifecycleSessionEnd({ somaHome, timestamp });
+    expect(result.files).toContain(join(learningDir, "restored-complete.md"));
+    expect(await fs.readFile(join(learningDir, "restored-complete.md"), "utf8")).toContain("Lesson from restored-complete");
+    const index = JSON.parse(await fs.readFile(join(somaHome, "memory/STATE/algorithm-work-index.json"), "utf8"));
+    expect(index.runs).toEqual(await listAlgorithmRunSummaries({ somaHome }));
+    expect(index.runs.find((run: { id: string }) => run.id === "restored-active").phase).toBe("observe");
   } finally {
     await fs.rm(somaHome, { recursive: true, force: true });
   }
