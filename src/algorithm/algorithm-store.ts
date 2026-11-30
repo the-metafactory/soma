@@ -301,14 +301,12 @@ export async function listAlgorithmRunSummaries(options: AlgorithmStoreOptions =
 }
 
 /**
- * SessionStart reads the already-produced work index and reconciles it with the
- * run directory. The common path stats each run but parses no run bodies; files
- * changed since the index scan began are loaded individually. A missing or
- * legacy index without that scan boundary falls back to the authoritative
- * full scan. The index file's write time is too late: a run can change after
- * being scanned but before the index write finishes.
+ * Reconcile the work index with the run directory using mtime and ctime.
+ * Unchanged runs reuse cached summaries; new or changed files are loaded.
+ * A missing or legacy index falls back to the authoritative full scan.
+ * Use scan start, since a run can change before the index write finishes.
  */
-export async function listStartupAlgorithmRunSummaries(options: AlgorithmStoreOptions = {}): Promise<AlgorithmRunSummary[]> {
+export async function listIndexedAlgorithmRunSummaries(options: AlgorithmStoreOptions = {}): Promise<AlgorithmRunSummary[]> {
   const runsDir = resolveAlgorithmRunsDir(options);
   const indexPath = join(dirname(dirname(runsDir)), "STATE", "algorithm-work-index.json");
   let cached: AlgorithmRunSummary[];

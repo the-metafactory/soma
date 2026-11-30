@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { listAlgorithmRunSummaries, listAlgorithmRuns, listStartupAlgorithmRunSummaries, readAlgorithmRunById, writeAlgorithmRun } from "../algorithm/algorithm-store";
+import { listAlgorithmRunSummaries, listIndexedAlgorithmRunSummaries, readAlgorithmRunById, writeAlgorithmRun } from "../algorithm/algorithm-store";
+import { isEnoent } from "../core/index";
 import { appendAlgorithmProvenance } from "../algorithm/algorithm-provenance";
 import { buildLearningReadback } from "./learning-readback";
 import { appendSomaMemoryEvent } from "../events/index";
@@ -210,7 +211,7 @@ export async function buildSomaStartupContext(options: SomaLifecycleOptions = {}
   const somaHome = resolveSomaHome(options);
   const timestamp = options.timestamp ?? new Date().toISOString();
   const profile = await loadSomaProfile(somaHome);
-  const summaries = await listStartupAlgorithmRunSummaries({ somaHome });
+  const summaries = await listIndexedAlgorithmRunSummaries({ somaHome });
   const activeRuns = summaries.filter((run) => run.phase !== "complete").slice(0, 8);
   const recentLearnings = await readRecentMarkdown(join(somaHome, "memory/LEARNING"), 8);
   const relationshipNotes = await readRecentMarkdown(join(somaHome, "memory/RELATIONSHIP"), 8);
@@ -239,7 +240,7 @@ export async function writeAlgorithmWorkIndex(options: SomaLifecycleOptions = {}
   const somaHome = resolveSomaHome(options);
   const timestamp = options.timestamp ?? new Date().toISOString();
   const scanStartedAt = new Date().toISOString();
-  const runs = await listAlgorithmRunSummaries({ somaHome });
+  const runs = await listIndexedAlgorithmRunSummaries({ somaHome });
   const index: AlgorithmWorkIndex = {
     updatedAt: timestamp,
     scanStartedAt,
@@ -291,26 +292,42 @@ function renderMetaReflectionLines(reflection: AlgorithmRun["metaReflection"][nu
 }
 
 export async function captureCompletedAlgorithmLearnings(options: SomaLifecycleOptions = {}): Promise<string[]> {
+  const summaries = await listIndexedAlgorithmRunSummaries({ somaHome: resolveSomaHome(options) });
+  return captureCompletedLearningsFromSummaries(summaries, options);
+}
+
+async function readCapturedLearningNames(learningDir: string): Promise<Set<string>> {
+  try {
+    const entries = await readdir(learningDir, { withFileTypes: true });
+    const captured = new Set(entries.filter((entry) => entry.isFile()).map((entry) => entry.name));
+    for (const entry of entries.filter((entry) => entry.isSymbolicLink())) {
+      try {
+        await stat(join(learningDir, entry.name));
+        captured.add(entry.name);
+      } catch (error) {
+        if (!isEnoent(error)) throw error;
+      }
+    }
+    return captured;
+  } catch (error) {
+    if (!isEnoent(error)) throw error;
+    return new Set();
+  }
+}
+
+async function captureCompletedLearningsFromSummaries(summaries: AlgorithmRunSummary[], options: SomaLifecycleOptions): Promise<string[]> {
   const somaHome = resolveSomaHome(options);
   const timestamp = options.timestamp ?? new Date().toISOString();
-  const runs = await listAlgorithmRuns({ somaHome });
+  const learningDir = join(somaHome, "memory/LEARNING/ALGORITHM");
+  const captured = await readCapturedLearningNames(learningDir);
   const written: string[] = [];
 
-  for (const { run } of runs) {
-    if (getRunPhase(run) !== "complete") {
-      continue;
-    }
+  for (const summary of summaries) {
+    if (summary.phase !== "complete" || captured.has(`${summary.id}.md`)) continue;
+    const { run } = await readAlgorithmRunById(summary.id, { somaHome });
+    if (getRunPhase(run) !== "complete") continue;
 
-    const path = join(somaHome, "memory/LEARNING/ALGORITHM", `${run.id}.md`);
-    const exists = await readFile(path, "utf8").then(
-      () => true,
-      () => false,
-    );
-
-    if (exists) {
-      continue;
-    }
-
+    const path = join(learningDir, `${run.id}.md`);
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, `${completedLearningContent(run, timestamp)}\n`, "utf8");
     written.push(path);
@@ -859,7 +876,7 @@ export async function runSomaLifecycleSessionEnd(options: SomaLifecycleOptions =
   const homeDir = resolveLifecycleHomeDir(options);
   const timestamp = options.timestamp ?? new Date().toISOString();
   const index = await writeAlgorithmWorkIndex({ ...options, somaHome, timestamp });
-  const learningFiles = await captureCompletedAlgorithmLearnings({ ...options, somaHome, timestamp });
+  const learningFiles = await captureCompletedLearningsFromSummaries(index.index.runs, { ...options, somaHome, timestamp });
   const activeForName = await loadActiveVsaForLifecycle(somaHome);
   const registryFiles = await writeSessionEndWorkRegistry({
     somaHome,
