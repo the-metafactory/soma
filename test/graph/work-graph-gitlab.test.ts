@@ -11,6 +11,7 @@ import {
   parseGlabApiOutput,
   parseNodeSpec,
 } from "../../src/graph/index";
+import { itemSelection } from "../../src/graph/work-graph-gitlab";
 
 const REF = { id: "saca/secacademy#12" };
 const REPO = "saca/secacademy";
@@ -451,6 +452,7 @@ test("the GitLab store's GraphQL literals and field selections are balanced in s
   const documents = [
     ...[...source.matchAll(/const (\w+_FIELDS) = `([^`]*)`/gu)].map((match) => ({ name: match[1], text: match[2] })),
     ...[...source.matchAll(/`((?:query|mutation)[({][^`]*)`/gu)].map((match) => ({ name: match[1].slice(0, 40), text: match[1] })),
+    ...[false, true].flatMap((children) => [false, true].map((linkedTargetState) => ({ name: `itemSelection(${children}, ${linkedTargetState})`, text: itemSelection({ children, linkedTargetState }) }))),
   ];
   expect(documents.length).toBeGreaterThan(5);
   for (const { name, text } of documents) expectBalancedGraphQL(name, text);
