@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 import { bootstrapSomaHome } from "../../src/flows/home-bootstrap";
 import { buildSomaStartupContext, writeAlgorithmWorkIndex } from "../../src/flows/lifecycle";
 import { createAlgorithmRun, listAlgorithmRunSummaries, writeAlgorithmRun } from "../../src/algorithm/index";
-import { listStartupAlgorithmRunSummaries } from "../../src/algorithm/algorithm-store";
+import { listIndexedAlgorithmRunSummaries } from "../../src/algorithm/algorithm-store";
 
 test("session startup reconciles a long Algorithm history from the work index", async () => {
   const homeDir = await mkdtemp(join(tmpdir(), "soma-startup-history-"));
@@ -122,7 +122,7 @@ test("session startup reports a run-directory read failure", async () => {
     await rm(runsDir, { recursive: true });
     await writeFile(runsDir, "not a directory", "utf8");
 
-    await expect(listStartupAlgorithmRunSummaries({ somaHome })).rejects.toMatchObject({ code: "ENOTDIR" });
+    await expect(listIndexedAlgorithmRunSummaries({ somaHome })).rejects.toMatchObject({ code: "ENOTDIR" });
     await expect(listAlgorithmRunSummaries({ somaHome })).rejects.toMatchObject({ code: "ENOTDIR" });
   } finally {
     await rm(homeDir, { recursive: true, force: true });

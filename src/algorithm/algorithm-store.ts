@@ -350,9 +350,6 @@ export async function listIndexedAlgorithmRunSummaries(options: AlgorithmStoreOp
   return summaries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-/** @deprecated Use listIndexedAlgorithmRunSummaries. */
-export const listStartupAlgorithmRunSummaries = listIndexedAlgorithmRunSummaries;
-
 async function readRunDirectory(runsDir: string) {
   try {
     return await readdir(runsDir, { withFileTypes: true });
