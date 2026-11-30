@@ -55,6 +55,7 @@ import {
 } from "./work-graph";
 import { decodeNodeBlock, encodeNodeBlock } from "./work-graph-node-block";
 import { envWithoutTokens, type ConfinementDeps } from "./work-graph-attestation";
+import { limitConcurrency } from "./limit-concurrency";
 import { runCommand } from "./work-graph-probes";
 import {
   assertNodeListRequest,
@@ -981,29 +982,47 @@ class GitHubGraphStore implements GraphStore {
     this.checkedLocation(root);
     const states: NodeState[] = [];
     const seen = new Set<string>([root.id]);
-    const visit = async (parent: NodeRef): Promise<void> => {
-      for (const ref of await this.scopedLinks(parent, "subIssues")) {
-        if (seen.has(ref.id) || !this.allowed(ref)) continue;
-        seen.add(ref.id);
-        states.push({ ...await this.readNode(ref, options), parent });
-        await visit(ref);
+    const issues: IssueMemo = new Map();
+    const bounded = limitConcurrency(8);
+    const visit = async (parent: NodeRef, children: NodeRef[]): Promise<void> => {
+      const candidates = children.filter((ref) => !seen.has(ref.id) && this.allowed(ref));
+      const reads = await Promise.all(candidates.map((ref) => bounded(async () => {
+        const subIssues = await this.scopedLinks(ref, "subIssues");
+        return { ref, subIssues, state: await this.scopedNodeState(ref, options, { parent, subIssues, issues }) };
+      })));
+      for (const read of reads) {
+        if (seen.has(read.ref.id)) continue;
+        seen.add(read.ref.id);
+        states.push(read.state);
+        await visit(read.ref, read.subIssues);
       }
     };
-    await visit(root);
+    await visit(root, await this.scopedLinks(root, "subIssues"));
     return states;
   }
 
-  async readNode(ref: NodeRef, options: GraphReadOptions = {}): Promise<NodeState> {
-    const issue = await this.fetchIssue(ref);
-    const parentId = this.readScope !== undefined ? (await this.scopedLinks(ref, "parent"))[0]?.id : issue.parent === undefined ? await this.fetchParentId(ref, issue.repo) : this.parentId(issue.parent, issue.repo);
-    let state = toNodeState(this.repo, issue, await this.fetchBlockers(ref), parentId === undefined ? undefined : { id: parentId });
-    if (this.readScope !== undefined) {
-      state = scopeNodeState(state, (target) => this.allowed(target));
-      state.unavailableChildren = (await this.scopedLinks(ref, "subIssues")).filter((target) => !this.allowed(target)).map((target) => ({ id: target.id, unavailable: true }));
-    }
+  private async scopedNodeState(ref: NodeRef, options: GraphReadOptions, known: { parent?: NodeRef; subIssues?: NodeRef[]; issues?: IssueMemo }): Promise<NodeState> {
+    const issue = await this.fetchIssue(ref, known.issues);
+    const parent = known.parent ?? ((await this.scopedLinks(ref, "parent"))[0]);
+    const subIssues = known.subIssues ?? await this.scopedLinks(ref, "subIssues");
+    let state = toNodeState(this.repo, issue, await this.fetchBlockers(ref, known.issues), parent === undefined ? undefined : { id: parent.id });
+    state = scopeNodeState(state, (target) => this.allowed(target));
+    state.unavailableChildren = subIssues.filter((target) => !this.allowed(target)).map((target) => ({ id: target.id, unavailable: true }));
+    return await this.withCloseReceipt(ref, issue, state, options);
+  }
+
+  private async withCloseReceipt(ref: NodeRef, issue: GitHubIssue, state: NodeState, options: GraphReadOptions): Promise<NodeState> {
     if (issue.status !== "closed" || options.includeCurrentCloseReceipt === false) return state;
     if (state.node.completion === undefined) return { ...state, currentCloseReceipt: false };
     return { ...state, currentCloseReceipt: await this.hasCurrentCloseReceipt(ref, issue, state.node.completion) };
+  }
+
+  async readNode(ref: NodeRef, options: GraphReadOptions = {}): Promise<NodeState> {
+    if (this.readScope !== undefined) return await this.scopedNodeState(ref, options, {});
+    const issue = await this.fetchIssue(ref);
+    const parentId = issue.parent === undefined ? await this.fetchParentId(ref, issue.repo) : this.parentId(issue.parent, issue.repo);
+    const state = toNodeState(this.repo, issue, await this.fetchBlockers(ref), parentId === undefined ? undefined : { id: parentId });
+    return await this.withCloseReceipt(ref, issue, state, options);
   }
 
   async findNodesByBodyMarker(marker: string): Promise<NodeState[]> {
@@ -1760,18 +1779,30 @@ class GitHubGraphStore implements GraphStore {
   }
 
   /** An issue lives where its id routed when the payload does not say, so a located read never comes back bare. */
-  private async fetchIssue(ref: NodeRef): Promise<GitHubIssue> {
+  private async fetchIssue(ref: NodeRef, memo?: IssueMemo): Promise<GitHubIssue> {
+    if (memo === undefined) return await this.readIssueRecord(ref);
+    const location = this.locate(ref);
+    const key = `${location.repo}#${location.number}`;
+    let pending = memo.get(key);
+    if (pending === undefined) {
+      pending = this.readIssueRecord(ref);
+      memo.set(key, pending);
+    }
+    return await pending;
+  }
+
+  private async readIssueRecord(ref: NodeRef): Promise<GitHubIssue> {
     const issue = readIssue(await this.transport({ method: "GET", path: this.readPath(ref) }), `issue ${ref.id}`);
     return issue.repo === undefined ? { ...issue, repo: this.locate(ref).repo } : issue;
   }
 
-  private async fetchBlockers(ref: NodeRef): Promise<BlockingRef[]> {
+  private async fetchBlockers(ref: NodeRef, memo?: IssueMemo): Promise<BlockingRef[]> {
     if (this.readScope !== undefined) {
       const blockers: BlockingRef[] = [];
       for (const target of await this.scopedLinks(ref, "blockedBy")) {
         if (!this.allowed(target)) blockers.push({ id: target.id, status: "unavailable" });
         else {
-          const issue = await this.fetchIssue(target);
+          const issue = await this.fetchIssue(target, memo);
           blockers.push({ id: target.id, status: issue.status, ...(issue.abandoned === true ? { abandoned: true } : {}) });
         }
       }
@@ -1790,6 +1821,9 @@ class GitHubGraphStore implements GraphStore {
     });
   }
 }
+
+/** Issue reads shared by one scoped `readSubtree` call; dropped when it returns. */
+type IssueMemo = Map<string, Promise<GitHubIssue>>;
 
 export function createGitHubGraphStore(options: GitHubGraphStoreOptions): GraphStore {
   return new GitHubGraphStore(options);
