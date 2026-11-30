@@ -1,4 +1,4 @@
-export { listRecentAlgorithmRuns, listAlgorithmRunSummaries, listAlgorithmRuns, listStartupAlgorithmRunSummaries, readAlgorithmRunById, writeAlgorithmRun, algorithmRunPath, algorithmRunPathById, readAlgorithmRun, resolveAlgorithmRunsDir, summarizeAlgorithmRun, updateAlgorithmRunById, type AlgorithmStoreOptions, type WrittenAlgorithmRun } from "./algorithm-store";
+export { listRecentAlgorithmRuns, listAlgorithmRunSummaries, listAlgorithmRuns, listIndexedAlgorithmRunSummaries, listStartupAlgorithmRunSummaries, readAlgorithmRunById, writeAlgorithmRun, algorithmRunPath, algorithmRunPathById, readAlgorithmRun, resolveAlgorithmRunsDir, summarizeAlgorithmRun, updateAlgorithmRunById, type AlgorithmStoreOptions, type WrittenAlgorithmRun } from "./algorithm-store";
 export { buildReflectionDigest, type ReflectionForDigest, renderReflectionDigest, type ReflectionDigestEntry, type ReflectionCategoryKey } from "./algorithm-reflection-digest";
 export { ALGORITHM_CLASSIFIER_CONTRACT, classifyAlgorithmPrompt } from "./algorithm-classifier";
 export { appendAlgorithmProvenance, algorithmTouchedBy } from "./algorithm-provenance";
