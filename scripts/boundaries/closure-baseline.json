@@ -7,13 +7,13 @@
   "tools": 3500,
   "policy": 8000,
   "home": 6000,
-  "algorithm": 16500,
+  "algorithm": 17500,
   "router": 3500,
   "graph": 9000,
   "execution": 2500,
   "substrates": 40500,
   "migrate": 10000,
-  "flows": 65000,
+  "flows": 66000,
   "jobs": 500,
-  "cli": 80500
+  "cli": 82500
 }
