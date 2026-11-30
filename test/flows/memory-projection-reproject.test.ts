@@ -1,8 +1,11 @@
 import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import * as fs from "node:fs/promises";
+import { dirname, join, sep } from "node:path";
 import { tmpdir } from "node:os";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { bootstrapSomaHome } from "../../src/flows/home-bootstrap";
+import { loadSomaHome } from "../../src/home/index";
+import * as home from "../../src/home/index";
 import { reprojectSubstrateMemoryProjection } from "../../src/flows/memory-projection-reproject";
 import { runSomaLifecycleSessionStart } from "../../src/flows/lifecycle";
 import { serializeMemoryNote, type SomaMemoryNote } from "../../src/memory/index";
@@ -56,6 +59,56 @@ function expectProjected(projected: string | null): string {
   if (projected === null) throw new Error("expected reprojectSubstrateMemoryProjection to project a file");
   return projected;
 }
+
+test("reprojectSubstrateMemoryProjection skips loading skills", async () => {
+  await withTempHome(async (homeDir) => {
+    const { somaHome } = await bootstrapSomaHome({ homeDir });
+    await seed(somaHome, note({ id: "fact", body: "the gateway retries thrice", trust: "principal" }));
+    const skillRoot = join(somaHome, "skills", "reprojection-read-guard");
+    const referencesRoot = join(skillRoot, "references");
+    const guidePath = join(referencesRoot, "guide.md");
+    await mkdir(referencesRoot, { recursive: true });
+    await writeFile(join(skillRoot, "SKILL.md"), "---\nname: reprojection-read-guard\ndescription: Skill read guard fixture\n---\n");
+    await writeFile(guidePath, "Skill reference content\n");
+
+    const reads = spyOn(fs, "readFile");
+    const walks = spyOn(fs, "readdir");
+    const loadHome = home.loadSomaHome;
+    const loadedInputs: Awaited<ReturnType<typeof loadSomaHome>>[] = [];
+    const homeLoads = spyOn(home, "loadSomaHome").mockImplementation(async (...args) => {
+      const input = await loadHome(...args);
+      loadedInputs.push(input);
+      return input;
+    });
+    const referenceReads = () => reads.mock.calls
+      .map(([path]) => path)
+      .filter((path) => typeof path === "string" && path.startsWith(`${referencesRoot}${sep}`));
+    const skillWalks = () => walks.mock.calls
+      .map(([path]) => path)
+      .filter((path) => typeof path === "string" && (path === skillRoot || path.startsWith(`${skillRoot}${sep}`)));
+    try {
+      const input = await loadSomaHome(somaHome);
+      expect(input.profile.skills.find((skill) => skill.name === "reprojection-read-guard")?.files).toHaveLength(2);
+      expect(referenceReads()).toContain(guidePath);
+      expect(skillWalks()).toContain(skillRoot);
+      reads.mockClear();
+      walks.mockClear();
+      loadedInputs.length = 0;
+
+      const result = await reprojectSubstrateMemoryProjection({ substrate: "codex", homeDir });
+
+      expect(referenceReads()).toEqual([]);
+      expect(skillWalks()).toEqual([]);
+      expect(loadedInputs.map((input) => input.profile.skills)).toEqual([[]]);
+      expect(result.projected).toBe(join(homeDir, ".codex", "memories", "soma", "memory-index.md"));
+      expect(await readFile(expectProjected(result.projected), "utf8")).toContain("fact —");
+    } finally {
+      homeLoads.mockRestore();
+      walks.mockRestore();
+      reads.mockRestore();
+    }
+  });
+});
 
 test("reprojectSubstrateMemoryProjection writes only the memory bundle file, not CONTEXT/PURPOSE/SKILLS", async () => {
   await withTempHome(async (homeDir) => {
