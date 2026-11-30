@@ -160,11 +160,14 @@ test("scoped readSubtree batches thirteen distinct external blockers into three 
   const blockerIids = Array.from({ length: 13 }, (_, index) => String(index + 20));
   const root = item("1", { type: "Epic", children: [edge(allowed, "2")] });
   const child = item("2", { links: blockerIids.map((iid) => blockedBy(allowed, iid)) });
-  const blockers = blockerIids.map((iid) => item(iid));
+  const blockers = blockerIids.map((iid, index) => item(iid, { state: index % 2 === 0 ? "CLOSED" : "OPEN" }));
   const { store, calls } = fixtureStore([root, child, ...blockers], scope);
   const states = await store.readSubtree({ id: `${allowed}#1` });
   expect(states).toHaveLength(1);
   expect(states[0].blockedBy).toHaveLength(13);
+  // Every batched answer is keyed by the ref the caller holds, not by an id
+  // rebuilt from the returned record.
+  expect(states[0].blockedBy).toEqual(blockerIids.map((iid, index) => ({ id: `${allowed}#${iid}`, status: index % 2 === 0 ? "closed" : "open" })));
   expect(calls).toHaveLength(5);
   expect(calls.slice(2).map((call) => Object.keys(call.body?.variables as object).filter((key) => key.startsWith("iid")).length)).toEqual([6, 6, 1]);
 });
