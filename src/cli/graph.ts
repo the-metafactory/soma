@@ -141,6 +141,12 @@ const SOMA_VERSION: string = packageJson.version;
 const GRAPH_ACTIONS = ["maps", "list", "frontier", "node", "edit", "claim", "release", "abandon", "add", "link", "chart", "close", "audit", "decisions", "rule", "file-proposal"] as const;
 type GraphAction = (typeof GRAPH_ACTIONS)[number];
 
+const SCOPED_READ_ACTIONS = ["node", "frontier", "audit", "decisions"] as const;
+function isScopedReadAction(action: string): action is (typeof SCOPED_READ_ACTIONS)[number] {
+  return (SCOPED_READ_ACTIONS as readonly string[]).includes(action);
+}
+const MAX_MAP_ROOTS = 100;
+
 const EVIDENCE_KINDS: readonly WorkGraphEvidenceKind[] = ["specified", "probed", "tested", "judged", "approved"];
 
 export const GRAPH_COMMAND_HELP: { usage: string; subcommands: Record<GraphAction, string> } = {
@@ -761,7 +767,7 @@ function parseMapsArgs(args: string[]): ParsedGraphMapsArgs {
     } else if (args[index] === "--json") options.json = true;
     else throw new Error(`Unknown option: ${args[index]}`);
   }
-  if (roots.length === 0 || roots.length > 100 || options.readScope === undefined) throw new Error(GRAPH_COMMAND_HELP.subcommands.maps);
+  if (roots.length === 0 || roots.length > MAX_MAP_ROOTS || options.readScope === undefined) throw new Error(GRAPH_COMMAND_HELP.subcommands.maps);
   return { command: "graph", action: "maps", options: { roots: [...new Set(roots)], readScope: options.readScope, json: options.json } };
 }
 
@@ -835,7 +841,7 @@ export function parseGraphArgs(args: string[]): ParsedGraphArgs {
   const options: GraphSharedOptions & { identity?: string; reasonFile?: string; title?: string; bodyFile?: string; spawnBudget?: SpawnBudget | null; write?: boolean; sections?: string[]; scope?: "build-brief-not-ready"; verbose?: boolean } = {};
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
-    if ((action === "node" || action === "frontier" || action === "audit" || action === "decisions") && readScopeOption(options, rest, index)) { index += 1; continue; }
+    if (isScopedReadAction(action) && readScopeOption(options, rest, index)) { index += 1; continue; }
     const shared = readShared(options, rest, index, arg);
     if (shared !== undefined) {
       index = shared;
@@ -2650,7 +2656,7 @@ function withBlockers<T extends ParsedGraphAddArgs | ParsedGraphLinkArgs>(parsed
 }
 
 async function runMaps(parsed: ParsedGraphMapsArgs, deps: GraphCliDeps): Promise<string> {
-  if (parsed.options.roots.length === 0 || parsed.options.roots.length > 100) throw new SomaCliError("Maps requires 1 to 100 configured roots", 1);
+  if (parsed.options.roots.length === 0 || parsed.options.roots.length > MAX_MAP_ROOTS) throw new SomaCliError(`Maps requires 1 to ${MAX_MAP_ROOTS} configured roots`, 1);
   const maps: { ref: string; state?: NodeState; unavailable?: true }[] = [];
   for (const root of parsed.options.roots) {
     const ref = parseQualifiedNodeRef(root);
@@ -2726,7 +2732,7 @@ export async function runGraphCli(input: ParsedGraphArgs, overrides: Partial<Gra
   if (input.action === "maps") return await runMaps(input, deps);
   if (input.action === "list") return await runList(input, deps);
   if (input.action === "file-proposal") return await runFileProposal(input, deps);
-  if (input.options.readScope !== undefined && (input.action !== "node" && input.action !== "frontier" && input.action !== "audit" && input.action !== "decisions" || input.action === "decisions" && input.options.write)) throw new SomaCliError("Scoped graph operations are read-only", 1);
+  if (input.options.readScope !== undefined && (!isScopedReadAction(input.action) || input.action === "decisions" && input.options.write)) throw new SomaCliError("Scoped graph operations are read-only", 1);
   const { repo: repoRef, parsed } = await resolveGraphTarget(input, deps);
   assertGraphRead(parsed.options.readScope, repoRef);
   const store = deps.createStore(repoRef, parsed.options.readScope);
