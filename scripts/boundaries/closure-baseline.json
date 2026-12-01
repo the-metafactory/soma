@@ -13,7 +13,7 @@
   "execution": 2500,
   "substrates": 40500,
   "migrate": 10000,
-  "flows": 65000,
+  "flows": 66000,
   "jobs": 500,
-  "cli": 80500
+  "cli": 82500
 }

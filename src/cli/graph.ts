@@ -1290,11 +1290,22 @@ function rankReason(rank: FrontierRank | undefined): string {
   return rank === undefined ? "" : ` — unblocks ${rank.unblocks} · depth ${rank.depth}`;
 }
 
+/** The one root read a scoped verb makes: the root's own omitted children plus those of the nodes already read. */
+async function readRootOmissions(
+  scoped: boolean,
+  graph: WorkGraph,
+  root: NodeRef,
+  subtree: NodeState[],
+): Promise<{ rootState?: NodeState; unavailable: ReturnType<typeof unavailableMembership> }> {
+  if (!scoped) return { unavailable: unavailableMembership(subtree) };
+  const rootState = await graph.readNode(root);
+  return { rootState, unavailable: unavailableMembership([rootState, ...subtree]) };
+}
+
 async function runFrontier(parsed: ParsedGraphFrontierArgs, graph: WorkGraph, repo: string): Promise<string> {
   const { frontier: confirmed, notWritable, ranks, unavailableMembership: omitted = [] } = await graph.frontierReport({ id: parsed.target });
-  const rootState = parsed.options.readScope === undefined ? undefined : await graph.readNode({ id: parsed.target });
-
-  const unavailable = [...unavailableMembership(rootState === undefined ? [] : [rootState]), ...omitted];
+  const { rootState, unavailable: rootOmissions } = await readRootOmissions(parsed.options.readScope !== undefined, graph, { id: parsed.target }, []);
+  const unavailable = [...rootOmissions, ...omitted];
   if (parsed.options.json === true) {
     const ranked = confirmed.map((state) => ({ ...state, ...withRank(ranks.get(state.ref.id)) }));
     return JSON.stringify({ repo, root: parsed.target, frontier: ranked, notWritable, ...(rootState === undefined ? {} : { unavailableChildren: rootState.unavailableChildren, unavailableMembership: unavailable }) }, null, 2);
@@ -2433,8 +2444,7 @@ function decisionLine(entry: ScannedNode): string {
 async function runDecisions(parsed: ParsedGraphDecisionsArgs, graph: WorkGraph, repo: string): Promise<string> {
   const root: NodeRef = { id: parsed.target };
   const { subtree, closed } = await scanClosedNodes(graph, root);
-  const rootState = parsed.options.readScope === undefined ? undefined : await graph.readNode(root);
-  const unavailable = unavailableMembership(rootState === undefined ? subtree : [rootState, ...subtree]);
+  const { rootState, unavailable } = await readRootOmissions(parsed.options.readScope !== undefined, graph, root, subtree);
   const lines = closed.map((entry) => decisionLine(entry));
   const rendered = lines.length > 0 ? lines.join("\n") : "- none yet";
 

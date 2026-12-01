@@ -33,6 +33,7 @@ import {
 } from "./work-graph";
 import { envWithoutTokens, type ConfinementDeps } from "./work-graph-attestation";
 import { decodeNodeBlock, encodeNodeBlock } from "./work-graph-node-block";
+import { limitConcurrency } from "./limit-concurrency";
 import { runCommand } from "./work-graph-probes";
 import { parseLocatedNodeId, validateRepoRef } from "./work-graph-ref";
 import { assertNodeListRequest, decodeNodeListCursor, encodeNodeListCursor, pageNodeListings, readCursorField, toNodeListing, unreadableCursor } from "./work-graph-list";
@@ -133,7 +134,6 @@ function validHomeProject(host: string, path: string, epicGroup?: string): strin
   }
   return home;
 }
-function limitConcurrency(limit: number): <T>(fn: () => Promise<T>) => Promise<T> { let active = 0; const waiting: (() => void)[] = []; return async <T>(fn: () => Promise<T>): Promise<T> => { if (active >= limit) await new Promise<void>((resolve) => waiting.push(resolve)); active += 1; try { return await fn(); } finally { active -= 1; waiting.shift()?.(); } }; }
 function mutation(response: unknown, field: string): Record<string, unknown> {
   const result = rec(gqlValue(response, field), field);
   const errors = result.errors;
