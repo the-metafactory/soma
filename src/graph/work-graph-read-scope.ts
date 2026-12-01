@@ -28,8 +28,15 @@ export function assertGraphRead(scope: GraphReadScope | undefined, repo: RepoRef
   if (!permitsGraphRead(scope, repo)) throw new WorkGraphError("invalid-node", "Graph read unavailable in the permitted scope");
 }
 
-export function scopeNodeState(state: NodeState, allowed: (ref: NodeRef) => boolean): NodeState {
+/**
+ * The one owner of masked membership: a scoped read keeps every denied edge as
+ * an identity-only placeholder, for the parent, every blocker and — when the
+ * store hands over the node's full child list — every child. Each store passes
+ * the children it read; none of them masks the list itself.
+ */
+export function scopeNodeState(state: NodeState, allowed: (ref: NodeRef) => boolean, children?: readonly NodeRef[]): NodeState {
   const blockedBy = state.blockedBy.map((ref): BlockingRef => allowed(ref) ? ref : { id: ref.id, status: "unavailable" });
   const parent = state.parent === undefined || allowed(state.parent) ? state.parent : { id: state.parent.id, unavailable: true as const };
-  return { ...state, blockedBy, ...(parent === undefined ? {} : { parent }) };
+  const unavailableChildren = children?.filter((ref) => !allowed(ref)).map((ref): NodeRef => ({ id: ref.id, unavailable: true }));
+  return { ...state, blockedBy, ...(parent === undefined ? {} : { parent }), ...(unavailableChildren === undefined ? {} : { unavailableChildren }) };
 }
