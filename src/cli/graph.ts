@@ -1292,19 +1292,19 @@ function rankReason(rank: FrontierRank | undefined): string {
 
 /** The one root read a scoped verb makes: the root's own omitted children plus those of the nodes already read. */
 async function readRootOmissions(
-  readScope: unknown,
+  scoped: boolean,
   graph: WorkGraph,
   root: NodeRef,
   subtree: NodeState[],
 ): Promise<{ rootState?: NodeState; unavailable: ReturnType<typeof unavailableMembership> }> {
-  if (readScope === undefined) return { unavailable: unavailableMembership(subtree) };
+  if (!scoped) return { unavailable: unavailableMembership(subtree) };
   const rootState = await graph.readNode(root);
   return { rootState, unavailable: unavailableMembership([rootState, ...subtree]) };
 }
 
 async function runFrontier(parsed: ParsedGraphFrontierArgs, graph: WorkGraph, repo: string): Promise<string> {
   const { frontier: confirmed, notWritable, ranks, unavailableMembership: omitted = [] } = await graph.frontierReport({ id: parsed.target });
-  const { rootState, unavailable: rootOmissions } = await readRootOmissions(parsed.options.readScope, graph, { id: parsed.target }, []);
+  const { rootState, unavailable: rootOmissions } = await readRootOmissions(parsed.options.readScope !== undefined, graph, { id: parsed.target }, []);
   const unavailable = [...rootOmissions, ...omitted];
   if (parsed.options.json === true) {
     const ranked = confirmed.map((state) => ({ ...state, ...withRank(ranks.get(state.ref.id)) }));
@@ -2444,7 +2444,7 @@ function decisionLine(entry: ScannedNode): string {
 async function runDecisions(parsed: ParsedGraphDecisionsArgs, graph: WorkGraph, repo: string): Promise<string> {
   const root: NodeRef = { id: parsed.target };
   const { subtree, closed } = await scanClosedNodes(graph, root);
-  const { rootState, unavailable } = await readRootOmissions(parsed.options.readScope, graph, root, subtree);
+  const { rootState, unavailable } = await readRootOmissions(parsed.options.readScope !== undefined, graph, root, subtree);
   const lines = closed.map((entry) => decisionLine(entry));
   const rendered = lines.length > 0 ? lines.join("\n") : "- none yet";
 

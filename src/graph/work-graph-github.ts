@@ -980,25 +980,47 @@ class GitHubGraphStore implements GraphStore {
 
   private async scopedSubtree(root: NodeRef, options: GraphReadOptions): Promise<NodeState[]> {
     this.checkedLocation(root);
-    const states: NodeState[] = [];
-    const seen = new Set<string>([root.id]);
     const issues: IssueMemo = new Map();
     const bounded = limitConcurrency(8);
-    const visit = async (parent: NodeRef, children: NodeRef[]): Promise<void> => {
-      const candidates = children.filter((ref) => !seen.has(ref.id) && this.allowed(ref));
-      const reads = await Promise.all(candidates.map((ref) => bounded(async () => {
-        const subIssues = await this.scopedLinks(ref, "subIssues");
-        return { ref, subIssues, state: await this.scopedNodeState(ref, options, { parent, subIssues, issues }) };
-      })));
-      for (const read of reads) {
-        if (seen.has(read.ref.id)) continue;
-        seen.add(read.ref.id);
-        states.push(read.state);
-        await visit(read.ref, read.subIssues);
-      }
+    const seen = new Set<string>([root.id]);
+    const children = new Map<string, NodeRef[]>();
+    const states = new Map<string, NodeState>();
+    // One claim per node, in level and sibling order: a node reachable by two
+    // paths joins the walk where breadth-first discovery first met it, and the
+    // read phase below never issues a second link query for it.
+    const claim = (parent: NodeRef, subIssues: NodeRef[]): NodeRef[] => {
+      const claimed = subIssues.filter((ref) => !seen.has(ref.id) && this.allowed(ref));
+      for (const ref of claimed) seen.add(ref.id);
+      children.set(parent.id, claimed);
+      return claimed;
     };
-    await visit(root, await this.scopedLinks(root, "subIssues"));
-    return states;
+    let level: { ref: NodeRef; parent: NodeRef }[] = claim(root, await this.scopedLinks(root, "subIssues"))
+      .map((ref) => ({ ref, parent: root }));
+    while (level.length > 0) {
+      const reads = await Promise.all(level.map((entry) => bounded(async () => {
+        const subIssues = await this.scopedLinks(entry.ref, "subIssues");
+        const state = await this.scopedNodeState(entry.ref, options, { parent: entry.parent, subIssues, issues });
+        return { ref: entry.ref, subIssues, state };
+      })));
+      const next: typeof level = [];
+      for (const read of reads) {
+        states.set(read.ref.id, read.state);
+        for (const ref of claim(read.ref, read.subIssues)) next.push({ ref, parent: read.ref });
+      }
+      level = next;
+    }
+    // Assemble depth-first pre-order from the claimed tree, so read completion
+    // order (and the bounded concurrency) never reorders the result.
+    const ordered: NodeState[] = [];
+    const pending: NodeRef[] = [...(children.get(root.id) ?? [])].reverse();
+    while (pending.length > 0) {
+      const ref = pending.pop();
+      if (ref === undefined) break;
+      const state = states.get(ref.id);
+      if (state !== undefined) ordered.push(state);
+      for (const child of [...(children.get(ref.id) ?? [])].reverse()) pending.push(child);
+    }
+    return ordered;
   }
 
   private async scopedNodeState(ref: NodeRef, options: GraphReadOptions, known: { parent?: NodeRef; subIssues?: NodeRef[]; issues?: IssueMemo }): Promise<NodeState> {
@@ -1798,15 +1820,12 @@ class GitHubGraphStore implements GraphStore {
 
   private async fetchBlockers(ref: NodeRef, memo?: IssueMemo): Promise<BlockingRef[]> {
     if (this.readScope !== undefined) {
-      const blockers: BlockingRef[] = [];
-      for (const target of await this.scopedLinks(ref, "blockedBy")) {
-        if (!this.allowed(target)) blockers.push({ id: target.id, status: "unavailable" });
-        else {
-          const issue = await this.fetchIssue(target, memo);
-          blockers.push({ id: target.id, status: issue.status, ...(issue.abandoned === true ? { abandoned: true } : {}) });
-        }
-      }
-      return blockers;
+      const targets = await this.scopedLinks(ref, "blockedBy");
+      return await Promise.all(targets.map(async (target): Promise<BlockingRef> => {
+        if (!this.allowed(target)) return { id: target.id, status: "unavailable" };
+        const issue = await this.fetchIssue(target, memo);
+        return { id: target.id, status: issue.status, ...(issue.abandoned === true ? { abandoned: true } : {}) };
+      }));
     }
     return asArray(
       await this.transport({
