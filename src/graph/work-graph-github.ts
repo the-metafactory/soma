@@ -1003,7 +1003,7 @@ class GitHubGraphStore implements GraphStore {
 
   private async scopedNodeState(ref: NodeRef, options: GraphReadOptions, known: { parent?: NodeRef; subIssues?: NodeRef[]; issues?: IssueMemo }): Promise<NodeState> {
     const issue = await this.fetchIssue(ref, known.issues);
-    const parent = known.parent ?? ((await this.scopedLinks(ref, "parent"))[0]);
+    const parent = known.parent ?? (await this.scopedLinks(ref, "parent")).at(0);
     const subIssues = known.subIssues ?? await this.scopedLinks(ref, "subIssues");
     let state = toNodeState(this.repo, issue, await this.fetchBlockers(ref, known.issues), parent === undefined ? undefined : { id: parent.id });
     state = scopeNodeState(state, (target) => this.allowed(target));
