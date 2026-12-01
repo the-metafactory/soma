@@ -1,4 +1,4 @@
-import { assertGraphRead, permitsGraphRead, scopeNodeState, validateGraphReadScope, type GraphReadScope } from "./work-graph-read-scope";
+import { assertGraphRead, assertGraphWrite, permitsGraphRead, scopeNodeState, validateGraphReadScope, type GraphReadScope } from "./work-graph-read-scope";
 /**
  * GitHub backend for the work graph (`docs/work-graph.md` §2.5, #497).
  *
@@ -868,6 +868,7 @@ class GitHubGraphStore implements GraphStore {
   }
 
   async createNode(spec: CreateNodeSpec, _rehome?: RehomeSelection, options: CreateNodeOptions = {}): Promise<NodeRef> {
+    assertGraphWrite(this.readScope, "createNode");
     // Resolved before the issue exists: a parent outside this repo must refuse
     // the create, not strand an orphan issue after it.
     const parentPath = spec.parent === undefined ? undefined : this.writePath(spec.parent);
@@ -894,6 +895,7 @@ class GitHubGraphStore implements GraphStore {
   }
 
   async attachToParent(child: NodeRef, parent: NodeRef): Promise<void> {
+    assertGraphWrite(this.readScope, "attachToParent");
     const parentPath = this.writePath(parent);
     // `sub_issues` keys on the database id, not the issue number. A detached
     // create already holds it; the `link --parent` repair reads it.
@@ -915,6 +917,7 @@ class GitHubGraphStore implements GraphStore {
    * where it lives, and the edge is written on the blocked node's repo.
    */
   async addBlockingEdge(blocker: NodeRef, blocked: NodeRef): Promise<void> {
+    assertGraphWrite(this.readScope, "addBlockingEdge");
     const blockerIssue = await this.fetchIssue(blocker);
     await this.transport({
       method: "POST",
@@ -1461,6 +1464,7 @@ class GitHubGraphStore implements GraphStore {
    * converges to the single holder without coordination (§2.4).
    */
   async claim(ref: NodeRef, identity: string): Promise<ClaimResult> {
+    assertGraphWrite(this.readScope, "claim");
     const before = await this.fetchIssue(ref);
     if (before.status === "closed") {
       throw new WorkGraphError("node-closed", `node ${ref.id} is closed — nothing to claim`);
@@ -1491,6 +1495,7 @@ class GitHubGraphStore implements GraphStore {
    * — a claim you do not hold is a no-op, never a release of someone else's.
    */
   async release(ref: NodeRef, identity: string): Promise<ReleaseResult> {
+    assertGraphWrite(this.readScope, "release");
     const before = await this.fetchIssue(ref);
     if (before.status === "closed") {
       throw new WorkGraphError("node-closed", `node ${ref.id} is closed — nothing to release`);
@@ -1511,6 +1516,7 @@ class GitHubGraphStore implements GraphStore {
   }
 
   async postComment(ref: NodeRef, body: string): Promise<CommentRef> {
+    assertGraphWrite(this.readScope, "postComment");
     const comment = readComment(
       await this.transport({ method: "POST", path: `${this.writePath(ref)}/comments`, body: { body } }),
       "postComment",
@@ -1730,10 +1736,12 @@ class GitHubGraphStore implements GraphStore {
   }
 
   async editContent(ref: NodeRef, changes: { title?: string; body?: string }): Promise<void> {
+    assertGraphWrite(this.readScope, "editContent");
     await this.transport({ method: "PATCH", path: this.writePath(ref), body: changes });
   }
 
   async writeRawBody(ref: NodeRef, body: string): Promise<void> {
+    assertGraphWrite(this.readScope, "writeRawBody");
     await this.transport({
       method: "PATCH",
       path: this.writePath(ref),
@@ -1743,6 +1751,7 @@ class GitHubGraphStore implements GraphStore {
 
   /** Receipt first, then the state change: a close that fails halfway leaves the evidence, not a bare closed issue. */
   async close(ref: NodeRef, receipt: CloseReceipt, expectedGatedNodeHash?: string): Promise<void> {
+    assertGraphWrite(this.readScope, "close");
     const issue = await this.fetchIssue(ref);
     const decoded = nodeFromIssue(issue);
     const node = decoded.node;
