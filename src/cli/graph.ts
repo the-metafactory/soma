@@ -2731,7 +2731,10 @@ export async function runGraphCli(input: ParsedGraphArgs, overrides: Partial<Gra
   const deps: GraphCliDeps = { ...defaultDeps(), ...overrides };
   if (input.action === "maps") return await runMaps(input, deps);
   if (input.action === "list") return await runList(input, deps);
-  if (input.action === "file-proposal") return await runFileProposal(input, deps);
+  if (input.action === "file-proposal") {
+    if ((input.options as { readScope?: unknown }).readScope !== undefined) throw new SomaCliError("Scoped graph operations are read-only", 1);
+    return await runFileProposal(input, deps);
+  }
   if (input.options.readScope !== undefined && (!isScopedReadAction(input.action) || input.action === "decisions" && input.options.write)) throw new SomaCliError("Scoped graph operations are read-only", 1);
   const { repo: repoRef, parsed } = await resolveGraphTarget(input, deps);
   assertGraphRead(parsed.options.readScope, repoRef);

@@ -9,7 +9,7 @@ function neverCalled() {
   const overrides = {
     createStore: () => { calls.push(1); throw new Error("createStore must not be reached"); },
     resolveRepo: async () => REPO,
-  } as never;
+  } satisfies NonNullable<Parameters<typeof runGraphCli>[1]>;
   return { calls, overrides };
 }
 
@@ -23,6 +23,7 @@ const OUTSIDE_LIST: string[][] = [
   ["graph", "chart", "--title", "map", "--autonomy", "approve", "--checkpoint", "cp-map"],
   ["graph", "close", "1"],
   ["graph", "rule", "1", "--text", "x"],
+  ["graph", "file-proposal", "p"],
 ];
 
 function withScope(parsed: ParsedGraphArgs, extra: object = {}): ParsedGraphArgs {
@@ -51,4 +52,12 @@ test("runGraphCli rejects 101 maps roots before building a store", async () => {
   const parsed = { command: "graph", action: "maps", options: { roots, readScope: SCOPE } } as ParsedGraphArgs;
   await expect(runGraphCli(parsed, overrides)).rejects.toThrow("1 to 100");
   expect(calls).toEqual([]);
+});
+
+test("runGraphCli accepts exactly 100 maps roots and reaches createStore", async () => {
+  const { calls, overrides } = neverCalled();
+  const roots = Array.from({ length: 100 }, (_, i) => `github:github.com/the-metafactory/soma#${i + 1}`);
+  const parsed = { command: "graph", action: "maps", options: { roots, readScope: SCOPE } } as ParsedGraphArgs;
+  await expect(runGraphCli(parsed, overrides)).rejects.toThrow("createStore must not be reached");
+  expect(calls).toEqual([1]);
 });
