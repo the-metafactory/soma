@@ -331,7 +331,7 @@ class GitLabGraphStore implements GraphStore<GitLabCreateData> {
   private baseScopedState(item: Item): NodeState {
     if (this.readScope === undefined) return stateFrom(item);
     if (item.childrenTruncated) throw new WorkGraphError("backend", "Scoped GitLab membership is paginated; refusing partial graph state");
-    return scopeNodeState(stateFrom(item), (ref) => this.allowed(ref));
+    return scopeNodeState(stateFrom(item), (ref) => this.allowed(ref), item.children);
   }
   /**
    * Status for every permitted blocker: the walk's record when the blocker is
@@ -359,7 +359,7 @@ class GitLabGraphStore implements GraphStore<GitLabCreateData> {
     for (const [index, [, ref]] of pending.entries()) statuses.set(ref.id, read[index].status);
     return statuses;
   }
-  private withBlockerStatuses(item: Item, state: NodeState, statuses: ReadonlyMap<string, NodeStatus>): NodeState {
+  private withBlockerStatuses(state: NodeState, statuses: ReadonlyMap<string, NodeStatus>): NodeState {
     if (this.readScope === undefined) return state;
     const blockedBy = state.blockedBy.map((ref): BlockingRef => {
       if (ref.status === "unavailable") return ref;
@@ -367,13 +367,13 @@ class GitLabGraphStore implements GraphStore<GitLabCreateData> {
       if (status === undefined) throw new WorkGraphError("backend", `GitLab read no status for permitted blocker ${ref.id}`);
       return { id: ref.id, status };
     });
-    return { ...state, blockedBy, unavailableChildren: item.children.filter((ref) => !this.allowed(ref)).map((ref) => ({ id: ref.id, unavailable: true })) };
+    return { ...state, blockedBy };
   }
   async readNode(ref: NodeRef): Promise<NodeState> {
     const item = (await this.items([ref], this.readScope !== undefined))[0];
     const state = this.baseScopedState(item);
     const statuses = await this.blockerStatuses([state], new Map());
-    const scoped = this.withBlockerStatuses(item, state, statuses) as HydratedNodeState;
+    const scoped = this.withBlockerStatuses(state, statuses) as HydratedNodeState;
     Object.defineProperty(scoped, GITLAB_ITEM, { value: item });
     return scoped;
   }
@@ -495,7 +495,7 @@ class GitLabGraphStore implements GraphStore<GitLabCreateData> {
   }
 
   async readSubtree(root: NodeRef): Promise<NodeState[]> { const seen = new Set<string>([root.id]); const records = new Map<string, { item: Item; parent?: NodeRef }>(); const bounded = limitConcurrency(8); let frontier: { ref: NodeRef; parent?: NodeRef }[] = [{ ref: root }]; while (frontier.length > 0) { const current = frontier; frontier = []; const batches = Array.from({ length: Math.ceil(current.length / GITLAB_BATCH_SIZE) }, (_, index) => current.slice(index * GITLAB_BATCH_SIZE, (index + 1) * GITLAB_BATCH_SIZE)); const items = (await Promise.all(batches.map((batch) => bounded(async () => await this.items(batch.map((entry) => entry.ref), true))))).flat(); for (const [index, item] of items.entries()) { const entry = current[index]; if (item.childrenTruncated) throw new WorkGraphError("backend", `GitLab subtree ${entry.ref.id} is paginated; refusing a partial membership walk`); records.set(entry.ref.id, { item, ...(entry.parent === undefined ? {} : { parent: entry.parent }) }); for (const child of item.children) if (this.allowed(child) && !seen.has(child.id)) { seen.add(child.id); frontier.push({ ref: child, parent: entry.ref }); } } }
-    const entries: { item: Item; parent: NodeRef }[] = []; const visit = (ref: NodeRef): void => { const record = records.get(ref.id); if (record === undefined) return; for (const child of record.item.children) { const childRecord = records.get(child.id); if (childRecord?.parent?.id !== ref.id) continue; entries.push({ item: childRecord.item, parent: ref }); visit(child); } }; visit(root); const states = entries.map((entry) => this.baseScopedState(entry.item)); const statuses = await this.blockerStatuses(states, records); return entries.map((entry, index) => ({ ...this.withBlockerStatuses(entry.item, states[index], statuses), parent: entry.parent })); }
+    const entries: { item: Item; parent: NodeRef }[] = []; const visit = (ref: NodeRef): void => { const record = records.get(ref.id); if (record === undefined) return; for (const child of record.item.children) { const childRecord = records.get(child.id); if (childRecord?.parent?.id !== ref.id) continue; entries.push({ item: childRecord.item, parent: ref }); visit(child); } }; visit(root); const states = entries.map((entry) => this.baseScopedState(entry.item)); const statuses = await this.blockerStatuses(states, records); return entries.map((entry, index) => ({ ...this.withBlockerStatuses(states[index], statuses), parent: entry.parent })); }
   private async requireActingIdentity(identity: string): Promise<void> {
     const actingIdentity = await this.actingIdentity();
     if (identity !== actingIdentity) throw new WorkGraphError("invalid-node", `GitLab claim identity ${identity} does not match the authenticated GitLab identity ${actingIdentity}`);

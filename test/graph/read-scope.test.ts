@@ -198,6 +198,25 @@ test("scoped comment reads reject traversal IDs before any transport", async () 
   expect(calls).toEqual([]);
 });
 
+test("both comment verbs share one scoped path, and neither reaches a transport outside the scope", async () => {
+  const paths: string[] = [];
+  const store = createGitHubGraphStore({ repo: github.path, readScope: githubScope, transport: async (request) => {
+    paths.push(request.path);
+    return request.path.endsWith("/reactions")
+      ? [{ id: 5, content: "rocket", user: { login: "fixture" } }]
+      : { id: 77, body: "Synthetic", user: { login: "fixture" } };
+  } });
+  expect((await store.readComment({ nodeId: "1", id: "77" })).id).toBe("77");
+  expect(await store.readCommentReactions({ nodeId: "1", id: "77" })).toHaveLength(1);
+  expect(paths).toEqual(["repos/example/allowed/issues/comments/77", "repos/example/allowed/issues/comments/77/reactions"]);
+  const before = paths.length;
+  for (const ref of [{ nodeId: "example/private#9", id: "77" }, { nodeId: "1", id: "0" }, { nodeId: "1", id: "" }]) {
+    await expect(store.readComment(ref)).rejects.toThrow();
+    await expect(store.readCommentReactions(ref)).rejects.toThrow();
+  }
+  expect(paths).toHaveLength(before);
+});
+
 
 test("scoped GitHub audit retains forge-qualified repository identity", async () => {
   const { store } = githubFixture();

@@ -937,6 +937,19 @@ class GitHubGraphStore implements GraphStore {
     return id;
   }
 
+  /**
+   * The one owner of a comment's API path: the node must be readable and, under
+   * a read scope, the comment id must be a positive decimal API id — checked
+   * before any transport call, so a traversal id never reaches a request line.
+   * An unscoped read keeps the id its caller supplied.
+   */
+  private commentPath(ref: CommentRef, subresource?: "reactions"): string {
+    this.assertRepoReadable();
+    this.checkedLocation({ id: ref.nodeId });
+    const id = this.readScope === undefined ? ref.id : this.readApiId(ref.id);
+    return `repos/${this.repo}/issues/comments/${id}${subresource === undefined ? "" : `/${subresource}`}`;
+  }
+
   private checkedLocation(ref: NodeRef): { repo: string; number: number } {
     const location = this.locate(ref);
     assertGraphRead(this.readScope, { forge: "github", host: this.host, path: location.repo });
@@ -1027,9 +1040,7 @@ class GitHubGraphStore implements GraphStore {
     const issue = await this.fetchIssue(ref, known.issues);
     const parent = known.parent ?? (await this.scopedLinks(ref, "parent")).at(0);
     const subIssues = known.subIssues ?? await this.scopedLinks(ref, "subIssues");
-    let state = toNodeState(this.repo, issue, await this.fetchBlockers(ref, known.issues), parent === undefined ? undefined : { id: parent.id });
-    state = scopeNodeState(state, (target) => this.allowed(target));
-    state.unavailableChildren = subIssues.filter((target) => !this.allowed(target)).map((target) => ({ id: target.id, unavailable: true }));
+    const state = scopeNodeState(toNodeState(this.repo, issue, await this.fetchBlockers(ref, known.issues), parent === undefined ? undefined : { id: parent.id }), (target) => this.allowed(target), subIssues);
     return await this.withCloseReceipt(ref, issue, state, options);
   }
 
@@ -1514,10 +1525,8 @@ class GitHubGraphStore implements GraphStore {
 
   /** Re-read a comment for its API author field — the proposal half of §3.2 conjunct 3. */
   async readComment(ref: CommentRef): Promise<CommentRef> {
-    this.assertRepoReadable();
-    this.checkedLocation({ id: ref.nodeId });
     const comment = readComment(
-      await this.transport({ method: "GET", path: `repos/${this.repo}/issues/comments/${this.readScope === undefined ? ref.id : this.readApiId(ref.id)}` }),
+      await this.transport({ method: "GET", path: this.commentPath(ref) }),
       "readComment",
     );
     return {
@@ -1530,12 +1539,10 @@ class GitHubGraphStore implements GraphStore {
 
   /** Authors come from the API author field — the whole point of reading reactions here (§3.2 conjunct 3). */
   async readCommentReactions(ref: CommentRef): Promise<Reaction[]> {
-    this.assertRepoReadable();
-    this.checkedLocation({ id: ref.nodeId });
     const reactions = asArray(
       await this.transport({
         method: "GET",
-        path: `repos/${this.repo}/issues/comments/${this.readScope === undefined ? ref.id : this.readApiId(ref.id)}/reactions`,
+        path: this.commentPath(ref, "reactions"),
         paginate: true,
       }),
       "readCommentReactions",
