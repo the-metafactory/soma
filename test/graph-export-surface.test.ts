@@ -6,7 +6,7 @@ import * as graph from "../src/graph/index";
 // The graph surface the deleted root barrel re-exported (node #816), pinned
 // so removing an export from the public entry is a reviewed change.
 const values = `
-  CLOSE_DEADLINE_SEC CLOSE_RECEIPT_MARKER DECISIONS_BEGIN DECISIONS_END FORGES
+  CLOSE_DEADLINE_SEC CLOSE_RECEIPT_MARKER DECISIONS_BEGIN DECISIONS_END FORGES GRAPH_WRITE_VERBS
   PROBE_ESCAPED_PREFIX PROBE_REFUSED_PREFIX PROBE_REGISTRY_RELATIVE_PATH PROBE_REGISTRY_VERSION RECEIPT_COMMENT_BUDGET
   RECEIPT_COMMENT_LIMIT SUBTREE_QUERY_PRIMARY_RATE_POINTS UnreadableBlockersError WorkGraph WorkGraphError
   agentExternalEvidenceKinds allProbesPassed assertClosable authorizeProbe authorizeProbeTree
@@ -26,7 +26,7 @@ const types = `
   CreateNodeOptions CreateNodeSpec CreatedNode DeclaredCommand DecodedBody
   EdgeWrites Forge FrontierReport GhCliTransportOptions GitHubApiRequest
   GitHubApiTransport GitHubGraphStoreOptions GitLabApiRequest GitLabApiTransport GitLabGraphStoreOptions
-  GlabCliTransportOptions GraphReadOptions GraphStore LoadProbeRegistryOptions NodeBudget
+  GlabCliTransportOptions GraphReadOptions GraphStore GraphWriteVerb LoadProbeRegistryOptions NodeBudget
   NodeComment NodeRef NodeState NodeStatus ParseProbeRegistryInput
   Probe ProbeAuthorization ProbeRegistry ProbeRegistryHomeOptions ProbeResult
   ProbeRunnerDeps ProbeRunnerOptions ProbeTree ProbeType QualifiedNodeRef

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  GRAPH_WRITE_VERBS,
   createGitHubGraphStore,
   createGitLabGraphStore,
   parseNodeSpec,
@@ -10,6 +11,7 @@ import {
   type GitLabApiRequest,
   type GraphReadScope,
   type GraphStore,
+  type GraphWriteVerb,
 } from "../../src/graph/index";
 
 const github = parseRepoRef("github:github.com/example/allowed");
@@ -36,27 +38,23 @@ function editContent(store: GraphStore): Promise<void> {
   return store.editContent(own, { title: "Synthetic title" });
 }
 
-interface WriteAttempt {
-  readonly verb: string;
-  readonly call: (store: GraphStore) => Promise<unknown>;
-}
-
 /**
- * Every write verb both stores expose. A read scope grants reads only, so each
- * of these refuses on a scoped store — and refuses before the first transport
- * call, which is what the zero-request assertion holds the stores to.
+ * One synthetic call per write verb, and the mapped type is the point: it is
+ * keyed by {@link GraphWriteVerb}, so a verb added to `GraphStore` and the
+ * member table makes this file fail typecheck until it carries a call. A verb
+ * with no call here would silently escape the scope-refusal assertion below.
  */
-const attempts: readonly WriteAttempt[] = [
-  { verb: "createNode", call: async (store) => await store.createNode(spec) },
-  { verb: "attachToParent", call: async (store) => await store.attachToParent(own, other) },
-  { verb: "addBlockingEdge", call: async (store) => await store.addBlockingEdge(other, own) },
-  { verb: "claim", call: async (store) => await store.claim(own, "fixture") },
-  { verb: "release", call: async (store) => await store.release(own, "fixture") },
-  { verb: "postComment", call: async (store) => await store.postComment(own, "Synthetic comment") },
-  { verb: "editContent", call: async (store) => await editContent(store) },
-  { verb: "writeRawBody", call: async (store) => await store.writeRawBody(own, "Synthetic body") },
-  { verb: "close", call: async (store) => await store.close(own, receipt) },
-];
+const attempts: Record<GraphWriteVerb, (store: GraphStore) => Promise<unknown>> = {
+  createNode: async (store) => await store.createNode(spec),
+  attachToParent: async (store) => await store.attachToParent(own, other),
+  addBlockingEdge: async (store) => await store.addBlockingEdge(other, own),
+  claim: async (store) => await store.claim(own, "fixture"),
+  release: async (store) => await store.release(own, "fixture"),
+  postComment: async (store) => await store.postComment(own, "Synthetic comment"),
+  editContent: (store) => editContent(store),
+  writeRawBody: async (store) => await store.writeRawBody(own, "Synthetic body"),
+  close: async (store) => await store.close(own, receipt),
+};
 
 function githubStore(readScope?: GraphReadScope) {
   const requests: GitHubApiRequest[] = [];
@@ -84,23 +82,26 @@ function gitlabStore(readScope?: GraphReadScope) {
   return { store, requests };
 }
 
-test("every GitHub write verb refuses on a scoped store before any request", async () => {
-  const { store, requests } = githubStore(githubScope);
-  for (const attempt of attempts) {
-    await expect(attempt.call(store)).rejects.toThrow(/read-scoped/u);
-    expect({ verb: attempt.verb, requests: requests.length }).toEqual({ verb: attempt.verb, requests: 0 });
-  }
-  expect(requests).toEqual([]);
-});
+const backends = [
+  ["GitHub", () => githubStore(githubScope)],
+  ["GitLab", () => gitlabStore(gitlabScope)],
+] as const;
 
-test("every GitLab write verb refuses on a scoped store before any request", async () => {
-  const { store, requests } = gitlabStore(gitlabScope);
-  for (const attempt of attempts) {
-    await expect(attempt.call(store)).rejects.toThrow(/read-scoped/u);
-    expect({ verb: attempt.verb, requests: requests.length }).toEqual({ verb: attempt.verb, requests: 0 });
-  }
-  expect(requests).toEqual([]);
-});
+/**
+ * A read scope grants reads only, so every verb `GRAPH_WRITE_VERBS` names
+ * refuses on a scoped store — and refuses before the first transport call,
+ * which is what the zero-request assertion holds the stores to.
+ */
+for (const [name, make] of backends) {
+  test(`every ${name} write verb refuses on a scoped store before any request`, async () => {
+    const { store, requests } = make();
+    for (const verb of GRAPH_WRITE_VERBS) {
+      await expect(attempts[verb](store)).rejects.toThrow(/read-scoped/u);
+      expect({ verb, requests: requests.length }).toEqual({ verb, requests: 0 });
+    }
+    expect(requests).toEqual([]);
+  });
+}
 
 test("an unscoped store still reaches the transport for the same verbs", async () => {
   const gitHub = githubStore();

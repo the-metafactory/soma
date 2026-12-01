@@ -1456,9 +1456,13 @@ permits it, and an out-of-scope repository refuses before any read. Qualified fo
 The library equivalent is `createGraphStore(repo, { repositories, namespaces })`;
 backend constructors accept the same `readScope` option. Scope is snapshotted
 when the store is created. Path matching is case-insensitive; namespace prefixes
-end at a slash boundary. Scope does not supply write authority. Library mutators
-keep their existing write contracts and any reads they perform remain scoped;
-some mutators also refuse out-of-scope destinations.
+end at a slash boundary. Scope does not supply write authority and grants none.
+A scoped store refuses every write verb **before its first request**, so neither
+the reads a write would perform nor any forge call reaches the transport.
+`GRAPH_WRITE_VERBS` derives that set from the store's member table, which
+classifies every `GraphStore` member as a read or a write, so a member added to
+the interface fails the typecheck until it is classified. GitLab destination
+checks still run on unscoped stores.
 
 Stores first read edge identities from the permitted source, then authorize
 each target before fetching its content or receipts. A denied blocker has

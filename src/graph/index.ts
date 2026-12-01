@@ -16,4 +16,4 @@ export { ProposalFileError, hasProposalMarker, parseProposal, proposalFrontMatte
 export { findStaleRegistryEntries, type StaleRegistryFindings, type StaleRegistryInput } from "./work-graph-probe-registry-audit";
 export { RulingRefusal, formatRulingEntry, hasMetadataBlock, rulingStamp, spliceRuling } from "./work-graph-rulings";
 
-export { assertGraphRead, assertGraphWrite, permitsGraphRead, validateGraphReadScope, type GraphReadScope } from "./work-graph-read-scope";
+export { GRAPH_WRITE_VERBS, assertGraphRead, assertGraphWrite, permitsGraphRead, validateGraphReadScope, type GraphReadScope, type GraphWriteVerb } from "./work-graph-read-scope";
