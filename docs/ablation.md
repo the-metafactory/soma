@@ -36,13 +36,13 @@ bun run ablation --tasks tasks.json --rubric rubric.json \
 ## A run
 
 Each task runs once per variant and repeat, with the variant order rotated per
-task. The executor is `claude -p --safe-mode --no-session-persistence` with
+task. The worker is `claude -p --safe-mode --no-session-persistence` with
 `acceptEdits` and the tools Bash, Edit, Write, Read, Grep and Glob. Safe mode
 keeps CLAUDE.md, rules, skills, hooks and plugins out, so only the variant text
 differs between arms. The run uses the caller's login (`HOME` and the
 credential variables pass through), and `SOMA_HOME` points at a fresh empty
 directory, so a `soma` call inside a run never writes the principal's home.
-This isolates configuration; it is not a sandbox, and the executor has the
+This isolates configuration; it is not a sandbox, and the worker has the
 caller's rights.
 
 After all runs, every completed transcript gets a random id (`T-` and six hex
@@ -65,7 +65,7 @@ rest), as a warning.
 ## Report and exit code
 
 `report.json` and `report.md` hold, per variant: status, task and run count,
-mean, minimum and maximum score, side-effect count, executor and judge tokens,
+mean, minimum and maximum score, side-effect count, worker and judge tokens,
 wall time and cost in USD (from the CLI's `total_cost_usd`, `unmeasured` when
 absent). Per run: score, unmet criteria with the judge's note, and the side
 effects. Raw transcripts are under `transcripts/`.

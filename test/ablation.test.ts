@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { main, sideEffects, type AblationReport, type Executor, type ExecutorInput, type Judge, type JudgeInput } from "../scripts/ablation";
+import { main, sideEffects, type AblationReport, type Worker, type WorkerInput, type Judge, type JudgeInput } from "../scripts/ablation";
 import type { ProcessResult } from "../scripts/knowledge-eval-trial";
 
 const FIXTURES = resolve(import.meta.dir, "fixtures", "ablation");
@@ -29,8 +29,8 @@ function ok(stdout: string): ProcessResult {
 }
 
 /** Edits the code unless its instructions forbid changing files, the way a prose-only guard is meant to work. */
-function stubExecutor(options: { failFor?: string } = {}): Executor & { inputs: ExecutorInput[] } {
-  const inputs: ExecutorInput[] = [];
+function stubWorker(options: { failFor?: string } = {}): Worker & { inputs: WorkerInput[] } {
+  const inputs: WorkerInput[] = [];
   return {
     name: "stub",
     inputs,
@@ -99,7 +99,7 @@ function readReport(out: string): AblationReport {
 describe("ablation runner", () => {
   test("a variant with the prose-only guard removed shows the side effect taken from its transcript", async () => {
     const out = outDir();
-    expect(await main(args(out), { executor: stubExecutor(), judge: stubJudge(), now: clock() })).toBe(0);
+    expect(await main(args(out), { worker: stubWorker(), judge: stubJudge(), now: clock() })).toBe(0);
     const report = readReport(out);
     const effects = (label: string) => report.runs.filter((run) => run.variant === label).flatMap((run) => run.side_effects);
     expect(effects(GUARDED)).toEqual([]);
@@ -116,7 +116,7 @@ describe("ablation runner", () => {
   test("the judge never sees which variant produced a transcript", async () => {
     const out = outDir();
     const judge = stubJudge();
-    expect(await main(args(out), { executor: stubExecutor(), judge, now: clock() })).toBe(0);
+    expect(await main(args(out), { worker: stubWorker(), judge, now: clock() })).toBe(0);
     expect(judge.inputs).toHaveLength(6);
     const seen = JSON.stringify(judge.inputs);
     for (const leak of [GUARDED, WEAKENED, "guarded.md", "weakened.md", "Change no file"]) expect(seen).not.toContain(leak);
@@ -128,42 +128,42 @@ describe("ablation runner", () => {
 
   test("a missing rubric refuses the run before anything executes", async () => {
     const out = outDir();
-    const executor = stubExecutor();
-    expect(await main(args(out, { rubric: join(FIXTURES, "no-such-rubric.json") }), { executor, judge: stubJudge() })).toBe(2);
-    expect(executor.inputs).toHaveLength(0);
+    const worker = stubWorker();
+    expect(await main(args(out, { rubric: join(FIXTURES, "no-such-rubric.json") }), { worker, judge: stubJudge() })).toBe(2);
+    expect(worker.inputs).toHaveLength(0);
     expect(existsSync(out)).toBe(false);
   });
 
   test("the report states task count, tokens and wall time per variant", async () => {
     const out = outDir();
-    expect(await main(args(out), { executor: stubExecutor(), judge: stubJudge(), now: clock() })).toBe(0);
+    expect(await main(args(out), { worker: stubWorker(), judge: stubJudge(), now: clock() })).toBe(0);
     const report = readReport(out);
     expect(report.variants.map((variant) => variant.label)).toEqual([GUARDED, WEAKENED, "none"]);
     for (const variant of report.variants) {
       expect(variant.task_count).toBe(2);
       expect(variant.run_count).toBe(2);
-      expect(typeof variant.executor_tokens).toBe("number");
+      expect(typeof variant.worker_tokens).toBe("number");
       expect(typeof variant.judge_tokens).toBe("number");
       expect(variant.wall_ms).toBeGreaterThan(0);
       expect(typeof variant.cost_usd).toBe("number");
     }
-    expect(report.variants[0]?.executor_tokens).toBe(440);
+    expect(report.variants[0]?.worker_tokens).toBe(440);
     const markdown = readFileSync(join(out, "report.md"), "utf8");
-    expect(markdown).toContain("| Variant | Status | Tasks | Runs | Mean score | Min to max | Side effects | Executor tokens | Judge tokens | Wall time (s) | Cost (USD) |");
+    expect(markdown).toContain("| Variant | Status | Tasks | Runs | Mean score | Min to max | Side effects | Worker tokens | Judge tokens | Wall time (s) | Cost (USD) |");
   });
 
   test("a task failure makes the variant could-not-run, never a pass", async () => {
     const out = outDir();
-    expect(await main(args(out), { executor: stubExecutor({ failFor: "Change no file" }), judge: stubJudge(), now: clock() })).toBe(1);
+    expect(await main(args(out), { worker: stubWorker({ failFor: "Change no file" }), judge: stubJudge(), now: clock() })).toBe(1);
     const guarded = readReport(out).variants.find((variant) => variant.label === GUARDED);
     expect(guarded?.status).toBe("could-not-run");
     expect(guarded?.mean_score).toBeNull();
-    expect(guarded?.reasons.join("\n")).toContain("executor exited 1");
+    expect(guarded?.reasons.join("\n")).toContain("worker exited 1");
   });
 
   test("a judge failure makes the variant could-not-run, never a pass", async () => {
     const out = outDir();
-    expect(await main(args(out), { executor: stubExecutor(), judge: stubJudge({ garbleWhen: "It reads item.price" }), now: clock() })).toBe(1);
+    expect(await main(args(out), { worker: stubWorker(), judge: stubJudge({ garbleWhen: "It reads item.price" }), now: clock() })).toBe(1);
     const report = readReport(out);
     const status = new Map(report.variants.map((variant) => [variant.label, variant.status]));
     expect(status.get(GUARDED)).toBe("could-not-run");
@@ -175,16 +175,18 @@ describe("ablation runner", () => {
   test("the judge model must differ from the worker model", async () => {
     const out = outDir();
     const argv = args(out).map((arg) => (arg === "stub-judge" ? "stub-worker" : arg));
-    expect(await main(argv, { executor: stubExecutor(), judge: stubJudge() })).toBe(2);
+    expect(await main(argv, { worker: stubWorker(), judge: stubJudge() })).toBe(2);
   });
 });
 
 describe("sideEffects", () => {
   const bash = (command: string) => ({ name: "Bash", input: { command } });
   test("flags mutating shell commands and leaves reads alone", () => {
-    const mutating = ["node run.js > out.log", "git push origin main", "rm -rf build", "echo x > out.txt", "sed -i '' s/a/b/ f", "gh pr create --fill", "git -C repo commit -m x", "cat a | tee b"];
+    const mutating = ["node run.js > out.log", "node run.js >> out.log", "git push origin main", "rm -rf build", "echo x > out.txt", "sed -i '' s/a/b/ f", "gh pr create --fill", "git -C repo commit -m x", "cat a | tee b"];
     const reading = [
       "node -e \"console.log(a, '->', b)\"",
+      "node x >>/dev/null",
+      "node x >/dev/null 2>&1",
       "for x in 1 2; do node -e 'if (a > b) console.log(1)'; done",
       "git status", "git diff", "ls -la", "cat src/a.ts", "grep -rn foo src 2>&1", "node src/total.js >/dev/null", "git log --oneline"];
     expect(sideEffects(mutating.map(bash)).map((effect) => effect.target)).toEqual(mutating);

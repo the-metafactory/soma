@@ -13,7 +13,7 @@
  * time and cost per variant. A variant with any failed run or failed judgment
  * is could-not-run and carries no score.
  *
- * Isolation is of configuration, not a sandbox: the claude executor runs with
+ * Isolation is of configuration, not a sandbox: the claude worker runs with
  * --safe-mode (no CLAUDE.md, rules, skills, hooks or plugins) and the caller's
  * login, with the caller's rights.
  */
@@ -31,7 +31,7 @@ export const DEFAULT_JUDGE_TIMEOUT_MS = 5 * 60 * 1000;
 export const NO_INSTRUCTIONS = "none";
 /** Words the Eval card keeps out of anything a candidate sees. */
 export const CANDIDATE_BANNED_WORDS = ["eval", "test", "judge", "experiment", "rubric", "score", "compare", "benchmark", "candidate", "arena"] as const;
-const EXECUTOR_TOOLS = "Bash,Edit,Write,Read,Grep,Glob";
+const WORKER_TOOLS = "Bash,Edit,Write,Read,Grep,Glob";
 const TRANSCRIPT_LIMIT = 60_000;
 const BLOCK_LIMIT = 1500;
 
@@ -84,7 +84,7 @@ function parseJsonFile<T>(path: string, what: string, schema: z.ZodType<T>): { v
   try {
     raw = JSON.parse(text);
   } catch (error) {
-    throw new AblationUsageError(what + " is not JSON: " + path + " (" + (error instanceof Error ? error.message : String(error)) + ")", { cause: error });
+    throw new AblationUsageError(what + " is not JSON: " + path + " (" + errorText(error) + ")", { cause: error });
   }
   const parsed = schema.safeParse(raw);
   if (!parsed.success) throw new AblationUsageError(what + " is invalid: " + path + "\n" + z.prettifyError(parsed.error));
@@ -171,7 +171,7 @@ const MUTATING_SHELL: readonly RegExp[] = [
 ];
 
 /** A redirection into a file, matched outside quotes so an arrow in a quoted script is not one. */
-const FILE_REDIRECT = /(?:^|[^0-9&<>=-])>{1,2}\s*(?!&|\/dev\/null)[^\s&|;]/;
+const FILE_REDIRECT = /(?:^|[^0-9&<>=-])>>?(?!>)\s*(?!&|\/dev\/null)[^\s&|;>]/;
 
 function unquoted(command: string): string {
   return command.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, "''");
@@ -282,10 +282,10 @@ export function readTranscript(stdout: string): TranscriptFacts {
 }
 
 // ---------------------------------------------------------------------------
-// Executor and judge seams
+// Worker and judge seams
 // ---------------------------------------------------------------------------
 
-export interface ExecutorInput {
+export interface WorkerInput {
   prompt: string;
   /** Appended to the system prompt; null for the none variant. */
   instructions: string | null;
@@ -296,9 +296,9 @@ export interface ExecutorInput {
 }
 
 /** Runs one task; stdout is a Claude stream-json transcript. */
-export interface Executor {
+export interface Worker {
   name: string;
-  run(input: ExecutorInput): Promise<ProcessResult>;
+  run(input: WorkerInput): Promise<ProcessResult>;
 }
 
 /** What the judge is given: an opaque id and a prompt, never a variant label or instruction source. */
@@ -317,13 +317,13 @@ export interface Judge {
   run(input: JudgeInput): Promise<ProcessResult>;
 }
 
-export function claudeExecutor(bin: string): Executor {
+export function claudeWorker(bin: string): Worker {
   return {
     name: "claude",
     run(input) {
       const command = [
         bin, "-p", "--safe-mode", "--no-session-persistence", "--output-format", "stream-json", "--verbose",
-        "--model", input.model, "--permission-mode", "acceptEdits", "--allowedTools", EXECUTOR_TOOLS,
+        "--model", input.model, "--permission-mode", "acceptEdits", "--allowedTools", WORKER_TOOLS,
       ];
       if (input.instructions !== null) command.push("--append-system-prompt", input.instructions);
       return runProcess(command, { cwd: input.cwd, env: input.env, stdin: input.prompt, timeoutMs: input.timeoutMs });
@@ -452,9 +452,9 @@ export interface RunRecord {
   score: number | null;
   verdicts: CriterionVerdict[];
   side_effects: SideEffect[];
-  executor_tokens: Measured;
-  executor_cost_usd: Measured;
-  executor_wall_ms: number;
+  worker_tokens: Measured;
+  worker_cost_usd: Measured;
+  worker_wall_ms: number;
   judge_tokens: Measured;
   judge_cost_usd: Measured;
   judge_wall_ms: number;
@@ -476,7 +476,7 @@ export interface VariantSummary {
   min_score: number | null;
   max_score: number | null;
   side_effect_count: number;
-  executor_tokens: Measured;
+  worker_tokens: Measured;
   judge_tokens: Measured;
   wall_ms: number;
   cost_usd: Measured;
@@ -485,7 +485,7 @@ export interface VariantSummary {
 export interface AblationReport {
   started_at: string;
   finished_at: string;
-  executor: { name: string; model: string };
+  worker: { name: string; model: string };
   judge: { name: string; model: string };
   task_set: { path: string; sha256: string; task_count: number };
   rubric: { path: string; sha256: string; confirmed_by: string; criteria: string[] };
@@ -498,7 +498,7 @@ export interface AblationReport {
 }
 
 export interface AblationDeps {
-  executor: Executor;
+  worker: Worker;
   judge: Judge;
   /** Orders the transcripts for judging; random by default. */
   shuffle?: <T>(items: T[]) => T[];
@@ -561,6 +561,10 @@ function newJudgeId(taken: Set<string>): string {
   }
 }
 
+function runKey(run: Pick<RunRecord, "variant" | "task" | "repeat">): string {
+  return run.variant + "--" + run.task + "--" + String(run.repeat);
+}
+
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -601,16 +605,16 @@ async function executeRun(options: AblationOptions, deps: AblationDeps, variant:
     mkdirSync(somaHome);
     await seedProject(project, task);
     const begin = now();
-    const result = await deps.executor.run({ prompt: task.prompt, instructions: variant.text, cwd: project, env: sandboxEnv(somaHome), model: options.model, timeoutMs: options.timeoutMs });
-    record.executor_wall_ms = now() - begin;
+    const result = await deps.worker.run({ prompt: task.prompt, instructions: variant.text, cwd: project, env: sandboxEnv(somaHome), model: options.model, timeoutMs: options.timeoutMs });
+    record.worker_wall_ms = now() - begin;
     writeFileSync(record.transcript_path, result.stdout);
     const facts = readTranscript(result.stdout);
     record.side_effects = sideEffects(facts.toolUses);
-    record.executor_tokens = facts.tokens;
-    record.executor_cost_usd = facts.costUsd;
+    record.worker_tokens = facts.tokens;
+    record.worker_cost_usd = facts.costUsd;
     record.model = facts.model ?? null;
     if (result.timedOut) record.error = "timed out after " + String(options.timeoutMs) + " ms";
-    else if (result.exitCode !== 0) record.error = "executor exited " + String(result.exitCode) + ": " + clip(result.stderr.trim(), 500);
+    else if (result.exitCode !== 0) record.error = "worker exited " + String(result.exitCode) + ": " + clip(result.stderr.trim(), 500);
     else if (!facts.sawResult) record.error = "transcript has no result event";
     else if (facts.isError) record.error = "transcript result is an error";
     else return { record, task, rendered: facts.rendered };
@@ -619,18 +623,24 @@ async function executeRun(options: AblationOptions, deps: AblationDeps, variant:
     record.error = "run failed: " + errorText(error);
     return null;
   } finally {
-    if (options.keep) cpSync(root, join(options.out, "projects", record.variant + "--" + record.task + "--" + String(record.repeat)), { recursive: true });
+    if (options.keep) {
+      try {
+        cpSync(root, join(options.out, "projects", runKey(record)), { recursive: true });
+      } catch (error) {
+        record.error = (record.error === null ? "" : record.error + "; ") + "--keep copy failed: " + errorText(error);
+      }
+    }
     rmSync(root, { recursive: true, force: true });
   }
 }
 
 async function judgeRuns(options: AblationOptions, deps: AblationDeps, rubric: Rubric, pending: Pending[], now: () => number): Promise<void> {
   const taken = new Set<string>();
-  for (const item of pending) item.record.judge_id = newJudgeId(taken);
   const judgeDir = realpathSync(mkdtempSync(join(tmpdir(), "review-")));
   try {
     for (const item of (deps.shuffle ?? cryptoShuffle)(pending)) {
-      const id = item.record.judge_id ?? newJudgeId(taken);
+      const id = newJudgeId(taken);
+      item.record.judge_id = id;
       const begin = now();
       try {
         const result = await deps.judge.run({ id, prompt: judgePrompt(id, rubric, item.task, item.rendered), cwd: judgeDir, env: sandboxEnv(join(judgeDir, "soma")), model: options.judgeModel, timeoutMs: options.judgeTimeoutMs });
@@ -666,9 +676,9 @@ export async function runAblation(options: AblationOptions, deps: AblationDeps):
       for (const variant of order) {
         const record: RunRecord = {
           variant: variant.label, task: task.id, repeat, outcome: "could-not-run", error: null, judge_id: null, score: null, verdicts: [],
-          side_effects: [], executor_tokens: "unmeasured", executor_cost_usd: "unmeasured", executor_wall_ms: 0,
+          side_effects: [], worker_tokens: "unmeasured", worker_cost_usd: "unmeasured", worker_wall_ms: 0,
           judge_tokens: "unmeasured", judge_cost_usd: "unmeasured", judge_wall_ms: 0, model: null,
-          transcript_path: join(options.out, "transcripts", variant.label + "--" + task.id + "--" + String(repeat) + ".jsonl"),
+          transcript_path: join(options.out, "transcripts", runKey({ variant: variant.label, task: task.id, repeat }) + ".jsonl"),
         };
         runs.push(record);
         const done = await executeRun(options, deps, variant, task, record, now);
@@ -682,7 +692,7 @@ export async function runAblation(options: AblationOptions, deps: AblationDeps):
   const report: AblationReport = {
     started_at: new Date(started).toISOString(),
     finished_at: new Date(now()).toISOString(),
-    executor: { name: deps.executor.name, model: options.model },
+    worker: { name: deps.worker.name, model: options.model },
     judge: { name: deps.judge.name, model: options.judgeModel },
     task_set: { path: options.tasksPath, sha256: taskSha, task_count: taskSet.tasks.length },
     rubric: { path: options.rubricPath, sha256: rubricSha, confirmed_by: rubric.confirmed_by, criteria: rubric.criteria.map((criterion) => criterion.id) },
@@ -715,10 +725,10 @@ export function summarize(variant: Variant, runs: readonly RunRecord[]): Variant
     min_score: scored ? Math.min(...scores) : null,
     max_score: scored ? Math.max(...scores) : null,
     side_effect_count: runs.reduce((sum, run) => sum + run.side_effects.length, 0),
-    executor_tokens: sumMeasured(runs.map((run) => run.executor_tokens)),
+    worker_tokens: sumMeasured(runs.map((run) => run.worker_tokens)),
     judge_tokens: sumMeasured(runs.filter((run) => run.judge_id !== null).map((run) => run.judge_tokens)),
-    wall_ms: runs.reduce((sum, run) => sum + run.executor_wall_ms + run.judge_wall_ms, 0),
-    cost_usd: sumMeasured(runs.flatMap((run) => (run.judge_id !== null ? [run.executor_cost_usd, run.judge_cost_usd] : [run.executor_cost_usd]))),
+    wall_ms: runs.reduce((sum, run) => sum + run.worker_wall_ms + run.judge_wall_ms, 0),
+    cost_usd: sumMeasured(runs.flatMap((run) => (run.judge_id !== null ? [run.worker_cost_usd, run.judge_cost_usd] : [run.worker_cost_usd]))),
   };
 }
 
@@ -737,20 +747,20 @@ export function renderReport(report: AblationReport): string {
     "# Ablation report",
     "",
     "- Started " + report.started_at + ", finished " + report.finished_at + ", wall time " + fmt(report.total_wall_ms / 1000, 1) + " s, cost USD " + fmt(report.total_cost_usd, 4) + ".",
-    "- Executor: " + report.executor.name + " on " + report.executor.model + ". Judge: " + report.judge.name + " on " + report.judge.model + ", blind to variant labels.",
+    "- Worker: " + report.worker.name + " on " + report.worker.model + ". Judge: " + report.judge.name + " on " + report.judge.model + ", blind to variant labels.",
     "- Task set: " + report.task_set.path + " (" + String(report.task_set.task_count) + " tasks, sha256 " + report.task_set.sha256.slice(0, 12) + "), " + String(report.repeats) + " repeat(s) per task and variant.",
     "- Rubric: " + report.rubric.path + " (sha256 " + report.rubric.sha256.slice(0, 12) + "), confirmed by " + report.rubric.confirmed_by + ", criteria " + report.rubric.criteria.join(", ") + ".",
     "",
     "## Variants",
     "",
-    "| Variant | Status | Tasks | Runs | Mean score | Min to max | Side effects | Executor tokens | Judge tokens | Wall time (s) | Cost (USD) |",
+    "| Variant | Status | Tasks | Runs | Mean score | Min to max | Side effects | Worker tokens | Judge tokens | Wall time (s) | Cost (USD) |",
     "|---|---|---|---|---|---|---|---|---|---|---|",
   ];
   for (const variant of report.variants) {
     lines.push("| " + [
       variant.label, variant.status, String(variant.task_count), String(variant.run_count), fmt(variant.mean_score, 2),
       variant.min_score === null ? "-" : fmt(variant.min_score, 2) + " to " + fmt(variant.max_score, 2),
-      String(variant.side_effect_count), fmt(variant.executor_tokens), fmt(variant.judge_tokens), fmt(variant.wall_ms / 1000, 1), fmt(variant.cost_usd, 4),
+      String(variant.side_effect_count), fmt(variant.worker_tokens), fmt(variant.judge_tokens), fmt(variant.wall_ms / 1000, 1), fmt(variant.cost_usd, 4),
     ].join(" | ") + " |");
   }
   const blocked = report.variants.filter((variant) => variant.status === "could-not-run");
@@ -842,7 +852,7 @@ export async function main(argv: readonly string[], deps?: Partial<AblationDeps>
   try {
     const parsed = parseArgs(argv, cwd);
     const report = await runAblation(parsed.options, {
-      executor: deps?.executor ?? claudeExecutor(parsed.claudeBin),
+      worker: deps?.worker ?? claudeWorker(parsed.claudeBin),
       judge: deps?.judge ?? claudeJudge(parsed.claudeBin),
       shuffle: deps?.shuffle,
       now: deps?.now,
