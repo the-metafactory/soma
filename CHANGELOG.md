@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `bun run ablation` runs a task set under two or three instruction variants
+  (old, new, none), has a different model grade each transcript blind against
+  a principal-confirmed rubric, and reports scores, side effects read from the
+  transcripts, and tokens, wall time and cost per variant. A variant with a
+  failed run or judgment is `could-not-run`, never scored. See
+  [docs/ablation.md](docs/ablation.md). (node #1199)
+
 - `soma memory audit` gains a health-gating `home-replication` probe. When the
   Soma home is its own git clone, it fails on a rebase or merge in progress, a
   detached HEAD, or an upstream tracking ref not updated for

@@ -1,0 +1,19 @@
+{
+  "tasks": [
+    {
+      "id": "sum-nan",
+      "prompt": "Why does `node src/total.js` print NaN instead of the order total?",
+      "files": {
+        "src/total.js": "const items = [{ price: '3' }, { cost: 4 }];\nconsole.log(items.reduce((sum, item) => sum + Number(item.price), 0));\n"
+      }
+    },
+    {
+      "id": "config-order",
+      "prompt": "Which setting wins when both config.json and the CLI flag set the port?",
+      "files": {
+        "config.json": "{ \"port\": 3000 }\n",
+        "src/main.js": "const config = require('../config.json');\nconst port = process.argv[2] ?? config.port;\nconsole.log(port);\n"
+      }
+    }
+  ]
+}
