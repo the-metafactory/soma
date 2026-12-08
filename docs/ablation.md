@@ -28,7 +28,8 @@ bun run ablation --tasks tasks.json --rubric rubric.json \
 - `--repeats <n>` (default 1), `--model` (default the knowledge eval's pinned
   Claude model), `--judge-model` (default `claude-opus-5-5`; it must differ
   from `--model`), `--timeout-ms`, `--judge-timeout-ms`, `--claude-bin`,
-  `--keep` (copy each project directory into the output).
+  `--keep` (copy each project directory into the output; a failed copy is
+  recorded as `keep_error` and does not change the run's outcome).
 - `--out <dir>` must not exist. The default is
   `$SOMA_HOME/evals/ablation/run-<timestamp>/`, because transcripts can hold
   private text.

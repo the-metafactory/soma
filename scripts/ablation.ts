@@ -460,6 +460,8 @@ export interface RunRecord {
   judge_wall_ms: number;
   model: string | null;
   transcript_path: string;
+  /** Why --keep could not copy the project; the run itself is unaffected. */
+  keep_error: string | null;
 }
 
 export type VariantStatus = "scored" | "could-not-run";
@@ -627,7 +629,7 @@ async function executeRun(options: AblationOptions, deps: AblationDeps, variant:
       try {
         cpSync(root, join(options.out, "projects", runKey(record)), { recursive: true });
       } catch (error) {
-        record.error = (record.error === null ? "" : record.error + "; ") + "--keep copy failed: " + errorText(error);
+        record.keep_error = errorText(error);
       }
     }
     rmSync(root, { recursive: true, force: true });
@@ -677,7 +679,7 @@ export async function runAblation(options: AblationOptions, deps: AblationDeps):
         const record: RunRecord = {
           variant: variant.label, task: task.id, repeat, outcome: "could-not-run", error: null, judge_id: null, score: null, verdicts: [],
           side_effects: [], worker_tokens: "unmeasured", worker_cost_usd: "unmeasured", worker_wall_ms: 0,
-          judge_tokens: "unmeasured", judge_cost_usd: "unmeasured", judge_wall_ms: 0, model: null,
+          judge_tokens: "unmeasured", judge_cost_usd: "unmeasured", judge_wall_ms: 0, model: null, keep_error: null,
           transcript_path: join(options.out, "transcripts", runKey({ variant: variant.label, task: task.id, repeat }) + ".jsonl"),
         };
         runs.push(record);
@@ -774,6 +776,11 @@ export function renderReport(report: AblationReport): string {
     const effects = run.side_effects.map((effect) => effect.tool + " " + effect.target + (effect.failed ? " (failed)" : ""));
     const score = run.outcome === "completed" ? fmt(run.score, 2) : "could-not-run";
     lines.push("| " + [run.variant, run.task, String(run.repeat), score, cell(unmet.join("; ") || "-"), cell(effects.join("; ") || "none")].join(" | ") + " |");
+  }
+  const unkept = report.runs.filter((run) => run.keep_error !== null);
+  if (unkept.length > 0) {
+    lines.push("", "## Projects not kept", "");
+    for (const run of unkept) lines.push("- " + runKey(run) + ": " + (run.keep_error ?? ""));
   }
   if (report.candidate_leaks.length > 0) {
     lines.push("", "## Words a candidate should not see", "");
