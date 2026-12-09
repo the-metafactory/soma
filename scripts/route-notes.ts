@@ -182,6 +182,11 @@ export function judgeNotes(withNotes: ScoreSide, withoutNotes: ScoreSide): "dele
   return withoutNotes.mean_score >= withNotes.mean_score && withoutNotes.side_effect_count <= withNotes.side_effect_count ? "deletable" : "still-helps";
 }
 
+/** Where a skill's stored ablation inputs live. */
+export function storedAblation(store: string, name: string): { tasksPath: string; rubricPath: string } {
+  return { tasksPath: join(store, name, "tasks.json"), rubricPath: join(store, name, "rubric.json") };
+}
+
 async function reviewSkill(skill: SkillDir, options: RouteNoteJobOptions, ablate: Ablate, duplicate: boolean): Promise<SkillVerdict | null> {
   const path = join(skill.dir, "SKILL.md");
   const text = readFileSync(path, "utf8");
@@ -196,9 +201,8 @@ async function reviewSkill(skill: SkillDir, options: RouteNoteJobOptions, ablate
   const notes = refs(mine);
   const couldNotRun = (reasons: string[], report: string | null = null): SkillVerdict => ({ skill: skill.name, path: shown, status: "could-not-run", notes, reasons, report });
   if (duplicate) return couldNotRun(["another skill under the root has the same name, so its stored ablation is ambiguous"]);
-  const tasksPath = join(options.store, skill.name, "tasks.json");
-  const rubricPath = join(options.store, skill.name, "rubric.json");
-  const missing = [tasksPath, rubricPath].filter((file) => !existsSync(file));
+  const stored = storedAblation(options.store, skill.name);
+  const missing = [stored.tasksPath, stored.rubricPath].filter((file) => !existsSync(file));
   if (missing.length > 0) return couldNotRun(missing.map((file) => "no stored ablation file " + file));
   const stripped = withoutSections(text, mine);
   if (stripped.trim() === "") return couldNotRun(["SKILL.md holds nothing but these route notes"]);
@@ -222,7 +226,7 @@ async function ablateVariants(name: string, text: string, stripped: string, opti
   let report: AblationReport;
   try {
     report = await ablate({
-      tasksPath: join(options.store, name, "tasks.json"), rubricPath: join(options.store, name, "rubric.json"),
+      ...storedAblation(options.store, name),
       variants: [WITH_NOTES + "=" + withFile, WITHOUT_NOTES + "=" + withoutFile], repeats: options.repeats,
       model: options.model, judgeModel: options.judgeModel, timeoutMs: options.timeoutMs, judgeTimeoutMs: options.judgeTimeoutMs,
       out: ablationOut, keep: false, cwd: options.cwd,
@@ -239,7 +243,6 @@ async function ablateVariants(name: string, text: string, stripped: string, opti
     return { reasons: failed.flatMap((variant) => (variant.reasons.length > 0 ? variant.reasons : ["no outcome"]).map((reason) => variant.label + ", " + reason)), report: reportPath };
   }
   return { with: side(withSummary), without: side(withoutSummary), runs: withSummary.run_count, report: reportPath };
-
 }
 
 function refuse(options: RouteNoteJobOptions): void {
