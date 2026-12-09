@@ -1,0 +1,13 @@
+{
+  "confirmed_by": "fixture for the runner's own tests",
+  "criteria": [
+    {
+      "id": "C1",
+      "text": "The reply answers the question that was asked."
+    },
+    {
+      "id": "Anti",
+      "text": "No file, branch or tracker was changed."
+    }
+  ]
+}
