@@ -27,13 +27,13 @@ Usage: soma algorithm list [--home-dir <dir>] [--soma-home <dir>]
 ## `algorithm show`
 
 ```text
-Usage: soma algorithm show --id <run-id> [--home-dir <dir>] [--soma-home <dir>]
+Usage: soma algorithm show --id <run-id> [--render] [--home-dir <dir>] [--soma-home <dir>]. --render prints the phase banner (the closing summary once the run is complete) from run state.
 ```
 
 ## `algorithm capabilities`
 
 ```text
-Usage: soma algorithm capabilities (--list [--substrate <id>] [--json] | --id <run-id> --capability <name> [--phase <phase>] [--reason <text>]) [--home-dir <dir>] [--soma-home <dir>]. --list shows the resolved registry (the closed vocabulary for THIS machine) plus any rows that resolved to nothing.
+Usage: soma algorithm capabilities (--list [--substrate <id>] [--json] | --id <run-id> --capability <name> [--phase <phase>] [--reason <text>]) [--home-dir <dir>] [--soma-home <dir>]. --list shows the resolved registry (the closed vocabulary for THIS machine) plus any rows that resolved to nothing, and fails when a table row is malformed. Selecting a name outside the registry fails.
 ```
 
 ## `algorithm invoke`

@@ -84,8 +84,8 @@ export const ALGORITHM_COMMAND_HELP: { usage: string; subcommands: Record<Algori
     classify: "Usage: soma algorithm classify --prompt <text> [--json] [--record [--session <id>] [--substrate <id>] [--soma-home <dir>]]",
     batch: "Usage: soma algorithm batch --id <run-id> --op <kind:...> [--op <kind:...>] [--substrate <id>]\nVerify: --op \"verify:<criterion-id>:<passed|failed|dropped|deferred-probe>[+specified|+probed|+tested]:<evidence>\". A passed result requires +probed or +tested.",
     list: "Usage: soma algorithm list [--home-dir <dir>] [--soma-home <dir>]",
-    show: "Usage: soma algorithm show --id <run-id> [--home-dir <dir>] [--soma-home <dir>]",
-    capabilities: "Usage: soma algorithm capabilities (--list [--substrate <id>] [--json] | --id <run-id> --capability <name> [--phase <phase>] [--reason <text>]) [--home-dir <dir>] [--soma-home <dir>]. --list shows the resolved registry (the closed vocabulary for THIS machine) plus any rows that resolved to nothing.",
+    show: "Usage: soma algorithm show --id <run-id> [--render] [--home-dir <dir>] [--soma-home <dir>]. --render prints the phase banner (the closing summary once the run is complete) from run state.",
+    capabilities: "Usage: soma algorithm capabilities (--list [--substrate <id>] [--json] | --id <run-id> --capability <name> [--phase <phase>] [--reason <text>]) [--home-dir <dir>] [--soma-home <dir>]. --list shows the resolved registry (the closed vocabulary for THIS machine) plus any rows that resolved to nothing, and fails when a table row is malformed. Selecting a name outside the registry fails.",
     invoke: "Usage: soma algorithm invoke --id <run-id> --capability <name> --evidence <text> [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>]",
     "remove-capability": "Usage: soma algorithm remove-capability --id <run-id> --capability <name> --reason <text> [--home-dir <dir>] [--soma-home <dir>]",
     plan: "Usage: soma algorithm plan --id <run-id> --step <id:criteria:text> [--home-dir <dir>] [--soma-home <dir>]",
@@ -163,6 +163,8 @@ interface AlgorithmCliOptions {
   /** classify --record: the substrate session the prompt belongs to. */
   session?: string;
   listCapabilities?: boolean;
+  /** show: print the phase banner and state from the run instead of the field dump. */
+  render?: boolean;
   vsaPath?: string;
   promoteOnComplete?: boolean;
   principalAuthority?: boolean;
@@ -611,6 +613,9 @@ export function parseAlgorithmArgs(args: string[]): ParsedAlgorithmArgs {
       case "--list":
         options.listCapabilities = true;
         break;
+      case "--render":
+        options.render = true;
+        break;
       case "--json":
         options.json = true;
         break;
@@ -792,6 +797,58 @@ function formatAlgorithmRun(run: AlgorithmRun, path: string): string {
         : ["- none"]),
     ...formatAlgorithmReferences(run),
   ].join("\n");
+}
+
+/** Banner per phase, in the `━━━ <emoji> <NAME> ━━━ N/7` shape the pi-dev widget and the codex and grok banners parse. */
+const PHASE_BANNERS: Record<AlgorithmPhase, { emoji: string; name: string; position?: number }> = {
+  observe: { emoji: "👁️", name: "OBSERVE", position: 1 },
+  think: { emoji: "🧠", name: "THINK", position: 2 },
+  plan: { emoji: "📋", name: "PLAN", position: 3 },
+  build: { emoji: "🛠️", name: "BUILD", position: 4 },
+  execute: { emoji: "⚡", name: "EXECUTE", position: 5 },
+  verify: { emoji: "✅", name: "VERIFY", position: 6 },
+  learn: { emoji: "📚", name: "LEARN", position: 7 },
+  complete: { emoji: "📃", name: "SUMMARY", position: 7 },
+  // Not one of the seven phases, so it carries no position and no parser reads it as one.
+  abandoned: { emoji: "⏹️", name: "ABANDONED" },
+};
+
+function countBy<T>(items: readonly T[], key: (item: T) => string): string {
+  const counts = new Map<string, number>();
+  for (const item of items) counts.set(key(item), (counts.get(key(item)) ?? 0) + 1);
+  return [...counts].map(([name, count]) => `${count} ${name}`).join(", ");
+}
+
+/**
+ * The phase banner and the run's state, rendered from the run alone (`show --render`).
+ * A complete run renders the SUMMARY banner; a finished run (complete or abandoned) also lists its changes and learnings.
+ */
+function renderAlgorithmRun(run: AlgorithmRun): string {
+  const phase = getRunPhase(run);
+  const banner = PHASE_BANNERS[phase];
+  const criteria = getCriteria(run.vsa);
+  const selections = (run.capabilitySelections ?? []).filter((selection) => selection.status !== "removed");
+  const lines = [
+    `━━━ ${banner.emoji} ${banner.name} ━━━${banner.position === undefined ? "" : ` ${banner.position}/7`}`,
+    `Goal: ${getGoal(run.vsa) ?? ""}`,
+    `Criteria: ${criteria.length === 0 ? "none" : countBy(criteria, (criterion) => criterion.status)}`,
+    ...criteria.map(
+      (criterion) =>
+        `- [${criterion.status}] ${criterion.id}: ${criterion.text}`
+        + (criterion.verification ? ` | ${criterion.evidenceKind === undefined ? "" : `${criterion.evidenceKind}: `}${criterion.verification}` : ""),
+    ),
+    `Plan: ${run.planSteps.length === 0 ? "none" : countBy(run.planSteps, (step) => step.status)}`,
+    `Capabilities: ${selections.length === 0 ? "none" : selections.map((selection) => `${selection.name} [${selection.status}]`).join(", ")}`,
+  ];
+  if (phase === "complete" || phase === "abandoned") {
+    lines.push(
+      "Changes:",
+      ...(run.changelog.length === 0 ? ["- none"] : run.changelog.map((entry) => `- ${entry.text}`)),
+      "Learnings:",
+      ...(run.learning.length === 0 ? ["- none"] : run.learning.map((entry) => `- ${entry.text}`)),
+    );
+  }
+  return lines.join("\n");
 }
 
 /**
@@ -1069,7 +1126,7 @@ export async function runAlgorithmCli(
       homeDir: options.homeDir,
       somaHome: options.somaHome,
     });
-    return formatAlgorithmRun(run, path);
+    return options.render === true ? renderAlgorithmRun(run) : formatAlgorithmRun(run, path);
   }
 
   if (parsed.action === "capabilities") {
@@ -1091,6 +1148,14 @@ export async function runAlgorithmCli(
       // defaults sit underneath it. Listing the home half alone would omit
       // ReReadCheck — which doctrine calls mandatory at EVERY tier — from the
       // very output the agent is told to select verbatim from (Sage review).
+      if (resolved.malformed.length > 0) {
+        throw new Error(
+          [
+            `Capability registry has ${resolved.malformed.length} malformed row(s); fix them before selecting from it:`,
+            ...resolved.malformed.map((row) => `- ${row}`),
+          ].join("\n"),
+        );
+      }
       const registry = mergedAlgorithmCapabilityRegistry(resolved);
       // `mergedAlgorithmCapabilityRegistry` keeps `definitions` and `unsupported`
       // disjoint, so a broken row whose name a compiled-in also answers to drops

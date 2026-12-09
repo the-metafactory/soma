@@ -43,6 +43,13 @@ export interface SomaHomeAlgorithmCapabilityRegistry {
    * `algorithm capabilities --list`; never fatal.
    */
   warnings: string[];
+  /**
+   * Table rows the parser cannot turn into a capability: no name, or an Invoke
+   * cell in none of the recognised shapes. Each entry names the file and the
+   * row. `algorithm capabilities --list` refuses to print a registry that has
+   * any, so a typo fails loudly instead of thinning the registry.
+   */
+  malformed: string[];
 }
 
 export interface SelectAlgorithmCapabilityInput {
@@ -558,8 +565,10 @@ function registerSatisfiedCapabilities(
 
 function registerCapabilityTableRows(
   markdown: string,
+  source: string,
   definitions: Map<string, AlgorithmCapabilityDefinition>,
   unsupported: Set<string>,
+  malformed: string[],
   availableSkills: Awaited<ReturnType<typeof loadAvailableSkills>>,
   substrate: SubstrateId | undefined,
 ): void {
@@ -567,8 +576,10 @@ function registerCapabilityTableRows(
     const { name, phases, triggerSignals } = capabilityRowShape(row);
     const invokeCell = row.length >= 5 ? row[3] ?? "" : row[2] ?? "";
 
-    if (!name) continue;
-    if (definitions.has(name) || unsupported.has(name)) continue;
+    if (!name) {
+      malformed.push(`${source}: a row has no capability name: | ${row.join(" | ")} |`);
+      continue;
+    }
 
     const skillTarget = skillInvocationTarget(invokeCell);
     const agentTarget = agentInvocationTarget(invokeCell, name);
@@ -577,6 +588,19 @@ function registerCapabilityTableRows(
     // Checked before `agent`: `Contract("spawn a sub-agent …")` must not be read
     // as an Agent( row by the substring match below.
     const contractTarget = contractInvocationTarget(invokeCell);
+
+    // Checked before the name-collision skip, so a broken row is reported even
+    // when another source already defines its name.
+    if (!contractTarget && !skillTarget && !agentTarget && !inlineTarget && !commandTarget) {
+      malformed.push(
+        `${source}: row "${name}" has an Invoke cell in none of the recognised shapes `
+        + `(Skill(…), Contract(…), Agent(…), inline doctrine, Bash(…) or bun …): "${invokeCell}"`,
+      );
+      if (!definitions.has(name)) unsupported.add(name);
+      continue;
+    }
+
+    if (definitions.has(name) || unsupported.has(name)) continue;
 
     if (contractTarget) {
       definitions.set(name, buildCapabilityDefinition(name, "contract", phases, triggerSignals, contractTarget));
@@ -613,10 +637,7 @@ function registerCapabilityTableRows(
 
     if (commandTarget) {
       definitions.set(name, buildCapabilityDefinition(name, "command", phases, triggerSignals, commandTarget));
-      continue;
     }
-
-    unsupported.add(name);
   }
 }
 
@@ -645,6 +666,7 @@ export async function loadSomaHomeAlgorithmCapabilityRegistry(
   const definitions = new Map<string, AlgorithmCapabilityDefinition>();
   const unsupported = new Set<string>();
   const warnings: string[] = [];
+  const malformed: string[] = [];
 
   // Resolution order, first definition of a name winning. Every pass skips a
   // name already registered or already marked unsupported.
@@ -659,7 +681,7 @@ export async function loadSomaHomeAlgorithmCapabilityRegistry(
   //    the bundled row of the same name: an adopter who retargets a capability
   //    at a skill they do not have has disabled it, and should see that rather
   //    than silently fall back to the shipped definition.
-  registerCapabilityTableRows(localMarkdown, definitions, unsupported, availableSkills, options.substrate);
+  registerCapabilityTableRows(localMarkdown, CAPABILITY_LOCAL_REFERENCE_FILE, definitions, unsupported, malformed, availableSkills, options.substrate);
 
   // 2. Skills whose manifest lists the capability under
   //    `algorithmCapability.satisfies`. After the local table, so the principal
@@ -674,7 +696,7 @@ export async function loadSomaHomeAlgorithmCapabilityRegistry(
   }
 
   // 4. The shipped table.
-  registerCapabilityTableRows(markdown, definitions, unsupported, availableSkills, options.substrate);
+  registerCapabilityTableRows(markdown, CAPABILITY_REFERENCE_FILE, definitions, unsupported, malformed, availableSkills, options.substrate);
 
   // 5. Every remaining skill, under its own name, admissible in all phases.
   for (const skill of availableSkills.skills) {
@@ -692,6 +714,7 @@ export async function loadSomaHomeAlgorithmCapabilityRegistry(
     })),
     unsupported: Array.from(unsupported).sort(),
     warnings,
+    malformed,
   };
 }
 
@@ -773,6 +796,7 @@ export function mergedAlgorithmCapabilityRegistry(
     // select this?", and the honest one is the definition.
     unsupported: resolved.unsupported.filter((name) => !byName.has(name)),
     warnings: resolved.warnings,
+    malformed: resolved.malformed,
   };
 }
 
@@ -890,7 +914,10 @@ export function getAlgorithmCapabilityDefinition(
   const definition = (run ? definitionsForRun(run) : listAlgorithmCapabilityDefinitions()).find((capability) => capability.name === name);
 
   if (!definition) {
-    throw new Error(`Algorithm capability is not registered: ${name}`);
+    throw new Error(
+      `Algorithm capability is not registered: ${name}. It is not in the capability registry; `
+      + "`soma algorithm capabilities --list` shows the names this machine resolves.",
+    );
   }
 
   return cloneCapabilityDefinition(definition);
