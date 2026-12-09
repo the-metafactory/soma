@@ -88,7 +88,6 @@ test("a home without the-algorithm projects no working-method file", () => {
 test("every substrate is told to read the working method, not just handed the file", () => {
   const instructionSurfaces: { name: string; text: string }[] = [
     { name: "claude-code (CLAUDE.md)", text: text(projectClaudeCode(withMethod), "CLAUDE.md") },
-    { name: "claude-code (rules README)", text: text(projectClaudeCodeHome(withMethod), "rules/soma/README.md") },
     { name: "cursor (.cursorrules)", text: text(projectCursor(withMethod), ".cursorrules") },
     { name: "cursor (rules README)", text: text(projectCursor(withMethod), ".cursor/rules/soma/README.md") },
     { name: "anthropic-cowork (SOMA.md)", text: text(projectAnthropicCoworkHome(withMethod), "SOMA.md") },

@@ -27,8 +27,6 @@ function renderClaudeMdBody(input: ProjectionInput, overlayBody: string | null):
     "The projection files Claude Code auto-discovers live under `.claude/rules/soma/`:",
     "",
     "- `rules/soma/CONTEXT.md` — identity, principal, purpose, operating rules",
-    "- `rules/soma/PURPOSE.md` — mission, goals, principles, commitments",
-    "- `rules/soma/SKILLS.md` — available skills",
     "- `rules/soma/POLICY.md` — substrate policy",
     "- `rules/soma/COMMUNICATION.md` — how to communicate: patterns, banned phrases, reference codes, aliases (when present)",
     "",

@@ -132,10 +132,7 @@ test("AC-1: projectClaudeCodeHome writes everything under rules/soma/", () => {
     expect(f.path.startsWith("rules/soma/")).toBe(true);
   }
   const expected = [
-    "rules/soma/README.md",
     "rules/soma/CONTEXT.md",
-    "rules/soma/PROFILE.md",
-    "rules/soma/PURPOSE.md",
     "rules/soma/MEMORY_LAYOUT.md",
     // soma#638: no "rules/soma/SKILLS.md" — Claude Code discovers skills through
     // its own loader, so Soma projects no second catalog.
@@ -153,10 +150,7 @@ test("AC-2: planSomaForClaudeCodeInstall lists every file written", () => {
   expect(plan.apply).toBe(false);
   expect(plan.substrateHome).toBe("/tmp/test-home/.claude");
   expect(plan.substrateFiles).toEqual([
-    "/tmp/test-home/.claude/rules/soma/README.md",
     "/tmp/test-home/.claude/rules/soma/CONTEXT.md",
-    "/tmp/test-home/.claude/rules/soma/PROFILE.md",
-    "/tmp/test-home/.claude/rules/soma/PURPOSE.md",
     "/tmp/test-home/.claude/rules/soma/MEMORY_LAYOUT.md",
     "/tmp/test-home/.claude/rules/soma/POLICY.md",
     "/tmp/test-home/.claude/rules/soma/ACTIVE_VSA.md",
@@ -708,13 +702,53 @@ test("active-VSA file is omitted from skeleton when no active VSA set", async ()
   });
 });
 
-test("README documents the directory contract for humans", () => {
-  const bundle = projectClaudeCodeHome(portableProjectionInput);
-  const readme = bundle.files.find((f) => f.path === "rules/soma/README.md");
-  expect(readme).toBeDefined();
-  expect(readme!.content).toContain("Soma");
-  expect(readme!.content).toContain("rules");
-  expect(readme!.content).toContain("uninstall");
+// soma#1204: Claude Code loads every file under rules/soma/ each session, so a
+// fact projected twice is read twice. CONTEXT.md is the one copy of the purpose.
+const DROPPED_IN_1204 = ["README.md", "PROFILE.md", "PURPOSE.md"];
+
+test("soma#1204: the purpose text appears in exactly one projected rules file", () => {
+  const files = projectClaudeCodeHome(portableProjectionInput).files.filter((f) => f.path.startsWith("rules/soma/"));
+  const { mission, missions, principles, commitments } = portableProjectionInput.profile.purpose;
+  const facts = [mission, ...missions, ...principles, ...commitments].filter((fact): fact is string => Boolean(fact));
+  expect(facts.length).toBeGreaterThan(0);
+  for (const fact of facts) {
+    const holders = files.filter((f) => f.content.includes(fact)).map((f) => f.path);
+    expect(holders, fact).toEqual(["rules/soma/CONTEXT.md"]);
+  }
+});
+
+test("soma#1204: no projected rules file is only a pointer or a maintenance note", () => {
+  const paths = projectClaudeCodeHome(portableProjectionInput).files.map((f) => f.path);
+  for (const dropped of DROPPED_IN_1204) {
+    expect(paths).not.toContain(`rules/soma/${dropped}`);
+  }
+});
+
+test("soma#1204: a home with no purpose record still projects", () => {
+  const input = {
+    ...portableProjectionInput,
+    profile: {
+      ...portableProjectionInput.profile,
+      purpose: { missions: [], goals: [], principles: [], commitments: [] },
+    },
+  };
+  const context = projectClaudeCodeHome(input).files.find((f) => f.path === "rules/soma/CONTEXT.md");
+  expect(context?.content).toContain("Mission: None declared");
+});
+
+test("soma#1204: reinstalling over an older home removes README, PROFILE and PURPOSE", async () => {
+  await withTempHome(async (homeDir) => {
+    const rulesDir = join(homeDir, ".claude/rules/soma");
+    await installSomaForClaudeCode({ runtimeSourceRoot: STUB_RUNTIME_SOURCE, homeDir });
+    for (const legacy of DROPPED_IN_1204) {
+      await writeFile(join(rulesDir, legacy), "left by an install before #1204\n", "utf8");
+    }
+    await installSomaForClaudeCode({ runtimeSourceRoot: STUB_RUNTIME_SOURCE, homeDir });
+    for (const legacy of DROPPED_IN_1204) {
+      await expect(stat(join(rulesDir, legacy))).rejects.toThrow();
+    }
+    await stat(join(rulesDir, "CONTEXT.md"));
+  });
 });
 
 async function waitForRunFile(homeDir: string, slug: string): Promise<boolean> {

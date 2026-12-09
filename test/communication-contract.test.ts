@@ -220,7 +220,6 @@ test("every substrate is told to read the contract, not just handed the file", (
   // change exists to fix — a projected file nothing is instructed to open.
   const instructionSurfaces: { name: string; text: string }[] = [
     { name: "claude-code (CLAUDE.md)", text: text(projectClaudeCode(withContract), "CLAUDE.md") },
-    { name: "claude-code (rules README)", text: text(projectClaudeCodeHome(withContract), "rules/soma/README.md") },
     { name: "cursor (.cursorrules)", text: text(projectCursor(withContract), ".cursorrules") },
     { name: "cursor (rules README)", text: text(projectCursor(withContract), ".cursor/rules/soma/README.md") },
     { name: "anthropic-cowork (SOMA.md)", text: text(projectAnthropicCoworkHome(withContract), "SOMA.md") },

@@ -181,8 +181,7 @@ soma install claude-code --apply
 
 This writes:
 
-- `~/.claude/rules/soma/README.md` + `CONTEXT.md` + `PROFILE.md` +
-  `PURPOSE.md` + `MEMORY_LAYOUT.md` + `SKILLS.md` + `POLICY.md` +
+- `~/.claude/rules/soma/CONTEXT.md` + `MEMORY_LAYOUT.md` + `POLICY.md` +
   `ACTIVE_VSA.md` — the canonical home projection. Claude Code
   auto-discovers `.claude/rules/` at session start and loads Soma
   context from these files (per architectural pivot in soma#64; the
@@ -292,8 +291,8 @@ Start a session in each installed substrate. The principal identity,
 active VSA, and recent learning should appear unchanged across all
 three.
 
-- **Claude Code** — `~/.claude/rules/soma/CONTEXT.md` and
-  `PROFILE.md` exist; Claude Code auto-loads them at session start.
+- **Claude Code** — `~/.claude/rules/soma/CONTEXT.md` exists; Claude Code
+  auto-loads it at session start.
 - **Codex** — `~/.codex/AGENTS.md` `@`-imports
   `~/.codex/memories/soma/startup-context.md` and the Algorithm skill.
 - **Pi.dev** — the `soma` extension registers on `before_agent_start`

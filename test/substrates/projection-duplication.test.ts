@@ -17,12 +17,6 @@ function contentAt(files: { path: string; content: string }[], path: string): st
 test("profiles point to context without repeating assistant-core sections", () => {
   const projections = [
     {
-      name: "claude-code",
-      files: projectClaudeCodeHome(portableProjectionInput).files,
-      contextPath: "rules/soma/CONTEXT.md",
-      profilePath: "rules/soma/PROFILE.md",
-    },
-    {
       name: "cursor",
       files: projectCursor(portableProjectionInput).files,
       contextPath: ".cursor/rules/soma/CONTEXT.md",
@@ -60,10 +54,14 @@ test("profiles point to context without repeating assistant-core sections", () =
   }
 });
 
-test("Claude profile points to its sibling context file", () => {
-  const profile = contentAt(projectClaudeCodeHome(portableProjectionInput).files, "rules/soma/PROFILE.md");
+test("Claude projects the assistant core once, in CONTEXT.md, with no profile pointer", () => {
+  const files = projectClaudeCodeHome(portableProjectionInput).files;
+  const context = contentAt(files, "rules/soma/CONTEXT.md");
 
-  expect(profile).toContain("Read `CONTEXT.md beside this file`");
+  for (const heading of ASSISTANT_CORE_HEADINGS) {
+    expect(context).toContain(heading);
+  }
+  expect(files.some((file) => file.path === "rules/soma/PROFILE.md")).toBe(false);
 });
 
 test("Codex keeps assistant core in its eager context artifact", () => {

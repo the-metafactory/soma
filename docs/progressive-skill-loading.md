@@ -356,7 +356,8 @@ Ordered by cost against measured benefit.
 - [ ] **Deduplicate the kernel projection.** Collapse `PROFILE.md` /
       `PURPOSE.md` into `CONTEXT.md`, and move `README.md` out of the loaded
       `rules/` path. ~21% of always-on context. No new types, and independent of
-      everything else here. (DD-E)
+      everything else here. (DD-E) Claude Code is done (#1204); Cursor's
+      `.cursor/rules/soma/` still projects all three.
 - [ ] **Instrument.** Report kernel, registry, and body tokens per substrate
       projection. The baseline every later claim is measured against, so it
       precedes the router rather than following it.
