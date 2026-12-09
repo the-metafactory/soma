@@ -599,6 +599,34 @@ To talk about a specific skill in a specific substrate's projected shape, use a 
 
 ---
 
+## re-port, fork (a pack skill's relation to its upstream)
+
+A pack skill that came from an outside author is in one of two relations to that author's **upstream**.
+
+A **re-port** tracks the upstream: it carries a pin to an upstream commit, and the pin is bumped to bring the upstream's changes in.
+
+A **fork** has cut the pin. The upstream dropped the skill, or we rewrote it on purpose, and we maintain it ourselves.
+
+A skill is forked only when it has a current use and its ideal result fits in a line or two; a skill without both is [[retire|retired]] instead. An upstream dropping a skill changes who maintains it, not whether it is useful.
+
+**Not synonyms:** Do not say `own` or `keep as ours` for a fork, or `sync` or `vendor` for a re-port.
+
+Authority: [#1213](https://github.com/the-metafactory/soma/issues/1213).
+
+---
+
+## retire, merge (ending a skill)
+
+To **retire** a skill is to remove it from its pack or home. It is not archived beside the live skills, nor kept projected under a deprecation mark; the history is the record.
+
+To **merge** two overlapping skills is to keep one, the **survivor**, and retire the other after its unique lines and its trigger phrases move into the survivor. The survivor is the one whose contract matches the tools that exist today; when both or neither match, the principal picks it.
+
+**Not synonyms:** Do not say `deprecate`, `archive` or `evict` for retire, or `consolidate` for merge.
+
+Authority: [#1213](https://github.com/the-metafactory/soma/issues/1213).
+
+---
+
 ## Runtime modes: home, workspace, library, daemon, export
 
 Where Soma's [[project|projection]] lives or runs from. Five modes, one-word names, no "Mode" suffix in glossary.
