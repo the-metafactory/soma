@@ -42,6 +42,7 @@ import { algorithmTouchedBy } from "../algorithm/algorithm-provenance";
 import { datePrefixSlug } from "../core/index";
 import { defaultEvidenceKind, getCriteria, getGoal } from "../vsa/index";
 import { getRunPhase } from "../algorithm/algorithm-lifecycle";
+import { renderAlgorithmRun } from "../algorithm/algorithm-render";
 import { readOption } from "./parse-utils";
 import { parseSubstrate } from "./substrate";
 import type { RunLedgerDeps, RunOutcome } from "../flows/index";
@@ -84,8 +85,8 @@ export const ALGORITHM_COMMAND_HELP: { usage: string; subcommands: Record<Algori
     classify: "Usage: soma algorithm classify --prompt <text> [--json] [--record [--session <id>] [--substrate <id>] [--soma-home <dir>]]",
     batch: "Usage: soma algorithm batch --id <run-id> --op <kind:...> [--op <kind:...>] [--substrate <id>]\nVerify: --op \"verify:<criterion-id>:<passed|failed|dropped|deferred-probe>[+specified|+probed|+tested]:<evidence>\". A passed result requires +probed or +tested.",
     list: "Usage: soma algorithm list [--home-dir <dir>] [--soma-home <dir>]",
-    show: "Usage: soma algorithm show --id <run-id> [--home-dir <dir>] [--soma-home <dir>]",
-    capabilities: "Usage: soma algorithm capabilities (--list [--substrate <id>] [--json] | --id <run-id> --capability <name> [--phase <phase>] [--reason <text>]) [--home-dir <dir>] [--soma-home <dir>]. --list shows the resolved registry (the closed vocabulary for THIS machine) plus any rows that resolved to nothing.",
+    show: "Usage: soma algorithm show --id <run-id> [--render] [--home-dir <dir>] [--soma-home <dir>]. --render prints the phase banner (the closing summary once the run is complete) from run state.",
+    capabilities: "Usage: soma algorithm capabilities (--list [--substrate <id>] [--json] | --id <run-id> --capability <name> [--phase <phase>] [--reason <text>]) [--home-dir <dir>] [--soma-home <dir>]. --list shows the resolved registry (the closed vocabulary for THIS machine) plus any rows that resolved to nothing, and fails when a table row is malformed. Selecting a name outside the registry fails.",
     invoke: "Usage: soma algorithm invoke --id <run-id> --capability <name> --evidence <text> [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>]",
     "remove-capability": "Usage: soma algorithm remove-capability --id <run-id> --capability <name> --reason <text> [--home-dir <dir>] [--soma-home <dir>]",
     plan: "Usage: soma algorithm plan --id <run-id> --step <id:criteria:text> [--home-dir <dir>] [--soma-home <dir>]",
@@ -163,6 +164,8 @@ interface AlgorithmCliOptions {
   /** classify --record: the substrate session the prompt belongs to. */
   session?: string;
   listCapabilities?: boolean;
+  /** show: print the phase banner and state from the run instead of the field dump. */
+  render?: boolean;
   vsaPath?: string;
   promoteOnComplete?: boolean;
   principalAuthority?: boolean;
@@ -610,6 +613,9 @@ export function parseAlgorithmArgs(args: string[]): ParsedAlgorithmArgs {
         break;
       case "--list":
         options.listCapabilities = true;
+        break;
+      case "--render":
+        options.render = true;
         break;
       case "--json":
         options.json = true;
@@ -1069,7 +1075,7 @@ export async function runAlgorithmCli(
       homeDir: options.homeDir,
       somaHome: options.somaHome,
     });
-    return formatAlgorithmRun(run, path);
+    return options.render === true ? renderAlgorithmRun(run) : formatAlgorithmRun(run, path);
   }
 
   if (parsed.action === "capabilities") {
@@ -1091,6 +1097,14 @@ export async function runAlgorithmCli(
       // defaults sit underneath it. Listing the home half alone would omit
       // ReReadCheck — which doctrine calls mandatory at EVERY tier — from the
       // very output the agent is told to select verbatim from (Sage review).
+      if (resolved.malformed.length > 0) {
+        throw new Error(
+          [
+            `Capability registry has ${resolved.malformed.length} malformed row(s); fix them before selecting from it:`,
+            ...resolved.malformed.map((row) => `- ${row}`),
+          ].join("\n"),
+        );
+      }
       const registry = mergedAlgorithmCapabilityRegistry(resolved);
       // `mergedAlgorithmCapabilityRegistry` keeps `definitions` and `unsupported`
       // disjoint, so a broken row whose name a compiled-in also answers to drops

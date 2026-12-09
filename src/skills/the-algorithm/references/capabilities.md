@@ -4,9 +4,9 @@ Loaded by OBSERVE on demand during capability selection.
 
 **This file is parsed, not just read.** `loadSomaHomeAlgorithmCapabilityRegistry`
 reads it out of the soma home and turns each table row into a capability
-definition. A missing file, or a malformed row, degrades **silently** to a
-thinner registry. Edit it as a data file: a broken row is a dropped capability,
-not an error.
+definition. A missing file degrades to a thinner registry. A malformed row (no
+name, or an Invoke cell in none of the shapes below) makes
+`algorithm capabilities --list` fail and name the file and the row.
 
 ## Where capability names come from
 
@@ -112,9 +112,9 @@ default. That is rarely what the row meant. Give the phases their own cell.
   capability usually fits the budget. Information, not a restriction.
 
 A row that cannot be turned into a capability is dropped and its name recorded
-in the registry's `unsupported` list. That is deliberate: a capability that
-cannot be invoked should not be selectable. It is also quiet, so check
-`unsupported` when a capability you expected is not being offered.
+in the registry's `unsupported` list, so it is not selectable. A row whose
+target is missing on this machine (a `Skill("…")` this home does not have) is
+listed there by `--list`; a row whose shape is broken makes `--list` fail.
 
 ## Portability
 

@@ -43,9 +43,9 @@ The run state lives in the harness, not in the response. `Workflows/RunAlgorithm
 - `algorithm verify` records a criterion's status with evidence and its kind; `algorithm batch` records several operations at once.
 - `algorithm advance` moves to the next phase when its gate passes.
 - `algorithm reflect` records how the Algorithm itself should have run; the gate flags in it are computed from run state.
-- `algorithm list` and `algorithm show --id <run-id>` return the run registry and one run's phase, criteria, capabilities and plan, which is how a session resumes after compaction.
+- `algorithm list` and `algorithm show --id <run-id>` return the run registry and one run's phase, criteria, capabilities and plan, which is how a session resumes after compaction. `algorithm show --id <run-id> --render` prints the same state under the current phase banner, and under the SUMMARY banner with changes and learnings once the run is complete.
 
-The phases are OBSERVE, THINK, PLAN, BUILD, EXECUTE, VERIFY and LEARN, then COMPLETE. Print `━━━ <emoji> <NAME> ━━━ N/7` as the first line of each phase: the pi-dev widget and the codex and grok banners parse it.
+The phases are OBSERVE, THINK, PLAN, BUILD, EXECUTE, VERIFY and LEARN, then COMPLETE. Each phase opens with the banner line `━━━ <emoji> <NAME> ━━━ N/7`, which the pi-dev widget and the codex and grok banners parse; take it from `algorithm show --render` instead of typing it.
 
 Writing the VSA: use the substrate's file tools and the `VSA` skill. On Claude Code a hook calls `algorithm sync-from-isa` on an edited `VSA.md`; elsewhere only what was recorded through the verbs reaches the run. The VSA frontmatter `phase:` mirrors the run for human readers and does not drive state.
 
@@ -65,9 +65,9 @@ Writing the VSA: use the substrate's file tools and the `VSA` skill. On Claude C
 | LEARN | a criterion is not passed, dropped or deferred-probe, or a passed one rests on specification only |
 | COMPLETE | a selected capability has no invocation recorded, or the run has no learning entry |
 
-At record time, `algorithm verify` and `algorithm batch` refuse a `passed` status whose evidence kind is `specified` or missing. `algorithm invoke` refuses a contract capability (`Advisor`, `CrossFamilyCoder`, `CrossFamilyAudit`) that has no local binding, and `--list` marks the contract rows still unbound; `references/capabilities.md` describes the registry's sources, row format and contracts.
+At record time, `algorithm verify` and `algorithm batch` refuse a `passed` status whose evidence kind is `specified` or missing. `algorithm capabilities --id` refuses a name outside the registry, and `algorithm capabilities --list` fails on a table row it cannot parse. `algorithm invoke` refuses a contract capability (`Advisor`, `CrossFamilyCoder`, `CrossFamilyAudit`) that has no local binding, and `--list` marks the contract rows still unbound; `references/capabilities.md` describes the registry's sources, row format and contracts.
 
-What the gates do not check: they take the evidence you hand them as given. `algorithm invoke` records evidence without running the target, so the COMPLETE gate catches a capability you forgot, not one you fabricated. The CLI does not yet refuse a capability name outside `--list`; take names from it. Nothing checks the re-read of the principal's last message or the content of a learning entry.
+What the gates do not check: they take the evidence you hand them as given. `algorithm invoke` records evidence without running the target, so the COMPLETE gate catches a capability you forgot, not one you fabricated. Nothing checks the re-read of the principal's last message or the content of a learning entry.
 
 Changes to doctrine, hooks, permissions or identity files are proposals for the principal, not edits a run applies. A durable lesson outside the run goes to memory through `soma memory`.
 
