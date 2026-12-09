@@ -252,9 +252,9 @@ ignores would make the record look like an audit that never happened.
 
 Selecting a capability is a binding commitment to invoke it via tool. Naming one
 and not invoking it is a phantom capability: `algorithm advance` refuses
-COMPLETE until it is invoked or removed, and it is dishonest in the response. If you realise mid-execution that a
-selected capability is unneeded, remove it with a reason rather than leaving it
-listed.
+COMPLETE until it is invoked or removed, and it is dishonest in the response.
+If you realise mid-execution that a selected capability is unneeded, remove it
+with a reason rather than leaving it listed.
 
 ## Proactive Skill Scan
 

@@ -6,7 +6,7 @@
  *
  *     bun run generate-run-algorithm-workflow
  *
- * `test/algorithm/run-algorithm-workflow.test.ts` fails while the committed
+ * `test/algorithm/algorithm-doctrine.test.ts` fails while the committed
  * file is stale.
  */
 import { writeFileSync } from "node:fs";
