@@ -408,9 +408,9 @@ export async function runPolicyCli(parsed: ParsedPolicyArgs): Promise<string> {
  * an ask-before item is not in the table as ask or deny.
  */
 async function runPolicyPermissions(parsed: ParsedPolicyPermissionsArgs): Promise<string> {
-  const somaHome = createPaths(parsed.options).root();
-  const loaded = await loadPermissionsTable(somaHome);
-  const behaviorPath = createPaths(parsed.options).resolve("policy", "behavior.md");
+  const paths = createPaths(parsed.options);
+  const loaded = await loadPermissionsTable(paths.root());
+  const behaviorPath = paths.resolve("policy", "behavior.md");
   const behavior = parseBehaviorPolicy(await readBehaviorPolicy(behaviorPath));
   const coverage = loaded.status === "ok" ? permissionBoundaryCoverage(behavior, loaded.table) : [];
   const ok = loaded.status === "ok" && coverage.length > 0 && coverage.every((item) => item.covered);

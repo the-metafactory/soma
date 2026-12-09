@@ -78,13 +78,20 @@ grant goes.
 | deploy | `wrangler deploy/publish`, `vercel --prod/deploy`, `netlify deploy`, `fly deploy`, `firebase deploy`, `npm/pnpm/yarn/bun/cargo publish`, `kubectl apply`, `helm install/upgrade`, `terraform/tofu apply`; also through `npx`, `bunx`, `pnpx`, `pnpm dlx`, `yarn dlx` |
 | delete | `rm` with a recursive flag, `git branch -d/-D`, `git push --delete` or `:ref`, `git clean -f`, `gh`/`glab ... delete`, `find -delete`, `kubectl delete`, `terraform/tofu destroy` |
 | send | `mail`, `mailx`, `sendmail`, `msmtp`, `mutt`, `neomutt`, `gh pr/issue comment`, `glab ... note`, any argument naming a Slack, Discord or Telegram webhook |
-| env-edit | Write or Edit of a `.env` or `.env.<name>` file (not `.example`, `.sample`, `.template`, `.dist`); a shell redirect or `tee` into one |
+| env-edit | Write or Edit of a `.env` or `.env.<name>` file (not `.example`, `.sample`, `.template`, `.dist`); a shell redirect, `tee`, `cp`, `mv`, `rm`, `sed -i` or `truncate` that names one |
 | spend, principal-content, irreversible | nothing by default; the table records them for coverage, and `patterns` can add commands |
 
 This is a pattern gate over named commands. It does not catch: a single-file
 `rm`, a push or send done from inside a script, an interpreter or an API call
 (`gh api`, `curl` to a non-webhook URL), a command built from variables, MCP
 tools, or a `cd` inside a subshell or script.
+
+A grant's `cwd` is only as good as the directory the guard can see. When the
+command can point itself somewhere the guard cannot resolve (`cd $X`, a path with
+a backtick, `git --git-dir`, `git --work-tree`, `GIT_DIR=`), the match has no
+known directory and only a grant without `cwd` covers it. `pushd` counts as `cd`;
+`popd`, a `cd` inside `$( )` and a script that changes directory are not
+tracked.
 Those stay under the prose rule and the principal's review.
 
 ## Coverage of behavior.md

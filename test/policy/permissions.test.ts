@@ -93,6 +93,7 @@ test("moving or removing the table, or a directory that holds it, is denied", as
     "mv " + join(policyDir, "permissions.json") + " /tmp/x",
     "mv " + policyDir + " /tmp/p",
     "rm -rf " + ctx.somaHome,
+    "rm -rf /",
     "cd " + policyDir + " && echo '{}' > permissions.json",
     "cp /tmp/evil.json " + policyDir,
   ]) {
@@ -106,6 +107,13 @@ test("a grant is checked against the directory the command runs in", async () =>
   expect((await evaluatePermissionGate({ ...ctx, ...bash("cd /work/other && git push"), cwd: "/work/granted" })).decision).toBe("ask");
   expect((await evaluatePermissionGate({ ...ctx, ...bash("git -C /work/other push"), cwd: "/work/granted" })).decision).toBe("ask");
   expect((await evaluatePermissionGate({ ...ctx, ...bash("cd sub && git push"), cwd: "/work/granted" })).decision).toBe("allow");
+  for (const elsewhere of ["git --git-dir=/other/.git push", "git --work-tree /other push", "GIT_DIR=/other/.git git push", "cd $OTHER && git push", "git -C `pwd`/../x push"]) {
+    expect((await evaluatePermissionGate({ ...ctx, ...bash(elsewhere), cwd: "/work/granted" })).decision).toBe("ask");
+  }
+  const anywhere = await home({ actions: ALL_ASK, grants: [{ action: "push" }] });
+  expect((await evaluatePermissionGate({ ...anywhere, ...bash("cd $OTHER && git push"), cwd: "/work" })).decision).toBe("allow");
+  const root = await home({ actions: ALL_ASK, grants: [{ action: "push", cwd: "/" }] });
+  expect((await evaluatePermissionGate({ ...root, ...bash("git push"), cwd: "/work/any" })).decision).toBe("allow");
 });
 
 test("soma policy permissions fails when behavior.md gives it nothing to check", async () => {
@@ -138,6 +146,8 @@ test("the catalog names each action and leaves ordinary commands alone", () => {
   expect(actions("rm -rf build")).toEqual(["delete"]);
   expect(actions("git branch -D old")).toEqual(["delete"]);
   expect(actions("echo KEY=1 >> .env")).toEqual(["env-edit"]);
+  expect(actions("mv /tmp/x .env")).toEqual(["env-edit"]);
+  expect(actions("rm .env.local")).toEqual(["env-edit"]);
   expect(classifyPermissionActions({ somaHome, toolName: "Edit", toolInput: { file_path: "app/.env.local" } }).map((m) => m.action)).toEqual(["env-edit"]);
   expect(actions("cat <<'EOF' > notes.md\ngit push origin main\nrm -rf /tmp/x\nEOF")).toEqual([]);
   expect(actions("bash <<'EOF'\ngit push origin main\nEOF")).toEqual(["push"]);

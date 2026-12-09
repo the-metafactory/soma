@@ -49,8 +49,8 @@ export type PermissionsTableLoad =
 export interface PermissionMatch {
   action: PermissionAction | "permissions-table-edit";
   detail: string;
-  /** The directory the matched command runs in; a grant's `cwd` is checked against it. */
-  cwd: string;
+  /** The directory the matched command runs in; a grant's `cwd` is checked against it. Absent when the command can point itself elsewhere (`cd $X`, `--git-dir`, `GIT_DIR=`): then only a grant with no `cwd` covers it. */
+  cwd?: string;
 }
 
 export interface PermissionGateResult {
@@ -203,15 +203,21 @@ function stripRedirectTokens(tokens: string[]): string[] {
   return tokens.filter((token) => !REDIRECTS.has(token));
 }
 
-/** git's global options that sit between `git` and its subcommand, and the directory `-C` points it at. */
-function gitSubcommand(args: string[]): { index: number; dir?: string } {
+/**
+ * git's global options that sit between `git` and its subcommand, the
+ * directory `-C` points it at, and whether `--git-dir` or `--work-tree` points
+ * it at a repository the working directory does not name.
+ */
+function gitSubcommand(args: string[]): { index: number; dir?: string; elsewhere: boolean } {
   let index = 0;
   let dir: string | undefined;
+  let elsewhere = false;
   while (index < args.length && args[index].startsWith("-")) {
     if (args[index] === "-C") dir = args[index + 1];
+    if (/^--(?:git-dir|work-tree)(?:=|$)/u.test(args[index])) elsewhere = true;
     index += ["-C", "-c", "--git-dir", "--work-tree", "--namespace"].includes(args[index]) ? 2 : 1;
   }
-  return { index, ...(dir === undefined ? {} : { dir }) };
+  return { index, elsewhere, ...(dir === undefined ? {} : { dir }) };
 }
 
 const PACKAGE_RUNNERS = new Set(["npx", "bunx", "pnpx"]);
@@ -228,8 +234,8 @@ function segmentCommand(tokens: string[]): { verb: string; args: string[] } {
   return { verb: shellCommandName(tokens[index]), args: tokens.slice(index + 1) };
 }
 
-function gitMatches(args: string[]): { actions: PermissionAction[]; dir?: string } {
-  const { index, dir } = gitSubcommand(args);
+function gitMatches(args: string[]): { actions: PermissionAction[]; dir?: string; elsewhere: boolean } {
+  const { index, dir, elsewhere } = gitSubcommand(args);
   const subcommand = args[index];
   const rest = args.slice(index + 1);
   const actions: PermissionAction[] = [];
@@ -239,7 +245,7 @@ function gitMatches(args: string[]): { actions: PermissionAction[]; dir?: string
   }
   if (subcommand === "branch" && rest.some((arg) => arg === "-d" || arg === "-D" || arg === "--delete")) actions.push("delete");
   if (subcommand === "clean" && rest.some((arg) => /^-[a-zA-Z]*f/u.test(arg) || arg === "--force")) actions.push("delete");
-  return { actions, ...(dir === undefined ? {} : { dir }) };
+  return { actions, elsewhere, ...(dir === undefined ? {} : { dir }) };
 }
 
 interface ShellWriteTarget {
@@ -259,7 +265,10 @@ function shellWriteTargets(tokens: string[]): ShellWriteTarget[] {
   if (verb === "tee") targets.push(...operands.map((path) => ({ path, removes: false })));
   if (verb === "cp" || verb === "install" || verb === "ln") targets.push(...operands.slice(-1).map((path) => ({ path, removes: false })));
   if ((verb === "sed" || verb === "perl") && args.some((arg) => /^-[a-zA-Z]*i/u.test(arg))) targets.push(...operands.map((path) => ({ path, removes: false })));
-  if (verb === "mv" || verb === "rm" || verb === "truncate") targets.push(...operands.map((path) => ({ path, removes: verb !== "truncate" })));
+  if (verb === "rm") targets.push(...operands.map((path) => ({ path, removes: true })));
+  if (verb === "truncate") targets.push(...operands.map((path) => ({ path, removes: false })));
+  // An mv removes its sources and writes its destination.
+  if (verb === "mv") targets.push(...operands.map((path, index) => ({ path, removes: index < operands.length - 1 })));
   return targets;
 }
 
@@ -274,7 +283,12 @@ function absolutePath(candidate: string, cwd: string, homeDir: string | undefine
 }
 
 function isWithin(path: string, root: string): boolean {
-  return path === root || path.startsWith(root + "/");
+  return path === root || path.startsWith(root.endsWith("/") ? root : root + "/");
+}
+
+/** A path the shell expands at run time, so its directory is unknown here. */
+function isDynamicPath(path: string): boolean {
+  return /[$\x60]/u.test(path);
 }
 
 /** The target is the table, or (for a move or removal) a directory that holds it, or (for any write) the policy directory itself. */
@@ -309,29 +323,36 @@ export function classifyPermissionActions(options: PermissionGateOptions, table?
   const command = options.toolInput.command ?? options.toolInput.cmd ?? options.toolInput.script;
   if (typeof command !== "string" || command.trim() === "") return matches;
 
-  let cwd = callCwd;
+  // `pathCwd` resolves relative paths as best it can; `grantCwd` is undefined once the command may have moved somewhere unknown.
+  let pathCwd = callCwd;
+  let grantCwd: string | undefined = callCwd;
   // A heredoc body fed to a data sink (`cat <<EOF > notes.md`) is text, not commands.
   for (const segment of shellSegments(tokenizeCommand(stripDataHeredocBodies(command), { newlineAsSeparator: true, keepRedirects: true }))) {
     const tokens = stripRedirectTokens(segment.tokens);
     const text = segment.tokens.join(" ");
     const { verb, args } = segmentCommand(tokens);
-    if (verb === "cd") {
+    if (verb === "cd" || verb === "pushd") {
       const dest = args.find((arg) => !arg.startsWith("-"));
-      cwd = dest === undefined ? resolve(options.homeDir ?? cwd) : absolutePath(dest, cwd, options.homeDir);
+      pathCwd = dest === undefined ? resolve(options.homeDir ?? pathCwd) : absolutePath(dest, pathCwd, options.homeDir);
+      grantCwd = dest !== undefined && (isDynamicPath(dest) || grantCwd === undefined) ? undefined : pathCwd;
       continue;
     }
+    const at = (cwd: string | undefined): { cwd?: string } => (cwd === undefined ? {} : { cwd });
     if (verb === "git") {
       const git = gitMatches(args);
-      const gitCwd = git.dir === undefined ? cwd : absolutePath(git.dir, cwd, options.homeDir);
-      matches.push(...git.actions.map((action) => ({ action, detail: text, cwd: gitCwd })));
+      const gitEnv = tokens.slice(0, skipCommandPrefixes(tokens)).some((token) => /^GIT_(?:DIR|WORK_TREE)=/u.test(token));
+      const gitCwd = git.elsewhere || gitEnv || grantCwd === undefined ? undefined
+        : git.dir === undefined ? grantCwd
+          : isDynamicPath(git.dir) ? undefined : absolutePath(git.dir, grantCwd, options.homeDir);
+      matches.push(...git.actions.map((action) => ({ action, detail: text, ...at(gitCwd) })));
     }
-    for (const [action, rule] of CATALOG) if (rule(verb, args)) matches.push({ action, detail: text, cwd });
+    for (const [action, rule] of CATALOG) if (rule(verb, args)) matches.push({ action, detail: text, ...at(grantCwd) });
     for (const target of shellWriteTargets(segment.tokens)) {
-      if (touchesTable(target, tablePath, cwd, options.homeDir)) matches.push({ action: "permissions-table-edit", detail: text, cwd });
-      if (ENV_FILE.test(target.path) && !target.removes) matches.push({ action: "env-edit", detail: text, cwd });
+      if (touchesTable(target, tablePath, pathCwd, options.homeDir)) matches.push({ action: "permissions-table-edit", detail: text, ...at(grantCwd) });
+      if (ENV_FILE.test(target.path)) matches.push({ action: "env-edit", detail: text, ...at(grantCwd) });
     }
     for (const [action, list] of Object.entries(table?.patterns ?? {}) as [PermissionAction, string[]][]) {
-      if (list.some((pattern) => new RegExp(pattern, "iu").test(text))) matches.push({ action, detail: text, cwd });
+      if (list.some((pattern) => new RegExp(pattern, "iu").test(text))) matches.push({ action, detail: text, ...at(grantCwd) });
     }
   }
   return matches;
@@ -340,7 +361,8 @@ export function classifyPermissionActions(options: PermissionGateOptions, table?
 function grantCovers(grant: PermissionGrant, match: PermissionMatch, homeDir: string | undefined, now: Date): boolean {
   if (grant.action !== match.action) return false;
   if (grant.until !== undefined && Date.parse(grant.until) < now.getTime()) return false;
-  return grant.cwd === undefined || isWithin(match.cwd, resolve(expandHome(grant.cwd, homeDir)));
+  if (grant.cwd === undefined) return true;
+  return match.cwd !== undefined && isWithin(match.cwd, resolve(expandHome(grant.cwd, homeDir)));
 }
 
 const TABLE_EDIT_REASON =
@@ -378,7 +400,7 @@ export async function evaluatePermissionGate(options: PermissionGateOptions): Pr
     const decision = loaded.table.actions[action];
     if (decision === "allow") continue;
     if (decision === "ask" && loaded.table.grants.some((grant) => grantCovers(grant, match, options.homeDir, now))) continue;
-    const why = decision === undefined ? "is not in the table, so it is denied" : decision === "deny" ? "is denied by the table" : `needs a grant and none covers ${match.cwd}`;
+    const why = decision === undefined ? "is not in the table, so it is denied" : decision === "deny" ? "is denied by the table" : `needs a grant and none covers ${match.cwd ?? "a directory the command picks at run time"}`;
     return {
       decision: decision === "ask" ? "ask" : "deny",
       reason: `Soma permissions table: ${action} ${why} (${match.detail}). Ask the principal; a grant goes in ${loaded.path}.`,
