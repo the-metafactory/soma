@@ -45,6 +45,7 @@ export const componentNames = [
   "migrate",
   "flows",
   "jobs",
+  "skill-check",
   "cli",
 ] as const;
 
@@ -206,6 +207,12 @@ export const components: ComponentManifest<ComponentName> = {
     files: ["src/jobs/**"],
     publicEntries: ["src/jobs/index.ts"],
     mayImport: [],
+  },
+  // The skill contract lint (node #1196): reads markdown, imports only core.
+  "skill-check": {
+    files: ["src/skill-check/**"],
+    publicEntries: ["src/skill-check/index.ts"],
+    mayImport: ["core"],
   },
   cli: {
     files: ["src/cli", "src/cli-launcher", "src/cli/**"],
