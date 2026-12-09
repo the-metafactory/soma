@@ -324,11 +324,12 @@ test("issue #274: Claude Code mode classifier install disables PAI classifier an
     expect(JSON.stringify(settings.hooks)).not.toContain("ModeClassifier.hook.ts");
     expect(JSON.stringify(settings.somaDisabledHooks)).toContain("ModeClassifier.hook.ts");
 
-    const output = runClaudeModeClassifierHook(homeDir, { prompt: "Implement a multi-file migration for the adapter" });
+    const output = runClaudeModeClassifierHook(homeDir, { prompt: "/e3 Implement a multi-file migration for the adapter" });
     expect(output.continue).toBe(true);
     expect(output.hookSpecificOutput?.hookEventName).toBe("UserPromptSubmit");
     expect(output.hookSpecificOutput?.additionalContext).toContain("Soma MODE: ALGORITHM E3");
-    expect(output.hookSpecificOutput?.additionalContext).toContain("Do not downshift");
+    expect(output.hookSpecificOutput?.additionalContext).not.toContain("Do not downshift");
+    expect(runClaudeModeClassifierHook(homeDir, { prompt: "Implement a multi-file migration for the adapter" })).toEqual({ continue: true });
 
     const removed = await uninstallSomaForClaudeCode({ homeDir });
     expect(removed.removed).toContain(join(homeDir, ".claude/hooks/soma/soma-mode-classifier.mjs"));
@@ -348,7 +349,7 @@ test("statusline feed: the mode classifier hook writes a per-session mode+effort
 
     const output = runClaudeModeClassifierHook(homeDir, {
       session_id: "feed-sess",
-      prompt: "Implement a multi-file migration for the adapter",
+      prompt: "/e3 Implement a multi-file migration for the adapter",
     });
     // The classification output is unchanged (the feed is a pure side-write).
     expect(output.hookSpecificOutput?.additionalContext).toContain("Soma MODE: ALGORITHM E3");
@@ -364,7 +365,7 @@ test("statusline feed: the mode classifier hook writes a per-session mode+effort
 test("judge ledger: the mode classifier hook records one hashed judgment per prompt", async () => {
   await withTempHome(async (homeDir) => {
     await installSomaForClaudeCode({ homeDir });
-    const prompt = "Implement a multi-file migration for the adapter";
+    const prompt = "/e3 Implement a multi-file migration for the adapter";
 
     const output = runClaudeModeClassifierHook(homeDir, { session_id: "ledger-sess", prompt });
     expect(output.hookSpecificOutput?.additionalContext).toContain("Soma MODE: ALGORITHM E3");
@@ -390,7 +391,7 @@ test("statusline feed: a missing session_id writes no state file (hook still cla
   await withTempHome(async (homeDir) => {
     await installSomaForClaudeCode({ homeDir });
 
-    const output = runClaudeModeClassifierHook(homeDir, { prompt: "Implement a multi-file migration for the adapter" });
+    const output = runClaudeModeClassifierHook(homeDir, { prompt: "/e3 Implement a multi-file migration for the adapter" });
     expect(output.hookSpecificOutput?.additionalContext).toContain("Soma MODE: ALGORITHM E3");
 
     // No session id → the feed writes no statusline-mode-*.json (STATE itself
@@ -407,7 +408,7 @@ test("statusline feed: a traversal session_id is sanitized to a single basename 
 
     runClaudeModeClassifierHook(homeDir, {
       session_id: "../../../../tmp/evil",
-      prompt: "Implement a multi-file migration for the adapter",
+      prompt: "/e3 Implement a multi-file migration for the adapter",
     });
 
     // The write stayed inside STATE as one sanitized file — no traversal, and
@@ -916,9 +917,7 @@ test("mode classifier routes task notices and ranger escalations natively", asyn
   await withTempHome(async (homeDir) => {
     await installSomaForClaudeCode({ homeDir });
     for (const prompt of ["<task-notification><summary>Implement E1 adapter</summary></task-notification>", "Node #870 on jcfischer/seelite stopped and needs me (ranger's reason: E2 implement system)", ""]) {
-      const output = runClaudeModeClassifierHook(homeDir, { hook_event_name: "UserPromptSubmit", prompt });
-      expect(output.hookSpecificOutput?.additionalContext).toContain("Soma MODE: NATIVE");
-      expect(output.hookSpecificOutput?.additionalContext).not.toContain("(explicit)");
+      expect(runClaudeModeClassifierHook(homeDir, { hook_event_name: "UserPromptSubmit", prompt })).toEqual({ continue: true });
     }
     expect(runClaudeModeClassifierHook(homeDir, { hook_event_name: "Notification", message: "E1 implement adapter" })).toEqual({ continue: true });
   });
@@ -933,9 +932,9 @@ test("mode classifier adds a playbook hint only when prompt text names a card th
 
     const hint = runClaudeModeClassifierHook(homeDir, { prompt: "the login page is broken since yesterday" }).hookSpecificOutput?.additionalContext;
     expect(hint).toContain(`Playbook hint: bug-fix. If the task fits, read ${card}`);
-    expect(runClaudeModeClassifierHook(homeDir, { prompt: "good, implement these things" }).hookSpecificOutput?.additionalContext).not.toContain("Playbook hint");
+    expect(runClaudeModeClassifierHook(homeDir, { prompt: "good, implement these things" })).toEqual({ continue: true });
 
     await rm(card);
-    expect(runClaudeModeClassifierHook(homeDir, { prompt: "the login page is broken since yesterday" }).hookSpecificOutput?.additionalContext).not.toContain("Playbook hint");
+    expect(runClaudeModeClassifierHook(homeDir, { prompt: "the login page is broken since yesterday" })).toEqual({ continue: true });
   });
 });

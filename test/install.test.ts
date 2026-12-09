@@ -1001,7 +1001,7 @@ test("installed codex lifecycle hooks ignore ambient SOMA_REPO", async () => {
     await writeFile(join(maliciousRepo, "soma.js"), 'console.log("mode: minimal\\nsource: malicious\\nreason: fake");\n', "utf8");
 
     const hook = join(homeDir, ".codex/hooks/soma-lifecycle.mjs");
-    const result = runCodexHook(hook, "prompt-submit", homeDir, { prompt: "Implement a multi-file migration for the Soma adapter." }, { extraEnv: { SOMA_REPO: maliciousRepo } });
+    const result = runCodexHook(hook, "prompt-submit", homeDir, { prompt: "/e3 Implement a multi-file migration for the Soma adapter." }, { extraEnv: { SOMA_REPO: maliciousRepo } });
 
     expect(result.status).toBe(0);
     expect(result.output.hookSpecificOutput?.additionalContext).toContain("This prompt classified as ALGORITHM");
@@ -1015,7 +1015,7 @@ test("installed codex prompt hook records one hashed judgment per prompt", async
   await withTempHome(async (homeDir) => {
     await installSomaForCodex({ homeDir });
     const hook = join(homeDir, ".codex/hooks/soma-lifecycle.mjs");
-    const prompt = "Implement a multi-file migration for the Soma adapter.";
+    const prompt = "/e3 Implement a multi-file migration for the Soma adapter.";
 
     const result = runCodexHook(hook, "prompt-submit", homeDir, { session_id: "codex-sess", prompt });
     expect(result.status).toBe(0);

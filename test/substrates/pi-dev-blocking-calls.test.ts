@@ -141,7 +141,7 @@ test("the generated extension records one hashed judgment per prompt, like the C
     const { renderPromptClassificationContext } = (await import(file)) as { renderPromptClassificationContext: (prompt: string, session?: string) => string };
 
     const prompt = "tell me a joke about penguins in the alps";
-    expect(renderPromptClassificationContext(prompt, "pi-sess")).toContain("Soma: NATIVE (auto)");
+    expect(renderPromptClassificationContext(prompt, "pi-sess")).toBe("");
 
     const ledger = join(root, ".soma/memory/STATE/judgments/ledger.jsonl");
     let raw = "";

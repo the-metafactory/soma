@@ -475,16 +475,16 @@ test("cli classifies Algorithm prompt effort", async () => {
     "algorithm",
     "classify",
     "--prompt",
-    "Port a multi-file PAI adapter into Soma",
+    "/e3 Port a multi-file PAI adapter into Soma",
   ]);
 
   expect(output).toContain("mode: algorithm");
   expect(output).toContain("effort: E3");
-  expect(output).toContain("source: auto");
+  expect(output).toContain("source: explicit");
 });
 
 test("cli emits Algorithm classification as JSON", async () => {
-  const output = await runSomaCli(["algorithm", "classify", "--prompt", "Port a multi-file PAI adapter into Soma", "--json"]);
+  const output = await runSomaCli(["algorithm", "classify", "--prompt", "/e3 Port a multi-file PAI adapter into Soma", "--json"]);
   const classification = JSON.parse(output) as { mode: string; effort: string };
 
   expect(classification.mode).toBe("algorithm");

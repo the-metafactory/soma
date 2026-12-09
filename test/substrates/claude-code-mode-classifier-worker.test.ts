@@ -14,7 +14,7 @@ import { installSomaForClaudeCode } from "../fixtures/shared-runtime";
 const HOOK_REL = ".claude/hooks/soma/soma-mode-classifier.mjs";
 const CONFIG_REL = ".claude/hooks/soma/soma-mode-classifier.config.json";
 const FAIL_OPEN = "Soma mode classifier unavailable; continue natively";
-const PROMPT = { hook_event_name: "UserPromptSubmit", session_id: "worker-sess", prompt: "Implement a multi-file migration for the adapter" };
+const PROMPT = { hook_event_name: "UserPromptSubmit", session_id: "worker-sess", prompt: "/e3 Implement a multi-file migration for the adapter" };
 
 interface ClassifierConfig {
   somaHome: string;

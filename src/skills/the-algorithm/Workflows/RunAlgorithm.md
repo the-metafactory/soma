@@ -62,7 +62,7 @@ colons. If parsing or applying an operation fails, the batch reports
 `no ops recorded`: none of its operations are saved to the run, although a
 verification-gate refusal may still emit diagnostic telemetry.
 
-`algorithm classify` decides MINIMAL, NATIVE, or ALGORITHM and maps Algorithm prompts to E1-E5. `algorithm new` uses the same classifier when `--effort` is omitted; explicit `/eN`, `EN`, or `--effort EN` overrides classification.
+`algorithm classify` returns ALGORITHM with a tier only for an explicit `/eN` or `EN` token; every other prompt is MINIMAL or NATIVE. `algorithm new` uses the same classifier when `--effort` is omitted; `--effort EN` overrides it.
 
 `algorithm advance` is the deterministic gate. If required capabilities, capability invocation evidence, plan steps, build changes, verification, or learning are missing, Soma rejects the transition and the substrate must fill the missing state before trying again.
 

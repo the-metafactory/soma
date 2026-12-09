@@ -122,7 +122,7 @@ function parseClassification(output) {
   try {
     return JSON.parse(output);
   } catch {
-    return { mode: "algorithm", effort: "E3", source: "fail-safe", reason: "Classifier returned invalid JSON." };
+    return undefined;
   }
 }
 
@@ -131,35 +131,17 @@ function truncateDetails(text, maxLength = 500) {
   return `${text.slice(0, maxLength)}...`;
 }
 
+// Only an effort the principal set (an explicit /e1 to /e5 token) reaches the
+// model. Without one, process depth is the model's choice and this prints
+// nothing; the classification still feeds the statusline and the judge ledger.
 function renderModeContext(classification) {
-  const mode = String(classification.mode || "algorithm").toLowerCase();
-  const effort = typeof classification.effort === "string" ? classification.effort : "";
-  const source = classification.source || "unknown";
+  if (classification.source !== "explicit" || typeof classification.effort !== "string") return "";
   const reason = classification.reason || "No classifier reason returned.";
-  const label = effort ? `${mode.toUpperCase()} ${effort}` : mode.toUpperCase();
-  const lines = [
-    `Soma MODE: ${label} (${source}).`,
+  return [
+    `Soma MODE: ALGORITHM ${classification.effort} (explicit).`,
     `Classifier reason: ${reason}`,
-  ];
-
-  if (mode === "algorithm") {
-    lines.push(
-      `Use the Algorithm rendering contract for ${effort || "E3"} work.`,
-      "Do not downshift to native execution unless the principal explicitly overrides this classification.",
-    );
-  } else if (mode === "native") {
-    lines.push(
-      "Use the substrate-native workflow; do not start an Algorithm run unless the principal explicitly asks for one.",
-      "Do not upshift to Algorithm only because Soma is installed.",
-    );
-  } else {
-    lines.push(
-      "Treat this as a minimal acknowledgement or small conversational turn.",
-      "Do not start an Algorithm run or expand scope unless the principal explicitly asks.",
-    );
-  }
-
-  return lines.join("\n");
+    `Use the Algorithm rendering contract for ${classification.effort} work.`,
+  ].join("\n");
 }
 
 // The classifier's playbook hint names a card only when prompt text names its
@@ -215,15 +197,15 @@ async function main() {
     // The newline keeps the reason as the CLI's stderr line read before.
     if (result.error !== undefined) emitFailOpen(`${result.error}\n`);
     classification = parseClassification(result.output);
+    if (classification === undefined) emitFailOpen("Classifier returned invalid JSON.");
   }
   // Feed the per-session statusline state (best-effort; never blocks output).
   writeStatuslineModeState(config, sessionId, classification);
+  const additionalContext = [renderModeContext(classification), renderCardHint(config, classification)].filter(Boolean).join("\n");
+  if (!additionalContext) emitAndExit({ continue: true });
   emitAndExit({
     continue: true,
-    hookSpecificOutput: {
-      hookEventName: "UserPromptSubmit",
-      additionalContext: [renderModeContext(classification), renderCardHint(config, classification)].filter(Boolean).join("\n"),
-    },
+    hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext },
   });
 }
 

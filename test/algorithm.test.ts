@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { addAlgorithmCapabilities, advanceAlgorithmRun, advanceAlgorithmRunUntil, createAlgorithmRun, recordAlgorithmLearning, recordAlgorithmObservation, applyAlgorithmBatch, setAlgorithmPlan, updateAlgorithmPlanStep, verifyAlgorithmCriterion } from "../src/algorithm/algorithm";
-import { classifyAlgorithmPrompt } from "../src/algorithm/algorithm-classifier";
+import { ALGORITHM_CLASSIFIER_CONTRACT, classifyAlgorithmPrompt } from "../src/algorithm/algorithm-classifier";
 import { getCriteria } from "../src/vsa/index";
 import { getRunPhase } from "../src/algorithm/algorithm-lifecycle";
 import { recordAlgorithmCapabilityInvocation, registerAlgorithmCapabilityDefinition, registerAlgorithmCapabilityDefinitions, removeAlgorithmCapabilitySelection, selectAlgorithmCapability } from "../src/algorithm/algorithm-capabilities";
@@ -117,7 +117,7 @@ test("creates deterministic Algorithm runs around VSA criteria", () => {
   expect(getRunPhase(run)).toBe("observe");
   expect(run.effort).toBe("E1");
   expect(run.effortSource).toBe("auto");
-  expect(run.classificationReason).toContain("E1");
+  expect(run.classificationReason).toContain("No explicit effort token");
   expect(run.vsa.frontmatter.phase).toBe("observe");
   expect(getCriteria(run.vsa)[0]?.status).toBe("open");
   expect(run.decisions[0]?.text).toContain("Bring ledger state current");
@@ -136,54 +136,59 @@ test("generates date-first Algorithm run ids", () => {
   expect(run.id).toMatch(/^20260514_alg_[a-f0-9]{8}$/);
 });
 
-test("classifies prompts into Algorithm mode and effort tiers", () => {
-  expect(classifyAlgorithmPrompt("ok")).toMatchObject({
-    mode: "minimal",
-    source: "auto",
-  });
-  expect(classifyAlgorithmPrompt("ok thanks")).toMatchObject({
-    mode: "minimal",
-    source: "auto",
-  });
-  expect(classifyAlgorithmPrompt("great, that works nicely")).toMatchObject({
-    mode: "minimal",
-    source: "auto",
-  });
-  expect(classifyAlgorithmPrompt("what's next?")).toMatchObject({
-    mode: "native",
-    source: "auto",
-  });
-  expect(classifyAlgorithmPrompt("what time is it")).toMatchObject({
-    mode: "native",
-    source: "auto",
-  });
-  expect(classifyAlgorithmPrompt("run the tests")).toMatchObject({
-    mode: "native",
-    source: "auto",
-  });
-  expect(classifyAlgorithmPrompt("how does PAI handle the classification?")).toMatchObject({
-    mode: "native",
-    source: "auto",
-  });
-  expect(classifyAlgorithmPrompt("Implement a multi-file migration for the adapter")).toMatchObject({
-    mode: "algorithm",
-    effort: "E3",
-    source: "auto",
-  });
-  expect(
-    classifyAlgorithmPrompt(
-      "Identify a genuinely surprising, telos-aligned outcome of Jens-Christian's AI-consulting work, with clear reasoning and implications.",
-    ),
-  ).toMatchObject({
-    mode: "algorithm",
-    effort: "E2",
-    source: "auto",
-  });
+test("classifies minimal acknowledgements and leaves every other prompt native", () => {
+  for (const prompt of ["ok", "ok thanks", "great, that works nicely"]) {
+    expect(classifyAlgorithmPrompt(prompt)).toMatchObject({ mode: "minimal", source: "auto" });
+  }
+  for (const prompt of ["what's next?", "run the tests", "how does PAI handle the classification?"]) {
+    expect(classifyAlgorithmPrompt(prompt)).toMatchObject({ mode: "native", source: "auto" });
+  }
   expect(classifyAlgorithmPrompt("/e4 redesign the policy enforcement architecture")).toMatchObject({
     mode: "algorithm",
     effort: "E4",
     source: "explicit",
   });
+});
+
+test("the classifier contract holds no keyword tier or mode rules", () => {
+  expect(ALGORITHM_CLASSIFIER_CONTRACT).not.toHaveProperty("tierRules");
+  expect(ALGORITHM_CLASSIFIER_CONTRACT).not.toHaveProperty("algorithmPatterns");
+});
+
+test("words that once picked a tier no longer pick a mode or a tier", () => {
+  const prompts = [
+    "Implement a multi-file migration for the adapter",
+    "Identify a genuinely surprising, telos-aligned outcome of the consulting work, with clear reasoning and implications.",
+    "give me a comprehensive list of colours",
+    "is this a comprehensive answer?",
+    "an exhaustive review with no time pressure",
+    "what does the architecture diagram show",
+    "rename the architecture folder",
+    "deep breath, then fix the typo",
+    "the migration script printed a warning",
+    "port 8080 is busy",
+    "bump the adapter version",
+    "restart the daemon",
+    "fix the framework import",
+    "refactor this one variable name",
+    "add a test for the date helper",
+    "verify the link works",
+    "the doctrine file has a typo",
+    "whole system restart, please",
+    "update the policy enforcement comment",
+    "summarize the cross-cutting concerns in one line",
+  ];
+  expect(prompts).toHaveLength(20);
+  for (const prompt of prompts) {
+    const classification = classifyAlgorithmPrompt(prompt);
+    expect(classification).toMatchObject({ mode: "native", source: "auto" });
+    expect(classification.effort).toBeUndefined();
+  }
+});
+
+test("an explicit effort token still forces the tier", () => {
+  expect(classifyAlgorithmPrompt("/e3 fix it")).toMatchObject({ mode: "algorithm", effort: "E3", source: "explicit" });
+  expect(classifyAlgorithmPrompt("e5 comprehensive migration")).toMatchObject({ mode: "algorithm", effort: "E5", source: "explicit" });
 });
 
 test("a prompt no pattern claims stays native: the Algorithm is invoked, not defaulted", () => {
