@@ -51,19 +51,19 @@ const PRINCIPLE_NUDGES: readonly ToolNudgeRule[] = [
   {
     tool: "^(Agent|Task)$",
     file: `${PRINCIPLE_ROOT}/own-delegated-work.md`,
-    text: "A subagent just reported. Read {path} before you relay or act on its result.",
+    text: "A subagent just reported. Its report is a claim: verify it against the diff or output it produced before you relay or act on it (principle: {path}).",
   },
   {
     tool: "^Bash$",
     command: String.raw`^gh\s+(?:pr\s+(?:view|checks)\b|api\b[^\n]*\/(?:comments|reviews)\b)`,
     file: `${PRINCIPLE_ROOT}/weigh-review-findings-on-merit.md`,
-    text: "This output may carry automated review findings. Read {path} and weigh each one on its merits.",
+    text: "This output may carry automated review findings. Each finding needs its own decision before you change code: fix it, dismiss it with a concrete reason, or ask (principle: {path}).",
   },
   {
     tool: "^Bash$",
     command: String.raw`^(?:git\s+(?:-C\s+\S+\s+)*commit\b|gh\s+pr\s+create\b)`,
     file: `${PRINCIPLE_ROOT}/verify-before-claiming.md`,
-    text: "You committed or opened a PR. Read {path} before you call the work done.",
+    text: "You committed or opened a PR. A claim that the work is done needs probe output from this turn beside it (principle: {path}).",
   },
 ];
 
