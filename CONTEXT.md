@@ -619,7 +619,7 @@ Authority: [#1213](https://github.com/the-metafactory/soma/issues/1213).
 
 To **retire** a skill is to remove it from its pack or home. It is not archived beside the live skills, nor kept projected under a deprecation mark; the history is the record.
 
-To **merge** two overlapping skills is to keep one, the **survivor**, and retire the other after its unique lines and its trigger phrases move into the survivor. The survivor is the one whose contract matches the tools that exist today.
+To **merge** two overlapping skills is to keep one, the **survivor**, and retire the other after its unique lines and its trigger phrases move into the survivor. The survivor is the one whose contract matches the tools that exist today; when both or neither match, the principal picks it.
 
 **Not synonyms:** Do not say `deprecate`, `archive` or `evict` for retire, or `consolidate` for merge.
 
