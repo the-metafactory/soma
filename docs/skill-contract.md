@@ -10,7 +10,7 @@ A skill file states what good looks like and leaves the method to the model. A p
 | `Tools` | Exact commands, paths, flags and API shapes. |
 | `Guards` | Security, permission, evidence and review boundaries. |
 | `Facts and gotchas` | Environment facts and domain knowledge, with date and evidence where they can go stale. |
-| `Route notes (model: …)` | Optional. A known-good route for a named weaker or unattended model. Steps and model names belong here and nowhere else. A route note that no longer changes the result on its model is deleted. |
+| `Route notes (model: …)` | Optional. A known-good route for a named weaker or unattended model. Steps and model names belong here and nowhere else. A route note that no longer changes the result on its model is deleted; `bun run route-notes` (docs/ablation.md) proposes which. |
 
 ## `soma skill check`
 
