@@ -9,7 +9,7 @@ criteria structure.
   Reconcile merges back. The master VSA remains the durable source of truth.
 - **Changelog entries require all four fields.** Use `conjectured`,
   `refuted by`, `learned`, and `criterion now` in that order. If one is
-  missing, record a Decision instead.
+  missing, record a Decision instead; `soma vsa append` refuses a partial one.
 - **Project VSAs upgrade to E3+.** A long-lived project VSA must not be
   structurally downgraded by one small task.
 - **Empty sections do not appear.** Required sections must be populated;
@@ -18,7 +18,7 @@ criteria structure.
   Principles should become probe-able `Anti:` ISCs where relevant.
 - **Experiential goals need antecedents.** Art, design, writing, brand, and
   other "has to land" work needs at least one `Antecedent:` ISC.
-- **Reconcile is deterministic.** Unknown ISC IDs abort. Structural changes such
-  as splitting criteria belong in the master before reconcile runs.
+- **Reconcile is deterministic.** A criterion the master lacks is added, not
+  refused, so split or renumber criteria in the master before reconcile runs.
 - **Executable contracts win over prose.** Parser, serializer, accessor, and
   workflow tests are canonical when prose drifts.

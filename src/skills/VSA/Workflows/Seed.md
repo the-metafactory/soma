@@ -134,7 +134,7 @@ Emit `review_required: true` in the report. Seed is a **draft** — the human-au
 
 - **Does not invent fiction.** If the README is empty, the Vision section is empty. Don't fabricate to make the doc look complete.
 - **Does not score AI-generated content.** Seed produces stubs; Interview produces depth.
-- **Does not run CheckCompleteness.** Seeded VSAs are explicitly partial; running CheckCompleteness against a seeded VSA at E4 will fail by design.
+- **Does not run `soma vsa check`.** Seeded VSAs are explicitly partial; checking a seeded VSA at E4 fails by design.
 - **Does not commit.** Seed writes the file; the user decides when to commit.
 
 ## Failure modes

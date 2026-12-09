@@ -6,12 +6,24 @@ It is not a three-way merge and it does not try to infer author intent from
 free-form prose.
 
 The source of truth remains the master VSA under
-`<soma-home>/isa/<slug>.md`. Feature VSAs are derived views. They may
+`<soma-home>/vsa/<slug>.md` (`isa/` in a home created before the rename). Feature VSAs are derived views. They may
 contribute criterion status, criterion evidence, Decisions, Changelog,
 Verification entries, and new non-conflicting sections. They do not replace the
 master document wholesale.
 
 ## Interface
+
+From the command line:
+
+```bash
+soma vsa reconcile <slug> <feature-vsa-path> [--on-conflict <policy>] [--dry-run] [--json]
+```
+
+It prints which criteria, sections and log entries merged and every conflict
+with its resolution. A conflict resolved as `error` writes nothing and exits 1.
+`--dry-run` computes the same report without writing the master or logging an
+event. A master or feature file that cannot be read fails with its path. The
+feature file is not moved afterwards.
 
 The file-backed function lives in `src/vsa/vsa-reconcile.ts`:
 
@@ -19,11 +31,11 @@ The file-backed function lives in `src/vsa/vsa-reconcile.ts`:
 reconcileVsa(slug, feature, options)
 ```
 
-- `slug` identifies the master VSA in `<soma-home>/isa/<slug>.md`.
-- `feature` is either a parsed `IdealStateArtifact` or a path to a feature VSA.
+- `slug` identifies the master VSA in `<soma-home>/vsa/<slug>.md`.
+- `feature` is either a parsed `VerificationStateArtifact` or a path to a feature VSA.
 - `options.onConflict` can force a policy for tests or explicit callers.
 - without an override, the default policy is read from
-  `<soma-home>/isa/config.json`:
+  `<soma-home>/vsa/config.json`:
 
 ```json
 {
@@ -33,7 +45,7 @@ reconcileVsa(slug, feature, options)
 
 Valid policies are `error`, `prefer-master`, and `prefer-feature`.
 
-Every file-backed reconcile appends an `isa.reconcile` event to
+Every file-backed reconcile that is not a dry run appends an `isa.reconcile` event to
 `memory/STATE/events.jsonl` with a full conflict report.
 
 ## Merge Rules

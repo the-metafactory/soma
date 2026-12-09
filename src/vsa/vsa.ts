@@ -15,6 +15,7 @@ import {
   renderCriteriaMarkdown,
 } from "./vsa-accessors";
 import { parseVsa, parseVsaRecordedFields, serializeVsa, type VsaRecordedFields } from "./vsa-parse";
+import { buildVsaAppendEntry, type VsaAppendField, type VsaAppendKind } from "./vsa-append";
 import { appendSomaMemoryEvent } from "../events/index";
 import { TIER_REQUIRED_SECTIONS, evaluateCompleteness, type CompletenessReport } from "./vsa-schema";
 import type { AlgorithmEffortTier, AlgorithmPhase, SubstrateId } from "../core/types";
@@ -106,6 +107,68 @@ export async function readVsa(slug: string, options: VsaLibraryOptions = {}): Pr
   const path = vsaPath(somaHome, slug);
   const raw = await readFile(path, "utf8");
   return parseVsa(raw, path, { somaHome });
+}
+
+/** A VSA file that could not be read or parsed; the message names its path. */
+export class VsaFileReadError extends Error {
+  readonly path: string;
+
+  constructor(path: string, action: "read" | "parse", cause: unknown) {
+    const detail = cause instanceof Error && "code" in cause && typeof cause.code === "string"
+      ? cause.code
+      : cause instanceof Error ? cause.message : String(cause);
+    super(`Cannot ${action} VSA ${path}: ${detail}`, { cause });
+    this.name = "VsaFileReadError";
+    this.path = path;
+  }
+}
+
+/** Reads and parses the VSA at `path`; any failure is a {@link VsaFileReadError}. */
+export async function readVsaAt(path: string, somaHome: string): Promise<VerificationStateArtifact> {
+  let raw: string;
+  try {
+    raw = await readFile(path, "utf8");
+  } catch (error: unknown) {
+    throw new VsaFileReadError(path, "read", error);
+  }
+  try {
+    return parseVsa(raw.replaceAll("\r\n", "\n"), path, { somaHome });
+  } catch (error: unknown) {
+    throw new VsaFileReadError(path, "parse", error);
+  }
+}
+
+export interface AppendVsaEntryResult {
+  path: string;
+  section: VsaUpdateSection;
+  /** The log line as written, or as it would be written on a dry run. */
+  line: string;
+  written: boolean;
+}
+
+/**
+ * Validates one Decisions, Changelog or Verification entry against the VSA
+ * `slug` and appends it as `- <timestamp> [<phase>] <text>`, setting
+ * `updated`. The phase defaults to the VSA's own. Refuses a partial entry
+ * (see `buildVsaAppendEntry`) before anything is written.
+ */
+export async function appendVsaEntry(
+  slug: string,
+  kind: VsaAppendKind,
+  fields: Partial<Record<VsaAppendField, string>>,
+  options: VsaLibraryOptions & { phase?: AlgorithmPhase; timestamp?: string; dryRun?: boolean } = {},
+): Promise<AppendVsaEntryResult> {
+  const somaHome = resolveSomaHome(options);
+  const path = vsaPath(somaHome, slug);
+  const isa = await readVsaAt(path, somaHome);
+  const entry = buildVsaAppendEntry(isa, kind, fields);
+  const timestamp = options.timestamp ?? new Date().toISOString();
+  const phase = options.phase ?? isa.frontmatter.phase;
+  const line = `- ${timestamp} [${phase}] ${entry.text}`;
+  if (options.dryRun === true) return { path, section: entry.section, line, written: false };
+  const updated = SECTION_ACCESSOR[entry.section](isa, { timestamp, phase, text: entry.text });
+  await writeVsa(slug, { ...updated, frontmatter: { ...updated.frontmatter, updated: timestamp } }, options);
+  return { path, section: entry.section, line, written: true };
 }
 
 export async function readVsaRecordedFields(slug: string, options: VsaLibraryOptions = {}): Promise<VsaRecordedFields> {

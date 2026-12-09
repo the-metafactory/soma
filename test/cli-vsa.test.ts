@@ -1,10 +1,10 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { runVsaCli } from "../src/cli/vsa";
 import { bootstrapSomaHome } from "../src/flows/index";
-import { scaffoldVsa } from "../src/vsa/index";
+import { scaffoldVsa, vsaPath } from "../src/vsa/index";
 
 async function withSomaHome<T>(fn: (homeDir: string) => Promise<T>): Promise<T> {
   const homeDir = await mkdtemp(join(tmpdir(), "soma-cli-vsa-"));
@@ -262,4 +262,205 @@ test("rejects unknown flag", async () => {
     expect(result.exitCode).toBe(2);
     expect(result.text).toContain("Unknown flag");
   });
+});
+
+const MASTER = [
+  "---",
+  "task: Ship the feature",
+  "effort: E1",
+  "phase: build",
+  "progress: 0/2",
+  "verified: false",
+  "updated: 2026-12-01T00:00:00.000Z",
+  "---",
+  "",
+  "## Goal",
+  "",
+  "Ship the feature.",
+  "",
+  "## Checkpoints",
+  "",
+  "- [ ] ISC-1: The command prints the report",
+  "- [ ] ISC-2: Anti: no file outside the VSA changes",
+  "",
+].join("\n");
+
+const FEATURE = [
+  "<!-- EPHEMERAL FEATURE FILE — derived from master. -->",
+  "---",
+  "task: Ship the feature",
+  "effort: E1",
+  "phase: verify",
+  "progress: 1/1",
+  "verified: true",
+  "updated: 2026-12-02T00:00:00.000Z",
+  "---",
+  "",
+  "## Goal",
+  "",
+  "Ship the feature.",
+  "",
+  "## Checkpoints",
+  "",
+  "- [x] ISC-1: The command prints the report",
+  "",
+  "## Decisions",
+  "",
+  "- 2026-12-02T10:00:00.000Z [build] Print the report as a table",
+  "",
+].join("\n");
+
+async function withMaster<T>(fn: (homeDir: string, path: string) => Promise<T>): Promise<T> {
+  return withSomaHome(async (homeDir) => {
+    const path = vsaPath(join(homeDir, ".soma"), "ship");
+    await scaffoldVsa({ homeDir, slug: "ship", goal: "G", effort: "E1" });
+    await writeFile(path, MASTER, "utf8");
+    return fn(homeDir, path);
+  });
+}
+
+test("soma vsa append writes a decision line in the VSA's phase", async () => {
+  await withMaster(async (homeDir, path) => {
+    const result = await runVsaCli(["append", "ship", "decision", "--text", "refined: split ISC-1", "--home-dir", homeDir]);
+    expect(result.exitCode).toBe(0);
+    const written = await readFile(path, "utf8");
+    expect(written).toMatch(/## Decisions\n\n- \S+ \[build\] refined: split ISC-1/);
+  });
+});
+
+test("soma vsa append refuses a partial changelog entry and names the missing fields", async () => {
+  await withMaster(async (homeDir, path) => {
+    const result = await runVsaCli([
+      "append", "ship", "changelog",
+      "--conjectured", "one table fits", "--criterion-now", "ISC-1 unchanged",
+      "--home-dir", homeDir,
+    ]);
+    expect(result.exitCode).toBe(1);
+    expect(result.text).toContain("missing --refuted-by, --learned");
+    expect(await readFile(path, "utf8")).toBe(MASTER);
+  });
+});
+
+test("soma vsa append writes a complete changelog entry on one line", async () => {
+  await withMaster(async (homeDir, path) => {
+    const result = await runVsaCli([
+      "append", "ship", "changelog",
+      "--conjectured", "one table fits", "--refuted-by", "80-column terminals wrap it",
+      "--learned", "width matters", "--criterion-now", "ISC-1 unchanged",
+      "--phase", "learn", "--home-dir", homeDir,
+    ]);
+    expect(result.exitCode).toBe(0);
+    expect(await readFile(path, "utf8")).toContain(
+      "[learn] conjectured: one table fits | refuted by: 80-column terminals wrap it | learned: width matters | criterion now: ISC-1 unchanged",
+    );
+  });
+});
+
+test("soma vsa append verification refuses a criterion the VSA lacks and leaves status alone", async () => {
+  await withMaster(async (homeDir, path) => {
+    const unknown = await runVsaCli(["append", "ship", "verification", "--criterion", "ISC-9", "--probe", "cli", "--evidence", "ok", "--home-dir", homeDir]);
+    expect(unknown.exitCode).toBe(1);
+    expect(unknown.text).toContain("criterion ISC-9 is not in ship");
+    const known = await runVsaCli(["append", "ship", "verification", "--criterion", "ISC-1", "--probe", "cli", "--evidence", "exit 0", "--home-dir", homeDir]);
+    expect(known.exitCode).toBe(0);
+    const written = await readFile(path, "utf8");
+    expect(written).toContain("ISC-1 (cli): exit 0");
+    expect(written).toContain("- [ ] ISC-1: The command prints the report");
+  });
+});
+
+test("soma vsa append --dry-run writes nothing", async () => {
+  await withMaster(async (homeDir, path) => {
+    const result = await runVsaCli(["append", "ship", "decision", "--text", "x", "--dry-run", "--home-dir", homeDir]);
+    expect(result.exitCode).toBe(0);
+    expect(result.text).toContain("[dry-run]");
+    expect(await readFile(path, "utf8")).toBe(MASTER);
+  });
+});
+
+test("soma vsa reconcile merges a feature file and a second run changes nothing", async () => {
+  await withMaster(async (homeDir, path) => {
+    const featurePath = join(homeDir, "feature.md");
+    await writeFile(featurePath, FEATURE, "utf8");
+    const first = await runVsaCli(["reconcile", "ship", featurePath, "--home-dir", homeDir]);
+    expect(first.exitCode).toBe(0);
+    expect(first.text).toContain(": changed (policy error)");
+    expect(first.text).toContain("criteria merged: ISC-1");
+    const afterFirst = await readFile(path, "utf8");
+    expect(afterFirst).toContain("- [x] ISC-1: The command prints the report");
+    expect(afterFirst).toContain("Print the report as a table");
+
+    const second = await runVsaCli(["reconcile", "ship", featurePath, "--home-dir", homeDir]);
+    expect(second.exitCode).toBe(0);
+    expect(second.text).toContain(": unchanged (policy error)");
+    expect(await readFile(path, "utf8")).toBe(afterFirst);
+    expect(await Bun.file(featurePath).exists()).toBe(true);
+  });
+});
+
+test("soma vsa reconcile --dry-run reports the merge without writing", async () => {
+  await withMaster(async (homeDir, path) => {
+    const featurePath = join(homeDir, "feature.md");
+    await writeFile(featurePath, FEATURE, "utf8");
+    const result = await runVsaCli(["reconcile", "ship", featurePath, "--dry-run", "--json", "--home-dir", homeDir]);
+    expect(result.exitCode).toBe(0);
+    const parsed = JSON.parse(result.text) as { applied: boolean; report: { changed: boolean; mergedCriteria: string[] } };
+    expect(parsed.applied).toBe(false);
+    expect(parsed.report.changed).toBe(true);
+    expect(parsed.report.mergedCriteria).toEqual(["ISC-1"]);
+    expect(await readFile(path, "utf8")).toBe(MASTER);
+  });
+});
+
+test("soma vsa reconcile refuses a conflict under the error policy and writes nothing", async () => {
+  await withMaster(async (homeDir, path) => {
+    const featurePath = join(homeDir, "feature.md");
+    await writeFile(featurePath, FEATURE.replace("- [x] ISC-1: The command prints the report", "- [x] ISC-1: The command prints JSON"), "utf8");
+    const result = await runVsaCli(["reconcile", "ship", featurePath, "--home-dir", homeDir]);
+    expect(result.exitCode).toBe(1);
+    expect(result.text).toContain("refused: 1 conflict(s) under policy error");
+    expect(result.text).toContain("criterion-text ISC-1: error");
+    expect(await readFile(path, "utf8")).toBe(MASTER);
+  });
+});
+
+test("soma vsa append and reconcile fail with the path of a VSA they cannot read", async () => {
+  await withMaster(async (homeDir, path) => {
+    const missingFeature = join(homeDir, "absent.md");
+    const noFeature = await runVsaCli(["reconcile", "ship", missingFeature, "--home-dir", homeDir]);
+    expect(noFeature.exitCode).toBe(1);
+    expect(noFeature.text).toBe(`Cannot read VSA ${missingFeature}: ENOENT\n`);
+
+    const missingMaster = vsaPath(join(homeDir, ".soma"), "absent");
+    const noMaster = await runVsaCli(["append", "absent", "decision", "--text", "x", "--home-dir", homeDir]);
+    expect(noMaster.exitCode).toBe(1);
+    expect(noMaster.text).toBe(`Cannot read VSA ${missingMaster}: ENOENT\n`);
+
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      await chmod(path, 0o000);
+      try {
+        const locked = await runVsaCli(["append", "ship", "decision", "--text", "x", "--home-dir", homeDir]);
+        expect(locked.exitCode).toBe(1);
+        expect(locked.text).toBe(`Cannot read VSA ${path}: EACCES\n`);
+        const lockedMaster = await runVsaCli(["reconcile", "ship", missingFeature, "--home-dir", homeDir]);
+        expect(lockedMaster.text).toContain(`Cannot read VSA ${path}: EACCES`);
+      } finally {
+        await chmod(path, 0o644);
+      }
+    }
+  });
+});
+
+test("every soma vsa verb the VSA skill names is a verb the CLI runs", async () => {
+  const skillDir = join(import.meta.dir, "..", "src", "skills", "VSA");
+  const files = (await readdir(skillDir, { recursive: true })).filter((name) => name.endsWith(".md"));
+  const verbs = new Set<string>();
+  for (const name of files) {
+    for (const match of (await readFile(join(skillDir, name), "utf8")).matchAll(/soma vsa ([a-z]+)/g)) verbs.add(match[1]);
+  }
+  expect([...verbs].sort()).toEqual(expect.arrayContaining(["append", "check", "reconcile"]));
+  for (const verb of verbs) {
+    const result = await runVsaCli([verb, "--help-probe"]);
+    expect(result.text).not.toContain("Unknown soma vsa action");
+  }
 });

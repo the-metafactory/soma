@@ -131,6 +131,8 @@ export interface VsaSkillInstallResult {
   action: VsaSkillInstallAction;
   filesWritten: string[];
   filesPreservedUserAdditions: string[];
+  /** Files an earlier install wrote, the source no longer ships, and nobody edited; deleted by this install. */
+  filesRemoved?: string[];
   upgradeMarker?: string;
 }
 

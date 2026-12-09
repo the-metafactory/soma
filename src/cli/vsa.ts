@@ -1,8 +1,16 @@
 import { mkdir, readFile, rename, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
+  VSA_APPEND_FIELDS,
+  VsaFileReadError,
+  VsaReconcileConflictError,
+  appendVsaEntry,
   checkCompleteness,
   getActiveVsa,
+  hasErrorConflict,
+  isVsaAppendKind,
+  readVsaAt,
+  reconcileVsa,
   vsaDir,
   vsaPath,
   listAvailableTiers,
@@ -11,11 +19,16 @@ import {
   scaffoldVsa,
   setActiveVsa,
   type EffortTier,
+  type VerificationStateArtifact,
+  type VsaAppendField,
   type VsaListEntry,
+  type VsaConflictPolicy,
+  type VsaReconcileReport,
 } from "../vsa/index";
 import { checkProjectVsa } from "../vsa/vsa-project";
 import { installVsaSkill } from "../substrates/index";
 import { datePrefixSlug, isEnoent } from "../core/index";
+import { ALGORITHM_PHASES, type AlgorithmPhase } from "../core/types";
 
 /**
  * `soma vsa <action>` CLI surface (#36). Thin shell over the library
@@ -53,6 +66,10 @@ export async function runVsaCli(rawArgs: string[]): Promise<VsaCliResult> {
         return await runScaffold(args);
       case "check":
         return await runCheck(args);
+      case "append":
+        return await runAppend(args);
+      case "reconcile":
+        return await runReconcile(args);
       case "archive":
         return await runArchive(args);
       case "skill":
@@ -74,13 +91,24 @@ interface ParsedFlags {
   positional: string[];
 }
 
+const VALUE_FLAGS: ReadonlySet<string> = new Set([
+  "--home-dir",
+  "--soma-home",
+  "--slug",
+  "--effort",
+  "--goal",
+  "--phase",
+  "--on-conflict",
+  ...Object.values(VSA_APPEND_FIELDS).flat().map((field) => `--${field}`),
+]);
+
 function parseFlags(args: string[]): ParsedFlags {
   const options: VsaCliOptions = {};
   const flags: Record<string, string | boolean> = {};
   const positional: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (arg === "--home-dir" || arg === "--soma-home" || arg === "--slug" || arg === "--effort" || arg === "--goal" || arg === "--phase") {
+    if (VALUE_FLAGS.has(arg)) {
       if (i + 1 >= args.length) throw new Error(`${arg} requires a value.`);
       const value = args[i + 1];
       if (arg === "--home-dir") options.homeDir = value;
@@ -122,7 +150,7 @@ function parseSlugAction(args: string[], action: string): { slug: string; parsed
  * cli.ts top-level help renderer can re-use it instead of duplicating
  * subcommand strings (Sage round-1 maintainability suggestion).
  */
-export const VSA_USAGE_HEADER = "Usage: soma vsa <list|show|active|use|scaffold|check|archive|skill> [options]";
+export const VSA_USAGE_HEADER = "Usage: soma vsa <list|show|active|use|scaffold|check|append|reconcile|archive|skill> [options]";
 
 export const VSA_SUBCOMMAND_HELP: Record<string, string> = {
   list: "Usage: soma vsa list [--phase <phase>] [--active-only] [--home-dir <dir>] [--soma-home <dir>]",
@@ -132,6 +160,10 @@ export const VSA_SUBCOMMAND_HELP: Record<string, string> = {
   scaffold:
     "Usage: soma vsa scaffold --slug <name> --effort <E1|E2|E3|E4|E5> --goal <text> [--force] [--dry-run]",
   check: "Usage: soma vsa check <slug> [--home-dir <dir>] [--soma-home <dir>] | soma vsa check --project <repo-dir|VSA.md>",
+  append:
+    "Usage: soma vsa append <slug> decision --text <text> | changelog --conjectured <text> --refuted-by <text> --learned <text> --criterion-now <text> | verification --criterion <id> --probe <type> --evidence <text> [--phase <phase>] [--dry-run]",
+  reconcile:
+    "Usage: soma vsa reconcile <slug> <feature-vsa-path> [--on-conflict <error|prefer-master|prefer-feature>] [--dry-run] [--json]",
   archive: "Usage: soma vsa archive <slug> [--dry-run] [--home-dir <dir>] [--soma-home <dir>]",
   skill: "Usage: soma vsa skill upgrade [--dry-run] [--home-dir <dir>] [--soma-home <dir>]",
 };
@@ -329,6 +361,11 @@ async function runArchive(args: string[]): Promise<VsaCliResult> {
   return { exitCode: 0, text: `Archived ${slug} → ${archived}${activeSuffix}\n` };
 }
 
+function removedNote(removed: readonly string[] | undefined): string {
+  if (removed === undefined || removed.length === 0) return "";
+  return `; removed ${removed.join(", ")}`;
+}
+
 async function runSkill(args: string[]): Promise<VsaCliResult> {
   if (args.length === 0 || args[0] !== "upgrade") {
     const sub = args.length === 0 ? "" : args[0];
@@ -341,6 +378,105 @@ async function runSkill(args: string[]): Promise<VsaCliResult> {
   const result = await installVsaSkill({ ...parsed.options, force: true });
   return {
     exitCode: 0,
-    text: `VSA skill upgraded: ${result.action} (source ${result.sourceVersion}, runtime ${result.runtimeVersion ?? "(none)"})\n`,
+    text: `VSA skill upgraded: ${result.action} (source ${result.sourceVersion}, runtime ${result.runtimeVersion ?? "(none)"})${removedNote(result.filesRemoved)}\n`,
   };
+}
+
+async function runAppend(args: string[]): Promise<VsaCliResult> {
+  const result = parseSlugAction(args, "append");
+  if ("exitCode" in result) return result;
+  const { slug, parsed } = result;
+  const kind = parsed.positional.at(0);
+  if (kind === undefined || !isVsaAppendKind(kind)) {
+    return { exitCode: 1, text: `soma vsa append requires an entry kind: decision, changelog or verification.\n${VSA_SUBCOMMAND_HELP.append}\n` };
+  }
+  const phase = parsed.flags.phase;
+  if (typeof phase === "string" && !isAlgorithmPhase(phase)) {
+    return { exitCode: 1, text: `Invalid phase: '${phase}'. Must be one of ${ALGORITHM_PHASES.join(", ")}.\n` };
+  }
+  const fields: Partial<Record<VsaAppendField, string>> = {};
+  for (const field of VSA_APPEND_FIELDS[kind]) {
+    const value = parsed.flags[field];
+    if (typeof value === "string") fields[field] = value;
+  }
+  const dryRun = parsed.flags["dry-run"] === true;
+  try {
+    const appended = await appendVsaEntry(slug, kind, fields, {
+      ...parsed.options,
+      phase: typeof phase === "string" ? phase : undefined,
+      dryRun,
+    });
+    const verb = dryRun ? "[dry-run] Would append" : "Appended";
+    return { exitCode: 0, text: `${verb} to ${appended.section} in ${appended.path}:\n${appended.line}\n` };
+  } catch (error: unknown) {
+    if (error instanceof VsaFileReadError) return { exitCode: 1, text: `${error.message}\n` };
+    throw error;
+  }
+}
+
+function isAlgorithmPhase(value: string): value is AlgorithmPhase {
+  return (ALGORITHM_PHASES as readonly string[]).includes(value);
+}
+
+async function runReconcile(args: string[]): Promise<VsaCliResult> {
+  const result = parseSlugAction(args, "reconcile");
+  if ("exitCode" in result) return result;
+  const { slug, parsed } = result;
+  const featurePath = parsed.positional.at(0);
+  if (featurePath === undefined) return { exitCode: 1, text: `soma vsa reconcile requires <feature-vsa-path>.\n${VSA_SUBCOMMAND_HELP.reconcile}\n` };
+  const somaHome = resolveSomaHome(parsed.options);
+  const masterPath = vsaPath(somaHome, slug);
+  let feature: VerificationStateArtifact;
+  try {
+    await readVsaAt(masterPath, somaHome);
+    feature = await readVsaAt(featurePath, somaHome);
+  } catch (error: unknown) {
+    if (error instanceof VsaFileReadError) return { exitCode: 1, text: `${error.message}\n` };
+    throw error;
+  }
+  const onConflict = typeof parsed.flags["on-conflict"] === "string" ? parsed.flags["on-conflict"] : undefined;
+  const dryRun = parsed.flags["dry-run"] === true;
+  const json = parsed.flags.json === true;
+  try {
+    const merged = await reconcileVsa(slug, feature, {
+      ...parsed.options,
+      onConflict: onConflict as VsaConflictPolicy | undefined,
+      timestamp: new Date().toISOString(),
+      dryRun,
+    });
+    return { exitCode: hasErrorConflict(merged.report) ? 1 : 0, text: renderReconcile(masterPath, featurePath, merged.report, { dryRun, json }) };
+  } catch (error: unknown) {
+    if (error instanceof VsaReconcileConflictError) {
+      return { exitCode: 1, text: renderReconcile(masterPath, featurePath, error.report, { dryRun, json }) };
+    }
+    throw error;
+  }
+}
+
+function renderReconcile(
+  masterPath: string,
+  featurePath: string,
+  report: VsaReconcileReport,
+  mode: { dryRun: boolean; json: boolean },
+): string {
+  const blocked = hasErrorConflict(report);
+  if (mode.json) {
+    return `${JSON.stringify({ master: masterPath, feature: featurePath, dryRun: mode.dryRun, applied: !mode.dryRun && !blocked, report }, null, 2)}\n`;
+  }
+  const status = blocked
+    ? `refused: ${report.conflicts.filter((conflict) => conflict.resolution === "error").length} conflict(s) under policy ${report.policy}; master unchanged`
+    : `${mode.dryRun ? "[dry-run] would be " : ""}${report.changed ? "changed" : "unchanged"} (policy ${report.policy})`;
+  const lines = [
+    `${masterPath} <- ${featurePath}: ${status}`,
+    `  criteria merged: ${report.mergedCriteria.length === 0 ? "none" : report.mergedCriteria.join(", ")}`,
+    `  sections merged: ${report.mergedSections.length === 0 ? "none" : report.mergedSections.join(", ")}`,
+    `  log entries merged: ${report.mergedLogs.length}`,
+  ];
+  if (report.conflicts.length > 0) {
+    lines.push("  conflicts:");
+    for (const conflict of report.conflicts) {
+      lines.push(`    - ${conflict.kind} ${conflict.target}: ${conflict.resolution} (${conflict.detail})`);
+    }
+  }
+  return `${lines.join("\n")}\n`;
 }

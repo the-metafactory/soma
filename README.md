@@ -856,14 +856,23 @@ soma vsa scaffold --slug launch-plan --effort E2 --goal "Ship the launch plan wi
 soma vsa use <yyyy-mm-dd-launch-plan>
 soma vsa active
 soma vsa check <yyyy-mm-dd-launch-plan>
+soma vsa append <yyyy-mm-dd-launch-plan> decision --text "Ship behind a flag"
+soma vsa reconcile <yyyy-mm-dd-launch-plan> path/to/feature.md --dry-run
 ```
 
 `soma vsa scaffold` date-prefixes newly scaffolded slugs unless the slug is
 already date-prefixed. Use the slug printed by the scaffold command for
-`use`, `active`, and `check`.
+`use`, `active`, `check`, `append`, and `reconcile`.
 
-For parallel feature work, Soma can reconcile feature VSAs back into a master
-VSA by stable criterion IDs. See [docs/vsa-reconcile.md](docs/vsa-reconcile.md).
+`soma vsa check` reports each section the VSA's effort tier requires that is
+missing or empty; `--project` also requires Vision Levels 1 to 3.
+`soma vsa append` writes one Decisions, Changelog or Verification entry and
+refuses a partial one, naming the missing flag: a changelog entry needs
+`--conjectured`, `--refuted-by`, `--learned` and `--criterion-now`.
+
+For parallel feature work, `soma vsa reconcile` merges a feature VSA back into
+its master VSA by stable criterion IDs. See
+[docs/vsa-reconcile.md](docs/vsa-reconcile.md).
 
 ### The work graph
 

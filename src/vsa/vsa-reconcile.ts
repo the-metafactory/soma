@@ -57,6 +57,19 @@ export interface ReconcileVsaOptions extends VsaLibraryOptions {
   onConflict?: VsaConflictPolicy;
   timestamp?: string;
   substrate?: SubstrateId;
+  /** Compute the merge and its report without writing the master or logging an event. */
+  dryRun?: boolean;
+}
+
+/** A reconcile stopped by a conflict whose policy is `error`; the master is untouched. */
+export class VsaReconcileConflictError extends Error {
+  readonly report: VsaReconcileReport;
+
+  constructor(report: VsaReconcileReport) {
+    super(formatConflictError(report));
+    this.name = "VsaReconcileConflictError";
+    this.report = report;
+  }
 }
 
 type FeatureVsaInput = VerificationStateArtifact | string;
@@ -74,10 +87,11 @@ export async function reconcileVsa(
   const [policy, master, featureVsa] = await Promise.all([policyPromise, readVsa(slug, options), loadFeatureVsa(feature, somaHome)]);
   assertValidPolicy(policy);
   const result = reconcileVsaArtifacts(master, featureVsa, { onConflict: policy, timestamp: options.timestamp });
+  if (options.dryRun === true) return { ...result, path: master.sourcePath };
 
-  if (result.report.conflicts.some((conflict) => conflict.resolution === "error")) {
+  if (hasErrorConflict(result.report)) {
     await emitReconcileEvent(somaHome, options, slug, result.report, undefined);
-    throw new Error(formatConflictError(result.report));
+    throw new VsaReconcileConflictError(result.report);
   }
 
   const write = await writeVsa(slug, result.isa, options);
@@ -449,7 +463,8 @@ function addConflict(
   return resolution;
 }
 
-function hasErrorConflict(report: VsaReconcileReport): boolean {
+/** True when the report holds a conflict resolved as `error`, which blocks the write. */
+export function hasErrorConflict(report: VsaReconcileReport): boolean {
   return report.conflicts.some((conflict) => conflict.resolution === "error");
 }
 
