@@ -61,6 +61,14 @@ describe("soma skill check", () => {
     ]);
   });
 
+  test("Route notes with or without (model: …) holds steps; Known route and other Route notes headings do not", () => {
+    const report = checkSkills(join(CONTRACT, "routes"));
+    expect(report.violations.map((violation) => [violation.line, violation.kind, violation.detail])).toEqual([
+      [25, "method-section", '"Known route" is the retired name of a Route notes section'],
+      [31, "method-section", '"Steps" prescribes method outside a Route notes section'],
+    ]);
+  });
+
   test("ceremony: trigger list, workflow banner, voice call and execution log", () => {
     const report = checkSkills(join(CONTRACT, "ceremony"));
     expect(report.violations.map((violation) => violation.detail)).toEqual([
@@ -89,7 +97,7 @@ describe("soma skill check", () => {
     const report = checkSkills(CONTRACT, { only: "method-section" });
     expect(report.kinds).toEqual(["method-section"]);
     expect(new Set(report.violations.map((violation) => violation.kind))).toEqual(new Set(["method-section"]));
-    expect(report.skills).toEqual(["ceremony", "clean", "models", "no-ideal", "release"]);
+    expect(report.skills).toEqual(["ceremony", "clean", "models", "no-ideal", "release", "routes"]);
   });
 });
 

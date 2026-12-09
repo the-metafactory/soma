@@ -13,7 +13,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
-import { frontmatterEnd, headingOf } from "../src/skill-check/index";
+import { ROUTE_NOTES_HEADING, frontmatterEnd, headingOf } from "../src/skill-check/index";
 import {
   AblationUsageError,
   DEFAULT_JUDGE_MODEL,
@@ -38,7 +38,6 @@ export interface RouteNoteSection {
   models: string[];
 }
 
-const ROUTE_NOTES_HEADING = /^route notes\b/i;
 const MODEL_CLAUSE = /\(\s*models?\s*:\s*([^)]*)\)/i;
 
 function normalizeModel(name: string): string {
