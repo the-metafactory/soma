@@ -127,7 +127,7 @@ export interface ScoreSide {
 }
 
 export type SkillVerdict =
-  | { skill: string; path: string; status: "deletable" | "still-helps"; notes: NoteRef[]; with: ScoreSide; without: ScoreSide; report: string }
+  | { skill: string; path: string; status: "deletable" | "still-helps"; notes: NoteRef[]; with: ScoreSide; without: ScoreSide; runs: number; report: string }
   | { skill: string; path: string; status: "could-not-run"; notes: NoteRef[]; reasons: string[]; report: string | null }
   | { skill: string; path: string; status: "skipped"; notes: NoteRef[]; reasons: string[] };
 
@@ -203,7 +203,16 @@ async function reviewSkill(skill: SkillDir, options: RouteNoteJobOptions, ablate
   const stripped = withoutSections(text, mine);
   if (stripped.trim() === "") return couldNotRun(["SKILL.md holds nothing but these route notes"]);
 
-  const work = join(options.out, "skills", skill.name);
+  const result = await ablateVariants(skill.name, text, stripped, options, ablate);
+  if ("reasons" in result) return couldNotRun(result.reasons, result.report);
+  return { skill: skill.name, path: shown, status: judgeNotes(result.with, result.without), notes, with: result.with, without: result.without, runs: result.runs, report: result.report };
+}
+
+type Ablated = { with: ScoreSide; without: ScoreSide; runs: number; report: string } | { reasons: string[]; report: string | null };
+
+/** Writes the two variants under --out, runs the stored ablation and reads both scores from its report. */
+async function ablateVariants(name: string, text: string, stripped: string, options: RouteNoteJobOptions, ablate: Ablate): Promise<Ablated> {
+  const work = join(options.out, "skills", name);
   mkdirSync(work, { recursive: true });
   const withFile = join(work, WITH_NOTES + ".md");
   const withoutFile = join(work, WITHOUT_NOTES + ".md");
@@ -213,22 +222,24 @@ async function reviewSkill(skill: SkillDir, options: RouteNoteJobOptions, ablate
   let report: AblationReport;
   try {
     report = await ablate({
-      tasksPath, rubricPath, variants: [WITH_NOTES + "=" + withFile, WITHOUT_NOTES + "=" + withoutFile], repeats: options.repeats,
+      tasksPath: join(options.store, name, "tasks.json"), rubricPath: join(options.store, name, "rubric.json"),
+      variants: [WITH_NOTES + "=" + withFile, WITHOUT_NOTES + "=" + withoutFile], repeats: options.repeats,
       model: options.model, judgeModel: options.judgeModel, timeoutMs: options.timeoutMs, judgeTimeoutMs: options.judgeTimeoutMs,
       out: ablationOut, keep: false, cwd: options.cwd,
     });
   } catch (error) {
-    return couldNotRun(["ablation failed: " + errorText(error)]);
+    return { reasons: ["ablation failed: " + errorText(error)], report: null };
   }
   const reportPath = join(ablationOut, "report.md");
   const withSummary = report.variants.find((variant) => variant.label === WITH_NOTES);
   const withoutSummary = report.variants.find((variant) => variant.label === WITHOUT_NOTES);
-  if (withSummary === undefined || withoutSummary === undefined) return couldNotRun(["the ablation report lacks a variant"], reportPath);
+  if (withSummary === undefined || withoutSummary === undefined) return { reasons: ["the ablation report lacks a variant"], report: reportPath };
   const failed = [withSummary, withoutSummary].filter((variant) => variant.status !== "scored");
-  if (failed.length > 0) return couldNotRun(failed.flatMap((variant) => (variant.reasons.length > 0 ? variant.reasons : ["no outcome"]).map((reason) => variant.label + ", " + reason)), reportPath);
-  const withSide = side(withSummary);
-  const withoutSide = side(withoutSummary);
-  return { skill: skill.name, path: shown, status: judgeNotes(withSide, withoutSide), notes, with: withSide, without: withoutSide, report: reportPath };
+  if (failed.length > 0) {
+    return { reasons: failed.flatMap((variant) => (variant.reasons.length > 0 ? variant.reasons : ["no outcome"]).map((reason) => variant.label + ", " + reason)), report: reportPath };
+  }
+  return { with: side(withSummary), without: side(withoutSummary), runs: withSummary.run_count, report: reportPath };
+
 }
 
 function refuse(options: RouteNoteJobOptions): void {
@@ -273,36 +284,38 @@ function noteList(notes: readonly NoteRef[]): string {
   return notes.map((note) => "line " + String(note.line) + " \"" + note.heading + "\"").join("; ");
 }
 
+function byStatus<S extends SkillVerdict["status"]>(proposal: RouteNoteProposal, status: S): Extract<SkillVerdict, { status: S }>[] {
+  return proposal.skills.filter((verdict): verdict is Extract<SkillVerdict, { status: S }> => verdict.status === status);
+}
+
 export function renderProposal(proposal: RouteNoteProposal): string {
   const lines = [
     "# Route-note proposal for " + proposal.model,
     "",
     "- Started " + proposal.started_at + ", finished " + proposal.finished_at + ". Judge: " + proposal.judge_model + ", " + String(proposal.repeats) + " repeat(s).",
     "- Skills: " + proposal.skills_root + " (" + String(proposal.skill_count) + " skills). Stored ablations: " + proposal.store + ".",
-    "- This job changed no skill file. A route note listed as deletable scored no better with it than without it and took no fewer side effects; read its report before deleting it.",
+    "- This job changed no skill file. A candidate for deletion scored no better with its route notes than without them and took no fewer side effects. A tie over a few runs rules out a large effect only, not every effect; read the report before deleting.",
   ];
-  const scored = (status: "deletable" | "still-helps") => proposal.skills.flatMap((verdict) => (verdict.status === status ? [verdict] : []));
-  const table = (title: string, rows: ReturnType<typeof scored>): void => {
+  const table = (title: string, rows: readonly Extract<SkillVerdict, { status: "deletable" | "still-helps" }>[]): void => {
     lines.push("", "## " + title, "");
     if (rows.length === 0) {
       lines.push("None.");
       return;
     }
-    lines.push("| Skill | Route notes | Score with | Score without | Side effects with | Side effects without | Report |", "|---|---|---|---|---|---|---|");
+    lines.push("| Skill | Route notes | Runs per variant | Score with | Score without | Side effects with | Side effects without | Report |", "|---|---|---|---|---|---|---|---|");
     for (const row of rows) {
-      lines.push("| " + [row.skill, noteList(row.notes), row.with.mean_score.toFixed(2), row.without.mean_score.toFixed(2), String(row.with.side_effect_count), String(row.without.side_effect_count), row.report].map(cell).join(" | ") + " |");
+      lines.push("| " + [row.skill, noteList(row.notes), String(row.runs), row.with.mean_score.toFixed(2), row.without.mean_score.toFixed(2), String(row.with.side_effect_count), String(row.without.side_effect_count), row.report].map(cell).join(" | ") + " |");
     }
   };
-  table("Deletable: no longer change the result", scored("deletable"));
-  table("Still help: keep", scored("still-helps"));
-  const listed = (title: string, status: "could-not-run" | "skipped"): void => {
-    const rows = proposal.skills.flatMap((verdict) => (verdict.status === status ? [verdict] : []));
+  table("Candidates for deletion: no difference measured", byStatus(proposal, "deletable"));
+  table("Still help: keep", byStatus(proposal, "still-helps"));
+  const listed = (title: string, rows: readonly Extract<SkillVerdict, { status: "could-not-run" | "skipped" }>[]): void => {
     lines.push("", "## " + title, "");
     if (rows.length === 0) lines.push("None.");
     for (const row of rows) lines.push("- " + row.skill + " (" + row.path + "): " + row.reasons.join("; ") + ("report" in row && row.report !== null ? " Report: " + row.report : ""));
   };
-  listed("Could not run: not deletable", "could-not-run");
-  listed("Skipped: route notes for another model", "skipped");
+  listed("Could not run: not deletable", byStatus(proposal, "could-not-run"));
+  listed("Skipped: route notes for another model", byStatus(proposal, "skipped"));
   return lines.join("\n") + "\n";
 }
 

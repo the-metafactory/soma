@@ -100,7 +100,7 @@ describe("route-note review job", () => {
   test("a skill whose route notes do not change the score on the named model is listed as deletable", async () => {
     const { proposal, markdown } = await run();
     expect(statusOf(proposal, "idle")).toBe("deletable");
-    const deletable = markdown.slice(markdown.indexOf("## Deletable"), markdown.indexOf("## Still help"));
+    const deletable = markdown.slice(markdown.indexOf("## Candidates for deletion"), markdown.indexOf("## Still help"));
     expect(deletable).toContain("| idle |");
     expect(deletable).not.toContain("| helps |");
   });
