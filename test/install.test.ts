@@ -1761,7 +1761,7 @@ test("installs soma source home and pi.dev home projection", async () => {
     expect(extension).toContain("soma_context");
     expect(extension).toContain("before_agent_start");
     expect(extension).toContain("startup_context");
-    expect(extension).toContain("Soma: ${label}");
+    expect(extension).toContain("Soma: ALGORITHM ${classification.effort} (explicit)");
     expect(extension).not.toContain("Operating requirement");
     // soma#475: classification is projected in-process, not shelled out.
     expect(extension).toContain("classifyAlgorithmPrompt");

@@ -142,7 +142,6 @@ test("the generated extension records one hashed judgment per prompt, like the C
 
     const prompt = "tell me a joke about penguins in the alps";
     expect(renderPromptClassificationContext(prompt, "pi-sess")).toBe("");
-
     const ledger = join(root, ".soma/memory/STATE/judgments/ledger.jsonl");
     let raw = "";
     for (let attempt = 0; attempt < 50 && raw.length === 0; attempt += 1) {
@@ -163,6 +162,7 @@ test("the generated extension records one hashed judgment per prompt, like the C
       source: "auto",
     });
     expect(raw).not.toContain("penguins");
+    expect(renderPromptClassificationContext("/e3 port the adapter")).toStartWith("Soma: ALGORITHM E3 (explicit).");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
