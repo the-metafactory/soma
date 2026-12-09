@@ -109,7 +109,8 @@ test("a grant is checked against the directory the command runs in", async () =>
   expect((await evaluatePermissionGate({ ...ctx, ...bash("cd sub && git push"), cwd: "/work/granted" })).decision).toBe("allow");
   for (const elsewhere of ["git --git-dir=/other/.git push", "git --work-tree /other push", "GIT_DIR=/other/.git git push", "cd $OTHER && git push", "git -C `pwd`/../x push",
     "pushd /work/granted && popd && git push", "cd - && git push", "pushd +1 && git push", "cd ~bob && git push",
-    "export GIT_DIR=/other/.git && git push", "GIT_WORK_TREE=/other; git push"]) {
+    "export GIT_DIR=/other/.git && git push", "GIT_WORK_TREE=/other; git push", "declare -x GIT_DIR=/other/.git; git push",
+    "typeset -x GIT_WORK_TREE=/other && git push"]) {
     expect((await evaluatePermissionGate({ ...ctx, ...bash(elsewhere), cwd: "/work/granted" })).decision).toBe("ask");
   }
   const anywhere = await home({ actions: ALL_ASK, grants: [{ action: "push" }] });

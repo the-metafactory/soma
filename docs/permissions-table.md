@@ -89,8 +89,8 @@ tools, or a `cd` inside a subshell or script.
 A grant's `cwd` is only as good as the directory the guard can see. When the
 command can point itself somewhere the guard cannot resolve (`cd $X`, `cd ~user`,
 a path with a backtick, `cd -`, `popd`, a bare or `+N` `pushd`, `git --git-dir`,
-`git --work-tree`, `GIT_DIR=` or `GIT_WORK_TREE=` as a prefix, an `export` or a
-bare assignment), the match has no known directory and only a grant without
+`git --work-tree`, or `GIT_DIR=` or `GIT_WORK_TREE=` anywhere in the command:
+a prefix, `export`, `declare -x` or a bare assignment), the match has no known directory and only a grant without
 `cwd` covers it. A `cd` inside `$( )`, a script that changes directory, and a
 variable exported before the tool call are not seen.
 Those stay under the prose rule and the principal's review.

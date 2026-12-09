@@ -262,13 +262,18 @@ function shellWriteTargets(tokens: string[]): ShellWriteTarget[] {
   });
   const { verb, args } = segmentCommand(stripRedirectTokens(tokens));
   const operands = args.filter((arg) => !arg.startsWith("-"));
-  if (verb === "tee") targets.push(...operands.map((path) => ({ path, removes: false })));
-  if (verb === "cp" || verb === "install" || verb === "ln") targets.push(...operands.slice(-1).map((path) => ({ path, removes: false })));
-  if ((verb === "sed" || verb === "perl") && args.some((arg) => /^-[a-zA-Z]*i/u.test(arg))) targets.push(...operands.map((path) => ({ path, removes: false })));
-  if (verb === "rm") targets.push(...operands.map((path) => ({ path, removes: true })));
-  if (verb === "truncate") targets.push(...operands.map((path) => ({ path, removes: false })));
+  const add = (paths: string[], removes = false): void => {
+    targets.push(...paths.map((path) => ({ path, removes })));
+  };
+  if (verb === "tee" || verb === "truncate") add(operands);
+  if (verb === "cp" || verb === "install" || verb === "ln") add(operands.slice(-1));
+  if ((verb === "sed" || verb === "perl") && args.some((arg) => /^-[a-zA-Z]*i/u.test(arg))) add(operands);
+  if (verb === "rm") add(operands, true);
   // An mv removes its sources and writes its destination.
-  if (verb === "mv") targets.push(...operands.map((path, index) => ({ path, removes: index < operands.length - 1 })));
+  if (verb === "mv") {
+    add(operands.slice(0, -1), true);
+    add(operands.slice(-1));
+  }
   return targets;
 }
 
@@ -308,6 +313,25 @@ function touchesTable(target: ShellWriteTarget, tablePath: string, cwd: string, 
   return target.removes && isWithin(tablePath, path);
 }
 
+interface CwdState {
+  /** Resolves relative paths as well as the guard can. */
+  pathCwd: string;
+  /** The directory a grant is checked against; undefined once the command may have moved somewhere unknown. */
+  grantCwd: string | undefined;
+}
+
+/** The directories after a `cd`, `pushd` or `popd` segment, or undefined when the segment does not change directory. */
+function nextCwd(verb: string, args: string[], state: CwdState, homeDir: string | undefined): CwdState | undefined {
+  if (verb !== "cd" && verb !== "pushd" && verb !== "popd") return undefined;
+  const dest = args.find((arg) => !arg.startsWith("-") && !arg.startsWith("+"));
+  let pathCwd: string;
+  if (verb === "cd" && dest === undefined && !args.includes("-")) pathCwd = resolve(homeDir ?? state.pathCwd);
+  else if (verb !== "popd" && dest !== undefined && !isDynamicPath(dest)) pathCwd = absolutePath(dest, state.pathCwd, homeDir);
+  // `popd`, `cd -`, a bare or `+N` `pushd`, or a run-time path: the directory stack is not tracked.
+  else return { pathCwd: state.pathCwd, grantCwd: undefined };
+  return { pathCwd, grantCwd: state.grantCwd === undefined ? undefined : pathCwd };
+}
+
 /**
  * Classify a tool call into the actions it takes, each with the directory it
  * runs in: the call's cwd, moved by a `cd` earlier in the command or by
@@ -341,22 +365,15 @@ export function classifyPermissionActions(options: PermissionGateOptions, table?
     const tokens = stripRedirectTokens(segment.tokens);
     const text = segment.tokens.join(" ");
     const { verb, args } = segmentCommand(tokens);
-    if (verb === "cd" || verb === "pushd" || verb === "popd") {
-      const dest = args.find((arg) => !arg.startsWith("-") && !arg.startsWith("+"));
-      if (verb === "cd" && dest === undefined && !args.includes("-")) {
-        pathCwd = resolve(options.homeDir ?? pathCwd);
-      } else if (verb !== "popd" && dest !== undefined && !isDynamicPath(dest)) {
-        pathCwd = absolutePath(dest, pathCwd, options.homeDir);
-      } else {
-        // `popd`, `cd -`, a bare or `+N` `pushd`, or a run-time path: the directory stack is not tracked.
-        grantCwd = undefined;
-        continue;
-      }
-      if (grantCwd !== undefined) grantCwd = pathCwd;
+    const moved = nextCwd(verb, args, { pathCwd, grantCwd }, options.homeDir);
+    if (moved !== undefined) {
+      ({ pathCwd, grantCwd } = moved);
       continue;
     }
-    // `export GIT_DIR=…` or a bare `GIT_DIR=…` segment points every later git elsewhere.
-    if (tokens.some((token) => GIT_LOCATION_ENV.test(token)) && (verb === "export" || verb === "")) grantCwd = undefined;
+    // Any GIT_DIR= or GIT_WORK_TREE= outside a command prefix (`export`, `declare -x`, a bare assignment) points every later git elsewhere.
+    if (tokens.slice(skipCommandPrefixes(tokens)).some((token) => GIT_LOCATION_ENV.test(token)) || (verb === "" && tokens.some((token) => GIT_LOCATION_ENV.test(token)))) {
+      grantCwd = undefined;
+    }
     const at = (cwd: string | undefined): { cwd?: string } => (cwd === undefined ? {} : { cwd });
     if (verb === "git") {
       const git = gitMatches(args);
