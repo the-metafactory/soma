@@ -286,9 +286,19 @@ function isWithin(path: string, root: string): boolean {
   return path === root || path.startsWith(root.endsWith("/") ? root : root + "/");
 }
 
-/** A path the shell expands at run time, so its directory is unknown here. */
+/** A path the shell expands at run time (`$X`, a backtick, `~user`), so its directory is unknown here. */
 function isDynamicPath(path: string): boolean {
-  return /[$\x60]/u.test(path);
+  return /[$\x60]/u.test(path) || /^~[^/]/u.test(path);
+}
+
+const GIT_LOCATION_ENV = /^GIT_(?:DIR|WORK_TREE)=/u;
+
+/** The directory a git segment's grant is checked against, or undefined when git may run somewhere the guard cannot resolve. */
+function gitGrantCwd(git: { dir?: string; elsewhere: boolean }, tokens: string[], grantCwd: string | undefined, homeDir: string | undefined): string | undefined {
+  if (grantCwd === undefined || git.elsewhere) return undefined;
+  if (tokens.slice(0, skipCommandPrefixes(tokens)).some((token) => GIT_LOCATION_ENV.test(token))) return undefined;
+  if (git.dir === undefined) return grantCwd;
+  return isDynamicPath(git.dir) ? undefined : absolutePath(git.dir, grantCwd, homeDir);
 }
 
 /** The target is the table, or (for a move or removal) a directory that holds it, or (for any write) the policy directory itself. */
@@ -331,19 +341,26 @@ export function classifyPermissionActions(options: PermissionGateOptions, table?
     const tokens = stripRedirectTokens(segment.tokens);
     const text = segment.tokens.join(" ");
     const { verb, args } = segmentCommand(tokens);
-    if (verb === "cd" || verb === "pushd") {
-      const dest = args.find((arg) => !arg.startsWith("-"));
-      pathCwd = dest === undefined ? resolve(options.homeDir ?? pathCwd) : absolutePath(dest, pathCwd, options.homeDir);
-      grantCwd = dest !== undefined && (isDynamicPath(dest) || grantCwd === undefined) ? undefined : pathCwd;
+    if (verb === "cd" || verb === "pushd" || verb === "popd") {
+      const dest = args.find((arg) => !arg.startsWith("-") && !arg.startsWith("+"));
+      if (verb === "cd" && dest === undefined && !args.includes("-")) {
+        pathCwd = resolve(options.homeDir ?? pathCwd);
+      } else if (verb !== "popd" && dest !== undefined && !isDynamicPath(dest)) {
+        pathCwd = absolutePath(dest, pathCwd, options.homeDir);
+      } else {
+        // `popd`, `cd -`, a bare or `+N` `pushd`, or a run-time path: the directory stack is not tracked.
+        grantCwd = undefined;
+        continue;
+      }
+      if (grantCwd !== undefined) grantCwd = pathCwd;
       continue;
     }
+    // `export GIT_DIR=…` or a bare `GIT_DIR=…` segment points every later git elsewhere.
+    if (tokens.some((token) => GIT_LOCATION_ENV.test(token)) && (verb === "export" || verb === "")) grantCwd = undefined;
     const at = (cwd: string | undefined): { cwd?: string } => (cwd === undefined ? {} : { cwd });
     if (verb === "git") {
       const git = gitMatches(args);
-      const gitEnv = tokens.slice(0, skipCommandPrefixes(tokens)).some((token) => /^GIT_(?:DIR|WORK_TREE)=/u.test(token));
-      const gitCwd = git.elsewhere || gitEnv || grantCwd === undefined ? undefined
-        : git.dir === undefined ? grantCwd
-          : isDynamicPath(git.dir) ? undefined : absolutePath(git.dir, grantCwd, options.homeDir);
+      const gitCwd = gitGrantCwd(git, tokens, grantCwd, options.homeDir);
       matches.push(...git.actions.map((action) => ({ action, detail: text, ...at(gitCwd) })));
     }
     for (const [action, rule] of CATALOG) if (rule(verb, args)) matches.push({ action, detail: text, ...at(grantCwd) });
