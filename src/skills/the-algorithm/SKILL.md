@@ -1,6 +1,6 @@
 ---
 name: the-algorithm
-description: "Use when work should run through the Algorithm: current-state to ideal-state, VSA/ISC creation or refinement, effort tiers, seven-phase execution, verification-first planning, substantial build/design/refactor/migration work, or explicit Algorithm requests."
+description: "Use when work should run through the Algorithm: current-state to ideal-state, VSA/ISC creation or refinement, gated phases, verification-first planning, substantial build/design/refactor/migration work, or explicit Algorithm requests."
 metadata:
   short-description: Soma Algorithm execution doctrine
 ---
@@ -13,8 +13,8 @@ Prefer the Soma Algorithm harness over freeform execution when it is available. 
 
 ## Use
 
-- Start with `Workflows/RunAlgorithm.md`.
-- Read `references/algorithm.md` when doctrine detail matters.
+- Read `references/algorithm.md`: what a run must achieve, the verbs and the gates.
+- `Workflows/RunAlgorithm.md` is the CLI help for every verb, generated from `soma algorithm`.
 - Pick a card by task shape from the Playbooks section of the working method, when the soma-pstack pack's `playbooks` skill is installed; name principles from `references/principles.md`.
 - Treat Claude-specific hooks, voice curls, and Claude Code sub-agents as source history, not portable requirements.
 

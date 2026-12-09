@@ -22,6 +22,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--replication-stale-hours` (default 24), and names the fix. A home stuck
   mid-rebase for two days had kept the audit HEALTHY.
 
+### Changed
+
+- The Algorithm doctrine (`the-algorithm/references/algorithm.md`, 7.0.0)
+  states the ideal result of a run, the verbs and the gates that refuse an
+  incomplete one. Tier floors, the mandatory output blocks and the
+  capability-name ceremony are gone; a tier is a label the principal sets.
+  `references/mode-detection.md` is deleted, and `Workflows/RunAlgorithm.md`
+  is generated from the CLI help (`bun run generate-run-algorithm-workflow`).
+  (node #1205)
+
 ## [0.31.0] - 2026-11-09
 
 ### Added
