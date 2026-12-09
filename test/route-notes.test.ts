@@ -181,6 +181,11 @@ describe("route-note sections", () => {
     expect(withoutSections(text, sections)).toBe("# s\n\n## Tools\n");
   });
 
+  test("a bare Route notes heading names no model; other text after Route notes opens no section", () => {
+    const text = "# s\n\n## Route notes\n\nany model\n\n## Route notes for Spark\n\nnot a section\n\n## Known route\n\nnot a section\n";
+    expect(routeNoteSections(text).map((section) => [section.heading, section.models])).toEqual([["Route notes", []]]);
+  });
+
   test("a model name matches the run's model id by its versioned suffix only", () => {
     expect(routeNoteNamesModel("Sonnet 5.5", "claude-sonnet-5-5")).toBe(true);
     expect(routeNoteNamesModel("claude-sonnet-5-5", "claude-sonnet-5-5")).toBe(true);

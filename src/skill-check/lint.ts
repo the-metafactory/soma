@@ -153,7 +153,13 @@ function readText(path: string): string {
 
 /** Headings that name a procedure: the whole heading ("Steps", "Workflow: …"), or a numbered step or phase. */
 const METHOD_HEADING = /^(?:(?:steps|procedure|process|execution order|instructions|workflow(?: steps)?)\s*(?:$|[:(—–-])|(?:step|phase)\s*\d+\b)/i;
-const ROUTE_NOTES_HEADING = /^route notes\b/i;
+/** The `(model: a, b)` qualifier of a Route notes heading; group 1 holds the names. */
+const MODEL_CLAUSE_SOURCE = String.raw`\(\s*models?\s*:\s*([^)]*)\)`;
+export const MODEL_CLAUSE = new RegExp(MODEL_CLAUSE_SOURCE, "i");
+/** `Route notes` is a known route any model may take; `Route notes (model: a, b)` is written for the models it names. */
+export const ROUTE_NOTES_HEADING = new RegExp(String.raw`^route notes(?:\s*${MODEL_CLAUSE_SOURCE})?$`, "i");
+/** The playbook cards' name for a route before map #1194 merged it into Route notes. */
+const RETIRED_ROUTE_HEADING = /^known routes?$/i;
 const IDEAL_RESULT_HEADING = /^ideal result\b/i;
 const EXECUTION_LOG_HEADING = /^execution[- ]log\b/i;
 const TRIGGER_HEADING = /^(?:when to (?:use|invoke|trigger)|triggers?|use when)\b/i;
@@ -321,7 +327,9 @@ function scanMarkdown(text: string, isSkillFile: boolean, kinds: ReadonlySet<Ski
         if (routeNotesLevel !== null && heading.level <= routeNotesLevel) routeNotesLevel = null;
         if (ROUTE_NOTES_HEADING.test(heading.text)) routeNotesLevel = heading.level;
         if (IDEAL_RESULT_HEADING.test(heading.text)) hasIdealResult = true;
-        if (routeNotesLevel === null && METHOD_HEADING.test(heading.text)) {
+        if (routeNotesLevel === null && RETIRED_ROUTE_HEADING.test(heading.text)) {
+          report(index, "method-section", `"${heading.text}" is the retired name of a Route notes section`);
+        } else if (routeNotesLevel === null && METHOD_HEADING.test(heading.text)) {
           report(index, "method-section", `"${heading.text}" prescribes method outside a Route notes section`);
         }
         if (EXECUTION_LOG_HEADING.test(heading.text)) report(index, "ceremony", `execution-log block "${heading.text}"`);

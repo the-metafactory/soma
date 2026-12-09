@@ -10,7 +10,7 @@ A skill file states what good looks like and leaves the method to the model. A p
 | `Tools` | Exact commands, paths, flags and API shapes. |
 | `Guards` | Security, permission, evidence and review boundaries. |
 | `Facts and gotchas` | Environment facts and domain knowledge, with date and evidence where they can go stale. |
-| `Route notes (model: …)` | Optional. A known-good route for a named weaker or unattended model. Steps and model names belong here and nowhere else. A route note that no longer changes the result on its model is deleted; `bun run route-notes` (docs/ablation.md) proposes which. |
+| `Route notes`, `Route notes (model: …)` | Optional. A route that has worked before. Without a qualifier it is a known route any model may follow, shorten or replace; with `(model: …)` it is written for the named weaker or unattended model. Steps and model names belong here and nowhere else. A route note that no longer changes the result on its model is deleted; `bun run route-notes` (docs/ablation.md) proposes which, for route notes that name the model. |
 
 ## `soma skill check`
 
@@ -25,13 +25,13 @@ soma skill check <dir> [--dead-paths] [--only <kind>] [--json] [--home-dir <path
 
 | Kind | Reported when |
 | --- | --- |
-| `method-section` | A heading that names a procedure (`Steps`, `Procedure`, `Process`, `Instructions`, `Execution order`, `Workflow`, `Workflow: …`, `Step 3`, `Phase 2`) sits outside a `Route notes` section. |
+| `method-section` | A heading that names a procedure (`Steps`, `Procedure`, `Process`, `Instructions`, `Execution order`, `Workflow`, `Workflow: …`, `Step 3`, `Phase 2`) sits outside a `Route notes` section. A `Known route` heading, the playbook cards' earlier name for a route note, is reported too. |
 | `ceremony` | A workflow banner (`Running the **X** workflow`), an `Execution log` section, a voice notification call (`localhost:<port>/notify`), or a `When to use` / `Triggers` section in a `SKILL.md` whose description already says when to use it. |
 | `dead-path` | Only with `--dead-paths` or `--only dead-path`. A markdown link target, a `~/` path or an absolute path under a filesystem root (`/Users`, `/opt`, …) that does not exist, or a command in a `bash`/`sh`/`zsh`/`shell` fence (`$` lines of a `console` fence) that is not on `PATH`. |
 | `model-name` | A model name (`claude-…`, Opus, Sonnet, Haiku, `gpt-…`, Gemini, Llama, Qwen, Mistral, `deepseek-…`, `grok-<n>`) outside a `Route notes` section. Frontmatter is not checked. |
 | `missing-ideal-result` | `SKILL.md` has no `Ideal result` heading. |
 
-A `Route notes` section runs from its heading to the next heading of the same or a higher level, so its subsections are covered.
+A `Route notes` section opens at a heading that reads exactly `Route notes` or `Route notes (model: a, b)`, and runs to the next heading of the same or a higher level, so its subsections are covered. Any other heading that starts with `Route notes` opens no section.
 
 An unreadable directory or file, a symlink whose target is gone, a missing root and a root without any `SKILL.md` exit 2 with the path. The check never reports an empty pass.
 
