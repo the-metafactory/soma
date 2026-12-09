@@ -563,12 +563,17 @@ function registerSatisfiedCapabilities(
   }
 }
 
+/** What the table pass collects: resolved definitions, names that resolved to nothing, and rows it could not parse. */
+interface CapabilityTableAccumulator {
+  definitions: Map<string, AlgorithmCapabilityDefinition>;
+  unsupported: Set<string>;
+  malformed: string[];
+}
+
 function registerCapabilityTableRows(
   markdown: string,
   source: string,
-  definitions: Map<string, AlgorithmCapabilityDefinition>,
-  unsupported: Set<string>,
-  malformed: string[],
+  { definitions, unsupported, malformed }: CapabilityTableAccumulator,
   availableSkills: Awaited<ReturnType<typeof loadAvailableSkills>>,
   substrate: SubstrateId | undefined,
 ): void {
@@ -667,6 +672,7 @@ export async function loadSomaHomeAlgorithmCapabilityRegistry(
   const unsupported = new Set<string>();
   const warnings: string[] = [];
   const malformed: string[] = [];
+  const tableAccumulator: CapabilityTableAccumulator = { definitions, unsupported, malformed };
 
   // Resolution order, first definition of a name winning. Every pass skips a
   // name already registered or already marked unsupported.
@@ -681,7 +687,7 @@ export async function loadSomaHomeAlgorithmCapabilityRegistry(
   //    the bundled row of the same name: an adopter who retargets a capability
   //    at a skill they do not have has disabled it, and should see that rather
   //    than silently fall back to the shipped definition.
-  registerCapabilityTableRows(localMarkdown, CAPABILITY_LOCAL_REFERENCE_FILE, definitions, unsupported, malformed, availableSkills, options.substrate);
+  registerCapabilityTableRows(localMarkdown, CAPABILITY_LOCAL_REFERENCE_FILE, tableAccumulator, availableSkills, options.substrate);
 
   // 2. Skills whose manifest lists the capability under
   //    `algorithmCapability.satisfies`. After the local table, so the principal
@@ -696,7 +702,7 @@ export async function loadSomaHomeAlgorithmCapabilityRegistry(
   }
 
   // 4. The shipped table.
-  registerCapabilityTableRows(markdown, CAPABILITY_REFERENCE_FILE, definitions, unsupported, malformed, availableSkills, options.substrate);
+  registerCapabilityTableRows(markdown, CAPABILITY_REFERENCE_FILE, tableAccumulator, availableSkills, options.substrate);
 
   // 5. Every remaining skill, under its own name, admissible in all phases.
   for (const skill of availableSkills.skills) {

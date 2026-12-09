@@ -142,6 +142,7 @@ export const components: ComponentManifest<ComponentName> = {
       "src/algorithm/algorithm-capabilities.ts",
       "src/algorithm/algorithm-provenance.ts",
       "src/algorithm/algorithm-lifecycle.ts",
+      "src/algorithm/algorithm-render.ts",
     ],
     mayImport: ["core", "home", "vsa", "graph"],
   },
