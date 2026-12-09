@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promi
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { readBundledSkill, type BundledSkillFile } from "./bundled-skill-source";
-import { defaultSomaRepoPath } from "../core";
+import { defaultSomaRepoPath, isEnoent } from "../core";
 import { SKILL_MD, rewriteSkillNameFrontmatter } from "./skill-frontmatter";
 import { rewriteSubstrateProjectionContent } from "./substrate-projection-rewrites";
 import type { VsaSkillInstallOptions, VsaSkillInstallResult, SomaSkillBaseline, SomaSkillBaselines } from "./types";
@@ -603,7 +603,7 @@ async function removeRetiredSkillFiles(
     try {
       content = await readFile(path, "utf8");
     } catch (error: unknown) {
-      if (error instanceof Error && "code" in error && error.code === "ENOENT") continue;
+      if (isEnoent(error)) continue;
       throw error;
     }
     if (sha256(content) !== installedHash) continue;
