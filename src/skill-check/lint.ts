@@ -153,8 +153,11 @@ function readText(path: string): string {
 
 /** Headings that name a procedure: the whole heading ("Steps", "Workflow: …"), or a numbered step or phase. */
 const METHOD_HEADING = /^(?:(?:steps|procedure|process|execution order|instructions|workflow(?: steps)?)\s*(?:$|[:(—–-])|(?:step|phase)\s*\d+\b)/i;
+/** The `(model: a, b)` qualifier of a Route notes heading; group 1 holds the names. */
+const MODEL_CLAUSE_SOURCE = String.raw`\(\s*models?\s*:\s*([^)]*)\)`;
+export const MODEL_CLAUSE = new RegExp(MODEL_CLAUSE_SOURCE, "i");
 /** `Route notes` is a known route any model may take; `Route notes (model: a, b)` is written for the models it names. */
-export const ROUTE_NOTES_HEADING = /^route notes(?:\s*\(\s*models?\s*:[^)]*\))?$/i;
+export const ROUTE_NOTES_HEADING = new RegExp(String.raw`^route notes(?:\s*${MODEL_CLAUSE_SOURCE})?$`, "i");
 /** The playbook cards' name for a route before map #1194 merged it into Route notes. */
 const RETIRED_ROUTE_HEADING = /^known routes?$/i;
 const IDEAL_RESULT_HEADING = /^ideal result\b/i;
