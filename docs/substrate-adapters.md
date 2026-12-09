@@ -518,7 +518,7 @@ A skill declares `nudge:` beside `route:` in its SKILL.md frontmatter:
 nudge:
   - tool: Bash
     command: '\bhyperfine\b'
-    text: 'You ran a benchmark. Read {path} before reporting the number.'
+    text: 'Before you report this benchmark number, it must hold across repeated runs (checklist: {path}).'
 ```
 
 `tool` is a regular expression against the normalized tool name. Shell tools
@@ -532,7 +532,9 @@ separates shell commands, keeps quoted arguments together, and excludes heredoc
 bodies and comments. It does not evaluate shell expansions or infer commands
 executed by another program, such as `python -c` or `bash -c` in shell text.
 
-`text` is required. `{path}` expands to the declaring skill's installed SKILL.md.
+`text` is required. It states in one sentence what the next action must satisfy;
+`{path}` may stay as a reference, but the text does not order a read of it.
+`{path}` expands to the declaring skill's installed SKILL.md.
 A rule whose target file is absent prints nothing. Reinstallation replaces the
 list, so editing a declaration or removing its skill changes every substrate's
 nudges. Unknown declaration fields are ignored. Invalid declarations warn and

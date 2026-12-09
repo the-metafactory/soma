@@ -137,6 +137,26 @@ test("a missing skills directory still yields exactly the three principle rules"
   expect(await readToolNudges(home)).toEqual(rules);
 });
 
+const ORDERS_FILE_READ = /\b(?:read|open|see|consult|inspect)\b[^.]*\{path\}/i;
+
+test("principle nudges state the requirement and do not order a read of {path}", async () => {
+  const rules = await readToolNudges(await tempHome());
+  for (const { file, text } of rules) {
+    expect(text, file).toContain("{path}");
+    expect(ORDERS_FILE_READ.test(text), `${file}: ${text}`).toBe(false);
+  }
+  const text = (name: string) => rules.find(({ file }) => file.endsWith(`/${name}.md`))?.text ?? "";
+  expect(text("own-delegated-work")).toMatch(/report is a claim: verify it .* before you relay/);
+  expect(text("weigh-review-findings-on-merit")).toMatch(/Each finding needs its own decision/);
+  expect(text("verify-before-claiming")).toMatch(/done needs probe output from this turn/);
+  for (const old of ["Read {path} before you call the work done.", "Read {path} and weigh each one.", "Open {path} first.", "see {path}", "Consult the checklist at {path}."]) {
+    expect(ORDERS_FILE_READ.test(old), old).toBe(true);
+  }
+  for (const allowed of ["You opened a PR (principle: {path}).", "Read the diff. Then cite {path}."]) {
+    expect(ORDERS_FILE_READ.test(allowed), allowed).toBe(false);
+  }
+});
+
 test("runtime command tuning rejects the watcher false-positive classes and recognizes real commands", async () => {
   const home = await tempHome();
   await putSkill(home, "benchmark-checklist");
