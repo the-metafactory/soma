@@ -159,7 +159,7 @@ function renderCardHint(config, classification) {
     if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return "";
     throw error;
   }
-  return `Playbook hint: ${card}. If the task fits, read ${path} and copy its steps into the todo list.`;
+  return `Playbook hint: ${card}. If the task fits, read ${path}; it states what the work must satisfy.`;
 }
 
 function emitAndExit(payload) {

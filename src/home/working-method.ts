@@ -39,7 +39,7 @@ const REPLY_RULES = [
 ];
 
 const CARD_RULE =
-  "- When a task matches a playbook card, copy its steps, verbatim and numbered, as the first items of the todo list. A step you choose not to do stays as `skip: <reason>`. A greeting or a one-line answer needs no card.";
+  "- When a task matches a playbook card, read it before the work starts: the card states what the work must satisfy and which guards bind. A greeting or a one-line answer needs no card.";
 
 /** An index's text and the directory its relative `references/` pointers resolve against. */
 export interface SkillIndex {
