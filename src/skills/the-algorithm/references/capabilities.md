@@ -17,7 +17,7 @@ Five sources, merged in this order, the first definition of a name winning:
 2. **Skills naming the capability in `algorithmCapability.satisfies`** in their
    manifest. A skill declaring `"satisfies": ["TraceMechanics"]` binds that
    capability to `Skill("<skill>")`, keeping the shipped row's phases, trigger
-   signals and tier floor, so an arc-installed pack can fill a contract row with
+   signals and typical tier, so an arc-installed pack can fill a contract row with
    no write to `capabilities.local.md`. It also replaces an already-bound
    shipped row. Two skills claiming one name leave it unbound and
    `algorithm capabilities --list` names both and the fix (a local row). A name
@@ -44,8 +44,8 @@ Two capabilities are compiled in and need no declaration anywhere: `ReReadCheck`
 underneath all five sources, so a row of the same name retargets them — but an
 *unresolvable* local row does not disable them. Both are `inline`: they name a
 discipline and need no tool, so there is nothing an installation can lack, and
-`ReReadCheck` is mandatory at every tier. A mistyped row must not remove a floor
-by accident. The disables-on-unresolvable rule governs table-declared
+`ReReadCheck` applies at every tier. A mistyped row must not remove it by
+accident. The disables-on-unresolvable rule governs table-declared
 capabilities, whose targets can genuinely be absent.
 
 ## The adopter's table: `capabilities.local.md`
@@ -193,8 +193,8 @@ That matters because the alternative is worse than a broken run. Evidence is
 free text; without the first gate, a run could select `CrossFamilyAudit`,
 perform no audit, write "audited — no findings", and complete. A fabricated
 second opinion reads exactly like a real one. Contract rows would then be a way
-to buy tier-floor credit for work nobody did, which is the phantom capability
-this doctrine exists to prevent.
+to record a second opinion nobody gave, which is the phantom capability this
+doctrine exists to prevent.
 
 If you cannot satisfy the contract, do not select it: record in `## Decisions`
 that the capability was unavailable. An absent second opinion is a fact worth
@@ -221,7 +221,7 @@ definition (`invoke.model`), `--list` prints it as `@<model>`, and
 for what it is: **the slug the binding asked for**, not evidence of which model
 answered. Soma stores the slug and never validates it, because what a model is
 called differs per substrate, and `algorithm invoke` does not execute the
-target (see "Capability-Name Audit Gate" in `algorithm.md`). Whether the
+target (see "Guards" in `algorithm.md`). Whether the
 substrate routed the request to that model is for the substrate, and for your
 evidence text, to show. A row with no `model` binds the sub-agent type and
 leaves the model to the substrate's default, which for a second opinion usually
@@ -251,10 +251,10 @@ ignores would make the record look like an audit that never happened.
 ## Binding Commitment
 
 Selecting a capability is a binding commitment to invoke it via tool. Naming one
-and not invoking it is a phantom capability: it does not count toward a tier
-floor, and it is dishonest in the response. If you realise mid-execution that a
-selected capability is unneeded, remove it with a reason rather than leaving it
-listed.
+and not invoking it is a phantom capability: `algorithm advance` refuses
+COMPLETE until it is invoked or removed, and it is dishonest in the response.
+If you realise mid-execution that a selected capability is unneeded, remove it
+with a reason rather than leaving it listed.
 
 ## Proactive Skill Scan
 
@@ -262,11 +262,3 @@ This table covers what ships. For domain-specific work, check the skill catalog
 for specialised skills — every one of them is already registered as a capability
 under its own name, so selecting it needs no row here. Match skill triggers to
 the task domain.
-
-## Output Format
-
-```
-🏹 CAPABILITIES SELECTED:
- 🏹 [Each capability, target phase, 8-word reason]
-🏹 [12-24 words on selection rationale]
-```

@@ -36,7 +36,7 @@ export function renderAlgorithmRenderingContract(substrateLabel: string): string
     "",
     "## Execution Harness",
     "",
-    "Start with `Workflows/RunAlgorithm.md`. That workflow is the executable Algorithm contract.",
+    "Start with `Workflows/RunAlgorithm.md` for the CLI verbs; `references/algorithm.md` states what a run must achieve and the gates that refuse an incomplete one.",
     "",
     "When the Soma CLI is available, create or update a harness run with `bun run soma algorithm ...` before doing substantial work. The harness is mutable run state; the rendering contract below is only the " +
       substrateLabel +
