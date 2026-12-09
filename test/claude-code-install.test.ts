@@ -704,6 +704,8 @@ test("active-VSA file is omitted from skeleton when no active VSA set", async ()
 
 // soma#1204: Claude Code loads every file under rules/soma/ each session, so a
 // fact projected twice is read twice. CONTEXT.md is the one copy of the purpose.
+const DROPPED_IN_1204 = ["README.md", "PROFILE.md", "PURPOSE.md"];
+
 test("soma#1204: the purpose text appears in exactly one projected rules file", () => {
   const files = projectClaudeCodeHome(portableProjectionInput).files.filter((f) => f.path.startsWith("rules/soma/"));
   const { mission, missions, principles, commitments } = portableProjectionInput.profile.purpose;
@@ -717,8 +719,8 @@ test("soma#1204: the purpose text appears in exactly one projected rules file", 
 
 test("soma#1204: no projected rules file is only a pointer or a maintenance note", () => {
   const paths = projectClaudeCodeHome(portableProjectionInput).files.map((f) => f.path);
-  for (const dropped of ["rules/soma/README.md", "rules/soma/PROFILE.md", "rules/soma/PURPOSE.md"]) {
-    expect(paths).not.toContain(dropped);
+  for (const dropped of DROPPED_IN_1204) {
+    expect(paths).not.toContain(`rules/soma/${dropped}`);
   }
 });
 
@@ -738,11 +740,11 @@ test("soma#1204: reinstalling over an older home removes README, PROFILE and PUR
   await withTempHome(async (homeDir) => {
     const rulesDir = join(homeDir, ".claude/rules/soma");
     await installSomaForClaudeCode({ runtimeSourceRoot: STUB_RUNTIME_SOURCE, homeDir });
-    for (const legacy of ["README.md", "PROFILE.md", "PURPOSE.md"]) {
+    for (const legacy of DROPPED_IN_1204) {
       await writeFile(join(rulesDir, legacy), "left by an install before #1204\n", "utf8");
     }
     await installSomaForClaudeCode({ runtimeSourceRoot: STUB_RUNTIME_SOURCE, homeDir });
-    for (const legacy of ["README.md", "PROFILE.md", "PURPOSE.md"]) {
+    for (const legacy of DROPPED_IN_1204) {
       await expect(stat(join(rulesDir, legacy))).rejects.toThrow();
     }
     await stat(join(rulesDir, "CONTEXT.md"));
