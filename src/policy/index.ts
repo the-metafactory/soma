@@ -26,6 +26,15 @@ export {
   evaluateToolCallPolicyGuard,
 } from "./tool-policy-guard";
 export {
+  PERMISSION_ACTIONS,
+  type PermissionAction,
+  type PermissionDecision,
+  type PermissionsTable,
+  evaluatePermissionGate,
+  loadPermissionsTable,
+  permissionBoundaryCoverage,
+} from "./permissions";
+export {
   type BehaviorPolicy,
   behaviorPolicyAdvisory,
   parseBehaviorPolicy,

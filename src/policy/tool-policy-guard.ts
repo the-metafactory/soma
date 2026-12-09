@@ -4,9 +4,11 @@
  * substrate (claude-code, pi.dev, …) gets identical enforcement without
  * reimplementing extraction/decision logic in projected hook code.
  *
- * The three checks, in order, fail-closed at the first block:
+ * The checks, in order, fail-closed at the first block:
  *   1. Runtime-policy inspection — dangerous commands, outbound exfiltration,
  *      credential-path access (deny/ask → block).
+ *   1b. Permissions table — push, merge, deploy, delete, send and .env edits
+ *      against the principal's `policy/permissions.json` (deny/ask → block).
  *   2. Write-target private-context check — writes/edits/destructive shell ops
  *      that touch Soma private markers (deny → block).
  *   3. Inbound content scan — reads pulling content from an untrusted root are
@@ -31,6 +33,7 @@ import {
 } from "./policy-targets";
 import { defaultInboundContentSecurityConfig, scanInboundContent } from "./inbound-security";
 import { inspectRuntimePolicy } from "./runtime-policy";
+import { evaluatePermissionGate } from "./permissions";
 import type { SubstrateId } from "../core/types";
 import type { RuntimePolicyDecision } from "./types";
 
@@ -55,7 +58,7 @@ export type ToolCallPolicyGuardDecision = RuntimePolicyDecision;
 export interface ToolCallPolicyGuardResult {
   decision: ToolCallPolicyGuardDecision;
   reason: string;
-  stage: "runtime" | "write-target" | "inbound" | "none";
+  stage: "runtime" | "permissions" | "write-target" | "inbound" | "none";
 }
 
 function stringInput(toolInput: Record<string, unknown>, ...keys: string[]): string {
@@ -150,6 +153,20 @@ export async function evaluateToolCallPolicyGuard(options: ToolCallPolicyGuardOp
   // and surface it as the final decision if no later stage hard-blocks.
   const runtimeAlert = runtime.decision === "alert" ? runtime : undefined;
 
+  // 1b. Permissions table. Absent table: only the table file itself is guarded.
+  // An `ask` is held like an alert, so a later stage's deny still wins.
+  const permissions = await evaluatePermissionGate({
+    somaHome: runtime.somaHome,
+    homeDir: options.homeDir,
+    toolName: options.toolName,
+    toolInput: options.toolInput,
+    cwd: options.cwd,
+  });
+  if (permissions.decision === "deny") {
+    return { decision: "deny", reason: permissions.reason, stage: "permissions" };
+  }
+  const permissionsAsk = permissions.decision === "ask" ? permissions : undefined;
+
   const normalizedToolName = options.toolName.toLowerCase();
   const action = toolActionFor(normalizedToolName);
   const markers = somaPolicyPrivateMarkers(options.somaHome ?? "", options.homeDir, options.privateRoots ?? []);
@@ -197,6 +214,9 @@ export async function evaluateToolCallPolicyGuard(options: ToolCallPolicyGuardOp
     }
   }
 
+  if (permissionsAsk) {
+    return { decision: "ask", reason: permissionsAsk.reason, stage: "permissions" };
+  }
   if (runtimeAlert) {
     return { decision: "alert", reason: runtimeAlert.reason, stage: "runtime" };
   }

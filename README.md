@@ -921,6 +921,10 @@ exact command and directory are declared in your Soma home:
 soma policy probes           # read the registry; Soma ships no verb that writes it
 ```
 
+The same hand-written rule governs the permissions table, `policy/permissions.json`: the
+policy guard refuses a push, merge, deploy, delete or outbound send the table does not allow
+(`soma policy permissions` checks it; see [docs/permissions-table.md](docs/permissions-table.md)).
+
 The **orienteer** skill is the doctrine for using this: chart a loose idea as a map
 of decision nodes, then resolve them one at a time until the route is clear. The
 map also records what is **fixed regardless of route** — budget, deadlines,
