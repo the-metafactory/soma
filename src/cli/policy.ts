@@ -403,8 +403,9 @@ export async function runPolicyCli(parsed: ParsedPolicyArgs): Promise<string> {
 /**
  * Report the permissions table and check behavior.md's permission boundaries
  * against it. Read-only for the same reason as the probe registry: a verb that
- * writes a grant would let an agent widen its own gate. Exits 1 when the table
- * is invalid or an ask-before item is not in it as ask or deny.
+ * writes a grant would let a session widen its own gate. Exits 1 when the table
+ * is absent or invalid, when behavior.md lists no permission boundary, or when
+ * an ask-before item is not in the table as ask or deny.
  */
 async function runPolicyPermissions(parsed: ParsedPolicyPermissionsArgs): Promise<string> {
   const somaHome = createPaths(parsed.options).root();
@@ -412,7 +413,7 @@ async function runPolicyPermissions(parsed: ParsedPolicyPermissionsArgs): Promis
   const behaviorPath = createPaths(parsed.options).resolve("policy", "behavior.md");
   const behavior = parseBehaviorPolicy(await readBehaviorPolicy(behaviorPath));
   const coverage = loaded.status === "ok" ? permissionBoundaryCoverage(behavior, loaded.table) : [];
-  const ok = loaded.status === "ok" && coverage.every((item) => item.covered);
+  const ok = loaded.status === "ok" && coverage.length > 0 && coverage.every((item) => item.covered);
   const report = parsed.json
     ? `${JSON.stringify({ ok, table: loaded, behaviorPath, coverage }, null, 2)}\n`
     : formatPermissionsReport(loaded, behaviorPath, coverage, ok);
@@ -443,7 +444,7 @@ function formatPermissionsReport(loaded: PermissionsTableLoad, behaviorPath: str
     ...loaded.table.grants.map((grant) => `- ${grant.action} in ${grant.cwd ?? "any directory"}${grant.until ? ` until ${grant.until}` : ""}`),
     "",
     `Permission boundaries in ${behaviorPath}:`,
-    ...(coverage.length === 0 ? ["- none found"] : coverage.map((item) => `- ${item.covered ? "ok" : "MISSING"}: ${item.text} -> ${item.action ?? "no action"} (${item.decision ?? "not in table"})`)),
+    ...(coverage.length === 0 ? ["- none found: no Permission section, or no behavior.md, so there is nothing to check the table against"] : coverage.map((item) => `- ${item.covered ? "ok" : "MISSING"}: ${item.text} -> ${item.action ?? "no action"} (${item.decision ?? "not in table"})`)),
     "",
     ok ? "Every permission boundary is in the table as ask or deny." : "Add each MISSING item to the table as ask or deny; soma ships no verb that writes it.",
   ].join("\n") + "\n";

@@ -10,9 +10,19 @@ replacement.
 
 `<soma-home>/policy/permissions.json`, written by the principal by hand.
 `soma init` does not create it, and Soma ships no verb that writes it: a write
-verb would let an agent grant itself. The policy guard denies any Write, Edit,
-MultiEdit or NotebookEdit of the file, and any shell redirect, `tee`, `cp`,
-`mv`, `sed -i`, `rm` or `ln` that targets it, whether or not the file exists.
+verb would let a session grant itself. Whether or not the file exists, the
+policy guard denies a Write, Edit, MultiEdit or NotebookEdit of it, and a shell
+redirect, `tee`, `cp`, `install`, `ln`, `sed -i`, `perl -i` or `truncate`
+that targets it or the `policy/` directory. An `mv` or `rm` of the file or
+of any directory that holds it is denied too, since a missing table turns the
+gate off. Relative paths resolve against the call's directory after any `cd`
+earlier in the command.
+
+This protection is a pattern check like the rest of the gate. A write through
+an interpreter (`python -c`, `node -e`), `dd of=`, a symlink that points at
+the file, or a path assembled from variables is not caught. Keep the file
+writable only by the principal's account if a session runs under another, and
+read `soma policy permissions` after a session that had shell access.
 
 ```json
 {
@@ -52,10 +62,12 @@ runtime inspection and before the write-target check. Its stage is
 | --- | --- |
 | absent | The gate is off: only writes to the table file are denied. Behavior is unchanged until the principal writes a table. |
 | invalid or unreadable | Every action the catalog matches is denied (fail closed). Other tool calls run, so the session can still read and report. |
-| loaded | Each matched action takes its decision; `ask` needs a covering grant. |
+| loaded | Each matched action takes its decision; `ask` needs a covering grant. A grant's `cwd` is checked against the directory the command runs in: the call's directory, moved by an earlier `cd` or by `git -C`. |
 
-Claude Code has no portable "ask" in this hook, so an `ask` reaches the session
-as a denial whose reason names the action and where a grant goes.
+A permissions `ask` is held until the later stages run, so a write-target or
+inbound denial still wins. Claude Code has no portable "ask" in this hook, so an
+`ask` reaches the session as a denial whose reason names the action and where a
+grant goes.
 
 ## What the catalog matches
 
@@ -72,15 +84,15 @@ as a denial whose reason names the action and where a grant goes.
 This is a pattern gate over named commands. It does not catch: a single-file
 `rm`, a push or send done from inside a script, an interpreter or an API call
 (`gh api`, `curl` to a non-webhook URL), a command built from variables, MCP
-tools, or a `cd` or `git -C` that points the command at another directory than
-the one the grant was checked against.
+tools, or a `cd` inside a subshell or script.
 Those stay under the prose rule and the principal's review.
 
 ## Coverage of behavior.md
 
 `soma policy permissions` prints the table and maps each item of every
 `Permission…` section in `policy/behavior.md` to an action. It exits 1 when the
-table is absent or invalid, or when an item maps to no action or to an action
-that is not `ask` or `deny` in the table. A new ask-before phrase the mapping
+table is absent or invalid, when behavior.md is missing or lists no permission
+boundary, or when an item maps to no action or to an action that is not `ask`
+or `deny` in the table. A new ask-before phrase the mapping
 does not know fails the check until the mapping in `permissionBoundaryCoverage`
 learns it.

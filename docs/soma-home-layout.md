@@ -146,8 +146,8 @@ to see the current state.
 
 `policy/permissions.json` is **not** created by `soma init` either: it is the
 permissions table the policy guard reads for push, merge, deploy, delete, send
-and `.env` edits. Absent, the gate is off. The principal writes it by hand; no
-agent may. See [`permissions-table.md`](permissions-table.md), or run
+and `.env` edits. Absent, the gate is off. The principal writes it by hand, and
+the guard refuses the session writes it can match. See [`permissions-table.md`](permissions-table.md), or run
 `soma policy permissions` to check it against `behavior.md`.
 
 On a fresh machine the profile files start as a **starter profile**

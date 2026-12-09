@@ -10,6 +10,7 @@ import { expect, test } from "bun:test";
 import { parseBehaviorPolicy } from "../../src/policy/behavior-policy";
 import { classifyPermissionActions, evaluatePermissionGate, parsePermissionsTable, permissionBoundaryCoverage, type PermissionsTable } from "../../src/policy/permissions";
 import { evaluateToolCallPolicyGuard } from "../../src/policy/tool-policy-guard";
+import { parsePolicyArgs, runPolicyCli } from "../../src/cli/policy";
 
 const ALL_ASK = {
   push: "ask", merge: "ask", deploy: "ask", delete: "ask", send: "ask", spend: "ask",
@@ -85,6 +86,35 @@ test("no table: the gate is off, existing behavior is unchanged", async () => {
   expect((await evaluatePermissionGate({ ...ctx, ...bash("git push") })).decision).toBe("allow");
 });
 
+test("moving or removing the table, or a directory that holds it, is denied", async () => {
+  const ctx = await home({ actions: ALL_ASK });
+  const policyDir = join(ctx.somaHome, "policy");
+  for (const command of [
+    "mv " + join(policyDir, "permissions.json") + " /tmp/x",
+    "mv " + policyDir + " /tmp/p",
+    "rm -rf " + ctx.somaHome,
+    "cd " + policyDir + " && echo '{}' > permissions.json",
+    "cp /tmp/evil.json " + policyDir,
+  ]) {
+    expect((await evaluatePermissionGate({ ...ctx, ...bash(command), cwd: "/work" })).decision).toBe("deny");
+  }
+  expect((await evaluatePermissionGate({ ...ctx, ...bash("mv " + join(policyDir, "notes.md") + " /tmp/n") })).decision).toBe("allow");
+});
+
+test("a grant is checked against the directory the command runs in", async () => {
+  const ctx = await home({ actions: ALL_ASK, grants: [{ action: "push", cwd: "/work/granted" }] });
+  expect((await evaluatePermissionGate({ ...ctx, ...bash("cd /work/other && git push"), cwd: "/work/granted" })).decision).toBe("ask");
+  expect((await evaluatePermissionGate({ ...ctx, ...bash("git -C /work/other push"), cwd: "/work/granted" })).decision).toBe("ask");
+  expect((await evaluatePermissionGate({ ...ctx, ...bash("cd sub && git push"), cwd: "/work/granted" })).decision).toBe("allow");
+});
+
+test("soma policy permissions fails when behavior.md gives it nothing to check", async () => {
+  const ctx = await home({ actions: ALL_ASK });
+  await expect(runPolicyCli(parsePolicyArgs(["policy", "permissions", "--soma-home", ctx.somaHome]))).rejects.toThrow("none found");
+  await writeFile(join(ctx.somaHome, "policy", "behavior.md"), "## Permission boundaries\n\nAsk before: pushing code.\n", "utf8");
+  expect(await runPolicyCli(parsePolicyArgs(["policy", "permissions", "--soma-home", ctx.somaHome]))).toContain("ok: pushing code -> push (ask)");
+});
+
 test("no session may write the table, with or without one present", async () => {
   for (const table of [undefined, { actions: { ...ALL_ASK, delete: "allow" } }]) {
     const ctx = await home(table);
@@ -140,6 +170,19 @@ test("every action a fixture behavior policy's permission boundaries list is in 
 
   const unknown = parseBehaviorPolicy("## Permission boundaries\n\nAsk before: rotating the cat.\n");
   expect(permissionBoundaryCoverage(unknown, table)).toEqual([{ text: "rotating the cat", covered: false }]);
+});
+
+test("a permissions ask does not hide a later write-target deny", async () => {
+  const ctx = await home({ actions: ALL_ASK });
+  const result = await evaluateToolCallPolicyGuard({
+    substrate: "claude-code",
+    ...ctx,
+    toolName: "Write",
+    toolInput: { file_path: join(ctx.homeDir, "app", ".env"), content: "SEE=" + ctx.somaHome + "/profile/identity.md" },
+    record: "none",
+  });
+  expect(result.decision).toBe("deny");
+  expect(result.stage).toBe("write-target");
 });
 
 test("the composite guard reports a permissions denial as its own stage", async () => {

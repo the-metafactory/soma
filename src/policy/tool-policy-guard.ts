@@ -154,6 +154,7 @@ export async function evaluateToolCallPolicyGuard(options: ToolCallPolicyGuardOp
   const runtimeAlert = runtime.decision === "alert" ? runtime : undefined;
 
   // 1b. Permissions table. Absent table: only the table file itself is guarded.
+  // An `ask` is held like an alert, so a later stage's deny still wins.
   const permissions = await evaluatePermissionGate({
     somaHome: runtime.somaHome,
     homeDir: options.homeDir,
@@ -161,9 +162,10 @@ export async function evaluateToolCallPolicyGuard(options: ToolCallPolicyGuardOp
     toolInput: options.toolInput,
     cwd: options.cwd,
   });
-  if (permissions.decision !== "allow") {
-    return { decision: permissions.decision, reason: permissions.reason, stage: "permissions" };
+  if (permissions.decision === "deny") {
+    return { decision: "deny", reason: permissions.reason, stage: "permissions" };
   }
+  const permissionsAsk = permissions.decision === "ask" ? permissions : undefined;
 
   const normalizedToolName = options.toolName.toLowerCase();
   const action = toolActionFor(normalizedToolName);
@@ -212,6 +214,9 @@ export async function evaluateToolCallPolicyGuard(options: ToolCallPolicyGuardOp
     }
   }
 
+  if (permissionsAsk) {
+    return { decision: "ask", reason: permissionsAsk.reason, stage: "permissions" };
+  }
   if (runtimeAlert) {
     return { decision: "alert", reason: runtimeAlert.reason, stage: "runtime" };
   }

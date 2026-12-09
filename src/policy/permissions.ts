@@ -1,6 +1,6 @@
 /**
  * The permissions table: one principal-authored file that says which risky
- * actions an agent may take, and the gate in the policy guard that enforces
+ * actions a session may take, and the gate in the policy guard that enforces
  * it. The ask-before list in `policy/behavior.md` stays as prose; this adds a
  * check in code on top of it (docs/permissions-table.md).
  *
@@ -10,7 +10,7 @@
  * is denied, "ask" needs a grant, "deny" is never granted.
  */
 import { readFile } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { BehaviorPolicy } from "./behavior-policy";
 import type { RuntimePolicyDecision } from "./types";
 import { shellCommandName, shellSegments, skipCommandPrefixes, stripDataHeredocBodies, tokenizeCommand } from "./runtime-policy";
@@ -49,6 +49,8 @@ export type PermissionsTableLoad =
 export interface PermissionMatch {
   action: PermissionAction | "permissions-table-edit";
   detail: string;
+  /** The directory the matched command runs in; a grant's `cwd` is checked against it. */
+  cwd: string;
 }
 
 export interface PermissionGateResult {
@@ -78,6 +80,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 function isEnoent(error: unknown): boolean {
   return isRecord(error) && error.code === "ENOENT";
 }
@@ -102,7 +108,7 @@ export function parsePermissionsTable(raw: unknown): PermissionsTable | string {
         try {
           new RegExp(pattern, "iu");
         } catch (error) {
-          return "pattern \"" + pattern + "\" for \"" + action + "\" is not a valid regex: " + (error instanceof Error ? error.message : String(error));
+          return "pattern \"" + pattern + "\" for \"" + action + "\" is not a valid regex: " + errorText(error);
         }
       }
       patterns[action] = list;
@@ -137,19 +143,21 @@ export async function loadPermissionsTable(somaHome: string): Promise<Permission
     text = await readFile(path, "utf8");
   } catch (error) {
     if (isEnoent(error)) return { status: "absent", path };
-    return { status: "invalid", path, error: "unreadable: " + (error instanceof Error ? error.message : String(error)) };
+    return { status: "invalid", path, error: "unreadable: " + errorText(error) };
   }
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch (error) {
-    return { status: "invalid", path, error: "not JSON: " + (error instanceof Error ? error.message : String(error)) };
+    return { status: "invalid", path, error: "not JSON: " + errorText(error) };
   }
   const parsed = parsePermissionsTable(raw);
   return typeof parsed === "string" ? { status: "invalid", path, error: parsed } : { status: "ok", path, table: parsed };
 }
 
 // ── Catalog: the commands Soma counts as each action ──────────────────────
+
+type CommandRule = (verb: string, args: string[]) => boolean;
 
 const DEPLOY_VERBS: Partial<Record<string, (args: string[]) => boolean>> = {
   wrangler: (args) => args.includes("deploy") || args.includes("publish"),
@@ -171,17 +179,39 @@ const DEPLOY_VERBS: Partial<Record<string, (args: string[]) => boolean>> = {
 
 const MAIL_VERBS = new Set(["mail", "mailx", "sendmail", "msmtp", "mutt", "neomutt"]);
 const WEBHOOK_HOSTS = /^(?:https?:\/\/)?(?:hooks\.slack\.com|discord(?:app)?\.com\/api\/webhooks|api\.telegram\.org\/bot)/iu;
+
+/** Every non-git rule: the action, and when a segment's verb and arguments count as it. */
+const CATALOG: readonly [PermissionAction, CommandRule][] = [
+  ["merge", (verb, args) => (verb === "gh" && args[0] === "pr" && args[1] === "merge") || (verb === "glab" && args[0] === "mr" && args[1] === "merge")],
+  ["delete", (verb, args) => (verb === "gh" || verb === "glab") && args.slice(0, 3).includes("delete")],
+  ["send", (verb, args) => (verb === "gh" && (args[0] === "pr" || args[0] === "issue") && args[1] === "comment") || (verb === "glab" && args[1] === "note")],
+  ["deploy", (verb, args) => DEPLOY_VERBS[verb]?.(args) === true],
+  ["delete", (verb, args) => (verb === "terraform" || verb === "tofu") && args[0] === "destroy"],
+  ["delete", (verb, args) => verb === "kubectl" && args[0] === "delete"],
+  ["delete", (verb, args) => verb === "rm" && args.some((arg) => /^-[a-zA-Z]*[rR]/u.test(arg) || arg === "--recursive")],
+  ["delete", (verb, args) => verb === "find" && args.includes("-delete")],
+  ["send", (verb) => MAIL_VERBS.has(verb)],
+  ["send", (_verb, args) => args.some((arg) => WEBHOOK_HOSTS.test(arg))],
+];
+
 const ENV_FILE = /(^|\/)\.env(\.(?!example$|sample$|template$|dist$)[^/]+)?$/u;
 const WRITE_TOOLS = new Set(["write", "edit", "multiedit", "notebookedit"]);
 const SHELL_TOOL = /\b(bash|shell|exec_command)\b/u;
+const REDIRECTS = new Set([">", ">>", "<"]);
 
-/** git's global options that sit between `git` and its subcommand. */
-function gitSubcommandIndex(args: string[]): number {
+function stripRedirectTokens(tokens: string[]): string[] {
+  return tokens.filter((token) => !REDIRECTS.has(token));
+}
+
+/** git's global options that sit between `git` and its subcommand, and the directory `-C` points it at. */
+function gitSubcommand(args: string[]): { index: number; dir?: string } {
   let index = 0;
+  let dir: string | undefined;
   while (index < args.length && args[index].startsWith("-")) {
+    if (args[index] === "-C") dir = args[index + 1];
     index += ["-C", "-c", "--git-dir", "--work-tree", "--namespace"].includes(args[index]) ? 2 : 1;
   }
-  return index;
+  return { index, ...(dir === undefined ? {} : { dir }) };
 }
 
 const PACKAGE_RUNNERS = new Set(["npx", "bunx", "pnpx"]);
@@ -198,49 +228,38 @@ function segmentCommand(tokens: string[]): { verb: string; args: string[] } {
   return { verb: shellCommandName(tokens[index]), args: tokens.slice(index + 1) };
 }
 
-function catalogMatches(tokens: string[]): PermissionMatch[] {
-  const { verb, args } = segmentCommand(tokens);
-  const text = [verb, ...args].join(" ");
-  const matches: PermissionMatch[] = [];
-
-  if (verb === "git") {
-    const sub = gitSubcommandIndex(args);
-    const subcommand = args[sub];
-    const rest = args.slice(sub + 1);
-    if (subcommand === "push") {
-      matches.push({ action: "push", detail: text });
-      if (rest.some((arg) => arg === "--delete" || arg === "-d" || /^\+?:[^/]/u.test(arg))) matches.push({ action: "delete", detail: text });
-    }
-    if (subcommand === "branch" && rest.some((arg) => arg === "-d" || arg === "-D" || arg === "--delete")) matches.push({ action: "delete", detail: text });
-    if (subcommand === "clean" && rest.some((arg) => /^-[a-zA-Z]*f/u.test(arg) || arg === "--force")) matches.push({ action: "delete", detail: text });
+function gitMatches(args: string[]): { actions: PermissionAction[]; dir?: string } {
+  const { index, dir } = gitSubcommand(args);
+  const subcommand = args[index];
+  const rest = args.slice(index + 1);
+  const actions: PermissionAction[] = [];
+  if (subcommand === "push") {
+    actions.push("push");
+    if (rest.some((arg) => arg === "--delete" || arg === "-d" || /^\+?:[^/]/u.test(arg))) actions.push("delete");
   }
-  if ((verb === "gh" && args[0] === "pr" && args[1] === "merge") || (verb === "glab" && args[0] === "mr" && args[1] === "merge")) {
-    matches.push({ action: "merge", detail: text });
-  }
-  if ((verb === "gh" || verb === "glab") && args.slice(0, 3).includes("delete")) matches.push({ action: "delete", detail: text });
-  if ((verb === "gh" && (args[0] === "pr" || args[0] === "issue") && args[1] === "comment") || (verb === "glab" && args[1] === "note")) {
-    matches.push({ action: "send", detail: text });
-  }
-  if (DEPLOY_VERBS[verb]?.(args)) matches.push({ action: "deploy", detail: text });
-  if ((verb === "terraform" || verb === "tofu") && args[0] === "destroy") matches.push({ action: "delete", detail: text });
-  if (verb === "kubectl" && args[0] === "delete") matches.push({ action: "delete", detail: text });
-  if (verb === "rm" && args.some((arg) => /^-[a-zA-Z]*[rR]/u.test(arg) || arg === "--recursive")) matches.push({ action: "delete", detail: text });
-  if (verb === "find" && args.includes("-delete")) matches.push({ action: "delete", detail: text });
-  if (MAIL_VERBS.has(verb)) matches.push({ action: "send", detail: text });
-  if (args.some((arg) => WEBHOOK_HOSTS.test(arg))) matches.push({ action: "send", detail: text });
-  return matches;
+  if (subcommand === "branch" && rest.some((arg) => arg === "-d" || arg === "-D" || arg === "--delete")) actions.push("delete");
+  if (subcommand === "clean" && rest.some((arg) => /^-[a-zA-Z]*f/u.test(arg) || arg === "--force")) actions.push("delete");
+  return { actions, ...(dir === undefined ? {} : { dir }) };
 }
 
-/** Output redirects and `tee` targets in one segment: the files it writes. */
-function shellWriteTargets(tokens: string[]): string[] {
-  const targets: string[] = [];
+interface ShellWriteTarget {
+  path: string;
+  /** A move or removal: the target also counts when it is a directory that holds the table. */
+  removes: boolean;
+}
+
+/** The files one segment writes, moves or removes: redirects, `tee`, `cp`, `mv`, `install`, `ln`, `sed -i`, `perl -i`, `rm`, `truncate`. */
+function shellWriteTargets(tokens: string[]): ShellWriteTarget[] {
+  const targets: ShellWriteTarget[] = [];
   tokens.forEach((token, index) => {
-    if ((token === ">" || token === ">>") && tokens[index + 1]) targets.push(tokens[index + 1]);
+    if ((token === ">" || token === ">>") && tokens[index + 1]) targets.push({ path: tokens[index + 1], removes: false });
   });
-  const { verb, args } = segmentCommand(tokens.filter((token) => token !== ">" && token !== ">>"));
-  if (verb === "tee" || verb === "cp" || verb === "mv" || verb === "install") targets.push(...args.filter((arg) => !arg.startsWith("-")).slice(verb === "tee" ? 0 : -1));
-  if ((verb === "sed" || verb === "perl") && args.some((arg) => /^-[a-zA-Z]*i/u.test(arg))) targets.push(...args.filter((arg) => !arg.startsWith("-")));
-  if (verb === "rm" || verb === "truncate" || verb === "ln") targets.push(...args.filter((arg) => !arg.startsWith("-")));
+  const { verb, args } = segmentCommand(stripRedirectTokens(tokens));
+  const operands = args.filter((arg) => !arg.startsWith("-"));
+  if (verb === "tee") targets.push(...operands.map((path) => ({ path, removes: false })));
+  if (verb === "cp" || verb === "install" || verb === "ln") targets.push(...operands.slice(-1).map((path) => ({ path, removes: false })));
+  if ((verb === "sed" || verb === "perl") && args.some((arg) => /^-[a-zA-Z]*i/u.test(arg))) targets.push(...operands.map((path) => ({ path, removes: false })));
+  if (verb === "mv" || verb === "rm" || verb === "truncate") targets.push(...operands.map((path) => ({ path, removes: verb !== "truncate" })));
   return targets;
 }
 
@@ -249,23 +268,39 @@ function expandHome(path: string, homeDir: string | undefined): string {
   return path;
 }
 
-function resolvesTo(candidate: string, target: string, cwd: string, homeDir: string | undefined): boolean {
+function absolutePath(candidate: string, cwd: string, homeDir: string | undefined): string {
   const expanded = expandHome(candidate, homeDir);
-  return resolve(isAbsolute(expanded) ? expanded : resolve(cwd, expanded)) === resolve(target);
+  return resolve(isAbsolute(expanded) ? expanded : resolve(cwd, expanded));
 }
 
-/** Classify a tool call into the actions it takes. Pure: no table, no I/O. */
+function isWithin(path: string, root: string): boolean {
+  return path === root || path.startsWith(root + "/");
+}
+
+/** The target is the table, or (for a move or removal) a directory that holds it, or (for any write) the policy directory itself. */
+function touchesTable(target: ShellWriteTarget, tablePath: string, cwd: string, homeDir: string | undefined): boolean {
+  const path = absolutePath(target.path, cwd, homeDir);
+  if (path === tablePath || path === dirname(tablePath)) return true;
+  return target.removes && isWithin(tablePath, path);
+}
+
+/**
+ * Classify a tool call into the actions it takes, each with the directory it
+ * runs in: the call's cwd, moved by a `cd` earlier in the command or by
+ * `git -C`. Pure: no table read, no I/O.
+ */
 export function classifyPermissionActions(options: PermissionGateOptions, table?: PermissionsTable): PermissionMatch[] {
   const toolName = options.toolName.toLowerCase();
-  const cwd = options.cwd ?? process.cwd();
-  const tablePath = permissionsTablePath(options.somaHome);
+  const callCwd = resolve(options.cwd ?? process.cwd());
+  const tablePath = resolve(permissionsTablePath(options.somaHome));
   const matches: PermissionMatch[] = [];
 
   if (WRITE_TOOLS.has(toolName)) {
     const raw = options.toolInput.file_path ?? options.toolInput.notebook_path ?? options.toolInput.path;
     if (typeof raw === "string" && raw !== "") {
-      if (resolvesTo(raw, tablePath, cwd, options.homeDir)) matches.push({ action: "permissions-table-edit", detail: options.toolName + " " + raw });
-      if (ENV_FILE.test(raw)) matches.push({ action: "env-edit", detail: options.toolName + " " + raw });
+      const detail = `${options.toolName} ${raw}`;
+      if (touchesTable({ path: raw, removes: false }, tablePath, callCwd, options.homeDir)) matches.push({ action: "permissions-table-edit", detail, cwd: callCwd });
+      if (ENV_FILE.test(raw)) matches.push({ action: "env-edit", detail, cwd: callCwd });
     }
     return matches;
   }
@@ -274,66 +309,79 @@ export function classifyPermissionActions(options: PermissionGateOptions, table?
   const command = options.toolInput.command ?? options.toolInput.cmd ?? options.toolInput.script;
   if (typeof command !== "string" || command.trim() === "") return matches;
 
+  let cwd = callCwd;
   // A heredoc body fed to a data sink (`cat <<EOF > notes.md`) is text, not commands.
   for (const segment of shellSegments(tokenizeCommand(stripDataHeredocBodies(command), { newlineAsSeparator: true, keepRedirects: true }))) {
-    matches.push(...catalogMatches(segment.tokens.filter((token) => token !== ">" && token !== ">>" && token !== "<")));
-    for (const target of shellWriteTargets(segment.tokens)) {
-      if (resolvesTo(target, tablePath, cwd, options.homeDir)) matches.push({ action: "permissions-table-edit", detail: segment.tokens.join(" ") });
-      if (ENV_FILE.test(target)) matches.push({ action: "env-edit", detail: segment.tokens.join(" ") });
-    }
+    const tokens = stripRedirectTokens(segment.tokens);
     const text = segment.tokens.join(" ");
+    const { verb, args } = segmentCommand(tokens);
+    if (verb === "cd") {
+      const dest = args.find((arg) => !arg.startsWith("-"));
+      cwd = dest === undefined ? resolve(options.homeDir ?? cwd) : absolutePath(dest, cwd, options.homeDir);
+      continue;
+    }
+    if (verb === "git") {
+      const git = gitMatches(args);
+      const gitCwd = git.dir === undefined ? cwd : absolutePath(git.dir, cwd, options.homeDir);
+      matches.push(...git.actions.map((action) => ({ action, detail: text, cwd: gitCwd })));
+    }
+    for (const [action, rule] of CATALOG) if (rule(verb, args)) matches.push({ action, detail: text, cwd });
+    for (const target of shellWriteTargets(segment.tokens)) {
+      if (touchesTable(target, tablePath, cwd, options.homeDir)) matches.push({ action: "permissions-table-edit", detail: text, cwd });
+      if (ENV_FILE.test(target.path) && !target.removes) matches.push({ action: "env-edit", detail: text, cwd });
+    }
     for (const [action, list] of Object.entries(table?.patterns ?? {}) as [PermissionAction, string[]][]) {
-      if (list.some((pattern) => new RegExp(pattern, "iu").test(text))) matches.push({ action, detail: text });
+      if (list.some((pattern) => new RegExp(pattern, "iu").test(text))) matches.push({ action, detail: text, cwd });
     }
   }
   return matches;
 }
 
-function grantCovers(grant: PermissionGrant, action: PermissionAction, options: PermissionGateOptions, now: Date): boolean {
-  if (grant.action !== action) return false;
+function grantCovers(grant: PermissionGrant, match: PermissionMatch, homeDir: string | undefined, now: Date): boolean {
+  if (grant.action !== match.action) return false;
   if (grant.until !== undefined && Date.parse(grant.until) < now.getTime()) return false;
-  if (grant.cwd === undefined) return true;
-  const root = resolve(expandHome(grant.cwd, options.homeDir));
-  const cwd = resolve(options.cwd ?? process.cwd());
-  return cwd === root || cwd.startsWith(root + "/");
+  return grant.cwd === undefined || isWithin(match.cwd, resolve(expandHome(grant.cwd, homeDir)));
 }
 
 const TABLE_EDIT_REASON =
-  "Soma permissions table: an agent may not write " + PERMISSIONS_TABLE_RELATIVE_PATH + "; the principal edits it by hand, so no session can grant itself.";
+  `Soma permissions table: no session may write, move or remove ${PERMISSIONS_TABLE_RELATIVE_PATH}; the principal edits it by hand, so no session can grant itself.`;
 
 /**
  * The gate. No table: the gate is off and only the table file itself is
  * protected. An invalid table: every action the catalog matches is denied
  * (fail closed). A valid table: each matched action takes its decision; "ask"
- * passes only under a grant that covers the working directory and has not
- * expired.
+ * passes only under a grant that covers the directory the command runs in and
+ * has not expired.
  */
 export async function evaluatePermissionGate(options: PermissionGateOptions): Promise<PermissionGateResult> {
+  const toolName = options.toolName.toLowerCase();
+  if (!WRITE_TOOLS.has(toolName) && !SHELL_TOOL.test(toolName)) return { decision: "allow", reason: "No gated action.", matches: [] };
+
   const loaded = await loadPermissionsTable(options.somaHome);
-  const table = loaded.status === "ok" ? loaded.table : undefined;
-  const matches = classifyPermissionActions(options, table);
+  const matches = classifyPermissionActions(options, loaded.status === "ok" ? loaded.table : undefined);
   if (matches.length === 0) return { decision: "allow", reason: "No gated action.", matches };
 
   if (matches.some((match) => match.action === "permissions-table-edit")) return { decision: "deny", reason: TABLE_EDIT_REASON, matches };
-  if (loaded.status === "absent") return { decision: "allow", reason: "No permissions table at " + loaded.path + "; the gate is off.", matches };
+  if (loaded.status === "absent") return { decision: "allow", reason: `No permissions table at ${loaded.path}; the gate is off.`, matches };
   if (loaded.status === "invalid") {
+    const actions = [...new Set(matches.map((match) => match.action))].join(", ");
     return {
       decision: "deny",
-      reason: "Soma permissions table at " + loaded.path + " is invalid (" + loaded.error + "), so the guard fails closed on " + matches.map((match) => match.action).join(", ") + ". The principal fixes the file by hand.",
+      reason: `Soma permissions table at ${loaded.path} is invalid (${loaded.error}), so the guard fails closed on ${actions}. The principal fixes the file by hand.`,
       matches,
     };
   }
 
   const now = options.now ?? new Date();
-  const actions = [...new Set(matches.map((match) => match.action as PermissionAction))];
-  for (const action of actions) {
+  for (const match of matches) {
+    const action = match.action as PermissionAction;
     const decision = loaded.table.actions[action];
     if (decision === "allow") continue;
-    if (decision === "ask" && loaded.table.grants.some((grant) => grantCovers(grant, action, options, now))) continue;
-    const why = decision === undefined ? "is not in the table, so it is denied" : decision === "deny" ? "is denied by the table" : "needs a grant and none covers this directory";
+    if (decision === "ask" && loaded.table.grants.some((grant) => grantCovers(grant, match, options.homeDir, now))) continue;
+    const why = decision === undefined ? "is not in the table, so it is denied" : decision === "deny" ? "is denied by the table" : `needs a grant and none covers ${match.cwd}`;
     return {
       decision: decision === "ask" ? "ask" : "deny",
-      reason: "Soma permissions table: " + action + " " + why + " (" + (matches.find((match) => match.action === action)?.detail ?? action) + "). Ask the principal; a grant goes in " + loaded.path + ".",
+      reason: `Soma permissions table: ${action} ${why} (${match.detail}). Ask the principal; a grant goes in ${loaded.path}.`,
       matches,
     };
   }
