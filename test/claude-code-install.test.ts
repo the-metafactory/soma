@@ -239,7 +239,7 @@ test("AC-4: installSomaForClaudeCode is idempotent (second install bytes-identic
     const principlesBefore = await readFile(principlesPath, "utf8");
     // Vanilla Soma ships no cards; the soma-pstack pack's `playbooks` skill does.
     expect(principlesBefore).not.toContain("## Playbooks");
-    expect(principlesBefore).not.toContain("playbook card, copy its steps");
+    expect(principlesBefore).not.toContain("matches a playbook card");
     await installSomaForClaudeCode({ runtimeSourceRoot: STUB_RUNTIME_SOURCE, homeDir });
     const after = await readFile(join(homeDir, ".claude/rules/soma/CONTEXT.md"), "utf8");
     const settingsAfter = await readFile(join(homeDir, ".claude/settings.json"), "utf8");
@@ -932,6 +932,7 @@ test("mode classifier adds a playbook hint only when prompt text names a card th
 
     const hint = runClaudeModeClassifierHook(homeDir, { prompt: "the login page is broken since yesterday" }).hookSpecificOutput?.additionalContext;
     expect(hint).toContain(`Playbook hint: bug-fix. If the task fits, read ${card}`);
+    expect(hint).not.toMatch(/copy its steps|todo list/);
     expect(runClaudeModeClassifierHook(homeDir, { prompt: "good, implement these things" })).toEqual({ continue: true });
 
     await rm(card);

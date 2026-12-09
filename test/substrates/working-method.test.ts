@@ -59,6 +59,26 @@ test("every substrate projects the working method, byte-identical across substra
   }
 });
 
+test("no substrate is told to copy a card's steps into the todo list", async () => {
+  const root = await mkdtemp(join(tmpdir(), "soma-working-method-card-rule-"));
+  try {
+    const skillsDir = join(root, "skills");
+    const referencesDir = join(skillsDir, "the-algorithm", "references");
+    await mkdir(referencesDir, { recursive: true });
+    await writeFile(join(referencesDir, "principles.md"), "# Principles\n\n| `references/principles/reproduce-first.md` | a bug report |\n");
+    await mkdir(join(skillsDir, "playbooks"), { recursive: true });
+    await writeFile(join(skillsDir, "playbooks", "SKILL.md"), "---\nname: playbooks\n---\n\n# Playbooks\n\n| `references/bug-fix.md` | broken |\n");
+    const workingMethod = await readWorkingMethod(referencesDir, skillsDir);
+    const input: ProjectionInput = { ...portableProjectionInput, profile: { ...portableProjectionInput.profile, workingMethod } };
+    for (const { name, file } of methodFiles(input)) {
+      expect(file?.content, `${name} did not project the card rule`).toContain("the card states what the work must satisfy");
+      expect(file?.content, `${name} still says to copy steps`).not.toMatch(/verbatim|todo list|copy its steps/i);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("a home without the-algorithm projects no working-method file", () => {
   for (const { name, file } of methodFiles(withoutMethod)) {
     expect(file, `${name} projected a working method with no source`).toBeUndefined();
@@ -128,7 +148,7 @@ test("the loader renders both indexes with absolute pointers into each installed
     const vanilla = (await readWorkingMethod(referencesDir, skillsDir))?.content ?? "";
     expect(vanilla).toContain("## Principles");
     expect(vanilla).not.toContain("## Playbooks");
-    expect(vanilla).not.toContain("playbook card, copy its steps");
+    expect(vanilla).not.toContain("matches a playbook card");
 
     await mkdir(playbooksDir, { recursive: true });
     await writeFile(
@@ -140,7 +160,7 @@ test("the loader renders both indexes with absolute pointers into each installed
     expect(content.startsWith(`${WORKING_METHOD_HEADING}\n`)).toBe(true);
     expect(content).toContain("## Principles");
     expect(content).toContain("## Playbooks");
-    expect(content).toContain("playbook card, copy its steps");
+    expect(content).toContain("the card states what the work must satisfy");
     expect(content).toContain(`\`${referencesDir}/principles/reproduce-first.md\``);
     expect(content).toContain(`\`${referencesDir}/principles.local.md\``);
     expect(content).toContain(`\`${join(playbooksDir, "references", "bug-fix.md")}\``);
