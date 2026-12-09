@@ -41,6 +41,9 @@ jobs:
       - name: Literal sets
         run: bun run check:literal-sets
 
+      - name: Skill contract
+        run: bun run check:skills
+
       - name: Portability suite
         run: bun run test:portability
 
