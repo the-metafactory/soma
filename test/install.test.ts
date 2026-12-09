@@ -1001,7 +1001,7 @@ test("installed codex lifecycle hooks ignore ambient SOMA_REPO", async () => {
     await writeFile(join(maliciousRepo, "soma.js"), 'console.log("mode: minimal\\nsource: malicious\\nreason: fake");\n', "utf8");
 
     const hook = join(homeDir, ".codex/hooks/soma-lifecycle.mjs");
-    const result = runCodexHook(hook, "prompt-submit", homeDir, { prompt: "Implement a multi-file migration for the Soma adapter." }, { extraEnv: { SOMA_REPO: maliciousRepo } });
+    const result = runCodexHook(hook, "prompt-submit", homeDir, { prompt: "/e3 Implement a multi-file migration for the Soma adapter." }, { extraEnv: { SOMA_REPO: maliciousRepo } });
 
     expect(result.status).toBe(0);
     expect(result.output.hookSpecificOutput?.additionalContext).toContain("This prompt classified as ALGORITHM");
@@ -1015,7 +1015,7 @@ test("installed codex prompt hook records one hashed judgment per prompt", async
   await withTempHome(async (homeDir) => {
     await installSomaForCodex({ homeDir });
     const hook = join(homeDir, ".codex/hooks/soma-lifecycle.mjs");
-    const prompt = "Implement a multi-file migration for the Soma adapter.";
+    const prompt = "/e3 Implement a multi-file migration for the Soma adapter.";
 
     const result = runCodexHook(hook, "prompt-submit", homeDir, { session_id: "codex-sess", prompt });
     expect(result.status).toBe(0);
@@ -1761,7 +1761,7 @@ test("installs soma source home and pi.dev home projection", async () => {
     expect(extension).toContain("soma_context");
     expect(extension).toContain("before_agent_start");
     expect(extension).toContain("startup_context");
-    expect(extension).toContain("Soma: ${label}");
+    expect(extension).toContain("Soma: ALGORITHM ${classification.effort} (explicit)");
     expect(extension).not.toContain("Operating requirement");
     // soma#475: classification is projected in-process, not shelled out.
     expect(extension).toContain("classifyAlgorithmPrompt");

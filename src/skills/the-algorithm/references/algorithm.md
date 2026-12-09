@@ -59,7 +59,7 @@ Two reply rules bind every run that used them:
 
 ### Mode Classification
 
-**Mode and tier come from the harness classifier, not from the executor's judgment:**
+**A tier is the principal's to set; the harness classifier reads it from the prompt:**
 
 ```bash
 <prefix> algorithm classify --prompt '<the prompt>' [--json]
@@ -67,7 +67,7 @@ Two reply rules bind every run that used them:
 
 **Pass the prompt as one argument; never paste it into a double-quoted string.** A prompt is untrusted text: `$(…)`, backticks and a stray `"` are shell syntax. Single-quote it, escaping embedded single quotes, or hand it to the process as an argv element.
 
-It returns `mode` (`minimal`, `native`, `algorithm`), `effort`, `source` and a one-sentence `reason`; `algorithm new` runs the same classifier when `--effort` is omitted. The pattern set is data (`ALGORITHM_CLASSIFIER_CONTRACT`), so read it there rather than from a copy. Where a substrate classifies ahead of the executor (a `UserPromptSubmit` hook), it injects the result and the executor honours it; elsewhere the executor calls the verb.
+It returns `mode` (`minimal`, `native`, `algorithm`), `effort`, `source` and a one-sentence `reason`; `algorithm new` runs the same classifier when `--effort` is omitted. Only an explicit effort token yields `algorithm` mode and a tier; no other word in the prompt picks either, so without a token the depth of the work is the executor's choice. The pattern set is data (`ALGORITHM_CLASSIFIER_CONTRACT`), so read it there rather than from a copy. Where a substrate classifies ahead of the executor (a `UserPromptSubmit` hook), it injects only an explicit tier and the executor honours it; elsewhere the executor calls the verb.
 
 **Override hierarchy (executor side):**
 
@@ -75,7 +75,7 @@ It returns `mode` (`minimal`, `native`, `algorithm`), `effort`, `source` and a o
 2. Otherwise honour the classifier verbatim, and record **the `source` it returned, unchanged** (`auto`, `explicit`, `fail-safe`). An injected classification is the same classifier run earlier, not another provenance. Nothing emits `classifier`; do not write it by hand.
 3. **Conversation-context override:** the classifier sees one prompt; you see the thread. A "yes" approving a multi-step plan classifies as `minimal` on its own text. Escalate, log the mismatch in `## Decisions`, `source: context-override` — the one value you assert yourself.
 
-**Fail-safe** covers only the *empty* prompt (E3, `source: fail-safe`). A non-empty algorithm prompt matching no tier rule gets **E1**, the low end. Noticing that E1 understates the work is yours to do, via step 3. **Carry the source through:** an asked-for tier and a guessed one are different facts; only the second is worth re-examining when the work turns out larger.
+A run started without `--effort` or a token records **E1** with `source: auto`, the low end. Noticing that E1 understates the work is yours to do, via step 3. **Carry the source through:** an asked-for tier and a guessed one are different facts; only the second is worth re-examining when the work turns out larger.
 
 ### Phases and Gates
 

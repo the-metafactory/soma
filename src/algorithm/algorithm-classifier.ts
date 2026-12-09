@@ -1,4 +1,4 @@
-import type { AlgorithmEffortTier, AlgorithmMode } from "../core/types";
+import type { AlgorithmEffortTier } from "../core/types";
 import type { AlgorithmPromptClassification } from "./types";
 
 /**
@@ -50,53 +50,11 @@ export const ALGORITHM_CLASSIFIER_CONTRACT = {
     "go for it",
     "do it",
   ],
-
-  /** Applied to the trimmed prompt, case-insensitive, and only below nativeMaxLength. */
-  nativePatterns: [
-    "\\b(what'?s next|next step|status|is that installed|does that work|what changed|what did you change)\\b",
-    "^(what|who|when|where) (is|are|was|were)\\b",
-    "^what (time|date|day)\\b",
-    "^how (does|do|did|is|are)\\b",
-    "\\b(run|execute)\\b.+\\b(tests?|command|script|lint|typecheck|date|pwd|ls)\\b",
-    "\\b(read|show|summarize|inspect|check)\\b.+\\b(file|output|log|diff|status)\\b",
-    "\\b(fix|change|rename|update)\\b.+\\b(typo|spelling|one line|single line)\\b",
-  ],
-  nativeMaxLength: 180,
-
-  /** Applied to the trimmed prompt, case-insensitive. */
-  algorithmPatterns: [
-    "\\b(build|create|make|implement|design|refactor|migrate|integrate|port|bootstrap|architect|evolve)\\b",
-    "\\b(identify|analyze|reason|implications?|surprising|(?:telos|purpose)[- ]aligned|strategy|outcome)\\b",
-    "\\b(system|doctrine|policy|hook|lifecycle|adapter|projection|daemon|framework|architecture)\\b",
-    "\\b(multiple|multi[- ]file|cross[- ]cutting|end[- ]to[- ]end|portable|substrate)\\b",
-    "\\b(algorithm|isa|ideal state|criteria|verification|harness|pai|soma)\\b",
-  ],
-
-  /** Ordered: first match wins. Applied to the LOWERCASED prompt, so no `i` flag. */
-  tierRules: [
-    { tier: "E5", pattern: "\\b(comprehensive|no time pressure|exhaustive|full migration|whole system)\\b" },
-    { tier: "E4", pattern: "\\b(deep|architecture|doctrine|cross-cutting|security model|policy enforcement)\\b" },
-    { tier: "E3", pattern: "\\b(substantial|multi[- ]file|multiple files|migration|port|adapter|daemon|framework|bootstrap|refactor)\\b" },
-    {
-      tier: "E2",
-      pattern: "\\b(thorough|quality|structured|workflow|harness|criteria|verify|tests?|clear reasoning|implications?|(?:telos|purpose)[- ]aligned|surprising|strategy)\\b",
-    },
-  ],
-  defaultTier: "E1",
 } as const;
 
 const EXPLICIT_EFFORT = new RegExp(ALGORITHM_CLASSIFIER_CONTRACT.explicitEffortPattern, "i");
 
 const MINIMAL_PROMPTS = new Set<string>(ALGORITHM_CLASSIFIER_CONTRACT.minimalPrompts);
-
-const NATIVE_PATTERNS = ALGORITHM_CLASSIFIER_CONTRACT.nativePatterns.map((source) => new RegExp(source, "i"));
-
-const ALGORITHM_PATTERNS = ALGORITHM_CLASSIFIER_CONTRACT.algorithmPatterns.map((source) => new RegExp(source, "i"));
-
-const TIER_RULES: { tier: AlgorithmEffortTier; pattern: RegExp }[] = ALGORITHM_CLASSIFIER_CONTRACT.tierRules.map((rule) => ({
-  tier: rule.tier,
-  pattern: new RegExp(rule.pattern),
-}));
 
 function explicitEffort(prompt: string): AlgorithmEffortTier | undefined {
   const match = EXPLICIT_EFFORT.exec(prompt);
@@ -105,40 +63,13 @@ function explicitEffort(prompt: string): AlgorithmEffortTier | undefined {
   return `E${match[1]}` as AlgorithmEffortTier;
 }
 
-function classifyAlgorithmTier(prompt: string): AlgorithmEffortTier {
-  const text = prompt.toLowerCase();
-
-  for (const rule of TIER_RULES) {
-    if (rule.pattern.test(text)) return rule.tier;
-  }
-
-  return ALGORITHM_CLASSIFIER_CONTRACT.defaultTier;
-}
-
-function classifyMode(prompt: string): AlgorithmMode {
-  const text = prompt.trim();
-  const normalized = text
+function isMinimal(prompt: string): boolean {
+  const normalized = prompt
     .toLowerCase()
     .replace(/[.!?,'"]/g, "")
     .replace(/\s+/g, " ")
     .trim();
-
-  if (MINIMAL_PROMPTS.has(normalized)) {
-    return "minimal";
-  }
-
-  if (NATIVE_PATTERNS.some((pattern) => pattern.test(text)) && text.length < ALGORITHM_CLASSIFIER_CONTRACT.nativeMaxLength) {
-    return "native";
-  }
-
-  if (ALGORITHM_PATTERNS.some((pattern) => pattern.test(text))) {
-    return "algorithm";
-  }
-
-  // The Algorithm is invoked, not defaulted: a prompt no pattern claims stays
-  // native. "Stay native" is also the strongest baseline for routing real
-  // prompts, most of which are short follow-ups.
-  return "native";
+  return MINIMAL_PROMPTS.has(normalized);
 }
 
 export function classifyAlgorithmPrompt(prompt: string): AlgorithmPromptClassification {
@@ -163,24 +94,13 @@ export function classifyAlgorithmPrompt(prompt: string): AlgorithmPromptClassifi
     };
   }
 
-  const mode = classifyMode(text);
-
-  if (mode !== "algorithm") {
-    return {
-      mode,
-      source: "auto",
-      reason: mode === "minimal" ? "Prompt is a minimal acknowledgement." : "Prompt can be handled by the native substrate without Algorithm harness.",
-    };
+  if (isMinimal(text)) {
+    return { mode: "minimal", source: "auto", reason: "Prompt is a minimal acknowledgement." };
   }
 
-  const effort = classifyAlgorithmTier(text);
-
-  return {
-    mode,
-    effort,
-    source: "auto",
-    reason: `Prompt shape maps to Algorithm ${effort}.`,
-  };
+  // Process depth is the executor's choice unless the principal sets it with
+  // an explicit effort token, so no word in the prompt picks a mode or a tier.
+  return { mode: "native", source: "auto", reason: "No explicit effort token; process depth is the executor's choice." };
 }
 
 /**

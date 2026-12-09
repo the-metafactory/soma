@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { classifyAlgorithmPrompt } from "../../src/algorithm/algorithm-classifier";
+import { ALGORITHM_CLASSIFIER_CONTRACT, classifyAlgorithmPrompt } from "../../src/algorithm/algorithm-classifier";
 import { renderAlgorithmClassifierSource } from "../../src/substrates/adapters/shared/algorithm-classifier-source";
 
 /**
@@ -12,7 +12,7 @@ import { renderAlgorithmClassifierSource } from "../../src/substrates/adapters/s
  * the drift guard: the projected copy must agree with the runtime function.
  */
 
-/** Prompts chosen to hit every branch: fail-safe, explicit, minimal, native, and each tier. */
+/** Prompts chosen to hit every branch: harness events, explicit, minimal and native, plus words that once picked a tier. */
 const CORPUS = [
   '<task-notification><summary>Implement adapter E1</summary></task-notification>',
   '<system-notification>algorithm E4</system-notification>',
@@ -67,7 +67,8 @@ const CORPUS = [
   "Soma memory harness pai isa ideal state criteria",
   "review the PR that this branch made",
   "abort the whole thing and start over",
-  // Length boundary: native patterns only apply below nativeMaxLength (180).
+  "/e3 fix it",
+  // Long prompts.
   `what is this ${"b".repeat(200)}`,
   `${"a".repeat(200)} what is this`,
   // Case and punctuation normalisation.
@@ -108,9 +109,8 @@ test("projected classifier serialises the pattern set rather than retyping it", 
   // If a pattern is ever hand-copied into the renderer, this is the tripwire:
   // the sources must arrive via ALGORITHM_CLASSIFIER_CONTRACT, so a contract
   // edit alone changes the projected output.
-  expect(source).toContain("ideal state|criteria|verification|harness|pai|soma");
-  expect(source).toContain("no time pressure");
   expect(source).toContain("great that works nicely");
+  expect(source).toContain(JSON.stringify(ALGORITHM_CLASSIFIER_CONTRACT.explicitEffortPattern));
 });
 
 test("classification needs no subprocess — the whole point of soma#475", () => {

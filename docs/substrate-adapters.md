@@ -206,7 +206,9 @@ Current home install behavior:
   twice.
 - It installs a `UserPromptSubmit` mode-classifier hook,
   `<claude-home>/hooks/soma/soma-mode-classifier.mjs`. The hook runs
-  `algorithm classify` and injects a short MODE context block. It also disables
+  `algorithm classify` and injects a short MODE context block when the prompt
+  carries an explicit `/e1` to `/e5` token; otherwise it injects nothing about
+  process depth. It also disables
   any PAI `ModeClassifier.hook.*` entry it finds. Uninstall removes Soma's
   classifier hook and restores the PAI entry. Pass `--no-mode-classifier` to
   skip it.

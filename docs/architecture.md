@@ -68,8 +68,8 @@ gate-flags + the model's "a smarter run would have…" signals); `reflections --
 ranks the cross-run improvement backlog. `resume` accepts
 an explicit `--until-phase` handoff boundary so a relay substrate can stop
 before consuming downstream phases. `classify` is Soma's
-UserPromptSubmit mode classifier: it chooses MINIMAL, NATIVE, or ALGORITHM and
-maps Algorithm prompts to E1-E5 before a run is created. This adapts the useful
+UserPromptSubmit mode classifier: it returns ALGORITHM with a tier only for an
+explicit `/e1` to `/e5` token, and MINIMAL or NATIVE otherwise. This adapts the useful
 part of PAI's Algorithm tool while leaving Claude-only PRD parsing, prompt
 curls, and loop execution outside the kernel.
 
