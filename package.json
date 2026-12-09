@@ -12,6 +12,7 @@
     "harness-eval": "bun scripts/harness-eval.ts",
     "knowledge-eval": "bun scripts/knowledge-eval.ts",
     "ablation": "bun scripts/ablation.ts",
+    "route-notes": "bun scripts/route-notes.ts",
     "typecheck": "tsc --noEmit",
     "check:boundaries": "bun scripts/check-boundaries.ts",
     "check:literal-sets": "bun scripts/check-literal-sets.ts",

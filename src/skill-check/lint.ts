@@ -190,19 +190,19 @@ const SHELL_WORDS = new Set([
 const FILESYSTEM_ROOTS = new Set(["Applications", "Library", "Users", "Volumes", "etc", "home", "opt", "usr"]);
 const PLACEHOLDER = /[<>*${}[\]|?…]|\.\.\./;
 
-interface ParsedHeading {
+export interface ParsedHeading {
   level: number;
   text: string;
 }
 
-function headingOf(line: string): ParsedHeading | null {
+export function headingOf(line: string): ParsedHeading | null {
   const match = /^ {0,3}(#{1,6})[ \t]+(.+?)\s*#*\s*$/.exec(line);
   if (!match) return null;
   const text = match[2].replace(/^[^\p{L}]+/u, "").trim();
   return { level: match[1].length, text };
 }
 
-function frontmatterEnd(lines: string[]): number {
+export function frontmatterEnd(lines: string[]): number {
   if (lines[0]?.trim() !== "---") return 0;
   const end = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
   return end === -1 ? 0 : end + 1;

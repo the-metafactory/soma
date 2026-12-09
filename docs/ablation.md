@@ -81,3 +81,37 @@ is refused.
 The report gives no verdict. Three to five tasks catch a large regression, not
 a small one; read the per-run rows and the transcripts before promoting a
 variant.
+
+## Route-note review
+
+`bun run route-notes` checks whether the route notes for one model still
+earn their place. For each skill under `--skills` (one skill or a tree) whose
+`SKILL.md` has a `Route notes (model: …)` section naming `--model`, it runs
+the skill's stored ablation twice: with `SKILL.md` as it is, and with those
+sections removed. It writes `proposal.md` and `proposal.json` and changes no
+skill file; the principal deletes a listed note by hand.
+
+```sh
+bun run route-notes --skills ~/.soma/skills --model claude-sonnet-5-5
+```
+
+- A stored ablation is `<store>/<skill name>/tasks.json` and `rubric.json`,
+  the inputs of an earlier ablation of that skill. `--store` defaults to
+  `$SOMA_HOME/evals/ablation/stored`; `--out` to
+  `$SOMA_HOME/evals/route-notes/run-<timestamp>/`. `--judge-model`,
+  `--repeats` and the timeouts pass through to the ablation runner.
+- A heading names its models as `(model: a, b)`. A name matches `--model`
+  when they are equal once case and punctuation are folded, or when the model
+  id ends with it at a dash: `Sonnet 5.5` matches `claude-sonnet-5-5`, a bare
+  `Sonnet` does not.
+- **Candidates for deletion**: without the notes the mean score is at least
+  as high and the transcripts show no more side effects. A tie over a few runs
+  rules out a large effect only, so raise `--repeats` before trusting one.
+  **Still help**: anything else.
+- **Could not run**: no stored ablation, a variant that is `could-not-run`,
+  a runner that throws, or two skills with the same name. Such a skill is never
+  listed as deletable, and the command exits 1.
+- **Skipped**: the skill's route notes name another model or none.
+- Only `SKILL.md` is ablated, because the runner appends one file. Route
+  notes in a skill's other files are not reviewed. Scheduling the job is out of
+  scope.
