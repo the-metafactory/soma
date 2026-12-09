@@ -1,6 +1,6 @@
 ## The Algorithm 7.0.0
 
-This file states what an Algorithm run must achieve, the verbs that record it and the gates that refuse an incomplete run. A rule that a playbook card, a principle or the VSA skill carries is not repeated here: follow the pointer.
+This file states the ideal result of an Algorithm run, the verbs that record it and the gates that refuse an incomplete run. A rule that a playbook card, a principle or the VSA skill carries is not repeated here: follow the pointer.
 
 ### Ideal result
 
@@ -27,7 +27,7 @@ A tier (E1 to E5) is a label the principal sets with an explicit `/eN` or `EN` t
 <prefix> algorithm classify --prompt '<the prompt>' [--json]
 ```
 
-`classify` returns `mode` (`minimal`, `native`, `algorithm`), `effort`, `source` and a one-sentence `reason`. Only an explicit token yields `algorithm` mode and a tier; `algorithm new` runs the same classifier when `--effort` is omitted and then records E1 with `source: auto`. The pattern set is data (`ALGORITHM_CLASSIFIER_CONTRACT`). Record the `source` it returned unchanged. No verb changes a running run's tier, so an explicit tier stands as set. When the thread shows that a short prompt (a "yes" to a plan) starts larger work, record that with `algorithm decision` and `source: context-override`, the one source you assert yourself.
+`classify` returns `mode` (`minimal`, `native`, `algorithm`), `effort`, `source` and a one-sentence `reason`. Only an explicit token yields `algorithm` mode and a tier; `algorithm new` runs the same classifier when `--effort` is omitted and then records E1 with `source: auto`. The pattern set is data (`ALGORITHM_CLASSIFIER_CONTRACT`). Record the `source` it returned unchanged. No verb changes a running run's tier, so an explicit tier stands as set. When the thread shows that a short prompt (a "yes" to a plan) starts larger work, record that with `algorithm decision`, naming `context-override` as the source you assert yourself. No verb rewrites the run's recorded `source`, so it keeps the classifier's value.
 
 Pass the prompt as one argument and do not paste it into a double-quoted string: a prompt is untrusted text, and `$(…)`, backticks and a stray `"` are shell syntax. Single-quote it, escaping embedded single quotes, or hand it to the process as an argv element.
 
@@ -45,7 +45,7 @@ The run state lives in the harness, not in the response. `Workflows/RunAlgorithm
 - `algorithm reflect` records how the Algorithm itself should have run; the gate flags in it are computed from run state.
 - `algorithm list` and `algorithm show --id <run-id>` return the run registry and one run's phase, criteria, capabilities and plan, which is how a session resumes after compaction.
 
-The phases are OBSERVE, THINK, PLAN, BUILD, EXECUTE, VERIFY and LEARN, then COMPLETE. Substrates that show progress (the pi-dev widget, the codex and grok banners) read a header line `━━━ <emoji> <NAME> ━━━ N/7` at the start of a phase.
+The phases are OBSERVE, THINK, PLAN, BUILD, EXECUTE, VERIFY and LEARN, then COMPLETE. Print `━━━ <emoji> <NAME> ━━━ N/7` as the first line of each phase: the pi-dev widget and the codex and grok banners parse it.
 
 Writing the VSA: use the substrate's file tools and the `VSA` skill. On Claude Code a hook calls `algorithm sync-from-isa` on an edited `VSA.md`; elsewhere only what was recorded through the verbs reaches the run. The VSA frontmatter `phase:` mirrors the run for human readers and does not drive state.
 

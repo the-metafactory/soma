@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { advanceAlgorithmRun, createAlgorithmRun, recordAlgorithmObservation } from "../../src/algorithm/algorithm";
+import { addAlgorithmCapabilities, advanceAlgorithmRun, createAlgorithmRun, recordAlgorithmChange, recordAlgorithmLearning, recordAlgorithmObservation, setAlgorithmPlan, updateAlgorithmPlanStep, verifyAlgorithmCriterion } from "../../src/algorithm/algorithm";
+import { getRunPhase } from "../../src/algorithm/algorithm-lifecycle";
+import { ALGORITHM_ACTIONS } from "../../src/cli/algorithm";
 import { walkFiles } from "../../src/core/index";
 import { getCriteria, SECTION_NAME_MAP } from "../../src/vsa/index";
 import { renderRunAlgorithmWorkflow, RUN_ALGORITHM_WORKFLOW } from "../../scripts/generate-run-algorithm-workflow";
@@ -22,13 +24,16 @@ function sections(markdown: string): Map<string, string> {
   return out;
 }
 
+/** A sentence names its gate by naming the CLI verb that enforces it. */
+const NAMED_GATE = new RegExp(`\`(?:soma )?algorithm (?:${ALGORITHM_ACTIONS.join("|")})\\b`, "u");
+
 test("every must or never in the doctrine names its gate or states the ideal result", () => {
   const offenders: string[] = [];
   for (const [heading, body] of sections(DOCTRINE)) {
     if (heading === "Ideal result") continue;
     for (const sentence of body.split(/(?<=[.!?])\s+|\n(?=\s*[-|])/u)) {
       if (!/\b(must|never)\b/iu.test(sentence)) continue;
-      if (/`(soma )?algorithm [a-z-]+`|\brefuses?\b|\bgate\b/iu.test(sentence)) continue;
+      if (NAMED_GATE.test(sentence)) continue;
       offenders.push(`[${heading}] ${sentence.trim()}`);
     }
   }
@@ -56,6 +61,54 @@ test("RunAlgorithm.md is the CLI help, regenerated from ALGORITHM_COMMAND_HELP",
   expect(existsSync(RUN_ALGORITHM_WORKFLOW)).toBe(true);
   expect(readFileSync(RUN_ALGORITHM_WORKFLOW, "utf8")).toBe(renderRunAlgorithmWorkflow());
   expect(readdirSync(join(SKILL_DIR, "Workflows"))).toEqual(["RunAlgorithm.md"]);
+});
+
+/** The Guards table's phase column: one row per transition `algorithm advance` refuses. */
+function guardRows(): string[] {
+  const guards = sections(DOCTRINE).get("Guards") ?? "";
+  return [...guards.matchAll(/^\| ([A-Z]+) \|/gmu)].map((match) => match[1] ?? "");
+}
+
+test("the Guards table has one row per transition algorithm advance refuses, and each refusal is real", () => {
+  const refused: string[] = [];
+  const at = (minute: number): string => `2026-12-09T11:${String(minute).padStart(2, "0")}:00.000Z`;
+  const expectRefusal = (current: ReturnType<typeof createAlgorithmRun>, into: string, minute: number): void => {
+    expect(() => advanceAlgorithmRun(current, at(minute))).toThrow(new RegExp(`cannot (enter )?${into}`, "u"));
+    refused.push(into);
+  };
+
+  let run = createAlgorithmRun({
+    id: "guards-table",
+    timestamp: at(0),
+    prompt: "Walk every gate",
+    intent: "Each Guards row is a real refusal.",
+    currentState: "A fresh run.",
+    goal: "Every transition refuses its missing condition.",
+    criteria: [{ id: "C1", text: "Something is true." }],
+  });
+  expectRefusal(run, "THINK", 1);
+  run = recordAlgorithmObservation(run, { claim: "state", evidence: "probed it", evidenceKind: "probed" }, at(2));
+  run = advanceAlgorithmRun(run, at(3));
+  expectRefusal(run, "PLAN", 4);
+  run = addAlgorithmCapabilities(run, ["sequential-analysis"], at(5));
+  run = advanceAlgorithmRun(run, at(6));
+  expectRefusal(run, "BUILD", 7);
+  run = setAlgorithmPlan(run, [{ id: "P1", text: "Do it.", criteriaIds: ["C1"], status: "open" }], at(8));
+  run = advanceAlgorithmRun(run, at(9));
+  expectRefusal(run, "EXECUTE", 10);
+  run = recordAlgorithmChange(run, "Changed it.", at(11));
+  run = advanceAlgorithmRun(run, at(12));
+  expectRefusal(run, "VERIFY", 13);
+  run = updateAlgorithmPlanStep(run, "P1", "done", "Ran it.", at(14));
+  run = advanceAlgorithmRun(run, at(15));
+  expectRefusal(run, "LEARN", 16);
+  run = verifyAlgorithmCriterion(run, "C1", "passed", "probe printed 42", { timestamp: at(17), evidenceKind: "probed" });
+  run = advanceAlgorithmRun(run, at(18));
+  expect(getRunPhase(run)).toBe("learn");
+  run = recordAlgorithmLearning(run, "A lesson.", at(19));
+  expectRefusal(run, "COMPLETE", 20);
+
+  expect(guardRows()).toEqual(refused);
 });
 
 test("a run with zero criteria is refused: at creation, and at the THINK gate", () => {
