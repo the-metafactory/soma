@@ -1,0 +1,29 @@
+{
+  "Memory": {
+    "ceremony": 1,
+    "missing-ideal-result": 1
+  },
+  "VSA": {
+    "method-section": 64,
+    "ceremony": 7,
+    "missing-ideal-result": 1
+  },
+  "chief-of-staff": {
+    "missing-ideal-result": 1
+  },
+  "migrate-pai-purpose": {
+    "method-section": 7,
+    "missing-ideal-result": 1
+  },
+  "orienteer": {
+    "method-section": 2,
+    "ceremony": 1,
+    "missing-ideal-result": 1
+  },
+  "the-algorithm": {
+    "method-section": 3,
+    "ceremony": 1,
+    "model-name": 2,
+    "missing-ideal-result": 1
+  }
+}
