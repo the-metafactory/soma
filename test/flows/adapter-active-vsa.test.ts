@@ -251,7 +251,6 @@ test("claude-code home install writes rules/soma skeleton even without active VS
       { homeDir },
     );
     // Skeleton files are always written; ACTIVE_VSA only when set.
-    expect(result.files.some((p) => p.endsWith("rules/soma/README.md"))).toBe(true);
     expect(result.files.some((p) => p.endsWith("rules/soma/CONTEXT.md"))).toBe(true);
     expect(result.files.some((p) => p.endsWith("rules/soma/ACTIVE_VSA.md"))).toBe(false);
   });

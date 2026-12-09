@@ -60,7 +60,7 @@ export async function expectPlanCoversApplyModuloBundledSkills(
  * UPGRADE, not just first install. `soma reproject`/`upgrade` re-run the same
  * `installSomaFor*` function, so the sequence is: install (real projection) →
  * a legacy `TELOS.md` appears (as if left by a pre-rename version) → install
- * again (= reproject) must delete it while writing the new `PURPOSE.md`.
+ * again (= reproject) must delete it while still writing `CONTEXT.md`.
  */
 export async function expectReprojectPrunesStaleTelos(
   substrateRulesDir: string,
@@ -70,7 +70,7 @@ export async function expectReprojectPrunesStaleTelos(
   const stale = join(substrateRulesDir, "TELOS.md");
   await writeFile(stale, "# Soma Purpose Projection\n\nold frozen content\n", "utf8");
   await install();
-  await expect(readFile(join(substrateRulesDir, "PURPOSE.md"), "utf8")).resolves.toContain("# Soma Purpose Projection");
+  await expect(readFile(join(substrateRulesDir, "CONTEXT.md"), "utf8")).resolves.toContain("## Purpose");
   await expect(stat(stale)).rejects.toThrow();
 }
 

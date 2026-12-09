@@ -192,7 +192,25 @@ Current home install behavior:
 
 - `soma install claude-code --apply` writes context under
   `<claude-home>/rules/soma/` and the VSA skill under
-  `<claude-home>/skills/VSA/`.
+  `<claude-home>/skills/VSA/`. Claude Code loads every file under
+  `.claude/rules/` at session start, which is why Soma writes there rather than
+  relying on `@`-imports from `~/.claude/CLAUDE.md`, which fail silently in
+  some Claude Code versions (soma#64). Because every file there is read every
+  session, each fact lands in one file (soma#1204):
+  - `CONTEXT.md`: assistant identity, principal, purpose (mission, missions,
+    goals, principles, commitments), active VSA and operating rules.
+  - `MEMORY_LAYOUT.md`: paths into the Soma memory tree.
+  - `POLICY.md`: the substrate policy projection.
+  - `MEMORY.md`, `COMMUNICATION.md`, `PRINCIPLES.md` and `ACTIVE_VSA.md`:
+    each omitted when its source is absent.
+
+  There is no `PURPOSE.md`, `PROFILE.md` or `README.md`: the first two repeated
+  `CONTEXT.md`, and the third was this maintenance note. A reinstall removes
+  them from an older home, since `rules/soma/` is an owned subtree. Skills
+  are not cataloged there: Claude Code discovers them under `~/.claude/skills/`
+  (soma#638). Each file carries a provenance header that says it is generated
+  and how to regenerate it; hand edits are overwritten by the next install, and
+  a second install with unchanged sources writes the same bytes.
 - It installs a Soma-owned hook runner at
   `<claude-home>/hooks/soma/soma-claude-code-hook.mjs` with colocated runtime
   config.

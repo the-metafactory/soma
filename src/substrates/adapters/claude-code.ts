@@ -1,7 +1,7 @@
 import type { SkillsDiscoveryMode } from "../install-spec";
 import type { SomaAdapter, Projection } from "../types";
 import type { ProjectionInput } from "../../home/types";
-import { buildPortableSkillFiles, communicationContractFile, workingMethodFile, projectedRulesFiles, skillCatalogFile, renderAssistantCore, renderMemoryLayout, renderPolicyProjection, renderProfilePointer, renderSkills } from "./shared/index";
+import { buildPortableSkillFiles, communicationContractFile, workingMethodFile, projectedRulesFiles, skillCatalogFile, renderAssistantCore, renderMemoryLayout, renderPolicyProjection, renderSkills } from "./shared/index";
 import { SELF_HEALING_DOCTRINE_ADVISORY } from "../../policy/self-healing-doctrine";
 import { withProvenance } from "./shared/provenance";
 import { activeVsaBundleFile } from "../../vsa/index";
@@ -115,72 +115,6 @@ export function projectClaudeCode(input: ProjectionInput): Projection {
   };
 }
 
-function renderClaudeRulesReadme(): string {
-  return [
-    "# Soma Claude Code Projection",
-    "",
-    "This directory is **generated** by Soma. The portable source of truth is `~/.soma/`.",
-    "",
-    "Claude Code auto-discovers files under `.claude/rules/` and loads them as session context. Per the architectural pivot recorded in soma issue #64, Soma writes here instead of relying on home-directory `@`-imports from `~/.claude/CLAUDE.md` (which fail silently in some Claude Code versions).",
-    "",
-    "## What lives here",
-    "",
-    "- `CONTEXT.md` — assistant identity, principal, purpose, operating rules",
-    "- `PROFILE.md` — assistant + principal profile detail",
-    "- `PURPOSE.md` — mission, goals, principles, commitments",
-    "- `MEMORY_LAYOUT.md` — pointers into the soma memory tree",
-    "- `POLICY.md` — substrate policy projection",
-    "- `COMMUNICATION.md` — how the assistant talks (omitted when the home has no contract)",
-    "- `PRINCIPLES.md` — principles and playbooks that apply to every task (omitted when the-algorithm is not installed)",
-    "- `ACTIVE_VSA.md` — current active VSA (omitted when none set)",
-    "",
-    "Skills are not listed here. Claude Code discovers them from `~/.claude/skills/`, where Soma projects each canonical `~/.soma/skills/<name>` (soma#638) — a second catalog would cost context every turn and name skills the Skill tool cannot resolve.",
-    "",
-    "## Lifecycle",
-    "",
-    "- Re-projected by `soma install claude-code`.",
-    "- Removed cleanly by `soma uninstall claude-code` (untouched: anything outside `soma/`).",
-    "- Idempotent: re-running install with no source changes writes the same bytes.",
-    "",
-    "## Do not edit by hand",
-    "",
-    "Manual edits are overwritten on the next install. Author changes in `~/.soma/` and re-project.",
-  ].join("\n");
-}
-
-function renderClaudeRulesContext(input: ProjectionInput): string {
-  return [
-    "# Soma Context (Claude Code)",
-    "",
-    renderInstructions(input),
-  ].join("\n");
-}
-
-function renderClaudeProfile(input: ProjectionInput): string {
-  return renderProfilePointer(input, "CONTEXT.md beside this file");
-}
-
-function renderClaudePurpose(input: ProjectionInput): string {
-  const t = input.profile.purpose;
-  return [
-    "# Soma Purpose Projection",
-    "",
-    t.mission ? `## Mission\n\n${t.mission}` : "## Mission\n\nNone declared.",
-    "",
-    "## Missions",
-    "",
-    t.missions.length === 0 ? "- None declared" : t.missions.map((m) => `- ${m}`).join("\n"),
-    "",
-    "## Principles",
-    "",
-    t.principles.length === 0 ? "- None declared" : t.principles.map((p) => `- ${p}`).join("\n"),
-    "",
-    "## Commitments",
-    "",
-    t.commitments.length === 0 ? "- None declared" : t.commitments.map((c) => `- ${c}`).join("\n"),
-  ].join("\n");
-}
-
 function renderClaudePolicy(input: ProjectionInput): string {
   return renderPolicyProjection(
     "claude-code",
@@ -211,11 +145,13 @@ function renderClaudePolicy(input: ProjectionInput): string {
  */
 export const CLAUDE_CODE_SKILLS_DISCOVERY: SkillsDiscoveryMode = "loader";
 
+// Each fact lands in one auto-loaded file (soma#1204). CONTEXT.md carries the
+// assistant core, purpose included, so there is no PURPOSE.md or PROFILE.md, and
+// the human maintenance note lives in docs/substrate-adapters.md, not here. A
+// home installed before #1204 loses those three files to the owned-subtree
+// reconcile, as TELOS.md did.
 export const CLAUDE_CODE_RULES_FILES = [
-  "rules/soma/README.md",
   "rules/soma/CONTEXT.md",
-  "rules/soma/PROFILE.md",
-  "rules/soma/PURPOSE.md",
   "rules/soma/MEMORY_LAYOUT.md",
   "rules/soma/SKILLS.md",
   "rules/soma/POLICY.md",
@@ -268,10 +204,7 @@ const CLAUDE_RULES_CONTENT_BUILDERS: Record<
   Exclude<(typeof CLAUDE_CODE_RULES_FILES)[number], ConditionalRulesFile>,
   (input: ProjectionInput) => string
 > = {
-  "rules/soma/README.md": () => renderClaudeRulesReadme(),
-  "rules/soma/CONTEXT.md": (input) => renderClaudeRulesContext(input),
-  "rules/soma/PROFILE.md": (input) => renderClaudeProfile(input),
-  "rules/soma/PURPOSE.md": (input) => renderClaudePurpose(input),
+  "rules/soma/CONTEXT.md": (input) => renderInstructions(input),
   "rules/soma/MEMORY_LAYOUT.md": (input) => renderMemoryLayout(input),
   "rules/soma/POLICY.md": (input) => renderClaudePolicy(input),
 };

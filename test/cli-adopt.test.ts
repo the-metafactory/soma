@@ -37,7 +37,6 @@ test("soma adopt claude --apply writes rules/soma/ skeleton + VSA skill", async 
     const output = await runSomaCli(["adopt", "claude", "--apply", "--home-dir", homeDir]);
     expect(output).toContain("Soma install applied");
     expect(output).toContain("substrate: claude-code");
-    await stat(join(homeDir, ".claude/rules/soma/README.md"));
     await stat(join(homeDir, ".claude/rules/soma/CONTEXT.md"));
     await stat(join(homeDir, ".claude/skills/VSA/SKILL.md"));
   });
