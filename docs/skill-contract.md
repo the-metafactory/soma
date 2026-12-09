@@ -19,6 +19,8 @@ soma skill check <dir> [--dead-paths] [--only <kind>] [--json] [--home-dir <path
                        [--baseline <file> [--check | --write-baseline]]
 ```
 
+`soma skill` is the namespace for skill commands; `soma project-skill` and `soma unproject-skill` predate it.
+
 `<dir>` is one skill (a directory holding `SKILL.md`) or a tree of skills; symlinked skills are followed. Each skill's markdown files are read, except nested skills, dot-directories and `node_modules`. The check reads markdown only and never runs skill content. It prints one line per violation (`file:line  kind  detail`) and a count per kind, and exits 1 when there is any violation.
 
 | Kind | Reported when |
@@ -31,7 +33,7 @@ soma skill check <dir> [--dead-paths] [--only <kind>] [--json] [--home-dir <path
 
 A `Route notes` section runs from its heading to the next heading of the same or a higher level, so its subsections are covered.
 
-An unreadable directory or file, a missing root and a root without any `SKILL.md` exit 2 with the path. The check never reports an empty pass.
+An unreadable directory or file, a symlink whose target is gone, a missing root and a root without any `SKILL.md` exit 2 with the path. The check never reports an empty pass.
 
 Limits: the method and ideal-result checks read headings, so a numbered list under a neutral heading is not reported. Whether a path or command resolves depends on the machine, which is why `dead-path` is opt-in.
 
@@ -39,7 +41,7 @@ Limits: the method and ideal-result checks read headings, so a numbered list und
 
 A baseline counts violations per skill and kind, and may only shrink.
 
-- `--baseline <file> --write-baseline` writes it. It refuses to write when any count grew against the existing file.
+- `--baseline <file> --write-baseline` writes the counts of the kinds the run looked for and keeps the file's counts for the other kinds. It refuses to write when any count grew against the existing file.
 - `--baseline <file> --check` exits 1 when a count is above the baseline (a new violation, listed with file and line) or below it (a fixed violation: rewrite the baseline so it shrinks). It compares only the kinds the run looked for.
 
 The skills this repository ships are held to `scripts/skill-check/baseline.json` by `bun run check:skills` (`scripts/check-skills.ts`, CI step "Skill contract"). That run leaves dead-path detection off, and also fails when an entry grew against the Git base.

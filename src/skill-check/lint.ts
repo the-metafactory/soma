@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { isEnoent } from "../core/index";
@@ -44,7 +44,7 @@ export class SkillCheckError extends Error {
   }
 }
 
-export function activeKinds(options: SkillCheckOptions): SkillViolationKind[] {
+function activeKinds(options: SkillCheckOptions): SkillViolationKind[] {
   if (options.only) return [options.only];
   return SKILL_VIOLATION_KINDS.filter((kind) => kind !== "dead-path" || options.deadPaths === true);
 }
@@ -58,6 +58,22 @@ function describe(error: unknown): string {
 function statOrNull(path: string): ReturnType<typeof statSync> | null {
   try {
     return statSync(path);
+  } catch (error) {
+    if (isEnoent(error)) return null;
+    throw new SkillCheckError(`cannot read ${path}: ${describe(error)}`, { cause: error });
+  }
+}
+
+/** stat for a directory entry; a symlink whose target is gone fails instead of reading as absent. */
+function statEntry(path: string): ReturnType<typeof statSync> | null {
+  const stat = statOrNull(path);
+  if (stat === null && lstatOrNull(path)?.isSymbolicLink() === true) throw new SkillCheckError(`broken symlink: ${path}`);
+  return stat;
+}
+
+function lstatOrNull(path: string): ReturnType<typeof lstatSync> | null {
+  try {
+    return lstatSync(path);
   } catch (error) {
     if (isEnoent(error)) return null;
     throw new SkillCheckError(`cannot read ${path}: ${describe(error)}`, { cause: error });
@@ -85,7 +101,7 @@ function isSkillDir(dir: string): boolean {
 }
 
 /** Every directory under root that holds a SKILL.md, following symlinks once each. */
-export function findSkillDirs(root: string): string[] {
+function findSkillDirs(root: string): string[] {
   const rootStat = statOrNull(root);
   if (!rootStat) throw new SkillCheckError(`skill directory not found: ${root}`);
   if (!rootStat.isDirectory()) throw new SkillCheckError(`not a directory: ${root}`);
@@ -99,7 +115,7 @@ export function findSkillDirs(root: string): string[] {
     for (const name of readDir(dir)) {
       if (name.startsWith(".") || SKIPPED_DIRS.has(name)) continue;
       const child = join(dir, name);
-      if (statOrNull(child)?.isDirectory()) visit(child);
+      if (statEntry(child)?.isDirectory()) visit(child);
     }
   };
   visit(root);
@@ -114,7 +130,7 @@ function skillMarkdownFiles(skillDir: string): string[] {
     for (const name of readDir(dir)) {
       if (name.startsWith(".") || SKIPPED_DIRS.has(name)) continue;
       const path = join(dir, name);
-      const stat = statOrNull(path);
+      const stat = statEntry(path);
       if (!stat) continue;
       if (stat.isDirectory()) {
         if (!isSkillDir(path)) visit(path);
@@ -205,6 +221,8 @@ interface PathContext {
   fileDir: string;
   homeDir: string;
   pathDirs: string[];
+  /** Command → found on PATH, memoized for the run. */
+  commands: Map<string, boolean>;
 }
 
 function resolveNamedPath(token: string, context: PathContext): string | null {
@@ -256,8 +274,13 @@ function commandsInShellLine(line: string, promptOnly: boolean): string[] {
   return commands;
 }
 
-function onPath(command: string, pathDirs: string[]): boolean {
-  return pathDirs.some((dir) => statOrNull(join(dir, command))?.isFile() === true);
+function onPath(command: string, context: PathContext): boolean {
+  let found = context.commands.get(command);
+  if (found === undefined) {
+    found = context.pathDirs.some((dir) => statOrNull(join(dir, command))?.isFile() === true);
+    context.commands.set(command, found);
+  }
+  return found;
 }
 
 interface FileScan {
@@ -321,7 +344,7 @@ function scanMarkdown(text: string, isSkillFile: boolean, kinds: ReadonlySet<Ski
     }
     if (!continued) {
       for (const command of commandsInShellLine(line, fence?.promptOnly === true)) {
-        if (!onPath(command, context.pathDirs)) report(index, "dead-path", `command not on PATH: ${command}`);
+        if (!onPath(command, context)) report(index, "dead-path", `command not on PATH: ${command}`);
       }
     }
     heredoc = /<<-?\s*['"]?(\w+)['"]?/.exec(line)?.[1] ?? null;
@@ -342,6 +365,7 @@ export function checkSkills(root: string, options: SkillCheckOptions = {}): Skil
   const context = {
     homeDir: options.homeDir ?? homedir(),
     pathDirs: (options.pathEnv ?? process.env.PATH ?? "").split(delimiter).filter(Boolean),
+    commands: new Map<string, boolean>(),
   };
   const skills: string[] = [];
   const violations: SkillViolation[] = [];

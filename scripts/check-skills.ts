@@ -11,9 +11,17 @@
  *
  * Usage: bun scripts/check-skills.ts [--write-baseline]
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { baselineOf, checkSkills, compareWithBaseline, type SkillCheckBaseline } from "../src/skill-check/index";
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
+import {
+  checkSkills,
+  compareWithBaseline,
+  readBaselineFile,
+  renderDrift,
+  renderViolation,
+  writeBaselineFile,
+  type SkillCheckBaseline,
+} from "../src/skill-check/index";
 import { readJsonAtBase } from "./git-base";
 
 export const SKILL_BASELINE_PATH = "scripts/skill-check/baseline.json";
@@ -24,18 +32,22 @@ if (import.meta.main) {
   const report = checkSkills(join(root, SKILLS_ROOT));
   const baselinePath = join(root, SKILL_BASELINE_PATH);
   if (process.argv.includes("--write-baseline")) {
-    mkdirSync(dirname(baselinePath), { recursive: true });
-    writeFileSync(baselinePath, `${JSON.stringify(baselineOf(report), null, 2)}\n`);
+    const result = writeBaselineFile(baselinePath, report);
+    if (!result.written) {
+      for (const drift of result.grew) console.error(`grew: ${renderDrift(drift)}`);
+      console.error(`${SKILL_BASELINE_PATH} may only shrink; fix the new violations instead.`);
+      process.exit(1);
+    }
     console.log(`skill check: wrote ${SKILL_BASELINE_PATH} (${String(report.violations.length)} known violations)`);
     process.exit(0);
   }
-  const baseline = existsSync(baselinePath) ? (JSON.parse(readFileSync(baselinePath, "utf8")) as SkillCheckBaseline) : {};
+  const baseline = existsSync(baselinePath) ? readBaselineFile(baselinePath) : {};
   const base = readJsonAtBase(root, SKILL_BASELINE_PATH) as SkillCheckBaseline | null;
   const { added, stale, raised } = compareWithBaseline(report, baseline, base);
   for (const drift of added) {
-    console.error(`new violation: ${SKILLS_ROOT}/${drift.skill} ${drift.kind}: ${String(drift.current)} (baseline ${String(drift.baseline)})`);
+    console.error(`new violation: ${renderDrift(drift)}`);
     for (const violation of report.violations.filter((item) => item.skill === drift.skill && item.kind === drift.kind)) {
-      console.error(`  ${SKILLS_ROOT}/${violation.file}:${String(violation.line)}  ${violation.detail}`);
+      console.error(`  ${renderViolation(violation, SKILLS_ROOT)}`);
     }
   }
   if (added.length > 0) console.error("\nA skill file holds the five kinds of content in docs/skill-contract.md. Move a procedure into a script or a Route notes section.");

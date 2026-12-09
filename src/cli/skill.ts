@@ -1,14 +1,14 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { isEnoent } from "../core/index";
+import { existsSync } from "node:fs";
 import {
   SKILL_VIOLATION_KINDS,
   SkillCheckError,
-  baselineOf,
   checkSkills,
   compareWithBaseline,
   countByKind,
-  type BaselineDrift,
-  type SkillCheckBaseline,
+  readBaselineFile,
+  renderDrift,
+  renderViolation,
+  writeBaselineFile,
   type SkillCheckReport,
   type SkillViolationKind,
 } from "../skill-check/index";
@@ -71,15 +71,6 @@ export function parseSkillArgs(args: string[]): ParsedSkillArgs {
   return { command, action, dir, options };
 }
 
-function readBaseline(path: string): SkillCheckBaseline {
-  try {
-    return JSON.parse(readFileSync(path, "utf8")) as SkillCheckBaseline;
-  } catch (error) {
-    if (isEnoent(error)) throw new SomaCliError(`baseline not found: ${path}. Create it with --write-baseline.`, 2);
-    throw new SomaCliError(`cannot read baseline ${path}: ${error instanceof Error ? error.message : String(error)}`, 2);
-  }
-}
-
 /** Per-kind counts for the kinds this run looked for. */
 export function renderCounts(report: SkillCheckReport): string[] {
   const counts = countByKind(report);
@@ -90,40 +81,37 @@ export function renderCounts(report: SkillCheckReport): string[] {
   ];
 }
 
-function renderDrift(drift: BaselineDrift): string {
-  return `${drift.skill} ${drift.kind}: ${String(drift.current)} (baseline ${String(drift.baseline)})`;
-}
-
-export function runSkillCli(parsed: ParsedSkillArgs, deps: { pathEnv?: string } = {}): Promise<string> {
-  const { options } = parsed;
-  let report: SkillCheckReport;
+function wrapped<T>(action: () => T): T {
   try {
-    report = checkSkills(parsed.dir, { deadPaths: options.deadPaths, only: options.only, homeDir: options.homeDir, pathEnv: deps.pathEnv });
+    return action();
   } catch (error) {
     if (error instanceof SkillCheckError) throw new SomaCliError(`skill check: ${error.message}`, 2);
     throw error;
   }
-  const prefix = parsed.dir.replace(/\/+$/, "") || "/";
-  const location = (file: string, line: number): string => `${prefix}/${file}:${String(line)}`;
+}
 
-  if (options.writeBaseline && options.baseline !== undefined) {
-    if (existsSync(options.baseline)) {
-      const findings = compareWithBaseline(report, readBaseline(options.baseline));
-      if (findings.added.length > 0) {
-        throw new SomaCliError(["the baseline may only shrink; these grew:", ...findings.added.map(renderDrift)].join("\n"), 1);
-      }
-    }
-    writeFileSync(options.baseline, `${JSON.stringify(baselineOf(report), null, 2)}\n`);
-    return Promise.resolve([...renderCounts(report), `wrote ${options.baseline}`].join("\n"));
+export function runSkillCli(parsed: ParsedSkillArgs, deps: { pathEnv?: string } = {}): Promise<string> {
+  const { options } = parsed;
+  const report = wrapped(() =>
+    checkSkills(parsed.dir, { deadPaths: options.deadPaths, only: options.only, homeDir: options.homeDir, pathEnv: deps.pathEnv }),
+  );
+  const prefix = parsed.dir.replace(/\/+$/, "") || "/";
+  const baselinePath = options.baseline;
+
+  if (options.writeBaseline && baselinePath !== undefined) {
+    const result = wrapped(() => writeBaselineFile(baselinePath, report));
+    if (!result.written) throw new SomaCliError(["the baseline may only shrink; these grew:", ...result.grew.map(renderDrift)].join("\n"), 1);
+    return Promise.resolve([...renderCounts(report), `wrote ${baselinePath}`].join("\n"));
   }
 
-  if (options.check && options.baseline !== undefined) {
-    const { added, stale } = compareWithBaseline(report, readBaseline(options.baseline));
+  if (options.check && baselinePath !== undefined) {
+    if (!existsSync(baselinePath)) throw new SomaCliError(`baseline not found: ${baselinePath}. Create it with --write-baseline.`, 2);
+    const { added, stale } = compareWithBaseline(report, wrapped(() => readBaselineFile(baselinePath)));
     const addedKeys = new Set(added.map((drift) => JSON.stringify([drift.skill, drift.kind])));
     const lines = [
       ...report.violations
         .filter((violation) => addedKeys.has(JSON.stringify([violation.skill, violation.kind])))
-        .map((violation) => `${location(violation.file, violation.line)}  ${violation.kind}  ${violation.detail}`),
+        .map((violation) => renderViolation(violation, prefix)),
       ...added.map((drift) => `new violation: ${renderDrift(drift)}`),
       ...stale.map((drift) => `stale baseline: ${renderDrift(drift)}; rerun with --write-baseline so the baseline shrinks`),
       ...renderCounts(report),
@@ -132,15 +120,9 @@ export function runSkillCli(parsed: ParsedSkillArgs, deps: { pathEnv?: string } 
     return Promise.resolve([...lines, "no new violations (baselined)"].join("\n"));
   }
 
-  if (options.json) {
-    const text = JSON.stringify({ skills: report.skills.length, kinds: report.kinds, counts: countByKind(report), violations: report.violations }, null, 2);
-    if (report.violations.length > 0) throw new SomaCliError(text, 1);
-    return Promise.resolve(text);
-  }
-  const text = [
-    ...report.violations.map((violation) => `${location(violation.file, violation.line)}  ${violation.kind}  ${violation.detail}`),
-    ...renderCounts(report),
-  ].join("\n");
+  const text = options.json
+    ? JSON.stringify({ skills: report.skills.length, kinds: report.kinds, counts: countByKind(report), violations: report.violations }, null, 2)
+    : [...report.violations.map((violation) => renderViolation(violation, prefix)), ...renderCounts(report)].join("\n");
   if (report.violations.length > 0) throw new SomaCliError(text, 1);
   return Promise.resolve(text);
 }

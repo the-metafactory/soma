@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { runSomaCli } from "../src/cli";
@@ -131,6 +131,15 @@ describe("soma skill check baseline", () => {
     expect(grown.message).toContain("the baseline may only shrink");
   });
 
+  test("a narrowed --write-baseline keeps the counts of the kinds it did not check", async () => {
+    const { root, baseline } = setup();
+    await runSomaCli(["skill", "check", root, "--baseline", baseline, "--write-baseline"]);
+    const before = readFileSync(baseline, "utf8");
+    await runSomaCli(["skill", "check", root, "--only", "method-section", "--baseline", baseline, "--write-baseline"]);
+    expect(readFileSync(baseline, "utf8")).toBe(before);
+    expect(await runSomaCli(["skill", "check", root, "--baseline", baseline, "--check"])).toContain("no new violations (baselined)");
+  });
+
   test("a baseline entry above the Git base's is reported as raised", () => {
     const report = checkSkills(join(CONTRACT, "release"));
     const findings = compareWithBaseline(report, { ".": { "method-section": 1 } }, {});
@@ -154,6 +163,15 @@ describe("soma skill check never passes an unreadable tree", () => {
     } finally {
       chmodSync(locked, 0o755);
     }
+  });
+
+  test("a symlinked skill whose target is gone fails with its path", async () => {
+    const root = tempDir();
+    cpSync(join(CONTRACT, "clean"), join(root, "clean"), { recursive: true });
+    symlinkSync(join(root, "gone"), join(root, "dangling"));
+    const error = await expectSomaCliError(["skill", "check", root]);
+    expect(error.exitCode).toBe(2);
+    expect(error.message).toContain(`broken symlink: ${join(root, "dangling")}`);
   });
 
   test("a missing root and a root with no skill fail instead of passing empty", async () => {
