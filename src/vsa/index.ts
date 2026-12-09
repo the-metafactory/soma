@@ -2,6 +2,7 @@ export { SECTION_NAME_MAP, appendCriterion, appendVsaChangelog, appendVsaDecisio
 export { activeVsaBundleFile, activeVsaProjectionPath, loadActiveVsaForBundle, renderActiveVsaFile, type LoadActiveVsaOptions } from "./adapter-active-vsa";
 export { applyVsaUpdate, checkCompleteness, getActiveVsa, listAvailableTiers, listVsas, readVsa, readVsaRecordedFields, recordVsaChangelog, recordVsaDecision, recordVsaVerification, resolveSomaHome, scaffoldVsa, setActiveVsa, type EffortTier, type ScaffoldVsaInput, type SetActiveVsaResult, type VsaLibraryOptions, type VsaListEntry, type VsaUpdateEntry, type VsaUpdateSection, type WriteVsaResult, vsaDir, vsaPath, writeVsa } from "./vsa";
 export { parseVsa, serializeVsa, type VsaRecordedFields } from "./vsa-parse";
-export { reconcileVsa, reconcileVsaArtifacts, type ReconcileVsaOptions, type VsaConflictPolicy, type VsaReconcileConflict, type VsaReconcileReport, type VsaReconcileResult } from "./vsa-reconcile";
+export { VsaReconcileConflictError, reconcileVsa, reconcileVsaArtifacts, type ReconcileVsaOptions, type VsaConflictPolicy, type VsaReconcileConflict, type VsaReconcileReport, type VsaReconcileResult } from "./vsa-reconcile";
+export { VSA_APPEND_FIELDS, VSA_APPEND_KINDS, buildVsaAppendEntry, isVsaAppendKind, type VsaAppendEntry, type VsaAppendField, type VsaAppendKind } from "./vsa-append";
 export { type CompletenessGap, type CompletenessReport } from "./vsa-schema";
 export type { AlgorithmLogEntry, AuthoredFrontmatter, Checkpoint, CriterionStatus, DerivedFrontmatter, SomaActiveVsaState, VerificationStateArtifact, VsaFrontmatter, VsaSection } from "./types";

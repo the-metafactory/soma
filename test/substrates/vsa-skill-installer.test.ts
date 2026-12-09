@@ -318,3 +318,27 @@ test("ship config: real src/skills/VSA description fits portable metadata limit"
   expect(content).toContain("## Fast Path");
   expect(content).toContain("## Reference Loading");
 });
+
+test("an upgrade deletes an unedited file the source no longer ships and keeps an edited one", async () => {
+  await withTempHome(async (homeDir, somaRepoPath) => {
+    const somaHome = join(homeDir, ".soma");
+    const workflows = join(somaRepoPath, "src", "skills", "VSA", "Workflows");
+    await writeFile(join(workflows, "Append.md"), "# Append\n", "utf8");
+    await writeFile(join(workflows, "Reconcile.md"), "# Reconcile\n", "utf8");
+    await installVsaSkill({ homeDir, somaHome, somaRepoPath });
+    await writeRuntimeFile(somaHome, "Workflows/Reconcile.md", "# Reconcile MY EDIT\n");
+    await writeRuntimeFile(somaHome, "Workflows/MyCustom.md", "# Custom\n");
+
+    await rm(join(workflows, "Append.md"));
+    await rm(join(workflows, "Reconcile.md"));
+    await bumpSourceVersion(somaRepoPath, "1.4.0");
+    const result = await installVsaSkill({ homeDir, somaHome, somaRepoPath, force: true });
+
+    const runtime = join(somaHome, "skills", "VSA", "Workflows");
+    expect(result.filesRemoved).toEqual(["Workflows/Append.md"]);
+    expect(await Bun.file(join(runtime, "Append.md")).exists()).toBe(false);
+    expect(await readFile(join(runtime, "Reconcile.md"), "utf8")).toBe("# Reconcile MY EDIT\n");
+    expect(await readFile(join(runtime, "MyCustom.md"), "utf8")).toBe("# Custom\n");
+    expect(result.filesPreservedUserAdditions).toEqual(expect.arrayContaining(["Workflows/Reconcile.md", "Workflows/MyCustom.md"]));
+  });
+});

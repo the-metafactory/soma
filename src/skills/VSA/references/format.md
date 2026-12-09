@@ -89,8 +89,8 @@ The principal confirms Levels 1 and 2; Level 3 is the builders' to change.
 `soma vsa check --project <repo-dir|VSA.md>` enforces both rules and names
 each missing section or level.
 
-`CheckCompleteness` enforces this gate. A miss blocks `phase: complete` until
-the missing sections are filled in.
+`soma vsa check <slug>` reports each required section that is missing or
+empty. It does not block `phase: complete`.
 
 ## ID Stability
 
@@ -122,9 +122,10 @@ Skill("VSA", "extract feature <name> as ephemeral file")
 - optional Decisions mentioning those ISC IDs
 - empty Verification section
 
-A fresh-context agent works against the ephemeral file. `Reconcile` then merges
-checkmarks, Verification evidence, Decisions, and Changelog entries back to the
-master VSA and archives the ephemeral file.
+A fresh-context agent works against the ephemeral file.
+`soma vsa reconcile <master-slug> <ephemeral-path>` then merges criterion
+status, Verification evidence, Decisions, and Changelog entries back to the
+master VSA. The ephemeral file stays where it is.
 
 Ephemeral files are derived views. They are never sources of truth and should
 not be used to hand-edit the master VSA.
@@ -137,9 +138,9 @@ the Algorithm.
 | Phase | VSA skill action |
 | --- | --- |
 | OBSERVE | scaffold from prompt at tier T |
-| OBSERVE | check completeness of an VSA at tier T |
+| OBSERVE | `soma vsa check <slug>` |
 | PLAN | extract feature as ephemeral file |
-| LEARN | reconcile ephemeral path back to master path |
+| LEARN | `soma vsa reconcile <master-slug> <ephemeral-path>` |
 
 ## Format Authority
 

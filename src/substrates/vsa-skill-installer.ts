@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { readBundledSkill, type BundledSkillFile } from "./bundled-skill-source";
 import { defaultSomaRepoPath } from "../core";
 import { SKILL_MD, rewriteSkillNameFrontmatter } from "./skill-frontmatter";
@@ -275,7 +275,9 @@ async function detectDrift(
  *   - No runtime → fresh install: copy all source files, record baseline.
  *   - Runtime version == source version → unchanged (no copy, no marker).
  *   - Runtime version < source version, no local edits → silent upgrade.
- *     Copies all source files. Files in runtime absent from source preserved.
+ *     Copies all source files. A runtime file absent from the source is
+ *     deleted when an earlier install wrote it and it is unedited; any other
+ *     runtime file absent from the source is preserved.
  *   - Runtime version < source version, local edits → write `.upgrade-available`
  *     marker, no overwrite. User decides via `soma vsa skill upgrade` (#36).
  *   - `force: true` → behave as fresh install regardless of state.
@@ -551,6 +553,7 @@ async function freshInstall(ctx: FreshInstallContext): Promise<VsaSkillInstallRe
   for (const rel of ctx.sourceFiles) {
     written.push(await writeKnownSkillFile(ctx.runtimeDir, rel, ctx.contentByRel));
   }
+  const removed = await removeRetiredSkillFiles(ctx.runtimeDir, ctx.baselines[ctx.skillKey], ctx.sourceFiles);
 
   const baselines = { ...ctx.baselines };
   baselines[ctx.skillKey] = {
@@ -571,6 +574,41 @@ async function freshInstall(ctx: FreshInstallContext): Promise<VsaSkillInstallRe
     runtimeVersion: ctx.runtimeVersionBefore,
     action: ctx.actionOverride ?? "fresh",
     filesWritten: written,
-    filesPreservedUserAdditions: ctx.userAdditions,
+    filesRemoved: removed,
+    filesPreservedUserAdditions: ctx.userAdditions.filter((rel) => !removed.includes(rel)),
   };
+}
+
+/**
+ * Deletes runtime files that an earlier install wrote and the source no longer
+ * ships, so a workflow removed from the source does not outlive it in the
+ * runtime. Only a file whose content still matches the hash recorded at
+ * install time goes; an edited file, or one the baseline never recorded, is
+ * a user's and stays.
+ */
+async function removeRetiredSkillFiles(
+  runtimeDir: string,
+  baseline: SomaSkillBaseline | undefined,
+  sourceFiles: readonly string[],
+): Promise<string[]> {
+  if (baseline === undefined) return [];
+  const root = resolve(runtimeDir);
+  const removed: string[] = [];
+  for (const [rel, installedHash] of Object.entries(baseline.files)) {
+    if (sourceFiles.includes(rel)) continue;
+    const path = resolve(root, rel);
+    const inside = relative(root, path);
+    if (inside.length === 0 || inside.startsWith("..") || isAbsolute(inside)) continue;
+    let content: string;
+    try {
+      content = await readFile(path, "utf8");
+    } catch (error: unknown) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") continue;
+      throw error;
+    }
+    if (sha256(content) !== installedHash) continue;
+    await unlink(path);
+    removed.push(rel);
+  }
+  return removed;
 }

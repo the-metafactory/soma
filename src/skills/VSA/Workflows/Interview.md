@@ -5,7 +5,7 @@ Adaptive question-and-answer that fills in or deepens an VSA's prose sections. U
 ## When to invoke
 
 - After Scaffold at E5 (mandatory before BUILD per the tier completeness gate).
-- After Scaffold at any tier if CheckCompleteness flags thin sections.
+- After Scaffold at any tier if `soma vsa check` reports a missing or empty section, or a section reads thin.
 - User directly: `Skill("VSA", "interview me on <vsa-path>")`
 - User directly with a specific section: `Skill("VSA", "interview me on the Vision section of <vsa-path>")`
 
@@ -66,9 +66,9 @@ End the interview when any of:
 - User says "that's enough" / "skip the rest" / "done."
 - The user's answers stop adding signal (two answers in a row are "I don't know" or "skip").
 
-### Step 7 — Final CheckCompleteness pass
+### Step 7 — Final completeness check
 
-Run `Workflows/CheckCompleteness.md` after the interview. Surface any remaining gaps but do not block — the user can iterate later.
+Run `soma vsa check <slug>` after the interview. Surface any remaining gaps but do not block — the user can iterate later.
 
 ## Tone
 

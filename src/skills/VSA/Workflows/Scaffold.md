@@ -99,9 +99,9 @@ Before finishing, ask: **what must NOT happen?** At least one `Anti:` ISC is req
 
 If the goal is experiential — art, design, content, anything that has to "land" — at least one `Antecedent:` ISC is required. The antecedent names a precondition that reliably produces the target experience.
 
-### Step 9 — Run CheckCompleteness
+### Step 9 — Run the completeness check
 
-Before returning, invoke `Workflows/CheckCompleteness.md` against the new VSA at the requested tier. If any required section is missing, fill it before declaring the scaffold complete.
+Before returning, run `soma vsa check <slug>` (or `soma vsa check --project <path>` for a project VSA). If it reports a required section missing or empty, fill it before declaring the scaffold complete.
 
 ### Step 10 — Return the path
 
@@ -121,11 +121,11 @@ When `ephemeral_feature` is set:
    - `## Decisions` filtered to entries mentioning this feature's ISC IDs (optional)
    - Empty `## Verification` section ready to populate
 4. Write to `<soma-home>/memory/WORK/{slug}/_ephemeral/<feature>.md`.
-5. Add a header comment: `<!-- EPHEMERAL FEATURE FILE — derived from <master-vsa-path>. Reconcile via Skill("VSA", "reconcile <this-path> → <master-path>"). Do not hand-edit master from this file. -->`
+5. Add a header comment: `<!-- EPHEMERAL FEATURE FILE — derived from <master-vsa-path>. Reconcile via `soma vsa reconcile <master-slug> <this-path>`. Do not hand-edit master from this file. -->`
 
 ## Failure modes
 
 - **Tier mismatch:** caller asks for E1 sections but request is clearly E4 work. Surface the mismatch; let the Algorithm decide the correct tier.
-- **Missing required section:** CheckCompleteness blocks the return until filled.
+- **Missing required section:** `soma vsa check` reports it; fill it before returning.
 - **ISC count under tier floor:** at E2+, the ISC count must meet the soft floor (E2 ≥16, E3 ≥32, E4 ≥128, E5 ≥256). If under, either keep splitting or document the under-decomposition in `## Decisions`.
 - **ID collision in ephemeral mode:** if the feature's ISC IDs don't exist in master, abort and surface the inconsistency — this is a master-VSA error, not a Scaffold error.
