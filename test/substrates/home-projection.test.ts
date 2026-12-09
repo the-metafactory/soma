@@ -205,10 +205,7 @@ test("builds cursor home projection bundle for default availability", () => {
   expect(projection.somaHome).toBe("/tmp/soma-test-home/.soma");
   expect(projection.bundle.files.map((file) => file.path)).toEqual([
     ".cursorrules",
-    ".cursor/rules/soma/README.md",
     ".cursor/rules/soma/CONTEXT.md",
-    ".cursor/rules/soma/PROFILE.md",
-    ".cursor/rules/soma/PURPOSE.md",
     ".cursor/rules/soma/MEMORY_LAYOUT.md",
     ".cursor/rules/soma/SKILLS.md",
     ".cursor/rules/soma/POLICY.md",
@@ -219,6 +216,34 @@ test("builds cursor home projection bundle for default availability", () => {
   ]);
   expect(projection.bundle.files.find((file) => file.path === ".cursorrules")?.content).toContain(".cursor/rules/soma/CONTEXT.md");
   expect(projection.bundle.files.find((file) => file.path === ".cursor/rules/soma/MCP.md")?.content).toContain("MCP");
+});
+
+// soma#1243: CONTEXT.md is the one copy of the purpose. PROFILE.md repeated two
+// names and pointed at CONTEXT.md, PURPOSE.md repeated its purpose block, and
+// README.md was a maintenance note; none of them is projected.
+test("soma#1243: cursor projects the purpose text in exactly one rules file", () => {
+  const files = buildCursorHomeProjection(portableProjectionInput, { homeDir: "/tmp/soma-test-home" }).bundle.files;
+  const { mission, missions, principles, commitments } = portableProjectionInput.profile.purpose;
+  const facts = [mission, ...missions, ...principles, ...commitments].filter((fact): fact is string => Boolean(fact));
+  expect(facts.length).toBeGreaterThan(0);
+  for (const fact of facts) {
+    const holders = files.filter((file) => file.path.startsWith(".cursor/rules/soma/") && file.content.includes(fact)).map((file) => file.path);
+    expect(holders, fact).toEqual([".cursor/rules/soma/CONTEXT.md"]);
+  }
+});
+
+test("soma#1243: .cursorrules names every rules file the projection writes", () => {
+  const files = buildCursorHomeProjection(portableProjectionInput, { homeDir: "/tmp/soma-test-home" }).bundle.files;
+  const cursorrules = files.find((file) => file.path === ".cursorrules")?.content ?? "";
+  const rulesFiles = files
+    .map((file) => file.path)
+    .filter((path) => path.startsWith(".cursor/rules/soma/") && !path.startsWith(".cursor/rules/soma/skills/"));
+  for (const path of rulesFiles) {
+    expect(cursorrules, path).toContain(path.slice(".cursor/rules/soma/".length));
+  }
+  for (const dropped of ["README.md", "PROFILE.md", "PURPOSE.md"]) {
+    expect(cursorrules).not.toContain(dropped);
+  }
 });
 
 test("installs cursor home projection files", async () => {

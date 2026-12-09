@@ -268,9 +268,22 @@ policy-gated writeback metadata in `<soma-home>/memory/STATE/events.jsonl`.
 Cursor reads project-level rule files and can use MCP servers for additional
 tools. The first Cursor adapter is intentionally filesystem-first:
 
-- `.cursorrules` points Cursor at the generated Soma rule directory
-- `.cursor/rules/soma/` carries context, profile, purpose, memory layout, skills,
-  policy, MCP notes, and the active VSA when present
+- `.cursorrules` points Cursor at the generated Soma rule directory and names
+  each file in it
+- `.cursor/rules/soma/` carries each fact in one file (soma#1243):
+  - `CONTEXT.md`: assistant identity, principal, purpose (mission, missions,
+    goals, principles, commitments), active VSA and operating rules.
+  - `MEMORY_LAYOUT.md`, `SKILLS.md`, `POLICY.md` and `MCP.md`: memory paths,
+    the skill catalog, the substrate policy and the MCP notes.
+  - `COMMUNICATION.md`, `PRINCIPLES.md` and `ACTIVE_VSA.md`: each omitted
+    when its source is absent.
+
+  There is no `PURPOSE.md`, `PROFILE.md` or `README.md`: the first two
+  repeated `CONTEXT.md`, and the third was a maintenance note. A reinstall
+  removes them from an older home, since `.cursor/rules/soma/` is an owned
+  subtree. Each file carries a provenance header; hand edits are overwritten by
+  the next install, and a second install with unchanged sources writes the
+  same bytes.
 - `.cursor/rules/soma/skills/VSA/` carries the portable VSA skill source
 
 Initial implementation: `projectCursor` and `projectCursorHome` generate the
