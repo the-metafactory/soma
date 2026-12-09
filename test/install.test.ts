@@ -406,6 +406,40 @@ test("soma#329: cursor reproject removes a stale .cursor/rules/soma/TELOS.md", a
   });
 });
 
+// soma#1243: a Cursor home installed before the change still holds README.md,
+// PROFILE.md and PURPOSE.md. The owned-subtree reconcile removes them, and a
+// second install with unchanged sources writes the same bytes.
+const CURSOR_DROPPED_IN_1243 = ["README.md", "PROFILE.md", "PURPOSE.md"];
+
+test("soma#1243: cursor reinstall removes README, PROFILE and PURPOSE and writes the same bytes twice", async () => {
+  await withTempHome(async (homeDir) => {
+    const rulesDir = join(homeDir, ".cursor/rules/soma");
+    const install = () => installSomaForCursor({ runtimeSourceRoot: STUB_RUNTIME_SOURCE, homeDir });
+    const snapshot = async () => {
+      const entries = (await readdir(rulesDir, { recursive: true })).filter((entry) => !entry.startsWith(".soma-case.")).sort();
+      const bytes: Record<string, string> = { ".cursorrules": await readFile(join(homeDir, ".cursorrules"), "utf8") };
+      for (const entry of entries) {
+        if ((await stat(join(rulesDir, entry))).isFile()) bytes[entry] = await readFile(join(rulesDir, entry), "utf8");
+      }
+      return bytes;
+    };
+
+    await install();
+    for (const legacy of CURSOR_DROPPED_IN_1243) {
+      await writeFile(join(rulesDir, legacy), "left by an install before #1243\n", "utf8");
+    }
+    await install();
+    for (const legacy of CURSOR_DROPPED_IN_1243) {
+      await expect(stat(join(rulesDir, legacy))).rejects.toThrow();
+    }
+    await stat(join(rulesDir, "CONTEXT.md"));
+
+    const first = await snapshot();
+    await install();
+    expect(await snapshot()).toEqual(first);
+  });
+});
+
 test("install spec registry has adapter-owned facts for every install substrate", () => {
   const substrates = ["codex", "pi-dev", "claude-code", "cursor", "grok", "dsh", "anthropic-cowork"] as const;
 

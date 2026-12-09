@@ -1,9 +1,9 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { isEnoent } from "../../../core/index";
 import { skillsLoaderUnder, vsaSkillUnder, type SubstrateInstallSpec } from "../../install-spec";
 import { writeProjection } from "../../projection";
-import { CURSOR_HOME_FILE_PATHS, CURSOR_RULES_BLOCK_BEGIN, CURSOR_RULES_BLOCK_END, CURSOR_RULES_PATH, isCursorSkillProjectionPath, projectCursorHome } from "../cursor";
+import { CURSOR_CONTEXT_HEADING, CURSOR_CONTEXT_PATH, CURSOR_HOME_FILE_PATHS, CURSOR_RULES_BLOCK_BEGIN, CURSOR_RULES_BLOCK_END, CURSOR_RULES_PATH, isCursorSkillProjectionPath, projectCursorHome } from "../cursor";
 import { stripProvenance } from "../shared/provenance";
 
 function renderCursorRulesBlock(content: string): string {
@@ -37,14 +37,16 @@ async function mergeCursorRulesFile(target: string, generated: string): Promise<
   return mergeCursorRulesContent(existing, generated);
 }
 
+// soma#1243: CONTEXT.md is the ownership marker. README.md was until #1243
+// dropped it, and every Cursor home, old or new, carries CONTEXT.md.
 async function shouldRemoveSomaRulesDir(target: string): Promise<boolean> {
-  const markerFile = join(target, "README.md");
+  const markerFile = join(target, basename(CURSOR_CONTEXT_PATH));
   try {
     const content = await readFile(markerFile, "utf8");
-    // soma#370: README.md now carries the byte-stable provenance header, so
+    // soma#370: the marker carries the byte-stable provenance header, so
     // strip it before checking the marker prefix — otherwise every cursor
-    // uninstall silently no-ops (a real regression this fixes).
-    return stripProvenance(content).startsWith("# Soma Cursor Projection");
+    // uninstall silently no-ops.
+    return stripProvenance(content).startsWith(CURSOR_CONTEXT_HEADING);
   } catch (error) {
     if (isEnoent(error)) return false;
     throw error;

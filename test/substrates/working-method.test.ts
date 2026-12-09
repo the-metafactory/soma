@@ -89,7 +89,6 @@ test("every substrate is told to read the working method, not just handed the fi
   const instructionSurfaces: { name: string; text: string }[] = [
     { name: "claude-code (CLAUDE.md)", text: text(projectClaudeCode(withMethod), "CLAUDE.md") },
     { name: "cursor (.cursorrules)", text: text(projectCursor(withMethod), ".cursorrules") },
-    { name: "cursor (rules README)", text: text(projectCursor(withMethod), ".cursor/rules/soma/README.md") },
     { name: "anthropic-cowork (SOMA.md)", text: text(projectAnthropicCoworkHome(withMethod), "SOMA.md") },
     { name: "anthropic-cowork (README)", text: text(projectAnthropicCoworkHome(withMethod), "soma/README.md") },
     { name: "codex (home SKILL.md)", text: text(projectCodexHome(withMethod, "/tmp/soma-home"), "skills/soma/SKILL.md") },
