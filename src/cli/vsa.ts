@@ -2,17 +2,15 @@ import { mkdir, readFile, rename, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   VSA_APPEND_FIELDS,
+  VsaFileReadError,
   VsaReconcileConflictError,
-  appendVsaChangelog,
-  appendVsaDecision,
-  appendVsaVerification,
-  buildVsaAppendEntry,
+  appendVsaEntry,
   checkCompleteness,
   getActiveVsa,
+  hasErrorConflict,
   isVsaAppendKind,
-  parseVsa,
+  readVsaAt,
   reconcileVsa,
-  writeVsa,
   vsaDir,
   vsaPath,
   listAvailableTiers,
@@ -26,7 +24,6 @@ import {
   type VsaListEntry,
   type VsaConflictPolicy,
   type VsaReconcileReport,
-  type VsaUpdateSection,
 } from "../vsa/index";
 import { checkProjectVsa } from "../vsa/vsa-project";
 import { installVsaSkill } from "../substrates/index";
@@ -385,39 +382,6 @@ async function runSkill(args: string[]): Promise<VsaCliResult> {
   };
 }
 
-/**
- * Reads and parses a VSA file for a verb that changes or merges it. A file
- * that cannot be read or parsed fails the verb with its path.
- */
-async function readVsaFile(path: string, somaHome: string): Promise<VerificationStateArtifact | VsaCliResult> {
-  let raw: string;
-  try {
-    raw = await readFile(path, "utf8");
-  } catch (error: unknown) {
-    return { exitCode: 1, text: `Cannot read VSA ${path}: ${describeError(error)}\n` };
-  }
-  try {
-    return parseVsa(raw.replaceAll("\r\n", "\n"), path, { somaHome });
-  } catch (error: unknown) {
-    return { exitCode: 1, text: `Cannot parse VSA ${path}: ${describeError(error)}\n` };
-  }
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof Error && "code" in error && typeof error.code === "string") return error.code;
-  return error instanceof Error ? error.message : String(error);
-}
-
-function isCliResult(value: VerificationStateArtifact | VsaCliResult): value is VsaCliResult {
-  return "exitCode" in value;
-}
-
-const APPEND_ACCESSOR: Record<VsaUpdateSection, typeof appendVsaDecision> = {
-  decisions: appendVsaDecision,
-  changelog: appendVsaChangelog,
-  verification: appendVsaVerification,
-};
-
 async function runAppend(args: string[]): Promise<VsaCliResult> {
   const result = parseSlugAction(args, "append");
   if ("exitCode" in result) return result;
@@ -426,29 +390,32 @@ async function runAppend(args: string[]): Promise<VsaCliResult> {
   if (kind === undefined || !isVsaAppendKind(kind)) {
     return { exitCode: 1, text: `soma vsa append requires an entry kind: decision, changelog or verification.\n${VSA_SUBCOMMAND_HELP.append}\n` };
   }
-  const phaseFlag = parsed.flags.phase;
-  if (typeof phaseFlag === "string" && !(ALGORITHM_PHASES as readonly string[]).includes(phaseFlag)) {
-    return { exitCode: 1, text: `Invalid phase: '${phaseFlag}'. Must be one of ${ALGORITHM_PHASES.join(", ")}.\n` };
+  const phase = parsed.flags.phase;
+  if (typeof phase === "string" && !isAlgorithmPhase(phase)) {
+    return { exitCode: 1, text: `Invalid phase: '${phase}'. Must be one of ${ALGORITHM_PHASES.join(", ")}.\n` };
   }
-  const somaHome = resolveSomaHome(parsed.options);
-  const path = vsaPath(somaHome, slug);
-  const isa = await readVsaFile(path, somaHome);
-  if (isCliResult(isa)) return isa;
   const fields: Partial<Record<VsaAppendField, string>> = {};
   for (const field of VSA_APPEND_FIELDS[kind]) {
     const value = parsed.flags[field];
     if (typeof value === "string") fields[field] = value;
   }
-  const entry = buildVsaAppendEntry(isa, kind, fields);
-  const timestamp = new Date().toISOString();
-  const phase = typeof phaseFlag === "string" ? (phaseFlag as AlgorithmPhase) : isa.frontmatter.phase;
-  const line = `- ${timestamp} [${phase}] ${entry.text}`;
-  if (parsed.flags["dry-run"] === true) {
-    return { exitCode: 0, text: `[dry-run] Would append to ${entry.section} in ${path}:\n${line}\n` };
+  const dryRun = parsed.flags["dry-run"] === true;
+  try {
+    const appended = await appendVsaEntry(slug, kind, fields, {
+      ...parsed.options,
+      phase: typeof phase === "string" ? phase : undefined,
+      dryRun,
+    });
+    const verb = dryRun ? "[dry-run] Would append" : "Appended";
+    return { exitCode: 0, text: `${verb} to ${appended.section} in ${appended.path}:\n${appended.line}\n` };
+  } catch (error: unknown) {
+    if (error instanceof VsaFileReadError) return { exitCode: 1, text: `${error.message}\n` };
+    throw error;
   }
-  const updated = APPEND_ACCESSOR[entry.section](isa, { timestamp, phase, text: entry.text });
-  await writeVsa(slug, { ...updated, frontmatter: { ...updated.frontmatter, updated: timestamp } }, parsed.options);
-  return { exitCode: 0, text: `Appended to ${entry.section} in ${path}:\n${line}\n` };
+}
+
+function isAlgorithmPhase(value: string): value is AlgorithmPhase {
+  return (ALGORITHM_PHASES as readonly string[]).includes(value);
 }
 
 async function runReconcile(args: string[]): Promise<VsaCliResult> {
@@ -459,9 +426,14 @@ async function runReconcile(args: string[]): Promise<VsaCliResult> {
   if (featurePath === undefined) return { exitCode: 1, text: `soma vsa reconcile requires <feature-vsa-path>.\n${VSA_SUBCOMMAND_HELP.reconcile}\n` };
   const somaHome = resolveSomaHome(parsed.options);
   const masterPath = vsaPath(somaHome, slug);
-  const [master, feature] = await Promise.all([readVsaFile(masterPath, somaHome), readVsaFile(featurePath, somaHome)]);
-  if (isCliResult(master)) return master;
-  if (isCliResult(feature)) return feature;
+  let feature: VerificationStateArtifact;
+  try {
+    await readVsaAt(masterPath, somaHome);
+    feature = await readVsaAt(featurePath, somaHome);
+  } catch (error: unknown) {
+    if (error instanceof VsaFileReadError) return { exitCode: 1, text: `${error.message}\n` };
+    throw error;
+  }
   const onConflict = typeof parsed.flags["on-conflict"] === "string" ? parsed.flags["on-conflict"] : undefined;
   const dryRun = parsed.flags["dry-run"] === true;
   const json = parsed.flags.json === true;
@@ -472,8 +444,7 @@ async function runReconcile(args: string[]): Promise<VsaCliResult> {
       timestamp: new Date().toISOString(),
       dryRun,
     });
-    const hasErrors = merged.report.conflicts.some((conflict) => conflict.resolution === "error");
-    return { exitCode: hasErrors ? 1 : 0, text: renderReconcile(masterPath, featurePath, merged.report, { dryRun, json }) };
+    return { exitCode: hasErrorConflict(merged.report) ? 1 : 0, text: renderReconcile(masterPath, featurePath, merged.report, { dryRun, json }) };
   } catch (error: unknown) {
     if (error instanceof VsaReconcileConflictError) {
       return { exitCode: 1, text: renderReconcile(masterPath, featurePath, error.report, { dryRun, json }) };
@@ -488,12 +459,12 @@ function renderReconcile(
   report: VsaReconcileReport,
   mode: { dryRun: boolean; json: boolean },
 ): string {
-  const errors = report.conflicts.filter((conflict) => conflict.resolution === "error");
+  const blocked = hasErrorConflict(report);
   if (mode.json) {
-    return `${JSON.stringify({ master: masterPath, feature: featurePath, dryRun: mode.dryRun, applied: !mode.dryRun && errors.length === 0, report }, null, 2)}\n`;
+    return `${JSON.stringify({ master: masterPath, feature: featurePath, dryRun: mode.dryRun, applied: !mode.dryRun && !blocked, report }, null, 2)}\n`;
   }
-  const status = errors.length > 0
-    ? `refused: ${errors.length} conflict(s) under policy ${report.policy}; master unchanged`
+  const status = blocked
+    ? `refused: ${report.conflicts.filter((conflict) => conflict.resolution === "error").length} conflict(s) under policy ${report.policy}; master unchanged`
     : `${mode.dryRun ? "[dry-run] would be " : ""}${report.changed ? "changed" : "unchanged"} (policy ${report.policy})`;
   const lines = [
     `${masterPath} <- ${featurePath}: ${status}`,

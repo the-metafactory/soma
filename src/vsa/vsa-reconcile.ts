@@ -463,7 +463,8 @@ function addConflict(
   return resolution;
 }
 
-function hasErrorConflict(report: VsaReconcileReport): boolean {
+/** True when the report holds a conflict resolved as `error`, which blocks the write. */
+export function hasErrorConflict(report: VsaReconcileReport): boolean {
   return report.conflicts.some((conflict) => conflict.resolution === "error");
 }
 
