@@ -144,6 +144,12 @@ fail-closed default — those probes refuse until an adopter writes it by hand. 
 [`work-graph.md` §2.2](work-graph.md) for the format, or run `soma policy probes`
 to see the current state.
 
+`policy/permissions.json` is **not** created by `soma init` either: it is the
+permissions table the policy guard reads for push, merge, deploy, delete, send
+and `.env` edits. Absent, the gate is off. The principal writes it by hand; no
+agent may. See [`permissions-table.md`](permissions-table.md), or run
+`soma policy permissions` to check it against `behavior.md`.
+
 On a fresh machine the profile files start as a **starter profile**
 (`status: starter-profile` in `principal.md`). Replace them with your own
 content, or import an existing installation (see below). `soma doctor` warns

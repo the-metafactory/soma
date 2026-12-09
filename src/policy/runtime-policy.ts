@@ -544,7 +544,7 @@ interface TokenizeOptions {
   keepRedirects?: boolean;
 }
 
-function tokenizeCommand(command: string, options: TokenizeOptions = {}): string[] {
+export function tokenizeCommand(command: string, options: TokenizeOptions = {}): string[] {
   const source = options.newlineAsSeparator ? command.replace(/\\\n/gu, " ") : command;
   const pattern = new RegExp(String.raw`"([^"]*)"|'([^']*)'|&&|\|\||[|;<>]{1,2}${options.newlineAsSeparator ? String.raw`|\n` : ""}|[^\s|;<>]+`, "gu");
   return [...source.matchAll(pattern)]
@@ -560,7 +560,7 @@ function isShellOperator(token: string): boolean {
   return token === "&&" || token === "||" || token === "|" || token === ";";
 }
 
-function shellSegments(tokens: string[]): { tokens: string[]; operatorAfter?: string }[] {
+export function shellSegments(tokens: string[]): { tokens: string[]; operatorAfter?: string }[] {
   const segments: { tokens: string[]; operatorAfter?: string }[] = [];
   let current: string[] = [];
   for (const token of tokens) {
@@ -575,11 +575,11 @@ function shellSegments(tokens: string[]): { tokens: string[]; operatorAfter?: st
   return segments;
 }
 
-function shellCommandName(token: string | undefined): string {
+export function shellCommandName(token: string | undefined): string {
   return (token ?? "").split("/").pop()?.toLowerCase() ?? "";
 }
 
-function skipCommandPrefixes(tokens: string[]): number {
+export function skipCommandPrefixes(tokens: string[]): number {
   let index = 0;
   while (index < tokens.length) {
     const token = tokens[index];
@@ -819,7 +819,7 @@ function isHeredocTerminator(line: string, open: HeredocOpener): boolean {
  * the second body scanned, which costs a false positive and never a missed
  * command — the same direction every other unmodelled case here fails in.
  */
-function stripDataHeredocBodies(command: string): string {
+export function stripDataHeredocBodies(command: string): string {
   if (!command.includes("<<")) return command;
   const lines = command.split("\n");
   const out: string[] = [];

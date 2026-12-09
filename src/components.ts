@@ -112,6 +112,7 @@ export const components: ComponentManifest<ComponentName> = {
       "src/policy/inbound-security.ts",
       "src/policy/runtime-policy.ts",
       "src/policy/tool-policy-guard.ts",
+      "src/policy/permissions.ts",
     ],
     mayImport: ["core", "events", "tools"],
   },

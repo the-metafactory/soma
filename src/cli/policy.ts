@@ -5,6 +5,11 @@ import { checkSomaPolicy, checkSomaPolicyBatch } from "../policy/policy-audit";
 import { promoteInboundContent, scanInboundContent } from "../policy/inbound-security";
 import { inspectRuntimePolicy, RUNTIME_POLICY_SURFACES } from "../policy/runtime-policy";
 import { evaluateToolCallPolicyGuard, type ToolCallPolicyGuardOptions } from "../policy/tool-policy-guard";
+import { loadPermissionsTable, permissionBoundaryCoverage, type PermissionBoundaryItem, type PermissionsTableLoad } from "../policy/permissions";
+import { parseBehaviorPolicy } from "../policy/behavior-policy";
+import { createPaths } from "../core/index";
+import { SomaCliError } from "./errors";
+import { readFile } from "node:fs/promises";
 import type { InboundContentScanOptions, RuntimePolicyConfigChange, RuntimePolicyInspectOptions, RuntimePolicyPermissionRequest, RuntimePolicySurface, SomaPolicyBatchTarget, SomaPolicyCheckOptions, SomaPolicyCheckResult } from "../policy/types";
 import {
   describeDeclaredCommand,
@@ -59,7 +64,15 @@ export interface ParsedPolicyProbesArgs {
   json: boolean;
 }
 
+export interface ParsedPolicyPermissionsArgs {
+  command: "policy";
+  action: "permissions";
+  options: { homeDir?: string; somaHome?: string };
+  json: boolean;
+}
+
 export type ParsedPolicyArgs =
+  | ParsedPolicyPermissionsArgs
   | ParsedPolicyCheckArgs
   | ParsedPolicyScanArgs
   | ParsedPolicyPromoteArgs
@@ -80,8 +93,10 @@ const POLICY_GUARD_USAGE =
 const POLICY_PROBES_USAGE =
   "Usage: soma policy probes [--repo <forge>:<host>/<path>] [--soma-home <dir>] [--home-dir <dir>] [--json]";
 
+export const POLICY_PERMISSIONS_USAGE = "Usage: soma policy permissions [--soma-home <dir>] [--home-dir <dir>] [--json]";
+
 export const POLICY_COMMAND_HELP: { usage: string; subcommands: Record<ParsedPolicyArgs["action"], string> } = {
-  usage: [POLICY_CHECK_USAGE, POLICY_SCAN_USAGE, POLICY_PROMOTE_USAGE, POLICY_INSPECT_USAGE, POLICY_GUARD_USAGE, POLICY_PROBES_USAGE].join("\n"),
+  usage: [POLICY_CHECK_USAGE, POLICY_SCAN_USAGE, POLICY_PROMOTE_USAGE, POLICY_INSPECT_USAGE, POLICY_GUARD_USAGE, POLICY_PROBES_USAGE, POLICY_PERMISSIONS_USAGE].join("\n"),
   subcommands: {
     check: POLICY_CHECK_USAGE,
     scan: POLICY_SCAN_USAGE,
@@ -89,6 +104,7 @@ export const POLICY_COMMAND_HELP: { usage: string; subcommands: Record<ParsedPol
     inspect: POLICY_INSPECT_USAGE,
     guard: POLICY_GUARD_USAGE,
     probes: POLICY_PROBES_USAGE,
+    permissions: POLICY_PERMISSIONS_USAGE,
   },
 };
 
@@ -104,6 +120,7 @@ export function parsePolicyArgs(args: string[]): ParsedPolicyArgs {
   if (action === "inspect") return parsePolicyInspectArgs(command, action, rest);
   if (action === "guard") return parsePolicyGuardArgs(command, action, rest);
   if (action === "probes") return parsePolicyProbesArgs(command, action, rest);
+  if (action === "permissions") return parsePolicyPermissionsArgs(command, action, rest);
   if (action !== "check") throw new Error(POLICY_COMMAND_HELP.usage);
 
   const options: Partial<SomaPolicyCheckOptions> = {};
@@ -284,6 +301,19 @@ function parsePolicyGuardArgs(command: "policy", action: "guard", rest: string[]
   return { command, action, options: options as ToolCallPolicyGuardOptions, json };
 }
 
+function parsePolicyPermissionsArgs(command: "policy", action: "permissions", rest: string[]): ParsedPolicyPermissionsArgs {
+  const options: ParsedPolicyPermissionsArgs["options"] = {};
+  let json = false;
+  for (let index = 0; index < rest.length; index += 1) {
+    const arg = rest[index];
+    if (arg === "--json") json = true;
+    else if (arg === "--home-dir") options.homeDir = readOption(rest, index++, arg);
+    else if (arg === "--soma-home") options.somaHome = readOption(rest, index++, arg);
+    else throw new Error(`Unknown option: ${arg}\n${POLICY_PERMISSIONS_USAGE}`);
+  }
+  return { command, action, options, json };
+}
+
 function parsePolicyProbesArgs(command: "policy", action: "probes", rest: string[]): ParsedPolicyProbesArgs {
   const options: ParsedPolicyProbesArgs["options"] = {};
   let json = false;
@@ -315,6 +345,8 @@ function parsePolicyProbesArgs(command: "policy", action: "probes", rest: string
 }
 
 export async function runPolicyCli(parsed: ParsedPolicyArgs): Promise<string> {
+  if (parsed.action === "permissions") return runPolicyPermissions(parsed);
+
   if (parsed.action === "probes") {
     const repo = probeRegistryKey(await resolveGraphRepo(parsed.options.repo));
     const registry = await loadProbeRegistry({
@@ -366,6 +398,55 @@ export async function runPolicyCli(parsed: ParsedPolicyArgs): Promise<string> {
 
   const result = await checkSomaPolicy(parsed.options);
   return parsed.json ? `${JSON.stringify(result, null, 2)}\n` : formatPolicyCheckResult(result);
+}
+
+/**
+ * Report the permissions table and check behavior.md's permission boundaries
+ * against it. Read-only for the same reason as the probe registry: a verb that
+ * writes a grant would let an agent widen its own gate. Exits 1 when the table
+ * is invalid or an ask-before item is not in it as ask or deny.
+ */
+async function runPolicyPermissions(parsed: ParsedPolicyPermissionsArgs): Promise<string> {
+  const somaHome = createPaths(parsed.options).root();
+  const loaded = await loadPermissionsTable(somaHome);
+  const behaviorPath = createPaths(parsed.options).resolve("policy", "behavior.md");
+  const behavior = parseBehaviorPolicy(await readBehaviorPolicy(behaviorPath));
+  const coverage = loaded.status === "ok" ? permissionBoundaryCoverage(behavior, loaded.table) : [];
+  const ok = loaded.status === "ok" && coverage.every((item) => item.covered);
+  const report = parsed.json
+    ? `${JSON.stringify({ ok, table: loaded, behaviorPath, coverage }, null, 2)}\n`
+    : formatPermissionsReport(loaded, behaviorPath, coverage, ok);
+  if (!ok) throw new SomaCliError(report.trimEnd(), 1);
+  return report;
+}
+
+async function readBehaviorPolicy(path: string): Promise<string> {
+  try {
+    return await readFile(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+    throw error;
+  }
+}
+
+function formatPermissionsReport(loaded: PermissionsTableLoad, behaviorPath: string, coverage: PermissionBoundaryItem[], ok: boolean): string {
+  const lines = ["Soma permissions table", `path: ${loaded.path}`];
+  if (loaded.status === "absent") return [...lines, "status: absent; the gate is off and only the table file is guarded."].join("\n") + "\n";
+  if (loaded.status === "invalid") return [...lines, `status: invalid (${loaded.error}); the guard denies every gated action.`].join("\n") + "\n";
+  return [
+    ...lines,
+    "status: loaded",
+    "",
+    "Actions:",
+    ...Object.entries(loaded.table.actions).map(([action, decision]) => `- ${action}: ${decision}`),
+    `Grants: ${loaded.table.grants.length === 0 ? "none" : ""}`,
+    ...loaded.table.grants.map((grant) => `- ${grant.action} in ${grant.cwd ?? "any directory"}${grant.until ? ` until ${grant.until}` : ""}`),
+    "",
+    `Permission boundaries in ${behaviorPath}:`,
+    ...(coverage.length === 0 ? ["- none found"] : coverage.map((item) => `- ${item.covered ? "ok" : "MISSING"}: ${item.text} -> ${item.action ?? "no action"} (${item.decision ?? "not in table"})`)),
+    "",
+    ok ? "Every permission boundary is in the table as ask or deny." : "Add each MISSING item to the table as ask or deny; soma ships no verb that writes it.",
+  ].join("\n") + "\n";
 }
 
 /**

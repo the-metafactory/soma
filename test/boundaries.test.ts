@@ -412,6 +412,7 @@ describe("component boundaries on the repository", () => {
       "src/policy/inbound-security.ts",
       "src/policy/runtime-policy.ts",
       "src/policy/tool-policy-guard.ts",
+      "src/policy/permissions.ts",
     ]);
     await withRepoFixture("soma-boundaries-policy-", async (root) => {
       const importer = join(root, "src/cli/policy-entry-fixture.ts");
