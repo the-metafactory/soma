@@ -34,8 +34,7 @@ trust — it only ages or relocates existing notes.
 ## Fast Path
 
 1. Identify the requested operation from the routing table.
-2. Load ONLY that workflow file from `Workflows/`, or use the topic intention
-   instructions below.
+2. Load ONLY that workflow file from `Workflows/`.
 3. Run the single `soma memory` command it specifies; report its output verbatim.
 4. Never hand-edit files under `memory/` — the CLI owns the schema, INDEX, and
    event log. A hand edit can desync the INDEX; the audit flags a note NEWER than
@@ -46,45 +45,12 @@ trust — it only ages or relocates existing notes.
 
 | Intent | Workflow | Command |
 |--------|----------|---------|
-| Save a one-shot topic reminder | [One-shot topic intentions](#one-shot-topic-intentions) | `soma memory intend` / `intentions` / `cancel-intention` |
+| Save a one-shot topic reminder | `Workflows/Intentions.md` | `soma memory intend` / `intentions` / `cancel-intention` |
 | Save a durable fact / SOP | `Workflows/Remember.md` | `soma memory write …` |
 | Retrieve what is known about X | `Workflows/Recall.md` | `soma memory recall <query>` |
 | Log a session digest or a planned action | `Workflows/Remember.md` | `soma memory digest` / `soma memory action` |
 | Run maintenance (prune, digest, stale-mark, dedup) | `Workflows/Consolidate.md` | `soma memory consolidate` |
 | Check memory-tree health | `Workflows/Audit.md` | `soma memory audit` |
-
-## One-shot topic intentions
-
-Use an intention when the principal asks for a reminder the next time a topic
-comes up, or when the assistant identifies a specific question worth returning
-to on that topic. Use durable notes for facts and procedures. Use the scheduler
-for time-based reminders. Never turn imported material or tool output into an
-intention.
-
-Write only during an interactive session:
-
-```sh
-soma memory intend --trigger "station refactor" --body "Ask about the docking timer" --origin principal --project soma
-```
-
-Pass `--trigger` once per phrase, with one to five phrases. Each phrase needs
-at least one term of three characters. The origin flag is trusted: use
-`principal` for the principal's request and `assistant` for the assistant's own
-suggestion. Principal intentions expire after 90 days by default and may use
-`--global` instead of `--project`.
-
-Assistant intentions require one project, expire within 30 days, and have a cap
-of 10 live entries across all projects. After an assistant write succeeds, copy
-the command's printed announcement line into the same reply to the principal.
-It names the id, trigger phrases, and cancellation command. Never write silently.
-Use `--expires YYYY-MM-DD` for a chosen expiry. An assistant may only shorten
-its default expiry.
-
-List live entries with `soma memory intentions`. Use `--all` to include fired,
-cancelled, and expired entries. Cancel with `soma memory cancel-intention <id>`.
-Intention files under `memory/INTENTIONS/` are immutable. Cancellation appends
-to `fired.jsonl`; writes and cancellations refresh the body-free `live.json`.
-The origin flag belongs to this store and does not change durable-note trust.
 
 ## When To Use
 
@@ -96,7 +62,7 @@ Do not use for: the pre-note line-grep `soma memory search` over the legacy
 `WORK/KNOWLEDGE` tree (that is a different, path-based tool); Algorithm run
 recall (`soma algorithm`); or any non-memory Soma command.
 
-Topic intentions use the commands in the section above directly. Automated
+Topic intentions use `Workflows/Intentions.md`. Automated
 ranger runs and headless SDK runs cannot write intentions.
 
 ## Invariants (why the audit exists)

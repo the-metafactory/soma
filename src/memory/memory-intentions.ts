@@ -5,7 +5,7 @@ import { parse, stringify } from "yaml";
 import { z } from "zod";
 import { createPaths, isFsUtilsEnoent as isEnoent } from "../core/index";
 import type { SomaPathsOptions } from "../core/index";
-import type { SomaFeedbackActor } from "../events/index";
+import { appendSomaMemoryEvent, type SomaFeedbackActor } from "../events/index";
 import { listMemoryNotes } from "./memory-fs";
 import { MEMORY_TERM_MIN_LEN, memoryTerms } from "./memory-terms";
 
@@ -57,8 +57,7 @@ export interface WriteMemoryIntentionOptions extends MemoryIntentionOptions {
   project?: string;
   global?: boolean;
   expires?: string;
-  env?: NodeJS.ProcessEnv;
-  headless?: boolean;
+  actor: SomaFeedbackActor;
 }
 
 export interface ListMemoryIntentionsOptions extends MemoryIntentionOptions {
@@ -68,11 +67,6 @@ export interface ListMemoryIntentionsOptions extends MemoryIntentionOptions {
 export interface CancelMemoryIntentionOptions extends MemoryIntentionOptions {
   id: string;
   sessionId?: string;
-}
-
-export function memoryIntentionActor(env: NodeJS.ProcessEnv = process.env, headless = false): SomaFeedbackActor {
-  return env.RANGER_JOURNAL_PATH ? "automated"
-    : headless || env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk-") ? "sdk" : "interactive";
 }
 
 function storePath(options: SomaPathsOptions): string {
@@ -124,18 +118,26 @@ export async function listMemoryIntentions(options: ListMemoryIntentionsOptions 
     if (!states.has(entry.id)) states.set(entry.id, entry.event);
   }
   const now = (options.now ?? new Date()).getTime();
-  const intentions: ListedMemoryIntention[] = [];
-  for (const path of await listMemoryNotes(dir, { onSymlink: "throw" })) {
+  const intentions = await Promise.all((await listMemoryNotes(dir, { onSymlink: "throw" })).map(async (path): Promise<ListedMemoryIntention> => {
     const intention = parseIntention(await readFile(path, "utf8"));
     if (path !== join(dir, `${intention.id}.md`)) throw new Error(`Intention id does not match its path: ${path}`);
     const state = states.get(intention.id) ?? (Date.parse(intention.expires) <= now ? "expired" : "live");
-    if (options.all || state === "live") intentions.push({ ...intention, state });
-  }
-  return intentions;
+    return { ...intention, state };
+  }));
+  return options.all ? intentions : intentions.filter((intention) => intention.state === "live");
 }
 
-async function refreshLive(options: MemoryIntentionOptions): Promise<void> {
-  const live: LiveMemoryIntention[] = (await listMemoryIntentions(options)).map((intention) => ({
+async function writeViaTemp(temp: string, text: string, commit: (temp: string) => Promise<void>): Promise<void> {
+  try {
+    await writeFile(temp, text, { flag: "wx" });
+    await commit(temp);
+  } finally {
+    await unlink(temp).catch((error: unknown) => { if (!isEnoent(error)) throw error; });
+  }
+}
+
+async function refreshLive(options: MemoryIntentionOptions, intentions: readonly MemoryIntention[]): Promise<void> {
+  const live: LiveMemoryIntention[] = intentions.map((intention) => ({
     id: intention.id,
     triggers: intention.triggers.map(memoryTerms),
     project: intention.project,
@@ -145,12 +147,7 @@ async function refreshLive(options: MemoryIntentionOptions): Promise<void> {
   }));
   const dir = storePath(options);
   const temp = join(dir, `.live-${randomUUID()}.tmp`);
-  try {
-    await writeFile(temp, JSON.stringify(live) + "\n", { flag: "wx" });
-    await rename(temp, join(dir, "live.json"));
-  } finally {
-    await unlink(temp).catch((error: unknown) => { if (!isEnoent(error)) throw error; });
-  }
+  await writeViaTemp(temp, JSON.stringify(live) + "\n", (path) => rename(path, join(dir, "live.json")));
 }
 
 async function mutateStore<T>(options: MemoryIntentionOptions, work: () => Promise<T>): Promise<T> {
@@ -177,45 +174,46 @@ async function mutateStore<T>(options: MemoryIntentionOptions, work: () => Promi
   }
 }
 
+function resolveExpiry(origin: MemoryIntentionOrigin, now: Date, requested?: string): string {
+  const defaultExpiry = new Date(now.getTime() + (origin === "assistant" ? 30 : 90) * DAY_MS);
+  if (requested === undefined) return defaultExpiry.toISOString();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(requested) || !Number.isFinite(Date.parse(requested)) || new Date(requested).toISOString().slice(0, 10) !== requested) {
+    throw new Error("--expires must be a real YYYY-MM-DD date.");
+  }
+  const expires = new Date(requested).toISOString();
+  if (Date.parse(expires) <= now.getTime()) throw new Error("--expires must be in the future.");
+  if (origin === "assistant" && Date.parse(expires) > defaultExpiry.getTime()) throw new Error("Assistant intentions may only shorten their 30-day expiry.");
+  return expires;
+}
+
 export async function writeMemoryIntention(options: WriteMemoryIntentionOptions): Promise<MemoryIntention> {
-  const actor = memoryIntentionActor(options.env, options.headless);
-  if (actor !== "interactive") throw new Error(`Intention writes require an interactive actor; actor ${actor} is refused.`);
+  if (options.actor !== "interactive") throw new Error(`Intention writes require an interactive actor; actor ${options.actor} is refused.`);
   const origin = originSchema.parse(options.origin);
   if (origin === "assistant" && options.global) throw new Error("Assistant intentions cannot be global; use --project.");
   const now = options.now ?? new Date();
-  const defaultExpiry = new Date(now.getTime() + (origin === "assistant" ? 30 : 90) * DAY_MS);
-  let expires = defaultExpiry.toISOString();
-  if (options.expires !== undefined) {
-    const date = options.expires;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) {
-      throw new Error("--expires must be a real YYYY-MM-DD date.");
-    }
-    expires = new Date(date).toISOString();
-    if (Date.parse(expires) <= now.getTime()) throw new Error("--expires must be in the future.");
-    if (origin === "assistant" && Date.parse(expires) > defaultExpiry.getTime()) throw new Error("Assistant intentions may only shorten their 30-day expiry.");
-  }
+  const expires = resolveExpiry(origin, now, options.expires);
   const intention = memoryIntentionSchema.parse({
     id: randomUUID(), triggers: options.triggers, body: options.body, origin,
     project: options.project ?? null, global: options.global ?? false,
     created: now.toISOString(), expires,
   });
   return mutateStore({ ...options, now }, async () => {
-    if (origin === "assistant") {
-      const live = await listMemoryIntentions({ ...options, now });
-      if (live.filter((entry) => entry.origin === "assistant").length >= ASSISTANT_INTENTION_CAP) {
-        throw new Error(`Assistant live-intention cap is ${ASSISTANT_INTENTION_CAP}; cancel one before writing another.`);
-      }
+    const live = await listMemoryIntentions({ ...options, now });
+    if (origin === "assistant" && live.filter((entry) => entry.origin === "assistant").length >= ASSISTANT_INTENTION_CAP) {
+      throw new Error(`Assistant live-intention cap is ${ASSISTANT_INTENTION_CAP}; cancel one before writing another.`);
     }
     const { body, ...metadata } = intention;
     const dir = storePath(options);
     const temp = join(dir, `.${intention.id}.tmp`);
-    try {
-      await writeFile(temp, `---\n${stringify(metadata)}---\n\n${body}\n`, { flag: "wx" });
-      await link(temp, join(dir, `${intention.id}.md`));
-    } finally {
-      await unlink(temp).catch((error: unknown) => { if (!isEnoent(error)) throw error; });
-    }
-    await refreshLive({ ...options, now });
+    const path = join(dir, `${intention.id}.md`);
+    await writeViaTemp(temp, `---\n${stringify(metadata)}---\n\n${body}\n`, (source) => link(source, path));
+    await refreshLive(options, [...live, intention]);
+    await appendSomaMemoryEvent(createPaths(options).root(), {
+      timestamp: now.toISOString(), substrate: "custom", kind: "memory.intention.write",
+      summary: `Wrote intention ${intention.id}.`,
+      artifactPaths: [path, join(dir, "live.json")],
+      metadata: { intentionId: intention.id, origin },
+    });
     return intention;
   });
 }
@@ -231,7 +229,13 @@ export async function cancelMemoryIntention(options: CancelMemoryIntentionOption
     if (!intention) throw new Error(`Unknown intention: ${id}`);
     const cancelled = intention.state === "live";
     if (cancelled) await appendFile(join(storePath(options), "fired.jsonl"), JSON.stringify(event) + "\n", { flag: "a" });
-    await refreshLive({ ...options, now });
+    await refreshLive(options, intentions.filter((entry) => entry.state === "live" && entry.id !== id));
+    if (cancelled) await appendSomaMemoryEvent(createPaths(options).root(), {
+      timestamp: now.toISOString(), substrate: "custom", kind: "memory.intention.cancel",
+      summary: `Cancelled intention ${id}.`,
+      artifactPaths: [join(storePath(options), "fired.jsonl"), join(storePath(options), "live.json")],
+      metadata: { intentionId: id, sessionId: options.sessionId },
+    });
     return { id, cancelled };
   });
 }

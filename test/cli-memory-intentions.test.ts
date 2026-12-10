@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { appendFile, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { parseMemoryArgs } from "../src/cli/memory";
+import { memoryIntentionActor, parseMemoryArgs } from "../src/cli/memory";
 import { writeMemoryIntention } from "../src/memory/index";
 
 let homeDir: string;
@@ -62,6 +62,11 @@ test("assistant writes print one announcement naming id, phrases, and cancellati
   expect(result.stdout).toContain(`soma memory cancel-intention ${id}`);
 });
 
+test("empty listings distinguish all intentions from live intentions", async () => {
+  expect((await cli(["intentions"])).stdout).toBe("No live intentions.");
+  expect((await cli(["intentions", "--all"])).stdout).toBe("No intentions.");
+});
+
 test("CLI rejects automated and SDK actors without writing to HOME", async () => {
   for (const override of [{ RANGER_JOURNAL_PATH: "/tmp/journal", expected: "automated" }, { CLAUDE_CODE_ENTRYPOINT: "sdk-cli", expected: "sdk" }]) {
     const result = await cli(writeArgs, { ...env, ...override });
@@ -69,6 +74,13 @@ test("CLI rejects automated and SDK actors without writing to HOME", async () =>
     expect(result.stderr).toContain(`actor ${override.expected}`);
     expect(await readdir(homeDir)).not.toContain(".soma");
   }
+});
+
+test("CLI actor resolution follows the feedback capture precedence", () => {
+  expect(memoryIntentionActor({})).toBe("interactive");
+  expect(memoryIntentionActor({}, true)).toBe("sdk");
+  expect(memoryIntentionActor({ CLAUDE_CODE_ENTRYPOINT: "sdk-ts" })).toBe("sdk");
+  expect(memoryIntentionActor({ RANGER_JOURNAL_PATH: "journal", CLAUDE_CODE_ENTRYPOINT: "sdk-cli" }, true)).toBe("automated");
 });
 
 test("CLI validates trigger count and terms, assistant scope, body and explicit origin", async () => {
@@ -89,7 +101,7 @@ test("CLI validates trigger count and terms, assistant scope, body and explicit 
 });
 
 test("CLI cap rejection preserves files and still permits principal writes", async () => {
-  const options = { somaHome: join(homeDir, ".soma"), env: {}, triggers: ["station"], body: "text", project: "soma", origin: "assistant" as const };
+  const options = { somaHome: join(homeDir, ".soma"), actor: "interactive" as const, triggers: ["station"], body: "text", project: "soma", origin: "assistant" as const };
   for (let index = 0; index < 10; index += 1) await writeMemoryIntention(options);
   const before = await readdir(store());
   const rejected = await cli(writeArgs.map((arg) => arg === "principal" ? "assistant" : arg));
@@ -100,7 +112,7 @@ test("CLI cap rejection preserves files and still permits principal writes", asy
 });
 
 test("CLI --all reports live, fired, cancelled and expired entries", async () => {
-  const options = { somaHome: join(homeDir, ".soma"), env: {}, triggers: ["station"], body: "text", project: "soma", origin: "principal" as const };
+  const options = { somaHome: join(homeDir, ".soma"), actor: "interactive" as const, triggers: ["station"], body: "text", project: "soma", origin: "principal" as const };
   const expired = await writeMemoryIntention({ ...options, now: new Date("2020-01-01T00:00:00Z") });
   const fired = await writeMemoryIntention(options);
   await appendFile(join(store(), "fired.jsonl"), JSON.stringify({ id: fired.id, event: "fired", at: new Date().toISOString() }) + "\n");

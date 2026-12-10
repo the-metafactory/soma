@@ -5,6 +5,7 @@ import { WRITABLE_NOTE_TYPES, isWritableNoteType, sanitizeNoteText, SOMA_MEMORY_
 import { SOMA_MEMORY_PROMOTION_STORES } from "../core/index";
 import type { SomaMemoryPromotionOptions, SomaMemoryPromotionResult } from "../flows/types";
 import type { SubstrateId } from "../core/types";
+import type { SomaFeedbackActor } from "../events/index";
 import type {
   SomaMemoryActionApproval,
   SomaMemoryActionOptions,
@@ -129,8 +130,10 @@ export interface ParsedMemoryBackfillArgs {
   options: SomaMemoryBackfillOptions;
 }
 
+type MemoryIntendCliOptions = Omit<WriteMemoryIntentionOptions, "actor">;
+
 export type ParsedMemoryArgs =
-  | { command: "memory"; action: "intend"; options: WriteMemoryIntentionOptions }
+  | { command: "memory"; action: "intend"; options: MemoryIntendCliOptions }
   | { command: "memory"; action: "intentions"; options: ListMemoryIntentionsOptions }
   | { command: "memory"; action: "cancel-intention"; options: CancelMemoryIntentionOptions }
   | ParsedMemorySearchArgs
@@ -286,8 +289,8 @@ function consumeIntentionHomeOption(args: string[], index: number, options: Memo
   return true;
 }
 
-function parseMemoryIntendArgs(args: string[]): WriteMemoryIntentionOptions {
-  const options: Partial<WriteMemoryIntentionOptions> & { triggers: string[] } = { triggers: [] };
+function parseMemoryIntendArgs(args: string[]): MemoryIntendCliOptions {
+  const options: Partial<MemoryIntendCliOptions> & { triggers: string[] } = { triggers: [] };
   for (let index = 0; index < args.length; index += 1) {
     if (consumeIntentionHomeOption(args, index, options)) { index += 1; continue; }
     const arg = args[index];
@@ -989,15 +992,20 @@ function parseMemoryUsedArgs(args: string[]): SomaMemoryResurfaceOptions {
   return options as SomaMemoryResurfaceOptions;
 }
 
+export function memoryIntentionActor(env: NodeJS.ProcessEnv = process.env, headless = false): SomaFeedbackActor {
+  return env.RANGER_JOURNAL_PATH ? "automated"
+    : headless || env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk-") ? "sdk" : "interactive";
+}
+
 export async function runMemoryCli(parsed: ParsedMemoryArgs): Promise<string> {
   switch (parsed.action) {
     case "intend": {
-      const intention = await writeMemoryIntention(parsed.options);
+      const intention = await writeMemoryIntention({ ...parsed.options, actor: memoryIntentionActor() });
       return `Remembered intention ${intention.id} (${intention.origin}) for ${intention.triggers.map((phrase) => JSON.stringify(phrase)).join(", ")}; cancel with: soma memory cancel-intention ${intention.id}`;
     }
     case "intentions": {
       const intentions = await listMemoryIntentions(parsed.options);
-      return intentions.length === 0 ? "No live intentions." : intentions.map((entry) =>
+      return intentions.length === 0 ? (parsed.options.all ? "No intentions." : "No live intentions.") : intentions.map((entry) =>
         `${entry.id} [${entry.state}] (${entry.origin}, ${entry.global ? "global" : entry.project}, expires ${entry.expires}) ${entry.triggers.map((phrase) => JSON.stringify(phrase)).join(", ")}: ${JSON.stringify(entry.body)}`,
       ).join("\n");
     }

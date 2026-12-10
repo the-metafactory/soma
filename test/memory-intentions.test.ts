@@ -3,7 +3,8 @@ import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
-import { cancelMemoryIntention, listMemoryIntentions, memoryIntentionActor, writeMemoryIntention, type WriteMemoryIntentionOptions } from "../src/memory/index";
+import { cancelMemoryIntention, listMemoryIntentions, writeMemoryIntention, type WriteMemoryIntentionOptions } from "../src/memory/index";
+import { SOMA_FEEDBACK_ACTORS } from "../src/events/index";
 
 const NOW = new Date("2026-12-10T12:00:00.000Z");
 let somaHome: string;
@@ -13,7 +14,7 @@ const live = async () => JSON.parse(await readFile(join(store(), "live.json"), "
 
 beforeEach(async () => {
   somaHome = await mkdtemp(join(tmpdir(), "soma-intentions-"));
-  options = { somaHome, now: NOW, env: {}, origin: "principal", project: "soma", triggers: ["station refactor"], body: "Ask about the docking timer" };
+  options = { somaHome, now: NOW, actor: "interactive", origin: "principal", project: "soma", triggers: ["station refactor"], body: "Ask about the docking timer" };
 });
 afterEach(async () => { await rm(somaHome, { recursive: true, force: true }); });
 
@@ -57,16 +58,9 @@ test("assistant global scope, missing project, and ambiguous scopes are refused 
   }
 });
 
-test("actors follow feedback precedence and noninteractive writers cannot persist anything", async () => {
-  expect(memoryIntentionActor({})).toBe("interactive");
-  expect(memoryIntentionActor({ RANGER_JOURNAL_PATH: "journal", CLAUDE_CODE_ENTRYPOINT: "sdk-ts" })).toBe("automated");
-  for (const actorOptions of [
-    { env: { RANGER_JOURNAL_PATH: "journal" }, actor: "automated" },
-    { env: { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" }, actor: "sdk" },
-    { env: { CLAUDE_CODE_ENTRYPOINT: "sdk-ts" }, actor: "sdk" },
-    { env: {}, headless: true, actor: "sdk" },
-  ]) {
-    await expect(writeMemoryIntention({ ...options, ...actorOptions })).rejects.toThrow(`actor ${actorOptions.actor}`);
+test("noninteractive writers cannot persist anything", async () => {
+  for (const actor of SOMA_FEEDBACK_ACTORS.filter((actor) => actor !== "interactive")) {
+    await expect(writeMemoryIntention({ ...options, actor })).rejects.toThrow(`actor ${actor}`);
     expect(await readdir(somaHome)).toEqual([]);
   }
 });
@@ -122,6 +116,26 @@ test("cancellation appends once, preserves intention bytes, and refreshes the in
   expect(await live()).toEqual([]);
   expect(await cancelMemoryIntention(cancel)).toEqual({ id: intention.id, cancelled: false });
   expect(await readFile(join(store(), "fired.jsonl"), "utf8")).toBe(log);
+});
+
+test("writes and cancellations appear in the canonical telemetry stream without bodies", async () => {
+  const intention = await writeMemoryIntention(options);
+  await cancelMemoryIntention({ somaHome, now: NOW, id: intention.id, sessionId: "session-one" });
+  await cancelMemoryIntention({ somaHome, now: NOW, id: intention.id });
+  const text = await readFile(join(somaHome, "memory", "STATE", "events.jsonl"), "utf8");
+  const events = text.trim().split("\n").map((line) => JSON.parse(line));
+  expect(events).toHaveLength(2);
+  expect(events[0]).toMatchObject({
+    kind: "memory.intention.write", timestamp: NOW.toISOString(),
+    metadata: { intentionId: intention.id, origin: "principal" },
+    artifactPaths: [join(store(), `${intention.id}.md`), join(store(), "live.json")],
+  });
+  expect(events[1]).toMatchObject({
+    kind: "memory.intention.cancel", timestamp: NOW.toISOString(),
+    metadata: { intentionId: intention.id, sessionId: "session-one" },
+    artifactPaths: [join(store(), "fired.jsonl"), join(store(), "live.json")],
+  });
+  expect(text).not.toContain(options.body);
 });
 
 test("listing is read-only, filters retired intentions, and honors the first log event", async () => {
