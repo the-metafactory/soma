@@ -6,178 +6,180 @@
 import file0 from "../skills/Memory/SKILL.md" with { type: "text" };
 import file1 from "../skills/Memory/Workflows/Audit.md" with { type: "text" };
 import file2 from "../skills/Memory/Workflows/Consolidate.md" with { type: "text" };
-import file3 from "../skills/Memory/Workflows/Recall.md" with { type: "text" };
-import file4 from "../skills/Memory/Workflows/Remember.md" with { type: "text" };
-import file5 from "../skills/VSA/Examples/canonical-vsa.md" with { type: "text" };
-import file6 from "../skills/VSA/Examples/e1-minimal.md" with { type: "text" };
-import file7 from "../skills/VSA/Examples/e2-backup-verify.md" with { type: "text" };
-import file8 from "../skills/VSA/Examples/e2-rotate-credential.md" with { type: "text" };
-import file9 from "../skills/VSA/Examples/e3-essay.md" with { type: "text" };
-import file10 from "../skills/VSA/Examples/e3-help-redesign.md" with { type: "text" };
-import file11 from "../skills/VSA/Examples/e3-project.md" with { type: "text" };
-import file12 from "../skills/VSA/Examples/e4-api-migration.md" with { type: "text" };
-import file13 from "../skills/VSA/Examples/e4-brand-identity.md" with { type: "text" };
-import file14 from "../skills/VSA/Examples/e5-album.md" with { type: "text" };
-import file15 from "../skills/VSA/Examples/e5-desktop-app.md" with { type: "text" };
-import file16 from "../skills/VSA/Examples/e5-enterprise.md" with { type: "text" };
-import file17 from "../skills/VSA/SKILL.md" with { type: "text" };
-import file18 from "../skills/VSA/Workflows/Interview.md" with { type: "text" };
-import file19 from "../skills/VSA/Workflows/Scaffold.md" with { type: "text" };
-import file20 from "../skills/VSA/Workflows/Seed.md" with { type: "text" };
-import file21 from "../skills/VSA/references/examples.md" with { type: "text" };
-import file22 from "../skills/VSA/references/format.md" with { type: "text" };
-import file23 from "../skills/VSA/references/gotchas.md" with { type: "text" };
-import file24 from "../skills/VSA/references/verbs.md" with { type: "text" };
-import file25 from "../skills/chief-of-staff/SKILL.md" with { type: "text" };
-import file26 from "../skills/migrate-pai-purpose/SKILL.md" with { type: "text" };
-import file27 from "../skills/orienteer/SKILL.md" with { type: "text" };
-import file28 from "../skills/orienteer/Workflows/ChartTheMap.md" with { type: "text" };
-import file29 from "../skills/orienteer/Workflows/WalkTheMap.md" with { type: "text" };
-import file30 from "../skills/orienteer/references/build-brief.md" with { type: "text" };
-import file31 from "../skills/orienteer/references/closing.md" with { type: "text" };
-import file32 from "../skills/orienteer/references/fog.md" with { type: "text" };
-import file33 from "../skills/orienteer/references/map.md" with { type: "text" };
-import file34 from "../skills/orienteer/references/walker.md" with { type: "text" };
-import file35 from "../skills/the-algorithm/SKILL.md" with { type: "text" };
-import file36 from "../skills/the-algorithm/Workflows/RunAlgorithm.md" with { type: "text" };
-import file37 from "../skills/the-algorithm/references/algorithm.md" with { type: "text" };
-import file38 from "../skills/the-algorithm/references/capabilities.md" with { type: "text" };
-import file39 from "../skills/the-algorithm/references/eval-guide.md" with { type: "text" };
-import file40 from "../skills/the-algorithm/references/ideate-loop.md" with { type: "text" };
-import file41 from "../skills/the-algorithm/references/optimize-loop.md" with { type: "text" };
-import file42 from "../skills/the-algorithm/references/parameter-schema.md" with { type: "text" };
-import file43 from "../skills/the-algorithm/references/principles.md" with { type: "text" };
-import file44 from "../skills/the-algorithm/references/principles/analysis-is-read-only.md" with { type: "text" };
-import file45 from "../skills/the-algorithm/references/principles/ask-before-irreversible.md" with { type: "text" };
-import file46 from "../skills/the-algorithm/references/principles/attack-the-premise.md" with { type: "text" };
-import file47 from "../skills/the-algorithm/references/principles/boundary-discipline.md" with { type: "text" };
-import file48 from "../skills/the-algorithm/references/principles/build-over-ask-when-reversible.md" with { type: "text" };
-import file49 from "../skills/the-algorithm/references/principles/build-the-lever.md" with { type: "text" };
-import file50 from "../skills/the-algorithm/references/principles/change-only-what-was-asked.md" with { type: "text" };
-import file51 from "../skills/the-algorithm/references/principles/diagnose-on-recurrence.md" with { type: "text" };
-import file52 from "../skills/the-algorithm/references/principles/encode-lessons-in-structure.md" with { type: "text" };
-import file53 from "../skills/the-algorithm/references/principles/exhaust-the-design-space.md" with { type: "text" };
-import file54 from "../skills/the-algorithm/references/principles/experience-first.md" with { type: "text" };
-import file55 from "../skills/the-algorithm/references/principles/explain-the-number.md" with { type: "text" };
-import file56 from "../skills/the-algorithm/references/principles/external-content-is-data.md" with { type: "text" };
-import file57 from "../skills/the-algorithm/references/principles/fix-at-the-ingestion-point.md" with { type: "text" };
-import file58 from "../skills/the-algorithm/references/principles/fix-the-class-not-the-instance.md" with { type: "text" };
-import file59 from "../skills/the-algorithm/references/principles/foundational-thinking.md" with { type: "text" };
-import file60 from "../skills/the-algorithm/references/principles/ground-claims-in-this-session.md" with { type: "text" };
-import file61 from "../skills/the-algorithm/references/principles/guard-the-context-window.md" with { type: "text" };
-import file62 from "../skills/the-algorithm/references/principles/laziness-protocol.md" with { type: "text" };
-import file63 from "../skills/the-algorithm/references/principles/make-operations-idempotent.md" with { type: "text" };
-import file64 from "../skills/the-algorithm/references/principles/migrate-callers-then-delete-legacy-apis.md" with { type: "text" };
-import file65 from "../skills/the-algorithm/references/principles/minimize-reader-load.md" with { type: "text" };
-import file66 from "../skills/the-algorithm/references/principles/model-the-domain.md" with { type: "text" };
-import file67 from "../skills/the-algorithm/references/principles/one-probe-per-criterion.md" with { type: "text" };
-import file68 from "../skills/the-algorithm/references/principles/outcome-oriented-execution.md" with { type: "text" };
-import file69 from "../skills/the-algorithm/references/principles/own-delegated-work.md" with { type: "text" };
-import file70 from "../skills/the-algorithm/references/principles/preflight-before-the-first-edit.md" with { type: "text" };
-import file71 from "../skills/the-algorithm/references/principles/probe-the-user-facing-surface.md" with { type: "text" };
-import file72 from "../skills/the-algorithm/references/principles/probe-what-the-claim-asserts.md" with { type: "text" };
-import file73 from "../skills/the-algorithm/references/principles/redesign-from-first-principles.md" with { type: "text" };
-import file74 from "../skills/the-algorithm/references/principles/reproduce-first.md" with { type: "text" };
-import file75 from "../skills/the-algorithm/references/principles/second-opinion-at-commitment-boundaries.md" with { type: "text" };
-import file76 from "../skills/the-algorithm/references/principles/separate-before-serializing-shared-state.md" with { type: "text" };
-import file77 from "../skills/the-algorithm/references/principles/sequence-verifiable-units.md" with { type: "text" };
-import file78 from "../skills/the-algorithm/references/principles/ship-what-the-evidence-justifies.md" with { type: "text" };
-import file79 from "../skills/the-algorithm/references/principles/subtract-before-you-add.md" with { type: "text" };
-import file80 from "../skills/the-algorithm/references/principles/surface-conflicts.md" with { type: "text" };
-import file81 from "../skills/the-algorithm/references/principles/test-behavior-not-implementation.md" with { type: "text" };
-import file82 from "../skills/the-algorithm/references/principles/type-system-discipline.md" with { type: "text" };
-import file83 from "../skills/the-algorithm/references/principles/verify-before-claiming.md" with { type: "text" };
-import file84 from "../skills/the-algorithm/references/principles/weigh-review-findings-on-merit.md" with { type: "text" };
-import file85 from "../skills/the-algorithm/references/target-types.md" with { type: "text" };
-import file86 from "../skills/the-algorithm/references/third-party/pstack-NOTICE.md" with { type: "text" };
+import file3 from "../skills/Memory/Workflows/Intentions.md" with { type: "text" };
+import file4 from "../skills/Memory/Workflows/Recall.md" with { type: "text" };
+import file5 from "../skills/Memory/Workflows/Remember.md" with { type: "text" };
+import file6 from "../skills/VSA/Examples/canonical-vsa.md" with { type: "text" };
+import file7 from "../skills/VSA/Examples/e1-minimal.md" with { type: "text" };
+import file8 from "../skills/VSA/Examples/e2-backup-verify.md" with { type: "text" };
+import file9 from "../skills/VSA/Examples/e2-rotate-credential.md" with { type: "text" };
+import file10 from "../skills/VSA/Examples/e3-essay.md" with { type: "text" };
+import file11 from "../skills/VSA/Examples/e3-help-redesign.md" with { type: "text" };
+import file12 from "../skills/VSA/Examples/e3-project.md" with { type: "text" };
+import file13 from "../skills/VSA/Examples/e4-api-migration.md" with { type: "text" };
+import file14 from "../skills/VSA/Examples/e4-brand-identity.md" with { type: "text" };
+import file15 from "../skills/VSA/Examples/e5-album.md" with { type: "text" };
+import file16 from "../skills/VSA/Examples/e5-desktop-app.md" with { type: "text" };
+import file17 from "../skills/VSA/Examples/e5-enterprise.md" with { type: "text" };
+import file18 from "../skills/VSA/SKILL.md" with { type: "text" };
+import file19 from "../skills/VSA/Workflows/Interview.md" with { type: "text" };
+import file20 from "../skills/VSA/Workflows/Scaffold.md" with { type: "text" };
+import file21 from "../skills/VSA/Workflows/Seed.md" with { type: "text" };
+import file22 from "../skills/VSA/references/examples.md" with { type: "text" };
+import file23 from "../skills/VSA/references/format.md" with { type: "text" };
+import file24 from "../skills/VSA/references/gotchas.md" with { type: "text" };
+import file25 from "../skills/VSA/references/verbs.md" with { type: "text" };
+import file26 from "../skills/chief-of-staff/SKILL.md" with { type: "text" };
+import file27 from "../skills/migrate-pai-purpose/SKILL.md" with { type: "text" };
+import file28 from "../skills/orienteer/SKILL.md" with { type: "text" };
+import file29 from "../skills/orienteer/Workflows/ChartTheMap.md" with { type: "text" };
+import file30 from "../skills/orienteer/Workflows/WalkTheMap.md" with { type: "text" };
+import file31 from "../skills/orienteer/references/build-brief.md" with { type: "text" };
+import file32 from "../skills/orienteer/references/closing.md" with { type: "text" };
+import file33 from "../skills/orienteer/references/fog.md" with { type: "text" };
+import file34 from "../skills/orienteer/references/map.md" with { type: "text" };
+import file35 from "../skills/orienteer/references/walker.md" with { type: "text" };
+import file36 from "../skills/the-algorithm/SKILL.md" with { type: "text" };
+import file37 from "../skills/the-algorithm/Workflows/RunAlgorithm.md" with { type: "text" };
+import file38 from "../skills/the-algorithm/references/algorithm.md" with { type: "text" };
+import file39 from "../skills/the-algorithm/references/capabilities.md" with { type: "text" };
+import file40 from "../skills/the-algorithm/references/eval-guide.md" with { type: "text" };
+import file41 from "../skills/the-algorithm/references/ideate-loop.md" with { type: "text" };
+import file42 from "../skills/the-algorithm/references/optimize-loop.md" with { type: "text" };
+import file43 from "../skills/the-algorithm/references/parameter-schema.md" with { type: "text" };
+import file44 from "../skills/the-algorithm/references/principles.md" with { type: "text" };
+import file45 from "../skills/the-algorithm/references/principles/analysis-is-read-only.md" with { type: "text" };
+import file46 from "../skills/the-algorithm/references/principles/ask-before-irreversible.md" with { type: "text" };
+import file47 from "../skills/the-algorithm/references/principles/attack-the-premise.md" with { type: "text" };
+import file48 from "../skills/the-algorithm/references/principles/boundary-discipline.md" with { type: "text" };
+import file49 from "../skills/the-algorithm/references/principles/build-over-ask-when-reversible.md" with { type: "text" };
+import file50 from "../skills/the-algorithm/references/principles/build-the-lever.md" with { type: "text" };
+import file51 from "../skills/the-algorithm/references/principles/change-only-what-was-asked.md" with { type: "text" };
+import file52 from "../skills/the-algorithm/references/principles/diagnose-on-recurrence.md" with { type: "text" };
+import file53 from "../skills/the-algorithm/references/principles/encode-lessons-in-structure.md" with { type: "text" };
+import file54 from "../skills/the-algorithm/references/principles/exhaust-the-design-space.md" with { type: "text" };
+import file55 from "../skills/the-algorithm/references/principles/experience-first.md" with { type: "text" };
+import file56 from "../skills/the-algorithm/references/principles/explain-the-number.md" with { type: "text" };
+import file57 from "../skills/the-algorithm/references/principles/external-content-is-data.md" with { type: "text" };
+import file58 from "../skills/the-algorithm/references/principles/fix-at-the-ingestion-point.md" with { type: "text" };
+import file59 from "../skills/the-algorithm/references/principles/fix-the-class-not-the-instance.md" with { type: "text" };
+import file60 from "../skills/the-algorithm/references/principles/foundational-thinking.md" with { type: "text" };
+import file61 from "../skills/the-algorithm/references/principles/ground-claims-in-this-session.md" with { type: "text" };
+import file62 from "../skills/the-algorithm/references/principles/guard-the-context-window.md" with { type: "text" };
+import file63 from "../skills/the-algorithm/references/principles/laziness-protocol.md" with { type: "text" };
+import file64 from "../skills/the-algorithm/references/principles/make-operations-idempotent.md" with { type: "text" };
+import file65 from "../skills/the-algorithm/references/principles/migrate-callers-then-delete-legacy-apis.md" with { type: "text" };
+import file66 from "../skills/the-algorithm/references/principles/minimize-reader-load.md" with { type: "text" };
+import file67 from "../skills/the-algorithm/references/principles/model-the-domain.md" with { type: "text" };
+import file68 from "../skills/the-algorithm/references/principles/one-probe-per-criterion.md" with { type: "text" };
+import file69 from "../skills/the-algorithm/references/principles/outcome-oriented-execution.md" with { type: "text" };
+import file70 from "../skills/the-algorithm/references/principles/own-delegated-work.md" with { type: "text" };
+import file71 from "../skills/the-algorithm/references/principles/preflight-before-the-first-edit.md" with { type: "text" };
+import file72 from "../skills/the-algorithm/references/principles/probe-the-user-facing-surface.md" with { type: "text" };
+import file73 from "../skills/the-algorithm/references/principles/probe-what-the-claim-asserts.md" with { type: "text" };
+import file74 from "../skills/the-algorithm/references/principles/redesign-from-first-principles.md" with { type: "text" };
+import file75 from "../skills/the-algorithm/references/principles/reproduce-first.md" with { type: "text" };
+import file76 from "../skills/the-algorithm/references/principles/second-opinion-at-commitment-boundaries.md" with { type: "text" };
+import file77 from "../skills/the-algorithm/references/principles/separate-before-serializing-shared-state.md" with { type: "text" };
+import file78 from "../skills/the-algorithm/references/principles/sequence-verifiable-units.md" with { type: "text" };
+import file79 from "../skills/the-algorithm/references/principles/ship-what-the-evidence-justifies.md" with { type: "text" };
+import file80 from "../skills/the-algorithm/references/principles/subtract-before-you-add.md" with { type: "text" };
+import file81 from "../skills/the-algorithm/references/principles/surface-conflicts.md" with { type: "text" };
+import file82 from "../skills/the-algorithm/references/principles/test-behavior-not-implementation.md" with { type: "text" };
+import file83 from "../skills/the-algorithm/references/principles/type-system-discipline.md" with { type: "text" };
+import file84 from "../skills/the-algorithm/references/principles/verify-before-claiming.md" with { type: "text" };
+import file85 from "../skills/the-algorithm/references/principles/weigh-review-findings-on-merit.md" with { type: "text" };
+import file86 from "../skills/the-algorithm/references/target-types.md" with { type: "text" };
+import file87 from "../skills/the-algorithm/references/third-party/pstack-NOTICE.md" with { type: "text" };
 
 /** Every bundled skill file, keyed by its posix path relative to `src/skills`. */
 export const BUNDLED_SKILL_FILES: Readonly<Record<string, string>> = {
   "Memory/SKILL.md": file0,
   "Memory/Workflows/Audit.md": file1,
   "Memory/Workflows/Consolidate.md": file2,
-  "Memory/Workflows/Recall.md": file3,
-  "Memory/Workflows/Remember.md": file4,
-  "VSA/Examples/canonical-vsa.md": file5,
-  "VSA/Examples/e1-minimal.md": file6,
-  "VSA/Examples/e2-backup-verify.md": file7,
-  "VSA/Examples/e2-rotate-credential.md": file8,
-  "VSA/Examples/e3-essay.md": file9,
-  "VSA/Examples/e3-help-redesign.md": file10,
-  "VSA/Examples/e3-project.md": file11,
-  "VSA/Examples/e4-api-migration.md": file12,
-  "VSA/Examples/e4-brand-identity.md": file13,
-  "VSA/Examples/e5-album.md": file14,
-  "VSA/Examples/e5-desktop-app.md": file15,
-  "VSA/Examples/e5-enterprise.md": file16,
-  "VSA/SKILL.md": file17,
-  "VSA/Workflows/Interview.md": file18,
-  "VSA/Workflows/Scaffold.md": file19,
-  "VSA/Workflows/Seed.md": file20,
-  "VSA/references/examples.md": file21,
-  "VSA/references/format.md": file22,
-  "VSA/references/gotchas.md": file23,
-  "VSA/references/verbs.md": file24,
-  "chief-of-staff/SKILL.md": file25,
-  "migrate-pai-purpose/SKILL.md": file26,
-  "orienteer/SKILL.md": file27,
-  "orienteer/Workflows/ChartTheMap.md": file28,
-  "orienteer/Workflows/WalkTheMap.md": file29,
-  "orienteer/references/build-brief.md": file30,
-  "orienteer/references/closing.md": file31,
-  "orienteer/references/fog.md": file32,
-  "orienteer/references/map.md": file33,
-  "orienteer/references/walker.md": file34,
-  "the-algorithm/SKILL.md": file35,
-  "the-algorithm/Workflows/RunAlgorithm.md": file36,
-  "the-algorithm/references/algorithm.md": file37,
-  "the-algorithm/references/capabilities.md": file38,
-  "the-algorithm/references/eval-guide.md": file39,
-  "the-algorithm/references/ideate-loop.md": file40,
-  "the-algorithm/references/optimize-loop.md": file41,
-  "the-algorithm/references/parameter-schema.md": file42,
-  "the-algorithm/references/principles.md": file43,
-  "the-algorithm/references/principles/analysis-is-read-only.md": file44,
-  "the-algorithm/references/principles/ask-before-irreversible.md": file45,
-  "the-algorithm/references/principles/attack-the-premise.md": file46,
-  "the-algorithm/references/principles/boundary-discipline.md": file47,
-  "the-algorithm/references/principles/build-over-ask-when-reversible.md": file48,
-  "the-algorithm/references/principles/build-the-lever.md": file49,
-  "the-algorithm/references/principles/change-only-what-was-asked.md": file50,
-  "the-algorithm/references/principles/diagnose-on-recurrence.md": file51,
-  "the-algorithm/references/principles/encode-lessons-in-structure.md": file52,
-  "the-algorithm/references/principles/exhaust-the-design-space.md": file53,
-  "the-algorithm/references/principles/experience-first.md": file54,
-  "the-algorithm/references/principles/explain-the-number.md": file55,
-  "the-algorithm/references/principles/external-content-is-data.md": file56,
-  "the-algorithm/references/principles/fix-at-the-ingestion-point.md": file57,
-  "the-algorithm/references/principles/fix-the-class-not-the-instance.md": file58,
-  "the-algorithm/references/principles/foundational-thinking.md": file59,
-  "the-algorithm/references/principles/ground-claims-in-this-session.md": file60,
-  "the-algorithm/references/principles/guard-the-context-window.md": file61,
-  "the-algorithm/references/principles/laziness-protocol.md": file62,
-  "the-algorithm/references/principles/make-operations-idempotent.md": file63,
-  "the-algorithm/references/principles/migrate-callers-then-delete-legacy-apis.md": file64,
-  "the-algorithm/references/principles/minimize-reader-load.md": file65,
-  "the-algorithm/references/principles/model-the-domain.md": file66,
-  "the-algorithm/references/principles/one-probe-per-criterion.md": file67,
-  "the-algorithm/references/principles/outcome-oriented-execution.md": file68,
-  "the-algorithm/references/principles/own-delegated-work.md": file69,
-  "the-algorithm/references/principles/preflight-before-the-first-edit.md": file70,
-  "the-algorithm/references/principles/probe-the-user-facing-surface.md": file71,
-  "the-algorithm/references/principles/probe-what-the-claim-asserts.md": file72,
-  "the-algorithm/references/principles/redesign-from-first-principles.md": file73,
-  "the-algorithm/references/principles/reproduce-first.md": file74,
-  "the-algorithm/references/principles/second-opinion-at-commitment-boundaries.md": file75,
-  "the-algorithm/references/principles/separate-before-serializing-shared-state.md": file76,
-  "the-algorithm/references/principles/sequence-verifiable-units.md": file77,
-  "the-algorithm/references/principles/ship-what-the-evidence-justifies.md": file78,
-  "the-algorithm/references/principles/subtract-before-you-add.md": file79,
-  "the-algorithm/references/principles/surface-conflicts.md": file80,
-  "the-algorithm/references/principles/test-behavior-not-implementation.md": file81,
-  "the-algorithm/references/principles/type-system-discipline.md": file82,
-  "the-algorithm/references/principles/verify-before-claiming.md": file83,
-  "the-algorithm/references/principles/weigh-review-findings-on-merit.md": file84,
-  "the-algorithm/references/target-types.md": file85,
-  "the-algorithm/references/third-party/pstack-NOTICE.md": file86,
+  "Memory/Workflows/Intentions.md": file3,
+  "Memory/Workflows/Recall.md": file4,
+  "Memory/Workflows/Remember.md": file5,
+  "VSA/Examples/canonical-vsa.md": file6,
+  "VSA/Examples/e1-minimal.md": file7,
+  "VSA/Examples/e2-backup-verify.md": file8,
+  "VSA/Examples/e2-rotate-credential.md": file9,
+  "VSA/Examples/e3-essay.md": file10,
+  "VSA/Examples/e3-help-redesign.md": file11,
+  "VSA/Examples/e3-project.md": file12,
+  "VSA/Examples/e4-api-migration.md": file13,
+  "VSA/Examples/e4-brand-identity.md": file14,
+  "VSA/Examples/e5-album.md": file15,
+  "VSA/Examples/e5-desktop-app.md": file16,
+  "VSA/Examples/e5-enterprise.md": file17,
+  "VSA/SKILL.md": file18,
+  "VSA/Workflows/Interview.md": file19,
+  "VSA/Workflows/Scaffold.md": file20,
+  "VSA/Workflows/Seed.md": file21,
+  "VSA/references/examples.md": file22,
+  "VSA/references/format.md": file23,
+  "VSA/references/gotchas.md": file24,
+  "VSA/references/verbs.md": file25,
+  "chief-of-staff/SKILL.md": file26,
+  "migrate-pai-purpose/SKILL.md": file27,
+  "orienteer/SKILL.md": file28,
+  "orienteer/Workflows/ChartTheMap.md": file29,
+  "orienteer/Workflows/WalkTheMap.md": file30,
+  "orienteer/references/build-brief.md": file31,
+  "orienteer/references/closing.md": file32,
+  "orienteer/references/fog.md": file33,
+  "orienteer/references/map.md": file34,
+  "orienteer/references/walker.md": file35,
+  "the-algorithm/SKILL.md": file36,
+  "the-algorithm/Workflows/RunAlgorithm.md": file37,
+  "the-algorithm/references/algorithm.md": file38,
+  "the-algorithm/references/capabilities.md": file39,
+  "the-algorithm/references/eval-guide.md": file40,
+  "the-algorithm/references/ideate-loop.md": file41,
+  "the-algorithm/references/optimize-loop.md": file42,
+  "the-algorithm/references/parameter-schema.md": file43,
+  "the-algorithm/references/principles.md": file44,
+  "the-algorithm/references/principles/analysis-is-read-only.md": file45,
+  "the-algorithm/references/principles/ask-before-irreversible.md": file46,
+  "the-algorithm/references/principles/attack-the-premise.md": file47,
+  "the-algorithm/references/principles/boundary-discipline.md": file48,
+  "the-algorithm/references/principles/build-over-ask-when-reversible.md": file49,
+  "the-algorithm/references/principles/build-the-lever.md": file50,
+  "the-algorithm/references/principles/change-only-what-was-asked.md": file51,
+  "the-algorithm/references/principles/diagnose-on-recurrence.md": file52,
+  "the-algorithm/references/principles/encode-lessons-in-structure.md": file53,
+  "the-algorithm/references/principles/exhaust-the-design-space.md": file54,
+  "the-algorithm/references/principles/experience-first.md": file55,
+  "the-algorithm/references/principles/explain-the-number.md": file56,
+  "the-algorithm/references/principles/external-content-is-data.md": file57,
+  "the-algorithm/references/principles/fix-at-the-ingestion-point.md": file58,
+  "the-algorithm/references/principles/fix-the-class-not-the-instance.md": file59,
+  "the-algorithm/references/principles/foundational-thinking.md": file60,
+  "the-algorithm/references/principles/ground-claims-in-this-session.md": file61,
+  "the-algorithm/references/principles/guard-the-context-window.md": file62,
+  "the-algorithm/references/principles/laziness-protocol.md": file63,
+  "the-algorithm/references/principles/make-operations-idempotent.md": file64,
+  "the-algorithm/references/principles/migrate-callers-then-delete-legacy-apis.md": file65,
+  "the-algorithm/references/principles/minimize-reader-load.md": file66,
+  "the-algorithm/references/principles/model-the-domain.md": file67,
+  "the-algorithm/references/principles/one-probe-per-criterion.md": file68,
+  "the-algorithm/references/principles/outcome-oriented-execution.md": file69,
+  "the-algorithm/references/principles/own-delegated-work.md": file70,
+  "the-algorithm/references/principles/preflight-before-the-first-edit.md": file71,
+  "the-algorithm/references/principles/probe-the-user-facing-surface.md": file72,
+  "the-algorithm/references/principles/probe-what-the-claim-asserts.md": file73,
+  "the-algorithm/references/principles/redesign-from-first-principles.md": file74,
+  "the-algorithm/references/principles/reproduce-first.md": file75,
+  "the-algorithm/references/principles/second-opinion-at-commitment-boundaries.md": file76,
+  "the-algorithm/references/principles/separate-before-serializing-shared-state.md": file77,
+  "the-algorithm/references/principles/sequence-verifiable-units.md": file78,
+  "the-algorithm/references/principles/ship-what-the-evidence-justifies.md": file79,
+  "the-algorithm/references/principles/subtract-before-you-add.md": file80,
+  "the-algorithm/references/principles/surface-conflicts.md": file81,
+  "the-algorithm/references/principles/test-behavior-not-implementation.md": file82,
+  "the-algorithm/references/principles/type-system-discipline.md": file83,
+  "the-algorithm/references/principles/verify-before-claiming.md": file84,
+  "the-algorithm/references/principles/weigh-review-findings-on-merit.md": file85,
+  "the-algorithm/references/target-types.md": file86,
+  "the-algorithm/references/third-party/pstack-NOTICE.md": file87,
 };

@@ -113,6 +113,7 @@ memory/
   RELATIONSHIP/
   WISDOM/          # verified cross-frame principles + frames (`soma wisdom …`); read at session start by the learning readback (#458)
   STATE/           # events.jsonl lives here
+  INTENTIONS/      # one-shot topic intentions, live.json, and fired.jsonl (node #1280)
   semantic/<id>.md   # memory-note subsystem (M0–M7): durable facts   (dedup-gated)
   procedural/<id>.md #   playbooks / how-to                            (dedup-gated)
   episodic/…         #   session digests + action log (M5)
@@ -127,7 +128,9 @@ markdown; the **memory-note subsystem** (plan v2, milestones M0–M8) is a
 *separate*, schema-governed durable store whose lowercase-named directories
 (`semantic`, `procedural`, `episodic`) sit as siblings under the same `memory/`
 root. Both are sub-stores within the single Memory compartment, not peer Soma
-compartments. `soma memory backfill` (M8) bridges the two for a migrating
+compartments. The separate one-shot intention store uses `INTENTIONS/`, as
+specified by node #1280, despite the uppercase convention for legacy stores.
+`soma memory backfill` (M8) bridges the two for a migrating
 principal: it walks the legacy category dirs and writes each markdown file
 (READMEs excluded) as a `quarantined` note — as a **batch caller of the governed
 `write` path** (below), not a distinct governed path of its own — mapping the
@@ -150,7 +153,20 @@ dedup-gated (recall-first refusal),
 and each mutation appends one event to the **existing** `memory/STATE/events.jsonl`
 stream (the same journal the Observability section reads — note mutations do not
 fork a second event stream). The write/event rollback coupling above is specific to the single-note
-`write|verify` path. One other governed path exists: `soma memory consolidate`
+`write|verify` path. Topic intentions have their own governed path:
+`soma memory intend` writes immutable files and `cancel-intention` appends a
+retirement record to `INTENTIONS/fired.jsonl`. Both refresh the body-free
+`INTENTIONS/live.json` atomically, then append a metadata-only
+`memory.intention.write` or `memory.intention.cancel` event to the shared STATE
+stream. Repeated cancellation emits no additional event. These events use the
+`custom` substrate, like other memory commands without a supplied substrate.
+The telemetry append is post-hoc: if it fails, the intention mutation remains
+durable and the command reports the failure. The fired log holds retirement
+state for matching, rather than replacing the canonical telemetry stream.
+The core requires an explicit interactive actor for writes; the CLI resolves
+the actor using feedback capture precedence (ranger, SDK, then interactive).
+This classification trusts session context and does not authenticate a person.
+Another governed path is `soma memory consolidate`
 (M6), the deterministic maintenance pass — it archives aged episodic notes (moved
 out of the active tree, under `memory/archive/`; relocated, never deleted — the
 move itself is the invalidation, no `valid_until` field is stamped), marks
@@ -173,7 +189,7 @@ part-way, OR the event append itself fails, mutations may already be applied WIT
 the event — so an absent event does NOT prove no mutation happened. A re-run
 reconciles the STATE (it re-does nothing already done — idempotent), but it does NOT
 back-fill the missing journal record: a subsequent no-op run writes no event, so the
-gap persists. A third governed path — and the second that MINTS trust — is
+gap persists. Another governed path — and the second that MINTS trust — is
 `soma memory promote`: it takes a verified Algorithm run and writes a
 `principal`-trust durable note (the `PROMOTED/` verbatim record plus a
 `principal-correction`-trigger note pointing back at it as its `source_of_truth`).
@@ -199,7 +215,7 @@ failure — the PROMOTED file and note already landed, but a later bookkeeping s
 re-thrown, because by then the caller must know the promotion is durable but
 unrecorded. So the fail-closed refusal itself is guaranteed by the promote API and
 the CLI; the sync hook's own contract stays narrower and deliberately best-effort
-for everything short of that authority precondition. A fourth governed path —
+for everything short of that authority precondition. Another governed path —
 the second that does NOT mint or elevate trust — is `soma memory used <id>`
 (`resurfaceMemoryNote`, #427): a low-friction "this recalled note helped" signal
 that bumps an already-existing `assistant`-trust note's `resurface_count += 1` /
