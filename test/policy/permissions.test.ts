@@ -46,7 +46,7 @@ test("a grant written with ~/ covers the home directory below it when the caller
   const inside = join(homedir(), "work", "mf", "repo-worktree");
   const call = { somaHome, ...bash("git -C " + inside + " push -u origin feat/x"), cwd: join(homedir(), "elsewhere") };
   expect((await evaluatePermissionGate(call)).decision).toBe("allow");
-  expect((await evaluateToolCallPolicyGuard({ ...call, substrate: "claude-code" })).decision).not.toBe("ask");
+  expect((await evaluateToolCallPolicyGuard({ ...call, substrate: "claude-code" })).decision).toBe("allow");
   expect((await evaluatePermissionGate({ somaHome, ...bash("git push"), cwd: join(homedir(), "workshop") })).decision).toBe("ask");
 });
 
