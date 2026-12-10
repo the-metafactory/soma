@@ -16,7 +16,13 @@ const exitCode = await child.exited;
 const wallMs = performance.now() - started;
 
 const schema = z.object({ version: z.literal(1), files: z.record(z.string(), z.number().nonnegative()) });
-const timings = schema.parse(JSON.parse(await readFile(timingsPath, "utf8")));
+let timings: z.infer<typeof schema>;
+try {
+  timings = schema.parse(JSON.parse(await readFile(timingsPath, "utf8")));
+} catch (error) {
+  process.exitCode = exitCode || 1;
+  throw new Error(`Unable to read per-file timings; test exit code ${exitCode}`, { cause: error });
+}
 const files = Object.entries(timings.files)
   .map(([file, ms]) => ({ file, ms }))
   .sort((left, right) => right.ms - left.ms || left.file.localeCompare(right.file));

@@ -9,8 +9,9 @@ bun run test:timings
 The command runs `bun run test` with Bun's `--timings` and `--update-timings`
 flags. Use a Bun version whose `bun test --help` lists those flags. It keeps
 the standard six workers and 60-second test timeout, streams the test output,
-and preserves a completed test run's exit code. Reporting failures also return
-nonzero. A failed test run is not a valid performance result.
+and preserves a completed test run's exit code. Missing or invalid timing data
+reports that exit code with the underlying error and returns nonzero, even if
+the tests passed. A failed test run is not a valid performance result.
 
 The report prints wall time, cumulative file time, and the slowest 20 files.
 File share is the file's duration divided by cumulative file time. Wall ratio
@@ -36,5 +37,6 @@ attributing a speed change to an edit. For node #1065, the acceptance probe is
 the complete passing test command with wall time below 600 seconds; a subset
 or the sum of file times does not establish that result.
 
-The [node #1065 acceptance report](verification/node-1065-test-timings.md)
-records the initial full-suite measurement and its slowest 20 files.
+The [node #1065 timing evidence](verification/node-1065-test-timings.md)
+records the initial full-suite measurement, its slowest 20 files, and the
+remaining laptop acceptance probe.
