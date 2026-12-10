@@ -627,6 +627,18 @@ Authority: [#1213](https://github.com/the-metafactory/soma/issues/1213).
 
 ---
 
+## ideal result (what a good outcome of a skill looks like)
+
+A skill's **ideal result** says, in a line or two, what a good outcome of that skill looks like. The [[principal]] states it or confirms it, never the author who writes or rewrites the skill. It comes with two to four outcomes the principal accepted or rejected, and a judge grades a run of the skill against the statement and those examples.
+
+The ideal result names the outcome, not the route to it. A run that reaches the outcome by another route still meets it.
+
+**Not synonyms:** Do not say `ideal state`, `success criteria` or `done criteria` for an ideal result.
+
+Authority: [#1214](https://github.com/the-metafactory/soma/issues/1214).
+
+---
+
 ## Runtime modes: home, workspace, library, daemon, export
 
 Where Soma's [[project|projection]] lives or runs from. Five modes, one-word names, no "Mode" suffix in glossary.
