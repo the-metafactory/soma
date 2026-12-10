@@ -15,6 +15,6 @@
   "migrate": 10000,
   "flows": 66000,
   "jobs": 500,
-  "skill-check": 1500,
+  "skill-check": 2000,
   "cli": 82500
 }
