@@ -10,6 +10,7 @@
  * is denied, "ask" needs a grant, "deny" is never granted.
  */
 import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { BehaviorPolicy } from "./behavior-policy";
 import type { RuntimePolicyDecision } from "./types";
@@ -278,7 +279,7 @@ function shellWriteTargets(tokens: string[]): ShellWriteTarget[] {
 }
 
 function expandHome(path: string, homeDir: string | undefined): string {
-  if (homeDir && (path === "~" || path.startsWith("~/"))) return join(homeDir, path.slice(1));
+  if (path === "~" || path.startsWith("~/")) return join(homeDir ?? homedir(), path.slice(1));
   return path;
 }
 
