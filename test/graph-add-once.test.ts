@@ -174,3 +174,8 @@ test("--dry-run whose listing fails exits non-zero instead of reporting found fa
   expect(refused.message).toContain("node 77");
   expect(refused.message).toContain("503");
 });
+
+test("--once that finds an existing node runs no brief check", async () => {
+  const fx = fixture([{ id: "77", body: `words\n\n${MARKER}`, author: "ivy-bot" }], { parents: { "77": "12" } });
+  expect(await fx.run([...once, "--kind", "build", "--body", "## Problem"])).toContain("nothing new filed");
+});

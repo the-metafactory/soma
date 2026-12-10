@@ -190,7 +190,8 @@ vocabulary.** The runtime normalises its form (trimmed, lowercased, non-empty).
 The runtime never *enforces* on `kind`'s meaning; `graph audit` may *report*
 on it, and a consumer may refuse to execute on it (amends #485). In particular,
 audit reports an open build's not-ready brief as `build-brief-not-ready`
-(`references/build-brief.md`); `graph add` and the store refuse nothing on that
+(`references/build-brief.md`), and `graph add` refuses to file one that lacks a
+heading or carries the clarification marker; the store refuses nothing on that
 basis.
 
 Also on a node: `checkpointId` (required before close — see

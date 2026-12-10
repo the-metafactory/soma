@@ -14,6 +14,9 @@ const VSA = [
   "ISC-99: not a checkbox line, so not a criterion.",
 ].join("\n");
 
+/** A build body that passes the filing check, so these tests reach the citation check. */
+const BRIEF = "## Deliverable\nShip it.\n\n## Acceptance criteria\n- Shipped.";
+
 type VsaRead = string | undefined | Error;
 
 function fixture(vsa: VsaRead) {
@@ -91,7 +94,7 @@ async function refusal(promise: Promise<unknown>): Promise<string> {
 
 test("a build node in a repo with VSA.md and no citation is refused, naming both flags", async () => {
   const { run, created, reads } = fixture(VSA);
-  const message = await refusal(run(["--kind", "build", "--body", "Ship it."]));
+  const message = await refusal(run(["--kind", "build", "--body", BRIEF]));
   expect(message).toContain("--isc ISC-n");
   expect(message).toContain("--isc-none \"<reason>\"");
   expect(created).toEqual([]);
@@ -106,13 +109,13 @@ test("a task node is held to the same rule", async () => {
 
 test("known --isc ids open the body with a Serves line", async () => {
   const { run, created } = fixture(VSA);
-  await run(["--kind", "build", "--isc", "ISC-7", "--isc", "ISC-9.2", "--isc", "ISC-11", "--body", "## Deliverable\nShip it."]);
-  expect(created).toEqual([{ body: "Serves: ISC-7, ISC-9.2, ISC-11.\n\n## Deliverable\nShip it." }]);
+  await run(["--kind", "build", "--isc", "ISC-7", "--isc", "ISC-9.2", "--isc", "ISC-11", "--body", BRIEF]);
+  expect(created).toEqual([{ body: `Serves: ISC-7, ISC-9.2, ISC-11.\n\n${BRIEF}` }]);
 });
 
 test("an --isc id that is not a criterion line is refused, naming it and the valid ids", async () => {
   const { run, created } = fixture(VSA);
-  const message = await refusal(run(["--kind", "build", "--isc", "ISC-7", "--isc", "ISC-99"]));
+  const message = await refusal(run(["--kind", "build", "--isc", "ISC-7", "--isc", "ISC-99", "--body", BRIEF]));
   expect(message).toContain("ISC-99 is not a criterion in VSA.md");
   expect(message).not.toContain("ISC-7 is");
   expect(message).toContain("valid ids: ISC-7, ISC-9.2, ISC-11");
@@ -121,8 +124,8 @@ test("an --isc id that is not a criterion line is refused, naming it and the val
 
 test("--isc-none records the exemption with its reason", async () => {
   const { run, created } = fixture(VSA);
-  await run(["--kind", "build", "--isc-none", "repo hygiene, no criterion fits"]);
-  expect(created).toEqual([{ body: "ISC: none (repo hygiene, no criterion fits)" }]);
+  await run(["--kind", "build", "--isc-none", "repo hygiene, no criterion fits", "--body", BRIEF]);
+  expect(created).toEqual([{ body: `ISC: none (repo hygiene, no criterion fits)\n\n${BRIEF}` }]);
 });
 
 test("an empty --isc-none reason is refused before any read", async () => {
@@ -142,8 +145,8 @@ test("a malformed --isc id is refused at parse time", () => {
 
 test("a repo without VSA.md files a build node with no flag", async () => {
   const { run, created } = fixture(undefined);
-  await run(["--kind", "build", "--body", "Ship it."]);
-  expect(created).toEqual([{ body: "Ship it." }]);
+  await run(["--kind", "build", "--body", BRIEF]);
+  expect(created).toEqual([{ body: BRIEF }]);
 });
 
 test("grilling and decision nodes need no flag and cost no VSA read", async () => {
@@ -157,7 +160,7 @@ test("grilling and decision nodes need no flag and cost no VSA read", async () =
 
 test("a VSA.md read error other than not-found refuses with the error", async () => {
   const { run, created } = fixture(new WorkGraphError("backend", "gh api GET repos/x/contents/VSA.md failed (exit 1): HTTP 502"));
-  const message = await refusal(run(["--kind", "build", "--isc", "ISC-7"]));
+  const message = await refusal(run(["--kind", "build", "--isc", "ISC-7", "--body", BRIEF]));
   expect(message).toContain("could not read VSA.md");
   expect(message).toContain("HTTP 502");
   expect(created).toEqual([]);
@@ -195,14 +198,14 @@ test("the GitLab store reads VSA.md from the project's default branch", async ()
 
 test("a body Serves line counts as the citation and the body is filed unchanged", async () => {
   const { run, created } = fixture(VSA);
-  const body = "## Deliverable\nShip it.\n\nServes: ISC-7, ISC-9.2.";
+  const body = `${BRIEF}\n\nServes: ISC-7, ISC-9.2.`;
   await run(["--kind", "build", "--body", body]);
   expect(created).toEqual([{ body }]);
 });
 
 test("a body Serves line naming an unknown id is refused, naming it", async () => {
   const { run, created } = fixture(VSA);
-  const message = await refusal(run(["--kind", "build", "--body", "Serves: ISC-7, ISC-42.\n\nShip it."]));
+  const message = await refusal(run(["--kind", "build", "--body", `Serves: ISC-7, ISC-42.\n\n${BRIEF}`]));
   expect(message).toContain("ISC-42 is not a criterion in VSA.md");
   expect(created).toEqual([]);
 });
@@ -216,31 +219,38 @@ test("a body ISC: none line with a reason counts as the exemption", async () => 
 
 test("a body ISC: none line with an empty reason does not count", async () => {
   const { run, created } = fixture(VSA);
-  expect(await refusal(run(["--kind", "build", "--body", "ISC: none ( )\n\nTidy up."]))).toContain("must cite the criterion it moves");
+  expect(await refusal(run(["--kind", "build", "--body", `ISC: none ( )\n\n${BRIEF}`]))).toContain("must cite the criterion it moves");
   expect(created).toEqual([]);
 });
 
 test("prose that mentions an id outside the Serves line format is still refused", async () => {
   const { run, created } = fixture(VSA);
-  expect(await refusal(run(["--kind", "build", "--body", "This serves ISC-7 nicely.\nServes ISC-7"]))).toContain("must cite the criterion it moves");
+  expect(await refusal(run(["--kind", "build", "--body", `This serves ISC-7 nicely.\nServes ISC-7\n\n${BRIEF}`]))).toContain("must cite the criterion it moves");
   expect(created).toEqual([]);
 });
 
 test("a flag whose line the body already carries is not added twice", async () => {
   const { run, created } = fixture(VSA);
-  await run(["--kind", "build", "--isc", "ISC-7", "--body", "Serves: ISC-7.\n\nShip it."]);
-  expect(created).toEqual([{ body: "Serves: ISC-7.\n\nShip it." }]);
+  await run(["--kind", "build", "--isc", "ISC-7", "--body", `Serves: ISC-7.\n\n${BRIEF}`]);
+  expect(created).toEqual([{ body: `Serves: ISC-7.\n\n${BRIEF}` }]);
 });
 
 test("a flag with a body Serves line naming an unknown id is refused, naming it", async () => {
   const { run, created } = fixture(VSA);
-  const message = await refusal(run(["--kind", "build", "--isc", "ISC-7", "--body", "Serves: ISC-99.\n\nShip it."]));
+  const message = await refusal(run(["--kind", "build", "--isc", "ISC-7", "--body", `Serves: ISC-99.\n\n${BRIEF}`]));
   expect(message).toContain("ISC-99 is not a criterion in VSA.md");
   expect(created).toEqual([]);
 });
 
 test("a flag with a different valid body Serves line is filed with the flag line on top", async () => {
   const { run, created } = fixture(VSA);
-  await run(["--kind", "build", "--isc", "ISC-7", "--body", "Serves: ISC-11.\n\nShip it."]);
-  expect(created).toEqual([{ body: "Serves: ISC-7.\n\nServes: ISC-11.\n\nShip it." }]);
+  await run(["--kind", "build", "--isc", "ISC-7", "--body", `Serves: ISC-11.\n\n${BRIEF}`]);
+  expect(created).toEqual([{ body: `Serves: ISC-7.\n\nServes: ISC-11.\n\n${BRIEF}` }]);
+});
+
+test("the build-brief refusal comes before the VSA.md read", async () => {
+  const { run, created, reads } = fixture(VSA);
+  expect(await refusal(run(["--kind", "build", "--body", "## Problem"]))).toBe("soma graph add refused: build-brief-not-ready — ## Deliverable, ## Acceptance criteria");
+  expect(created).toEqual([]);
+  expect(reads).toEqual([]);
 });
