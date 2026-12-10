@@ -254,3 +254,10 @@ test("the build-brief refusal comes before the VSA.md read", async () => {
   expect(created).toEqual([]);
   expect(reads).toEqual([]);
 });
+
+test("an --isc-none reason cannot add the clarification marker to the filed body", async () => {
+  const { run, created } = fixture(VSA);
+  const message = await refusal(run(["--kind", "build", "--isc-none", "[NEEDS CLARIFICATION]", "--body", BRIEF]));
+  expect(message).toBe("soma graph add refused: build-brief-not-ready — [NEEDS CLARIFICATION]");
+  expect(created).toEqual([]);
+});

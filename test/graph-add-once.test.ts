@@ -179,3 +179,10 @@ test("--once that finds an existing node runs no brief check", async () => {
   const fx = fixture([{ id: "77", body: `words\n\n${MARKER}`, author: "ivy-bot" }], { parents: { "77": "12" } });
   expect(await fx.run([...once, "--kind", "build", "--body", "## Problem"])).toContain("nothing new filed");
 });
+
+test("--once cannot add the clarification marker to a node it files", async () => {
+  const fx = fixture();
+  const refused = await fx.failure(["--label", LABEL, "--once", "[NEEDS CLARIFICATION]", "--body", "words"]);
+  expect(refused.message).toBe("soma graph add refused: build-brief-not-ready — [NEEDS CLARIFICATION]");
+  expect(fx.created).toEqual([]);
+});

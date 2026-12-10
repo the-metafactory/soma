@@ -1497,12 +1497,13 @@ async function runAdd(
     const found = await findOnceNode(store, once, json, "add");
     if (found !== undefined) return finishOnceNode(graph, repo, found, parsed.target, blockedBy, once.marker, json);
   }
-  const unready = filingBriefMissing(rest.kind, given);
-  if (unready.length > 0) throw new SomaCliError(`soma graph add refused: build-brief-not-ready — ${unready.join(", ")}`, 1);
+  refuseUnreadyBrief(rest.kind, given);
   const cited = await enforceIscCitation(store, repo, rest.kind, parsed.options.isc, given);
   const overBudget = await enforceSpawnBudget(graph, parsed.target, parsed.options.overBudget, json);
   const reasoned = overBudget === undefined ? cited : withOverBudgetSection(cited, overBudget);
   const body = once === undefined ? reasoned : withOnceMarker(reasoned, once.marker);
+  // Again on the body as filed: --once, --isc-none and --over-budget write their text into it.
+  refuseUnreadyBrief(rest.kind, body);
   const onceResult = { ...(once === undefined ? {} : { existing: false }), ...(overBudget === undefined ? {} : { overBudget }) };
 
   const isGitLabEpic = repo.forge === "gitlab" && parseLocatedNodeId(parsed.target)?.sigil === "&";
@@ -1538,6 +1539,11 @@ async function runAdd(
     ...(created.rehomedFrom === undefined ? [] : [`Re-homed from Task ${created.rehomedFrom.id}: GitLab Tasks require an Issue parent; linked with relates_to.`]),
     ...(edges.written.length > 0 ? ["", "Blocking edges:", ...edges.written.map((id) => `- ${edgeLabel(created.id, id)}`)] : []),
   ].join("\n");
+}
+
+function refuseUnreadyBrief(kind: unknown, body: string | undefined): void {
+  const unready = filingBriefMissing(kind, body);
+  if (unready.length > 0) throw new SomaCliError(`soma graph add refused: build-brief-not-ready — ${unready.join(", ")}`, 1);
 }
 
 /**
