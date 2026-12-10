@@ -4,7 +4,7 @@
  * a matching tool call the table does not allow.
  */
 import { chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { parseBehaviorPolicy } from "../../src/policy/behavior-policy";
@@ -39,6 +39,15 @@ test("git push with no grant is denied; with a grant covering the directory it i
   const granted = await home({ actions: ALL_ASK, grants: [{ action: "push", cwd: repo }] });
   expect((await evaluatePermissionGate({ ...granted, ...bash("git push -u origin feat/x"), cwd: repo + "/src" })).decision).toBe("allow");
   expect((await evaluatePermissionGate({ ...granted, ...bash("git push"), cwd: "/work/other" })).decision).toBe("ask");
+});
+
+test("a grant written with ~/ covers the home directory below it when the caller passes no homeDir", async () => {
+  const { somaHome } = await home({ actions: ALL_ASK, grants: [{ action: "push", cwd: "~/work" }] });
+  const inside = join(homedir(), "work", "mf", "repo-worktree");
+  const call = { somaHome, ...bash("git -C " + inside + " push -u origin feat/x"), cwd: join(homedir(), "elsewhere") };
+  expect((await evaluatePermissionGate(call)).decision).toBe("allow");
+  expect((await evaluateToolCallPolicyGuard({ ...call, substrate: "claude-code" })).decision).not.toBe("ask");
+  expect((await evaluatePermissionGate({ somaHome, ...bash("git push"), cwd: join(homedir(), "workshop") })).decision).toBe("ask");
 });
 
 test("an expired grant does not apply, and deny is never granted", async () => {
