@@ -830,8 +830,11 @@ JSON returns `buildBriefNotReady: [{ id, missing: ["## Deliverable", …] }]`;
 `missing` names each absent heading and any clarification marker found. Other
 kinds and closed builds are excluded. This judges structure, not criteria
 quality. The existing subtree bodies supply the check without extra node reads.
-`graph add` and the store still accept not-ready build bodies; a consumer such
-as ranger may refuse to execute them at walk time.
+`graph add --kind build` refuses a body missing either heading, and `graph add`
+refuses the marker for every kind, as `file-proposal` does; both name each item
+and file nothing. A missing `Live probe:` line is left to audit. `graph edit` and
+the store check nothing, so a consumer such as ranger may refuse to execute a
+not-ready node at walk time.
 
 `soma graph audit <root> --scope build-brief-not-ready --json` checks only that
 finding and reads no comments. It returns `repo`, `root`, `nodes`, and

@@ -47,8 +47,13 @@ line with non-empty text under `## Acceptance criteria`, or carrying the literal
 headings, `Live probe`, and any marker found. A line outside the acceptance
 section or with only whitespace after `Live probe:` does not count. It checks
 structure only; empty or vague criteria and the probe's meaning
-remain a review concern. `graph add` and the store accept these bodies; a consumer
-such as ranger may refuse to execute them at walk time (`references/map.md`).
+remain a review concern.
+
+`soma graph add --kind build` refuses a body missing either heading, and
+`soma graph add` refuses the marker for every kind; both name each missing item
+as `build-brief-not-ready` and file nothing. A missing `Live probe:` line is left
+to audit. `graph edit` and the store check nothing, so a consumer such as ranger
+may refuse to execute a not-ready node at walk time (`references/map.md`).
 
 **Name the mechanism at a security or matching boundary.** Where the change
 decides what is allowed, matched, or trusted, the brief states the approach:
