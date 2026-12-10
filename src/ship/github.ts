@@ -72,9 +72,14 @@ export function createGitHubShipForge(repo: string, transport: GitHubApiTranspor
     },
     async checks(sha) {
       const commit = `${root}/commits/${sha}`;
-      const checkRuns = checkRunPages.parse(await pages(`${commit}/check-runs?per_page=100`));
-      const statuses = statusPages.parse(await pages(`${commit}/status?per_page=100`));
-      const workflowRuns = workflowRunPages.parse(await pages(`${root}/actions/runs?head_sha=${sha}&per_page=100`));
+      const [checkRunData, statusData, workflowRunData] = await Promise.all([
+        pages(`${commit}/check-runs?per_page=100`),
+        pages(`${commit}/status?per_page=100`),
+        pages(`${root}/actions/runs?head_sha=${sha}&per_page=100`),
+      ]);
+      const checkRuns = checkRunPages.parse(checkRunData);
+      const statuses = statusPages.parse(statusData);
+      const workflowRuns = workflowRunPages.parse(workflowRunData);
       return [
         ...checkRuns.flatMap((page) => page.check_runs).map((run) => ({ name: run.name ?? "unnamed", result: checkRunResult(run) })),
         ...statuses.flatMap((page) => page.statuses).map((status): ForgeCheck => ({
@@ -92,14 +97,15 @@ export function createGitHubShipForge(repo: string, transport: GitHubApiTranspor
 
 /**
  * The forge for the repository `cwd`'s origin remote names: the directory the
- * grant covers decides the repository. `GIT_DIR` and `GIT_WORK_TREE` would
- * point git elsewhere, so they are dropped.
+ * grant covers decides the repository. Only the repository's own config is read,
+ * with every `GIT_*` variable dropped: those and a `url.*.insteadOf` rewrite
+ * would name another repository.
  */
 export async function githubShipForgeFor(cwd: string): Promise<ShipForge> {
   const env = Object.fromEntries(
-    Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined && !["GIT_DIR", "GIT_WORK_TREE"].includes(entry[0])),
+    Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined && !entry[0].toUpperCase().startsWith("GIT_")),
   );
-  const remote = await runCommand({ argv: ["git", "remote", "get-url", "origin"], timeoutSec: 30, cwd, env });
+  const remote = await runCommand({ argv: ["git", "config", "--local", "--get", "remote.origin.url"], timeoutSec: 30, cwd, env });
   const location = remote.exitCode === 0 ? parseRemoteUrl(remote.stdout) : undefined;
   if (location === undefined) throw new Error(`soma ship merge: ${cwd} has no origin remote that names a repository.`);
   if (location.host !== GITHUB_DOTCOM) throw new Error(`soma ship merge: ${location.host} is not supported yet; only github.com is.`);

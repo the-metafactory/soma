@@ -33,6 +33,8 @@ interface FakeState {
   pull?: Partial<ForgePull>;
   reviews?: ForgeReview[];
   checks?: ForgeCheck[];
+  /** What happens to the PR while its checks are read. */
+  onChecks?: (pull: ForgePull) => void;
   /** What the merge call does to the PR; the default merges it. */
   onMerge?: (pull: ForgePull) => void;
 }
@@ -49,7 +51,10 @@ function fakeForge(state: FakeState = {}) {
     },
     pull: async () => ({ ...pull }),
     reviews: async () => state.reviews ?? [review()],
-    checks: async () => state.checks ?? [{ name: "test", result: "success" }],
+    checks: async () => {
+      state.onChecks?.(pull);
+      return state.checks ?? [{ name: "test", result: "success" }];
+    },
     squashMerge: async (number, headSha) => {
       merges.push([number, headSha]);
       (state.onMerge ?? ((target) => Object.assign(target, { open: false, merged: true, mergeSha: MERGE })))(pull);
@@ -74,6 +79,11 @@ test("every precondition at the head: squash-merges pinned to it and returns the
   const { result, merges } = await run();
   expect(result?.mergeSha).toBe(MERGE);
   expect(merges).toEqual([[7, HEAD]]);
+});
+
+test("the approved heading decides, whatever sentence follows it", async () => {
+  const { result } = await run({ reviews: [review({ body: sageBody("approved", "Nothing to report.") })] });
+  expect(result?.mergeSha).toBe(MERGE);
 });
 
 test("commented with only suggestions and nits, and skipped checks beside a success, merges", async () => {
@@ -119,7 +129,7 @@ test("a review that does not clear the head refuses", async () => {
     [review({ body: sageBody("changes-requested", "1 finding(s): 1 suggestion.") })],
     [review({ body: sageBody("incomplete", "1 lens(es) failed to run: Security.") })],
     [review({ body: sageBody("approved-ish", "No findings. Sage approves.") })],
-    [review({ body: sageBody("approved", "Looks fine.") })],
+    [review({ body: sageBody("approved", "1 finding(s): 1 important.") })],
     [review({ body: sageBody("commented", "1 finding(s): 1 important.") })],
     [review({ body: sageBody("commented", "2 finding(s): 1 blocker, 1 nit.") })],
     [review({ body: sageBody("commented", "2 finding(s): 1 nit.") })],
@@ -151,6 +161,24 @@ test("CI pending, red or missing, another base, a draft and a closed PR each ref
     expect(refusal?.check).toBe(check);
     expect(refusal?.message).toContain(named);
     expect(merges).toEqual([]);
+  }
+});
+
+test("a PR retargeted while the checks are read does not merge", async () => {
+  const { refusal, merges } = await run({ onChecks: (pull) => void (pull.baseRef = "release") });
+  expect(refusal?.check).toBe("base-branch");
+  expect(merges).toEqual([]);
+});
+
+test("a failed forge read refuses under its check and keeps the error", async () => {
+  const cause = new Error("404 Not Found");
+  const cases: [keyof ShipForge, ShipCheck][] = [["defaultBranch", "base-branch"], ["pull", "pull-request"], ["reviews", "review"], ["checks", "ci"]];
+  for (const [method, check] of cases) {
+    const fake = fakeForge();
+    const forge: ShipForge = { ...fake.forge, [method]: async () => Promise.reject(cause) };
+    const outcome = shipMerge({ number: 7, cwd: CWD, table: loaded(GRANTED), forge: async () => forge });
+    await expect(outcome).rejects.toMatchObject({ check, cause });
+    expect(fake.merges).toEqual([]);
   }
 });
 

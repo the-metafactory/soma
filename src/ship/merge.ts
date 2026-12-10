@@ -47,8 +47,8 @@ export type ShipCheck = "permissions" | "reviewers" | "pull-request" | "base-bra
 export class ShipRefusal extends Error {
   readonly check: ShipCheck;
 
-  constructor(check: ShipCheck, reason: string) {
-    super(`soma ship merge refused [${check}]: ${reason}`);
+  constructor(check: ShipCheck, reason: string, options?: ErrorOptions) {
+    super(`soma ship merge refused [${check}]: ${reason}`, options);
     this.name = "ShipRefusal";
     this.check = check;
   }
@@ -77,6 +77,7 @@ const SAGE_HEADING = "## Sage code review";
 const VERDICT_HEADING = /^## Sage code review — (approved|commented)(?: \(prose only\))?$/u;
 const REVIEWED_COMMIT = /<!-- sage:reviewed-commit:([0-9a-f]{7,64}) -->/gu;
 /** Sage's severities are blocker, important, suggestion and nit; only the last two pass. */
+const BLOCKING_COUNT = /\b[1-9]\d* (?:blocker|important)\b/u;
 const PASSING_COUNT = /^([1-9]\d*) (?:suggestion|nit)$/u;
 const BLOCKING_FINDING = /^\s*- \*\*\[(?!(?:suggestion|nit)\])/mu;
 
@@ -100,7 +101,8 @@ export function verdictRefusal(review: ForgeReview, headSha: string): string | u
   if (decision === undefined) return `is headed "${heading}", not approved or commented`;
   const summary = rest.find((line) => line !== "") ?? "";
   if (BLOCKING_FINDING.test(review.body)) return "lists a blocker or major finding";
-  if (decision === "approved") return summary === "No findings. Sage approves." ? undefined : `is approved with an unrecognised summary "${summary}"`;
+  // The heading carries an approval; the sentence under it is Sage's wording, not the contract.
+  if (decision === "approved") return BLOCKING_COUNT.test(summary) ? `is approved but counts a blocker or major finding: "${summary}"` : undefined;
   const counted = /^([1-9]\d*) finding\(s\): (.+)\.$/u.exec(summary);
   const counts = (counted?.[2] ?? "").split(", ").map((part) => PASSING_COUNT.exec(part)?.[1]);
   const total = counts.reduce((sum, count) => sum + Number(count ?? Number.NaN), 0);
@@ -161,12 +163,28 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function readBack(forge: ShipForge, number: number): Promise<ForgePull> {
+/** A forge read whose failure refuses under the check it was for. */
+async function lookup<T>(check: ShipCheck, failure: string, read: () => Promise<T>): Promise<T> {
   try {
-    return await forge.pull(number);
+    return await read();
   } catch (error) {
-    throw new ShipRefusal("read-back", `cannot read #${number} back, so its merge state is unknown: ${errorText(error)}`);
+    throw new ShipRefusal(check, `${failure}: ${errorText(error)}`, { cause: error });
   }
+}
+
+function readBack(forge: ShipForge, number: number): Promise<ForgePull> {
+  return lookup("read-back", `cannot read #${number} back, so its merge state is unknown`, () => forge.pull(number));
+}
+
+/** The PR, if it can merge into the default branch now. */
+async function mergeablePull(forge: ShipForge, number: number, defaultBranch: string): Promise<ForgePull> {
+  const pull = await lookup("pull-request", `cannot read ${forge.repo}#${number}`, () => forge.pull(number));
+  if (pull.merged || !pull.open) throw new ShipRefusal("pull-request", `${forge.repo}#${number} is not open`);
+  if (pull.draft) throw new ShipRefusal("pull-request", `${forge.repo}#${number} is a draft`);
+  if (pull.baseRef !== defaultBranch) {
+    throw new ShipRefusal("base-branch", `base is ${pull.baseRef}, not the default branch ${defaultBranch}`);
+  }
+  return pull;
 }
 
 /** Check every precondition at the current head, squash-merge pinned to it, and read the result back. */
@@ -175,15 +193,14 @@ export async function shipMerge(options: ShipMergeOptions): Promise<ShipMergeRes
   const forge = await options.forge();
   const { number } = options;
 
-  const defaultBranch = await forge.defaultBranch();
-  const pull = await forge.pull(number);
-  if (pull.merged || !pull.open) throw new ShipRefusal("pull-request", `${forge.repo}#${number} is not open`);
-  if (pull.draft) throw new ShipRefusal("pull-request", `${forge.repo}#${number} is a draft`);
-  if (pull.baseRef !== defaultBranch) {
-    throw new ShipRefusal("base-branch", `base is ${pull.baseRef}, not the default branch ${defaultBranch}`);
-  }
-  checkReviews(await forge.reviews(number), reviewers, pull.headSha);
-  checkCi(await forge.checks(pull.headSha), pull.headSha);
+  const defaultBranch = await lookup("base-branch", `cannot read the default branch of ${forge.repo}`, () => forge.defaultBranch());
+  const pull = await mergeablePull(forge, number, defaultBranch);
+  const reviews = await lookup("review", `cannot read the reviews of #${number}`, () => forge.reviews(number));
+  checkReviews(reviews, reviewers, pull.headSha);
+  checkCi(await lookup("ci", `cannot read the checks on ${pull.headSha}`, () => forge.checks(pull.headSha)), pull.headSha);
+  // The merge call pins the head and takes no base, so read the base again as late
+  // as possible. A retarget between this read and the merge shows in the read-back.
+  await mergeablePull(forge, number, defaultBranch);
 
   try {
     await forge.squashMerge(number, pull.headSha);

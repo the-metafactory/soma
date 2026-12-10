@@ -43,10 +43,12 @@ test("soma ship merge refuses before a Sage review and merges after one at the h
     expect(Bun.spawnSync(argv, { cwd: repo }).exitCode).toBe(0);
   }
 
+  // Config from the environment must not point the grant at another repository.
+  const rewrite = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "url.git@github.com:evil/.insteadOf", GIT_CONFIG_VALUE_0: "git@github.com:acme/" };
   const ship = (...args: string[]) => {
     const proc = Bun.spawnSync([process.execPath, resolve(import.meta.dir, "../src/cli.ts"), "ship", "merge", ...args], {
       cwd: repo,
-      env: { ...process.env, HOME: dir, FAKE_GH_DIR: dir, PATH: `${join(dir, "bin")}:${process.env.PATH ?? ""}` },
+      env: { ...process.env, ...rewrite, HOME: dir, FAKE_GH_DIR: dir, PATH: `${join(dir, "bin")}:${process.env.PATH ?? ""}` },
     });
     return { code: proc.exitCode, out: proc.stdout.toString(), err: proc.stderr.toString() };
   };

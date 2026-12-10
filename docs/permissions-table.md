@@ -82,17 +82,23 @@ the PR's current head, and otherwise exits non-zero and names the failed check.
 | `permissions` | The table is loaded and `merge` is `allow`, or `ask` with an unexpired grant covering the current directory. Checked before any forge call. |
 | `reviewers` | `merge.reviewers` lists at least one login. |
 | `pull-request` | The PR is open and not a draft. |
-| `base-branch` | The base is the repository's default branch. |
-| `review` | A listed reviewer posted a review headed `## Sage code review — approved` or `— commented` (with or without `(prose only)`), whose `commit_id` and `sage:reviewed-commit` marker are both the head. A `commented` review may report only suggestions and nits. The latest such review of each listed reviewer decides, and a listed reviewer's change request on the head refuses. |
+| `base-branch` | The base is the repository's default branch, read before the other checks and again just before the merge. |
+| `review` | A listed reviewer posted a review headed `## Sage code review — approved` or `— commented` (with or without `(prose only)`), whose `commit_id` and `sage:reviewed-commit` marker are both the head. An `approved` review is refused only if it lists or counts a blocker or major finding. A `commented` review may report only suggestions and nits. The latest such review of each listed reviewer decides, and a listed reviewer's change request on the head refuses. |
 | `ci` | At least one check on the head succeeded, none is pending or failed (check runs, commit statuses, and workflow runs that have no check run yet). `neutral` and `skipped` do not fail. |
 | `merge` | The forge accepts the squash merge pinned to the head. |
 | `read-back` | The PR reads back as merged into the default branch at that head. A queued or auto-merge is not a merge. |
+
+GitHub's merge call pins the head but takes no expected base. A PR retargeted
+between the last base check and the merge call therefore still merges, into the
+new base; `read-back` then exits non-zero and names the branch it landed on, but
+the verb does not undo the merge.
 
 A review of an earlier commit does not count, even when a rebase left the patch
 unchanged.
 
 The table is read from `.soma` in the caller's `HOME`, and the repository is the
-one the current directory's `origin` remote names. The verb takes no
+one `remote.origin.url` in the current repository's own config names (`GIT_*`
+variables and `insteadOf` rewrites are not applied). The verb takes no
 `--soma-home`, repository or PR URL, so a caller cannot point it at another
 table or spend a grant on another repository. It does not stop a session that
 rewrites `HOME` or `origin` first, and it does not refuse a raw `gh pr merge`;
