@@ -1,0 +1,152 @@
+[
+  {
+    "sample": 1,
+    "verb": "frontier",
+    "beforeRest": 0,
+    "beforeGraphql": 8,
+    "afterRest": 0,
+    "afterGraphql": 3,
+    "outputSha256": "ec3303c40792e17fa078af05ff64146ae872fffbb4d4a83838fe01468272aad4",
+    "nodes": null
+  },
+  {
+    "sample": 1,
+    "verb": "audit",
+    "beforeRest": 3,
+    "beforeGraphql": 15,
+    "afterRest": 3,
+    "afterGraphql": 6,
+    "outputSha256": "8959b92d706e9910cc780e6637dc5095a9214662da7e1af032c2b3c0be020d7b",
+    "nodes": 96
+  },
+  {
+    "sample": 1,
+    "verb": "node",
+    "beforeRest": 3,
+    "beforeGraphql": 0,
+    "afterRest": 3,
+    "afterGraphql": 0,
+    "outputSha256": "a5984da8d0128633bc1739c4ba1c36a5112d6a7810193ae88510a79a52ade549",
+    "nodes": null
+  },
+  {
+    "sample": 2,
+    "verb": "frontier",
+    "beforeRest": 0,
+    "beforeGraphql": 8,
+    "afterRest": 0,
+    "afterGraphql": 3,
+    "outputSha256": "ec3303c40792e17fa078af05ff64146ae872fffbb4d4a83838fe01468272aad4",
+    "nodes": null
+  },
+  {
+    "sample": 2,
+    "verb": "audit",
+    "beforeRest": 3,
+    "beforeGraphql": 15,
+    "afterRest": 3,
+    "afterGraphql": 6,
+    "outputSha256": "8959b92d706e9910cc780e6637dc5095a9214662da7e1af032c2b3c0be020d7b",
+    "nodes": 96
+  },
+  {
+    "sample": 2,
+    "verb": "node",
+    "beforeRest": 3,
+    "beforeGraphql": 0,
+    "afterRest": 3,
+    "afterGraphql": 0,
+    "outputSha256": "a5984da8d0128633bc1739c4ba1c36a5112d6a7810193ae88510a79a52ade549",
+    "nodes": null
+  },
+  {
+    "sample": 3,
+    "verb": "frontier",
+    "beforeRest": 0,
+    "beforeGraphql": 8,
+    "afterRest": 0,
+    "afterGraphql": 3,
+    "outputSha256": "ec3303c40792e17fa078af05ff64146ae872fffbb4d4a83838fe01468272aad4",
+    "nodes": null
+  },
+  {
+    "sample": 3,
+    "verb": "audit",
+    "beforeRest": 3,
+    "beforeGraphql": 15,
+    "afterRest": 3,
+    "afterGraphql": 6,
+    "outputSha256": "8959b92d706e9910cc780e6637dc5095a9214662da7e1af032c2b3c0be020d7b",
+    "nodes": 96
+  },
+  {
+    "sample": 3,
+    "verb": "node",
+    "beforeRest": 3,
+    "beforeGraphql": 0,
+    "afterRest": 3,
+    "afterGraphql": 0,
+    "outputSha256": "a5984da8d0128633bc1739c4ba1c36a5112d6a7810193ae88510a79a52ade549",
+    "nodes": null
+  },
+  {
+    "sample": 4,
+    "verb": "frontier",
+    "beforeRest": 0,
+    "beforeGraphql": 8,
+    "afterRest": 0,
+    "afterGraphql": 3,
+    "outputSha256": "ec3303c40792e17fa078af05ff64146ae872fffbb4d4a83838fe01468272aad4",
+    "nodes": null
+  },
+  {
+    "sample": 4,
+    "verb": "audit",
+    "beforeRest": 3,
+    "beforeGraphql": 15,
+    "afterRest": 3,
+    "afterGraphql": 6,
+    "outputSha256": "8959b92d706e9910cc780e6637dc5095a9214662da7e1af032c2b3c0be020d7b",
+    "nodes": 96
+  },
+  {
+    "sample": 4,
+    "verb": "node",
+    "beforeRest": 3,
+    "beforeGraphql": 0,
+    "afterRest": 3,
+    "afterGraphql": 0,
+    "outputSha256": "a5984da8d0128633bc1739c4ba1c36a5112d6a7810193ae88510a79a52ade549",
+    "nodes": null
+  },
+  {
+    "sample": 5,
+    "verb": "frontier",
+    "beforeRest": 0,
+    "beforeGraphql": 8,
+    "afterRest": 0,
+    "afterGraphql": 3,
+    "outputSha256": "ec3303c40792e17fa078af05ff64146ae872fffbb4d4a83838fe01468272aad4",
+    "nodes": null
+  },
+  {
+    "sample": 5,
+    "verb": "audit",
+    "beforeRest": 3,
+    "beforeGraphql": 15,
+    "afterRest": 3,
+    "afterGraphql": 6,
+    "outputSha256": "8959b92d706e9910cc780e6637dc5095a9214662da7e1af032c2b3c0be020d7b",
+    "nodes": 96
+  },
+  {
+    "sample": 5,
+    "verb": "node",
+    "beforeRest": 3,
+    "beforeGraphql": 0,
+    "afterRest": 3,
+    "afterGraphql": 0,
+    "outputSha256": "a5984da8d0128633bc1739c4ba1c36a5112d6a7810193ae88510a79a52ade549",
+    "nodes": null
+  }
+]

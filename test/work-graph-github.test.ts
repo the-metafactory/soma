@@ -34,7 +34,7 @@ test("comment batches retain each node's full posting order across independent c
   expect(queries[0]).toContain("comments(first: 100");
 });
 
-test("a 340-node GitHub comment scan takes 17 bounded requests on every read", async () => {
+test("a 340-node GitHub comment scan takes four bounded requests on every read", async () => {
   const sizes: number[] = [];
   const store = new WorkGraph(createGitHubGraphStore({ repo: REPO, transport: async (request) => {
     expect(request.path).toBe("graphql");
@@ -47,9 +47,9 @@ test("a 340-node GitHub comment scan takes 17 bounded requests on every read", a
   const refs = Array.from({ length: 340 }, (_, index) => ({ id: String(index + 1) }));
   expect(await store.listCommentsBatch(refs)).toEqual(Array.from({ length: 340 }, () => []));
   expect(await store.listCommentsBatch(refs)).toHaveLength(340);
-  expect(sizes).toEqual(Array(34).fill(20));
+  expect(sizes).toEqual([100, 100, 100, 40, 100, 100, 100, 40]);
   expect(await store.listCommentsBatch([])).toEqual([]);
-  expect(sizes).toHaveLength(34);
+  expect(sizes).toHaveLength(8);
 });
 
 test.each([
@@ -98,7 +98,7 @@ test("scoped audit skips receipt enrichment even for a closed root with a comple
     createStore: () => createGitHubGraphStore({ repo: REPO, transport }),
     resolveRepo: async () => ({ forge: "github", host: "github.com", path: REPO }),
   });
-  expect(JSON.parse(output)).toEqual({ repo: REPO, root: "497", nodes: 1, buildBriefNotReady: [] });
+  expect(JSON.parse(output)).toEqual({ repo: REPO, root: "497", nodes: 1, buildBriefNotReady: [], githubCalls: { rest: 3, graphql: 1 } });
   expect(calls.some((call) => call.path.includes("comments"))).toBe(false);
 });
 
@@ -116,7 +116,7 @@ test("scoped audit skips receipt enrichment when a closed descendant needs a sta
     createStore: () => createGitHubGraphStore({ repo: REPO, transport }),
     resolveRepo: async () => ({ forge: "github", host: "github.com", path: REPO }),
   });
-  expect(JSON.parse(output)).toEqual({ repo: REPO, root: "495", nodes: 2, buildBriefNotReady: [] });
+  expect(JSON.parse(output)).toEqual({ repo: REPO, root: "495", nodes: 2, buildBriefNotReady: [], githubCalls: { rest: 6, graphql: 1 } });
   expect(calls.some((call) => call.path.includes("comments"))).toBe(false);
 });
 
@@ -658,6 +658,12 @@ function subtreeTransport(
       }
       if (!(key in rest)) throw new Error(`unstubbed rest request: ${key}`);
       return rest[key];
+    }
+    const query = request.body?.query;
+    if (typeof query === "string" && query.startsWith("query{n0:")) {
+      const refs = [...query.matchAll(/(n\d+): repository[\s\S]*?issue\(number:(\d+)\)/gu)];
+      keys.push(`batch:${refs.map(([, , number]) => number).join(",")}`);
+      return { data: Object.fromEntries(refs.map(([, alias, number]) => [alias, { issue: pages[number] }])) };
     }
     const variables = (request.body?.variables ?? {}) as { number?: number; after?: string | null };
     const key = variables.after == null ? String(variables.number) : `${variables.number}@${variables.after}`;
@@ -1407,4 +1413,51 @@ test("scoped foreign auto completion checks CI only in the permitted node reposi
 
 test("scoped completion refuses a traversal-shaped check-run identifier before transport", async () => {
   await expect(autoCurrentCloseReceipt({ conclusion: "success", head_sha: "deadbeef" }, true, "../../../../repos/example/private/issues/9")).rejects.toThrow("positive decimal");
+});
+
+test("batched subtree repairs retain independent pagination and depth-first output", async () => {
+  const { transport, keys } = subtreeTransport({
+    "495": gql(495, "OPEN", conn([gql(497, "CLOSED", counted(2)), gql(498, "OPEN", counted(1))])),
+    "497": gql(497, "CLOSED", conn([gql(501, "OPEN")], { totalCount: 2, hasNextPage: true, endCursor: "next" })),
+    "497@next": gql(497, "CLOSED", conn([gql(502, "OPEN")], { totalCount: 2 })),
+    "498": gql(498, "OPEN", conn([gql(503, "OPEN")])),
+  });
+  const states = await createGitHubGraphStore({ repo: REPO, transport }).readSubtree({ id: "495" });
+  expect(ids(states)).toEqual(["497", "501", "502", "498", "503"]);
+  expect(states.map((state) => state.parent?.id)).toEqual(["495", "497", "497", "495", "498"]);
+  expect(keys).toEqual(["495", "batch:497,498", "497@next"]);
+});
+
+for (const missing of ["issue", "child", "cursor"]) {
+  test(`a batched subtree with a missing ${missing} refuses the entire read`, async () => {
+    const { transport } = subtreeTransport({
+      "495": gql(495, "OPEN", conn([gql(497, "OPEN", counted(1)), gql(498, "OPEN", counted(1))])),
+      "497": missing === "issue" ? null : gql(497, "OPEN", conn([], { totalCount: 1, hasNextPage: missing === "cursor" })),
+      "498": gql(498, "OPEN", conn([gql(503, "OPEN")])),
+    });
+    await expect(createGitHubGraphStore({ repo: REPO, transport }).readSubtree({ id: "495" })).rejects.toThrow(WorkGraphError);
+  });
+}
+
+test("a failed batched subtree discards the partial walk and falls back only on quota exhaustion", async () => {
+  for (const quota of [true, false]) {
+    const requests: GitHubApiRequest[] = [];
+    const { transport } = subtreeTransport({
+      "495": gql(495, "OPEN", conn([gql(497, "OPEN", counted(1)), gql(498, "OPEN", counted(1))])),
+    }, { [`GET repos/${REPO}/issues/495/sub_issues?per_page=100`]: [] });
+    const store = createGitHubGraphStore({ repo: REPO, transport: async (request) => {
+      requests.push(request);
+      if (typeof request.body?.query === "string" && request.body.query.startsWith("query{n0:")) {
+        throw new WorkGraphError("backend", quota ? "API rate limit exceeded" : "HTTP 502");
+      }
+      return await transport(request);
+    } });
+    if (quota) {
+      expect(await store.readSubtree({ id: "495" })).toEqual([]);
+      expect(requests.at(-1)?.path).toBe(`repos/${REPO}/issues/495/sub_issues?per_page=100`);
+    } else {
+      await expect(store.readSubtree({ id: "495" })).rejects.toThrow("HTTP 502");
+      expect(requests.every((request) => request.path === "graphql")).toBe(true);
+    }
+  }
 });

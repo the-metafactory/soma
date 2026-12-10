@@ -56,6 +56,7 @@ import {
 import { decodeNodeBlock, encodeNodeBlock } from "./work-graph-node-block";
 import { envWithoutTokens, type ConfinementDeps } from "./work-graph-attestation";
 import { limitConcurrency } from "./limit-concurrency";
+import { countGraphTransport } from "./work-graph-calls";
 import { runCommand } from "./work-graph-probes";
 import {
   assertNodeListRequest,
@@ -508,7 +509,14 @@ function subtreeSelection(level: number): string {
  * by re-rooting is not an optimisation, it is the mechanism. Every re-root
  * strictly descends, so the recursion is bounded by the depth of the tree.
  */
-const SUBTREE_QUERY = `query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){issue(number:$number){${NODE_FIELDS} subIssues(first:${SUBTREE_PAGE_SIZES[0]},after:$after){totalCount pageInfo{hasNextPage endCursor} nodes{${NODE_FIELDS} ${subtreeSelection(1)}}}}}}`;
+function subtreeFields(after: string): string {
+  return `${NODE_FIELDS} subIssues(first:${SUBTREE_PAGE_SIZES[0]},after:${after}){totalCount pageInfo{hasNextPage endCursor} nodes{${NODE_FIELDS} ${subtreeSelection(1)}}}`;
+}
+
+const SUBTREE_QUERY = `query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){issue(number:$number){${subtreeFields("$after")}}}}`;
+
+const SUBTREE_BATCH_SIZE = 8;
+export const GRAPH_COMMENT_BATCH_SIZE = 100;
 
 /**
  * GraphQL states are upper-case, and `state` also carries CLOSED-as-not-planned.
@@ -801,7 +809,7 @@ class GitHubGraphStore implements GraphStore {
     }
     this.repo = checked.path;
     this.host = checked.host;
-    this.transport = options.transport ?? createGhCliTransport({ hostname: this.host });
+    this.transport = countGraphTransport("github", options.transport ?? createGhCliTransport({ hostname: this.host }));
     this.confinement = options.confinement ?? defaultConfinementDeps();
   }
 
@@ -1304,6 +1312,7 @@ class GitHubGraphStore implements GraphStore {
     // against a cycle. Sub-issues are a tree today; the seam promises nothing.
     // Keyed by store id, not number: a sub-issue in a sibling repo may share one.
     const seen = new Set<string>([root.id]);
+    const completed = new Map<string, SubtreeNode>();
 
     const visit = async (node: SubtreeNode, parent: NodeRef): Promise<void> => {
       const id = node.state.ref.id;
@@ -1320,12 +1329,38 @@ class GitHubGraphStore implements GraphStore {
       states.push(
         node.stateTruncated ? { ...(await this.readNode(node.state.ref, options)), parent } : { ...node.state, parent },
       );
-      for (const child of await this.completeChildren(node)) await visit(child, node.state.ref);
+      for (const child of (completed.get(id) ?? node).children) await visit(child, node.state.ref);
     };
 
     try {
       const rootNode = await this.fetchSubtree(root);
-      for (const child of await this.completeChildren(rootNode)) await visit(child, root);
+      let pending = [rootNode];
+      const discovered = new Set<string>([root.id]);
+      while (pending.length > 0) {
+        const truncated: SubtreeNode[] = [];
+        const collect = (node: SubtreeNode): void => {
+          if (node.childrenTruncated) {
+            truncated.push(node);
+            return;
+          }
+          for (const child of node.children) {
+            if (discovered.has(child.state.ref.id)) continue;
+            discovered.add(child.state.ref.id);
+            collect(child);
+          }
+        };
+        for (const node of pending) collect(node);
+        pending = [];
+        for (let offset = 0; offset < truncated.length; offset += SUBTREE_BATCH_SIZE) {
+          const batch = truncated.slice(offset, offset + SUBTREE_BATCH_SIZE);
+          const fetched = await this.fetchSubtreeBatch(batch.map((node) => node.state.ref));
+          for (const [index, node] of fetched.entries()) {
+            completed.set(batch[index].state.ref.id, node);
+            pending.push(node);
+          }
+        }
+      }
+      for (const child of rootNode.children) await visit(child, root);
       return states;
     } catch (error) {
       if (!isGraphQLRateLimitError(error)) throw error;
@@ -1378,9 +1413,24 @@ class GitHubGraphStore implements GraphStore {
    * it hit a page size, or bottomed out at the depth probe — the node is
    * re-fetched as its own root, where {@link fetchSubtree} pages them.
    */
-  private async completeChildren(node: SubtreeNode): Promise<SubtreeNode[]> {
-    if (!node.childrenTruncated) return node.children;
-    return (await this.fetchSubtree(node.state.ref)).children;
+  private async fetchSubtreeBatch(refs: readonly NodeRef[]): Promise<SubtreeNode[]> {
+    if (refs.length === 1) return [await this.fetchSubtree(refs[0])];
+    const fields = refs.map((ref, index) => {
+      const { repo, number } = this.locate(ref);
+      const [owner, name] = repo.split("/");
+      return `n${index}: repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){issue(number:${number}){${subtreeFields("null")}}}`;
+    });
+    const response = asRecord(await this.transport({ method: "POST", path: "graphql", body: { query: `query{${fields.join("\n")}}` } }), "subtree batch");
+    if (response.errors !== undefined && asArray(response.errors, "subtree batch").length > 0) {
+      throw new WorkGraphError("backend", "subtree batch: GraphQL returned errors");
+    }
+    const data = asRecord(response.data, "subtree batch");
+    const results: SubtreeNode[] = [];
+    for (const [index, ref] of refs.entries()) {
+      const repository = asRecord(data[`n${index}`], "subtree batch repository");
+      results.push(await this.fetchSubtree(ref, asRecord(repository.issue, "subtree batch issue")));
+    }
+    return results;
   }
 
   /**
@@ -1393,7 +1443,7 @@ class GitHubGraphStore implements GraphStore {
    * shortfall through {@link SubtreeNode.childrenTruncated}, but a top level
    * that quietly ends is indistinguishable from a complete one.
    */
-  private async fetchSubtree(ref: NodeRef): Promise<SubtreeNode> {
+  private async fetchSubtree(ref: NodeRef, firstPage?: Record<string, unknown>): Promise<SubtreeNode> {
     const context = "subtree walk";
     // A hand-added sub-issue in a sibling repo is re-rooted in its own repo.
     const { repo, number: issueNumber } = this.locate(ref);
@@ -1409,11 +1459,12 @@ class GitHubGraphStore implements GraphStore {
     const cursors = new Set<string>();
 
     for (;;) {
-      const response = await this.transport({
+      const response = firstPage === undefined ? await this.transport({
         method: "POST",
         path: "graphql",
         body: { query: SUBTREE_QUERY, variables: { owner, name, number: issueNumber, after } },
-      });
+      }) : { data: { repository: { issue: firstPage } } };
+      firstPage = undefined;
       const issue = (response as { data?: { repository?: { issue?: unknown } | null } } | null)?.data?.repository
         ?.issue;
       if (issue === undefined || issue === null) {
@@ -1646,12 +1697,12 @@ class GitHubGraphStore implements GraphStore {
     });
   }
 
-  /** Twenty independent comment connections per request, with complete pagination. */
+  /** Bounded independent comment connections per request, with complete pagination. */
   async listCommentsBatch(refs: readonly NodeRef[]): Promise<NodeComment[][]> {
     for (const ref of refs) this.checkedLocation(ref);
     const results: NodeComment[][] = [];
-    for (let offset = 0; offset < refs.length; offset += 20) {
-      const batch = refs.slice(offset, offset + 20);
+    for (let offset = 0; offset < refs.length; offset += GRAPH_COMMENT_BATCH_SIZE) {
+      const batch = refs.slice(offset, offset + GRAPH_COMMENT_BATCH_SIZE);
       try {
         results.push(...await this.fetchCommentBatch(batch));
       } catch (error) {

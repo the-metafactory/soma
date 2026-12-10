@@ -191,7 +191,7 @@ test("a repository outside the read scope fails before any read and names nothin
     thrown = error;
   }
   expect(thrown).toBeInstanceOf(Error);
-  expect((thrown as Error).message).toBe("Graph read unavailable in the permitted scope");
+  expect(JSON.parse((thrown as Error).message)).toEqual({ error: "Graph read unavailable in the permitted scope", githubCalls: { rest: 0, graphql: 0 } });
   expect((thrown as Error).message).not.toContain("private");
   // No store was opened and no request reached any forge.
   expect(opened).toEqual([]);

@@ -1,3 +1,4 @@
+import { countGraphTransport } from "./work-graph-calls";
 import { assertGraphRead, assertGraphWrite, permitsGraphRead, scopeNodeState, validateGraphReadScope, type GraphReadScope } from "./work-graph-read-scope";
 /** GitLab implementation of the work-graph I/O seam (#693). */
 import {
@@ -314,7 +315,7 @@ class GitLabGraphStore implements GraphStore<GitLabCreateData> {
   readonly parseCreateData = parseGitLabCreateData;
   private readonly readScope?: GraphReadScope;
   private readonly host: string; private readonly transport: GitLabApiTransport; private readonly confinement: ConfinementDeps; private readonly workItemTypeIds = new Map<string, Promise<string>>();
-  constructor(options: GitLabGraphStoreOptions) { this.readScope = options.readScope === undefined ? undefined : validateGraphReadScope(options.readScope); this.host = validateRepoRef({ forge: "gitlab", host: options.host, path: "group" }).host; this.transport = options.transport ?? createGlabCliTransport({ hostname: this.host }); this.confinement = options.confinement ?? defaultConfinement(); }
+  constructor(options: GitLabGraphStoreOptions) { this.readScope = options.readScope === undefined ? undefined : validateGraphReadScope(options.readScope); this.host = validateRepoRef({ forge: "gitlab", host: options.host, path: "group" }).host; this.transport = countGraphTransport("gitlab", options.transport ?? createGlabCliTransport({ hostname: this.host })); this.confinement = options.confinement ?? defaultConfinement(); }
   async actingIdentity(): Promise<string> { const user = rec(await this.transport({ method: "GET", path: "user" }), "GitLab user"); return str(user, "username", "GitLab user"); }
   async readDefaultBranchFile(repoPath: string, file: string): Promise<string | undefined> { const project = `projects/${projectPath(validateRepoRef({ forge: "gitlab", host: this.host, path: repoPath }).path)}`; try { const branch = rec(await this.transport({ method: "GET", path: project }), "GitLab project").default_branch; return typeof branch !== "string" || branch === "" ? undefined : decodeRepoFileContent(await this.transport({ method: "GET", path: `${project}/repository/files/${encodeURIComponent(file)}?ref=${encodeURIComponent(branch)}` }), `${file} in ${repoPath}`); } catch (error) { if (error instanceof WorkGraphError && /\b404\b|\bNot Found\b/iu.test(error.message)) return undefined; throw error; } }
   async checkConfinement(): Promise<ConfinementResult> { return await checkGitLabConfinement(this.confinement, this.host); }
