@@ -16,5 +16,6 @@
   "flows": 66000,
   "jobs": 500,
   "skill-check": 1500,
+  "ship": 15500,
   "cli": 82500
 }

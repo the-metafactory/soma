@@ -933,6 +933,7 @@ soma policy probes           # read the registry; Soma ships no verb that writes
 The same hand-written rule governs the permissions table, `policy/permissions.json`: the
 policy guard refuses a push, merge, deploy, delete or outbound send the table does not allow
 (`soma policy permissions` checks it; see [docs/permissions-table.md](docs/permissions-table.md)).
+`soma ship merge <pr>` merges a PR only when the table, an allowlisted review of the head and CI allow it.
 
 The **orienteer** skill is the doctrine for using this: chart a loose idea as a map
 of decision nodes, then resolve them one at a time until the route is clear. The

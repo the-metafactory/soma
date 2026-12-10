@@ -32,6 +32,7 @@ read `soma policy permissions` after a session that had shell access.
     "principal-content": "ask", "irreversible": "ask"
   },
   "patterns": { "send": ["^broadcast\\b"] },
+  "merge": { "reviewers": ["review-bot"] },
   "grants": [
     { "action": "push", "cwd": "~/work/acme/app", "until": "2027-01-31T00:00:00Z", "note": "feature branches" }
   ]
@@ -47,6 +48,8 @@ read `soma policy permissions` after a session that had shell access.
 - `grants`: an `ask` action passes when a grant names it, its `cwd` is the
   tool call's working directory or a parent of it (absent: any directory), and
   its `until` has not passed (absent: no expiry).
+- `merge.reviewers`: the logins whose Sage review `soma ship merge` accepts.
+  Absent or empty, the verb refuses every merge.
 
 An unknown action name, a bad decision, an invalid regex or an unparseable
 `until` makes the whole table invalid, so a typo cannot read as an absent
@@ -68,6 +71,32 @@ A permissions `ask` is held until the later stages run, so a write-target or
 inbound denial still wins. Claude Code has no portable "ask" in this hook, so an
 `ask` reaches the session as a denial whose reason names the action and where a
 grant goes.
+
+## `soma ship merge <pr-number>`
+
+The merge gate. It squash-merges the PR only when every check below holds at
+the PR's current head, and otherwise exits non-zero and names the failed check.
+
+| Check | Holds when |
+| --- | --- |
+| `permissions` | The table is loaded and `merge` is `allow`, or `ask` with an unexpired grant covering the current directory. Checked before any forge call. |
+| `reviewers` | `merge.reviewers` lists at least one login. |
+| `pull-request` | The PR is open and not a draft. |
+| `base-branch` | The base is the repository's default branch. |
+| `review` | A listed reviewer posted a review headed `## Sage code review — approved` or `— commented` (with or without `(prose only)`), whose `commit_id` and `sage:reviewed-commit` marker are both the head. A `commented` review may report only suggestions and nits. The latest such review of each listed reviewer decides, and a listed reviewer's change request on the head refuses. |
+| `ci` | At least one check on the head succeeded, none is pending or failed (check runs, commit statuses, and workflow runs that have no check run yet). `neutral` and `skipped` do not fail. |
+| `merge` | The forge accepts the squash merge pinned to the head. |
+| `read-back` | The PR reads back as merged into the default branch at that head. A queued or auto-merge is not a merge. |
+
+A review of an earlier commit does not count, even when a rebase left the patch
+unchanged.
+
+The table is read from `.soma` in the caller's `HOME`, and the repository is the
+one the current directory's `origin` remote names. The verb takes no
+`--soma-home`, repository or PR URL, so a caller cannot point it at another
+table or spend a grant on another repository. It does not stop a session that
+rewrites `HOME` or `origin` first, and it does not refuse a raw `gh pr merge`;
+the guard's `merge` action is what gates that. GitHub on `github.com` only.
 
 ## What the catalog matches
 

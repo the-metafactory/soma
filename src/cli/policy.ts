@@ -430,6 +430,10 @@ async function readBehaviorPolicy(path: string): Promise<string> {
   }
 }
 
+function formatMergeReviewers(reviewers: readonly string[]): string {
+  return reviewers.length === 0 ? "none, so every merge through the verb is refused" : reviewers.join(", ");
+}
+
 function formatPermissionsReport(loaded: PermissionsTableLoad, behaviorPath: string, coverage: PermissionBoundaryItem[], ok: boolean): string {
   const lines = ["Soma permissions table", `path: ${loaded.path}`];
   if (loaded.status === "absent") return [...lines, "status: absent; the gate is off and only the table file is guarded."].join("\n") + "\n";
@@ -442,6 +446,7 @@ function formatPermissionsReport(loaded: PermissionsTableLoad, behaviorPath: str
     ...Object.entries(loaded.table.actions).map(([action, decision]) => `- ${action}: ${decision}`),
     `Grants: ${loaded.table.grants.length === 0 ? "none" : ""}`,
     ...loaded.table.grants.map((grant) => `- ${grant.action} in ${grant.cwd ?? "any directory"}${grant.until ? ` until ${grant.until}` : ""}`),
+    `Merge reviewers (soma ship merge): ${formatMergeReviewers(loaded.table.merge?.reviewers ?? [])}`,
     "",
     `Permission boundaries in ${behaviorPath}:`,
     ...(coverage.length === 0 ? ["- none found: no Permission section, or no behavior.md, so there is nothing to check the table against"] : coverage.map((item) => `- ${item.covered ? "ok" : "MISSING"}: ${item.text} -> ${item.action ?? "no action"} (${item.decision ?? "not in table"})`)),

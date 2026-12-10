@@ -46,6 +46,7 @@ export const componentNames = [
   "flows",
   "jobs",
   "skill-check",
+  "ship",
   "cli",
 ] as const;
 
@@ -215,6 +216,12 @@ export const components: ComponentManifest<ComponentName> = {
     files: ["src/skill-check/**"],
     publicEntries: ["src/skill-check/index.ts"],
     mayImport: ["core"],
+  },
+  // The merge gate behind `soma ship merge` (node #1286).
+  ship: {
+    files: ["src/ship/**"],
+    publicEntries: ["src/ship/index.ts"],
+    mayImport: ["core", "graph", "policy"],
   },
   cli: {
     files: ["src/cli", "src/cli-launcher", "src/cli/**"],

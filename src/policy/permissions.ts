@@ -40,6 +40,8 @@ export interface PermissionsTable {
   /** Extra regexes, matched against each shell command segment, that count as the action. */
   patterns: Partial<Record<PermissionAction, string[]>>;
   grants: PermissionGrant[];
+  /** What `soma ship merge` reads beyond the `merge` decision. */
+  merge?: { reviewers: string[] };
 }
 
 export type PermissionsTableLoad =
@@ -130,7 +132,15 @@ export function parsePermissionsTable(raw: unknown): PermissionsTable | string {
       });
     }
   }
-  return { actions, patterns, grants };
+  let merge: PermissionsTable["merge"];
+  if (raw.merge !== undefined) {
+    const reviewers = isRecord(raw.merge) ? (raw.merge.reviewers ?? []) : undefined;
+    if (!Array.isArray(reviewers) || !reviewers.every((login): login is string => typeof login === "string" && login.trim() !== "")) {
+      return "\"merge\" must be an object whose \"reviewers\" is a list of logins";
+    }
+    merge = { reviewers };
+  }
+  return { actions, patterns, grants, ...(merge === undefined ? {} : { merge }) };
 }
 
 export function permissionsTablePath(somaHome: string): string {
@@ -431,18 +441,30 @@ export async function evaluatePermissionGate(options: PermissionGateOptions): Pr
 
   const now = options.now ?? new Date();
   for (const match of matches) {
-    const action = match.action as PermissionAction;
-    const decision = loaded.table.actions[action];
-    if (decision === "allow") continue;
-    if (decision === "ask" && loaded.table.grants.some((grant) => grantCovers(grant, match, options.homeDir, now))) continue;
-    const why = decision === undefined ? "is not in the table, so it is denied" : decision === "deny" ? "is denied by the table" : `needs a grant and none covers ${match.cwd ?? "a directory the command picks at run time"}`;
+    const refusal = permissionRefusal(loaded.table, match, options.homeDir, now);
+    if (refusal === undefined) continue;
     return {
-      decision: decision === "ask" ? "ask" : "deny",
-      reason: `Soma permissions table: ${action} ${why} (${match.detail}). Ask the principal; a grant goes in ${loaded.path}.`,
+      decision: refusal.decision,
+      reason: `Soma permissions table: ${match.action} ${refusal.why} (${match.detail}). Ask the principal; a grant goes in ${loaded.path}.`,
       matches,
     };
   }
   return { decision: "allow", reason: "Every gated action is allowed or granted.", matches };
+}
+
+/** Why a loaded table does not let this match run, or undefined when it does. */
+export function permissionRefusal(
+  table: PermissionsTable,
+  match: Pick<PermissionMatch, "cwd"> & { action: PermissionMatch["action"] },
+  homeDir: string | undefined,
+  now: Date,
+): { decision: "ask" | "deny"; why: string } | undefined {
+  const action = match.action as PermissionAction;
+  const decision = table.actions[action];
+  if (decision === "allow") return undefined;
+  if (decision === "ask" && table.grants.some((grant) => grantCovers(grant, { ...match, detail: "" }, homeDir, now))) return undefined;
+  const why = decision === undefined ? "is not in the table, so it is denied" : decision === "deny" ? "is denied by the table" : `needs a grant and none covers ${match.cwd ?? "a directory the command picks at run time"}`;
+  return { decision: decision === "ask" ? "ask" : "deny", why };
 }
 
 // ── Coverage: behavior.md's ask-before list against the table ─────────────
