@@ -1,0 +1,9 @@
+schema: arc/v1
+name: tools
+version: 0.1.0
+type: skill
+depends_on:
+  tools:
+    - name: nmap
+    - name: ffuf
+      reason: Fuzz web paths.

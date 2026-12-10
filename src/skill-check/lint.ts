@@ -225,6 +225,8 @@ function frontmatterDescription(lines: string[], end: number): string {
 
 interface PathContext {
   fileDir: string;
+  /** Commands the skill declares in its arc-manifest.yaml `depends_on.tools`; never reported. */
+  declared: ReadonlySet<string>;
   homeDir: string;
   pathDirs: string[];
   /** Command → found on PATH, memoized for the run. */
@@ -265,19 +267,287 @@ function deadPathsInLine(line: string, inShell: boolean, context: PathContext): 
   return dead;
 }
 
-function commandsInShellLine(line: string, promptOnly: boolean): string[] {
-  if (promptOnly && !/^\s*\$\s/.test(line)) return [];
-  const body = line.replace(/^\s*\$\s+/, "");
-  if (!body.trim() || body.trim().startsWith("#")) return [];
-  const commands: string[] = [];
-  for (const segment of body.split(/&&|\|\||;|\|/)) {
-    const words = segment.trim().split(/\s+/).filter(Boolean);
-    const first = words.find((word) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word));
-    if (!first || SHELL_WORDS.has(first) || PLACEHOLDER.test(first) || first.includes("/") || /^[-#"'(\\]/.test(first)) continue;
-    if (!/^[a-z][\w.+-]*[\w+]$|^[a-z]$/.test(first)) continue;
-    commands.push(first);
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/;
+const HEREDOC = /^<<-?[ \t]*(["']?)([\w.-]+)\1/;
+
+function isCommandWord(word: string): boolean {
+  if (SHELL_WORDS.has(word) || PLACEHOLDER.test(word) || word.includes("/")) return false;
+  return /^[a-z][\w.+-]*[\w+]$|^[a-z]$/.test(word);
+}
+
+interface ShellFrame {
+  kind: "shell";
+  /** What ends this frame: `)` for `$(…)` and `<(…)`, a backtick for a backtick substitution, null for the fence itself. */
+  close: ")" | "`" | null;
+  /** Open subshell parentheses inside this frame. */
+  depth: number;
+  word: string;
+  /** The word holds a quote or an expansion, so it is never a command name. */
+  skip: boolean;
+  wordLine: number;
+  /** The next word is in command position. */
+  expect: boolean;
+  caseDepth: number;
+  caseHeader: boolean;
+  casePattern: boolean;
+  /** The previous command word was `function`, so this word names a function. */
+  functionHeader: boolean;
+}
+type Frame = ShellFrame | { kind: "sq" } | { kind: "dq" } | { kind: "brace"; depth: number } | { kind: "arith"; depth: number };
+
+function shellFrame(close: ShellFrame["close"]): ShellFrame {
+  return { kind: "shell", close, depth: 0, word: "", skip: false, wordLine: 0, expect: true, caseDepth: 0, caseHeader: false, casePattern: false, functionHeader: false };
+}
+
+interface ShellCommand {
+  command: string;
+  /** 0-based line index the command word starts on. */
+  line: number;
+}
+
+/**
+ * Reads the command names of a shell fence, line by line, keeping state across lines:
+ * a quoted string or heredoc that spans lines is not read as commands, and `$(…)` or
+ * backticks open a new command position. A heuristic, not a shell parser.
+ */
+class ShellCommandReader {
+  private stack: Frame[] = [shellFrame(null)];
+  private heredocs: string[] = [];
+  private pendingHeredocs: string[] = [];
+  private continued = false;
+  private found: ShellCommand[] = [];
+  private lineIndex = 0;
+
+  /** `functions` collects the names of the shell functions the fence defines. Share it across the fences of a file. */
+  constructor(private readonly functions: Set<string> = new Set()) {}
+
+  /** No string, substitution, heredoc or line continuation is open. */
+  get idle(): boolean {
+    return this.stack.length === 1 && this.heredocs.length === 0 && !this.continued;
   }
-  return commands;
+
+  /** The command words of one line, function calls included; the caller filters those once the file is read. */
+  read(line: string, lineIndex: number): ShellCommand[] {
+    if (this.heredocs.length > 0) {
+      if (line.trim() === this.heredocs[0]) this.heredocs.shift();
+      return [];
+    }
+    this.found = [];
+    this.lineIndex = lineIndex;
+    this.continued = false;
+    let i = 0;
+    while (i < line.length) {
+      const frame = this.stack[this.stack.length - 1];
+      if (frame.kind === "sq") i = this.stepSingleQuoted(line, i);
+      else if (frame.kind === "dq") i = this.stepDoubleQuoted(line, i);
+      else if (frame.kind === "brace" || frame.kind === "arith") i = this.stepNested(frame, line, i);
+      else if (frame.casePattern) i = this.stepCasePattern(frame, line, i);
+      else i = this.stepShell(frame, line, i);
+    }
+    const top = this.stack[this.stack.length - 1];
+    if (top.kind === "shell" && !this.endsInContinuation()) {
+      if (top.casePattern) this.endPattern(top);
+      else this.endWord(top);
+      top.expect = true;
+    }
+    this.heredocs.push(...this.pendingHeredocs.splice(0));
+    return this.found;
+  }
+
+  /** The line just read ended in a backslash outside quotes; the method keeps TypeScript from narrowing the field the step methods set. */
+  private endsInContinuation(): boolean {
+    return this.continued;
+  }
+
+  private stepSingleQuoted(line: string, i: number): number {
+    if (line[i] === "'") this.stack.pop();
+    return i + 1;
+  }
+
+  private stepDoubleQuoted(line: string, i: number): number {
+    if (line[i] === "\\") return i + 2;
+    if (line[i] === '"') {
+      this.stack.pop();
+      return i + 1;
+    }
+    return i + (this.openExpansion(line, i) || 1);
+  }
+
+  private stepNested(frame: { kind: "brace" | "arith"; depth: number }, line: string, i: number): number {
+    const [open, shut] = frame.kind === "brace" ? ["{", "}"] : ["(", ")"];
+    if (line[i] === open) frame.depth++;
+    else if (line[i] === shut && --frame.depth === 0) this.stack.pop();
+    return i + 1;
+  }
+
+  /** Between `in` or `;;` and `)` of a case statement: a pattern, or `esac`. */
+  private stepCasePattern(frame: ShellFrame, line: string, i: number): number {
+    const ch = line[i];
+    if (/\s/.test(ch) || ch === ";") this.endPattern(frame);
+    else if (ch === "'" || ch === '"') this.stack.push(ch === "'" ? { kind: "sq" } : { kind: "dq" });
+    else if (ch === "|") frame.word = "";
+    else if (ch === ")") {
+      frame.word = "";
+      frame.casePattern = false;
+      frame.expect = true;
+    } else if (ch !== "(" || frame.word !== "") frame.word += ch;
+    return i + 1;
+  }
+
+  private stepShell(frame: ShellFrame, line: string, i: number): number {
+    const ch = line[i];
+    const next = line[i + 1] ?? "";
+    if (/\s/.test(ch)) {
+      this.endWord(frame);
+      return i + 1;
+    }
+    if (ch === "\\") {
+      if (i === line.length - 1) {
+        this.continued = true;
+        return line.length;
+      }
+      this.append(frame, ch + next);
+      return i + 2;
+    }
+    if (ch === "'" || ch === '"') {
+      this.append(frame, ch, true);
+      this.stack.push(ch === "'" ? { kind: "sq" } : { kind: "dq" });
+      return i + 1;
+    }
+    if (ch === "#" && frame.word === "") return line.length;
+    if (ch === "`" && frame.close === "`") {
+      this.endWord(frame);
+      this.stack.pop();
+      return i + 1;
+    }
+    const opened = this.openExpansion(line, i);
+    if (opened > 0) {
+      this.append(frame, line.slice(i, i + opened), true);
+      return i + opened;
+    }
+    if (frame.word === "" && ((ch === "<" || ch === ">") && next === "(")) {
+      this.append(frame, ch + next, true);
+      this.stack.push(shellFrame(")"));
+      return i + 2;
+    }
+    if (frame.word === "" && ch === "(" && next === "(") {
+      this.stack.push({ kind: "arith", depth: 2 });
+      return i + 2;
+    }
+    if (ch === "<" && next === "<" && line[i + 2] !== "<") {
+      const heredoc = HEREDOC.exec(line.slice(i));
+      if (heredoc) {
+        this.pendingHeredocs.push(heredoc[2]);
+        return i + heredoc[0].length;
+      }
+    }
+    if (ch === "(") {
+      if (frame.word !== "") this.append(frame, ch, true);
+      else {
+        frame.depth++;
+        frame.expect = true;
+      }
+      return i + 1;
+    }
+    if (ch === ")") {
+      if (frame.close === ")" && frame.depth === 0) {
+        this.endWord(frame);
+        this.stack.pop();
+        return i + 1;
+      }
+      // A subshell closes after a command word; a stray `)` outside one follows a pattern, never a command.
+      if (frame.depth === 0) frame.skip = true;
+      this.endWord(frame);
+      frame.depth = Math.max(0, frame.depth - 1);
+      frame.expect = true;
+      return i + 1;
+    }
+    if (ch === "&" && (next === ">" || /[<>]$/.test(frame.word))) {
+      this.append(frame, ch);
+      return i + 1;
+    }
+    if (ch === ";" || ch === "|" || ch === "&") {
+      this.endWord(frame);
+      frame.expect = true;
+      if (ch === ";" && (next === ";" || next === "&") && frame.caseDepth > 0) {
+        frame.casePattern = true;
+        return i + (line[i + 2] === "&" ? 3 : 2);
+      }
+      return i + (next === ch || (ch === "|" && next === "&") ? 2 : 1);
+    }
+    this.append(frame, ch);
+    return i + 1;
+  }
+
+  private append(frame: ShellFrame, text: string, skip = false): void {
+    if (frame.word === "") frame.wordLine = this.lineIndex;
+    frame.word += text;
+    if (skip) frame.skip = true;
+  }
+
+  private endWord(frame: ShellFrame): void {
+    const { word, skip } = frame;
+    frame.word = "";
+    frame.skip = false;
+    if (word === "") return;
+    if (frame.functionHeader) {
+      frame.functionHeader = false;
+      this.functions.add(word.replace(/\($/, ""));
+      return;
+    }
+    if (frame.caseHeader) {
+      if (word === "in") {
+        frame.caseHeader = false;
+        frame.casePattern = true;
+      }
+      return;
+    }
+    if (!frame.expect || ASSIGNMENT.test(word)) return;
+    frame.expect = false;
+    if (word === "case") {
+      frame.caseDepth++;
+      frame.caseHeader = true;
+    } else if (word === "function") {
+      frame.functionHeader = true;
+    } else if (word.endsWith("(")) {
+      this.functions.add(word.slice(0, -1));
+    } else if (!skip && isCommandWord(word)) {
+      this.found.push({ command: word, line: frame.wordLine });
+    }
+  }
+
+  /** At `$(`, `$((`, `${` or a backtick, push its frame and return the characters it opened; otherwise 0. */
+  private openExpansion(line: string, i: number): number {
+    const ch = line[i];
+    const next = line[i + 1] ?? "";
+    if (ch === "`") {
+      this.stack.push(shellFrame("`"));
+      return 1;
+    }
+    if (ch !== "$") return 0;
+    if (next === "(" && line[i + 2] === "(") {
+      this.stack.push({ kind: "arith", depth: 2 });
+      return 3;
+    }
+    if (next === "(") {
+      this.stack.push(shellFrame(")"));
+      return 2;
+    }
+    if (next === "{") {
+      this.stack.push({ kind: "brace", depth: 1 });
+      return 2;
+    }
+    return 0;
+  }
+
+  private endPattern(frame: ShellFrame): void {
+    if (frame.word === "esac") {
+      frame.casePattern = false;
+      frame.caseDepth = Math.max(0, frame.caseDepth - 1);
+      frame.expect = false;
+    }
+    frame.word = "";
+  }
 }
 
 function onPath(command: string, context: PathContext): boolean {
@@ -305,8 +575,9 @@ function scanMarkdown(text: string, isSkillFile: boolean, kinds: ReadonlySet<Ski
   let hasIdealResult = false;
   let routeNotesLevel: number | null = null;
   let fence: { char: string; length: number; shell: boolean; promptOnly: boolean } | null = null;
-  let heredoc: string | null = null;
-  let continued = false;
+  const functions = new Set<string>();
+  const commands: ShellCommand[] = [];
+  let shell = new ShellCommandReader(functions);
   for (let index = bodyStart; index < lines.length; index++) {
     const line = lines[index];
     const marker = /^ {0,3}(`{3,}|~{3,})\s*([\w-]*)/.exec(line);
@@ -317,8 +588,7 @@ function scanMarkdown(text: string, isSkillFile: boolean, kinds: ReadonlySet<Ski
       }
     } else if (marker) {
       fence = { char: marker[1][0], length: marker[1].length, shell: SHELL_LANGS.has(marker[2].toLowerCase()), promptOnly: marker[2].toLowerCase() === "console" };
-      heredoc = null;
-      continued = false;
+      shell = new ShellCommandReader(functions);
       continue;
     }
     if (!fence) {
@@ -346,19 +616,50 @@ function scanMarkdown(text: string, isSkillFile: boolean, kinds: ReadonlySet<Ski
     const inShell = fence?.shell === true;
     for (const detail of deadPathsInLine(line, inShell, context)) report(index, "dead-path", detail);
     if (!inShell) continue;
-    if (heredoc !== null) {
-      if (line.trim() === heredoc) heredoc = null;
-      continue;
+    let input = line;
+    // In a console fence only a `$` line, and what it leaves open, is shell; the rest is program output.
+    if (fence?.promptOnly === true && shell.idle) {
+      if (!/^\s*\$\s/.test(line)) continue;
+      input = line.replace(/^\s*\$\s+/, "");
     }
-    if (!continued) {
-      for (const command of commandsInShellLine(line, fence?.promptOnly === true)) {
-        if (!onPath(command, context)) report(index, "dead-path", `command not on PATH: ${command}`);
-      }
-    }
-    heredoc = /<<-?\s*['"]?(\w+)['"]?/.exec(line)?.[1] ?? null;
-    continued = line.trimEnd().endsWith("\\");
+    commands.push(...shell.read(input, index));
   }
-  return { violations, hasIdealResult };
+  // A function may be defined after a call to it, so calls are filtered once every fence is read.
+  for (const { command, line } of commands) {
+    if (!functions.has(command) && !context.declared.has(command) && !onPath(command, context)) report(line, "dead-path", `command not on PATH: ${command}`);
+  }
+  return { violations: violations.sort((a, b) => a.line - b.line), hasIdealResult };
+}
+
+/**
+ * The external commands a skill declares in the arc manifest next to its SKILL.md
+ * (`depends_on.tools[].name`). No manifest declares none; a manifest that cannot be
+ * read or has a malformed `depends_on.tools` fails the check instead of reporting less.
+ */
+function declaredCommands(skillDir: string): Set<string> {
+  const path = join(skillDir, "arc-manifest.yaml");
+  if (statOrNull(path) === null) return new Set();
+  let manifest: unknown;
+  try {
+    manifest = Bun.YAML.parse(readText(path));
+  } catch (error) {
+    if (error instanceof SkillCheckError) throw error;
+    throw new SkillCheckError(`cannot parse ${path}: ${describe(error)}`, { cause: error });
+  }
+  const dependsOn = isRecord(manifest) ? manifest.depends_on : undefined;
+  const tools = isRecord(dependsOn) ? dependsOn.tools : undefined;
+  if (tools === undefined || tools === null) return new Set();
+  if (!Array.isArray(tools)) throw new SkillCheckError(`${path}: depends_on.tools must be a list`);
+  return new Set(
+    tools.map((tool: unknown) => {
+      if (isRecord(tool) && typeof tool.name === "string" && tool.name.trim() !== "") return tool.name.trim();
+      throw new SkillCheckError(`${path}: each depends_on.tools entry needs a name`);
+    }),
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function posix(path: string): string {
@@ -381,11 +682,12 @@ export function checkSkills(root: string, options: SkillCheckOptions = {}): Skil
     const skill = posix(relative(absoluteRoot, skillDir)) || ".";
     skills.push(skill);
     let hasIdealResult = false;
+    const declared = kindSet.has("dead-path") ? declaredCommands(skillDir) : new Set<string>();
     for (const path of skillMarkdownFiles(skillDir)) {
       const file = posix(relative(absoluteRoot, path));
       const isSkillFile = path === join(skillDir, "SKILL.md");
       // Links resolve from the real file: an installed skill is often a symlink into its pack repository.
-      const scan = scanMarkdown(readText(path), isSkillFile, kindSet, { ...context, fileDir: dirname(realPath(path)) });
+      const scan = scanMarkdown(readText(path), isSkillFile, kindSet, { ...context, declared, fileDir: dirname(realPath(path)) });
       if (isSkillFile) hasIdealResult = scan.hasIdealResult;
       violations.push(...scan.violations.map((violation) => ({ skill, file, ...violation })));
     }

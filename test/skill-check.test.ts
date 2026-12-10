@@ -93,6 +93,33 @@ describe("soma skill check", () => {
     ]);
   });
 
+  test("a command substitution reports its command; a string or heredoc that spans lines and a call to a fence's own function are not commands", () => {
+    const report = checkSkills(join(DEAD, "shell"), { only: "dead-path", pathEnv: join(DEAD, "bin") });
+    expect(report.violations.map((violation) => [violation.line, violation.detail])).toEqual([
+      [15, "command not on PATH: git"],
+      [16, "command not on PATH: git"],
+      [28, "command not on PATH: absent-cli"],
+    ]);
+  });
+
+  test("commands a skill declares in its arc-manifest.yaml depends_on.tools are skipped for that skill only", () => {
+    const report = checkSkills(join(DEAD, "declared"), { only: "dead-path", pathEnv: join(DEAD, "bin") });
+    expect(report.violations.map((violation) => [violation.file, violation.line, violation.detail])).toEqual([
+      ["other/SKILL.md", 15, "command not on PATH: nmap"],
+      ["tools/SKILL.md", 16, "command not on PATH: absent-cli"],
+    ]);
+  });
+
+  test("a malformed depends_on.tools fails the dead-path check instead of skipping less or more", () => {
+    const root = tempDir();
+    cpSync(join(DEAD, "declared", "tools"), root, { recursive: true });
+    writeFileSync(join(root, "arc-manifest.yaml"), "depends_on:\n  tools: nmap\n");
+    expect(() => checkSkills(root, { only: "dead-path", pathEnv: join(DEAD, "bin") })).toThrow("depends_on.tools must be a list");
+    writeFileSync(join(root, "arc-manifest.yaml"), "depends_on:\n  tools:\n    - nmap\n");
+    expect(() => checkSkills(root, { only: "dead-path", pathEnv: join(DEAD, "bin") })).toThrow("each depends_on.tools entry needs a name");
+    expect(checkSkills(root, { only: "method-section" }).violations).toEqual([]);
+  });
+
   test("--only reports one kind", () => {
     const report = checkSkills(CONTRACT, { only: "method-section" });
     expect(report.kinds).toEqual(["method-section"]);
