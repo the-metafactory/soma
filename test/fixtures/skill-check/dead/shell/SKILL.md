@@ -26,7 +26,9 @@ present-cli write <<'EOF'
 insideheredoc --flag
 EOF
 absent-cli done
+for ((i=0; i<2; i++)); do (( i += 1 )); late_fn; done
 local_fn() { present-cli "$1"; }
 function other_fn { present-cli; }
 present-cli <(local_fn a) <(other_fn b)
+late_fn() { present-cli; }
 ```

@@ -313,9 +313,12 @@ interface ShellCommand {
 class ShellCommandReader {
   private stack: Frame[] = [shellFrame(null)];
   private heredocs: string[] = [];
+  private pendingHeredocs: string[] = [];
   private continued = false;
+  private found: ShellCommand[] = [];
+  private lineIndex = 0;
 
-  /** `functions` collects the shell functions a fence defines; a call to one is not a command. Share it across the fences of a file. */
+  /** `functions` collects the names of the shell functions the fence defines. Share it across the fences of a file. */
   constructor(private readonly functions: Set<string> = new Set()) {}
 
   /** No string, substitution, heredoc or line continuation is open. */
@@ -323,184 +326,194 @@ class ShellCommandReader {
     return this.stack.length === 1 && this.heredocs.length === 0 && !this.continued;
   }
 
+  /** The command words of one line, function calls included; the caller filters those once the file is read. */
   read(line: string, lineIndex: number): ShellCommand[] {
-    const found: ShellCommand[] = [];
     if (this.heredocs.length > 0) {
       if (line.trim() === this.heredocs[0]) this.heredocs.shift();
-      return found;
+      return [];
     }
+    this.found = [];
+    this.lineIndex = lineIndex;
     this.continued = false;
-    const pending: string[] = [];
-    const endWord = (frame: ShellFrame): void => {
-      const word = frame.word;
-      const skip = frame.skip;
-      frame.word = "";
-      frame.skip = false;
-      if (word === "") return;
-      if (frame.functionHeader) {
-        frame.functionHeader = false;
-        this.functions.add(word.replace(/\($/, ""));
-        return;
-      }
-      if (frame.caseHeader) {
-        if (word === "in") {
-          frame.caseHeader = false;
-          frame.casePattern = true;
-        }
-        return;
-      }
-      if (!frame.expect || ASSIGNMENT.test(word)) return;
-      frame.expect = false;
-      if (word === "case") {
-        frame.caseDepth++;
-        frame.caseHeader = true;
-      } else if (word === "function") {
-        frame.functionHeader = true;
-      } else if (word.endsWith("(")) {
-        this.functions.add(word.slice(0, -1));
-      } else if (!skip && isCommandWord(word) && !this.functions.has(word)) {
-        found.push({ command: word, line: frame.wordLine });
-      }
-    };
-    const append = (frame: ShellFrame, text: string, skip = false): void => {
-      if (frame.word === "") frame.wordLine = lineIndex;
-      frame.word += text;
-      if (skip) frame.skip = true;
-    };
     let i = 0;
     while (i < line.length) {
       const frame = this.stack[this.stack.length - 1];
-      const ch = line[i];
-      const next = line[i + 1] ?? "";
-      if (frame.kind === "sq") {
-        if (ch === "'") this.stack.pop();
-        i++;
-        continue;
-      }
-      if (frame.kind === "brace" || frame.kind === "arith") {
-        const [open, shut] = frame.kind === "brace" ? ["{", "}"] : ["(", ")"];
-        if (ch === open) frame.depth++;
-        else if (ch === shut && --frame.depth === 0) this.stack.pop();
-        i++;
-        continue;
-      }
-      if (frame.kind === "dq") {
-        if (ch === "\\") i += 2;
-        else if (ch === '"') {
-          this.stack.pop();
-          i++;
-        } else i += this.openExpansion(line, i) || 1;
-        continue;
-      }
-      if (/\s/.test(ch)) {
-        if (frame.casePattern) this.endPattern(frame);
-        else endWord(frame);
-        i++;
-        continue;
-      }
-      if (ch === "\\") {
-        if (i === line.length - 1) {
-          this.continued = true;
-          break;
-        }
-        append(frame, ch + next);
-        i += 2;
-        continue;
-      }
-      if (ch === "'" || ch === '"') {
-        append(frame, ch, true);
-        this.stack.push(ch === "'" ? { kind: "sq" } : { kind: "dq" });
-        i++;
-        continue;
-      }
-      if (frame.casePattern) {
-        if (ch === "|") frame.word = "";
-        else if (ch === ")") {
-          frame.word = "";
-          frame.casePattern = false;
-          frame.expect = true;
-        } else if (ch === ";") this.endPattern(frame);
-        else if (ch !== "(" || frame.word !== "") frame.word += ch;
-        i++;
-        continue;
-      }
-      if (ch === "#" && frame.word === "") break;
-      if (ch === "`" && frame.close === "`") {
-        endWord(frame);
-        this.stack.pop();
-        i++;
-        continue;
-      }
-      const opened = this.openExpansion(line, i);
-      if (opened > 0) {
-        append(frame, line.slice(i, i + opened), true);
-        i += opened;
-        continue;
-      }
-      if ((ch === "<" || ch === ">") && next === "(" && frame.word === "") {
-        append(frame, ch + next, true);
-        this.stack.push(shellFrame(")"));
-        i += 2;
-        continue;
-      }
-      if (ch === "<" && next === "<" && line[i + 2] !== "<") {
-        const heredoc = HEREDOC.exec(line.slice(i));
-        if (heredoc) {
-          pending.push(heredoc[2]);
-          i += heredoc[0].length;
-          continue;
-        }
-      }
-      if (ch === "(") {
-        if (frame.word !== "") append(frame, ch, true);
-        else {
-          frame.depth++;
-          frame.expect = true;
-        }
-        i++;
-        continue;
-      }
-      if (ch === ")") {
-        if (frame.close === ")" && frame.depth === 0) {
-          endWord(frame);
-          this.stack.pop();
-        } else {
-          // A subshell closes after a command word; a stray `)` outside one follows a pattern, never a command.
-          if (frame.depth === 0) frame.skip = true;
-          endWord(frame);
-          frame.depth = Math.max(0, frame.depth - 1);
-          frame.expect = true;
-        }
-        i++;
-        continue;
-      }
-      if (ch === "&" && (next === ">" || /[<>]$/.test(frame.word))) {
-        append(frame, ch);
-        i++;
-        continue;
-      }
-      if (ch === ";" || ch === "|" || ch === "&") {
-        endWord(frame);
-        if (ch === ";" && (next === ";" || next === "&") && frame.caseDepth > 0) {
-          frame.casePattern = true;
-          i += line[i + 2] === "&" ? 3 : 2;
-        } else {
-          i += next === ch || (ch === "|" && next === "&") ? 2 : 1;
-        }
-        frame.expect = true;
-        continue;
-      }
-      append(frame, ch);
-      i++;
+      if (frame.kind === "sq") i = this.stepSingleQuoted(line, i);
+      else if (frame.kind === "dq") i = this.stepDoubleQuoted(line, i);
+      else if (frame.kind === "brace" || frame.kind === "arith") i = this.stepNested(frame, line, i);
+      else if (frame.casePattern) i = this.stepCasePattern(frame, line, i);
+      else i = this.stepShell(frame, line, i);
     }
     const top = this.stack[this.stack.length - 1];
-    if (top.kind === "shell" && !this.continued) {
+    if (top.kind === "shell" && !this.endsInContinuation()) {
       if (top.casePattern) this.endPattern(top);
-      else endWord(top);
+      else this.endWord(top);
       top.expect = true;
     }
-    this.heredocs.push(...pending);
-    return found;
+    this.heredocs.push(...this.pendingHeredocs.splice(0));
+    return this.found;
+  }
+
+  /** The line just read ended in a backslash outside quotes; the method keeps TypeScript from narrowing the field the step methods set. */
+  private endsInContinuation(): boolean {
+    return this.continued;
+  }
+
+  private stepSingleQuoted(line: string, i: number): number {
+    if (line[i] === "'") this.stack.pop();
+    return i + 1;
+  }
+
+  private stepDoubleQuoted(line: string, i: number): number {
+    if (line[i] === "\\") return i + 2;
+    if (line[i] === '"') {
+      this.stack.pop();
+      return i + 1;
+    }
+    return i + (this.openExpansion(line, i) || 1);
+  }
+
+  private stepNested(frame: { kind: "brace" | "arith"; depth: number }, line: string, i: number): number {
+    const [open, shut] = frame.kind === "brace" ? ["{", "}"] : ["(", ")"];
+    if (line[i] === open) frame.depth++;
+    else if (line[i] === shut && --frame.depth === 0) this.stack.pop();
+    return i + 1;
+  }
+
+  /** Between `in` or `;;` and `)` of a case statement: a pattern, or `esac`. */
+  private stepCasePattern(frame: ShellFrame, line: string, i: number): number {
+    const ch = line[i];
+    if (/\s/.test(ch) || ch === ";") this.endPattern(frame);
+    else if (ch === "'" || ch === '"') this.stack.push(ch === "'" ? { kind: "sq" } : { kind: "dq" });
+    else if (ch === "|") frame.word = "";
+    else if (ch === ")") {
+      frame.word = "";
+      frame.casePattern = false;
+      frame.expect = true;
+    } else if (ch !== "(" || frame.word !== "") frame.word += ch;
+    return i + 1;
+  }
+
+  private stepShell(frame: ShellFrame, line: string, i: number): number {
+    const ch = line[i];
+    const next = line[i + 1] ?? "";
+    if (/\s/.test(ch)) {
+      this.endWord(frame);
+      return i + 1;
+    }
+    if (ch === "\\") {
+      if (i === line.length - 1) {
+        this.continued = true;
+        return line.length;
+      }
+      this.append(frame, ch + next);
+      return i + 2;
+    }
+    if (ch === "'" || ch === '"') {
+      this.append(frame, ch, true);
+      this.stack.push(ch === "'" ? { kind: "sq" } : { kind: "dq" });
+      return i + 1;
+    }
+    if (ch === "#" && frame.word === "") return line.length;
+    if (ch === "`" && frame.close === "`") {
+      this.endWord(frame);
+      this.stack.pop();
+      return i + 1;
+    }
+    const opened = this.openExpansion(line, i);
+    if (opened > 0) {
+      this.append(frame, line.slice(i, i + opened), true);
+      return i + opened;
+    }
+    if (frame.word === "" && ((ch === "<" || ch === ">") && next === "(")) {
+      this.append(frame, ch + next, true);
+      this.stack.push(shellFrame(")"));
+      return i + 2;
+    }
+    if (frame.word === "" && ch === "(" && next === "(") {
+      this.stack.push({ kind: "arith", depth: 2 });
+      return i + 2;
+    }
+    if (ch === "<" && next === "<" && line[i + 2] !== "<") {
+      const heredoc = HEREDOC.exec(line.slice(i));
+      if (heredoc) {
+        this.pendingHeredocs.push(heredoc[2]);
+        return i + heredoc[0].length;
+      }
+    }
+    if (ch === "(") {
+      if (frame.word !== "") this.append(frame, ch, true);
+      else {
+        frame.depth++;
+        frame.expect = true;
+      }
+      return i + 1;
+    }
+    if (ch === ")") {
+      if (frame.close === ")" && frame.depth === 0) {
+        this.endWord(frame);
+        this.stack.pop();
+        return i + 1;
+      }
+      // A subshell closes after a command word; a stray `)` outside one follows a pattern, never a command.
+      if (frame.depth === 0) frame.skip = true;
+      this.endWord(frame);
+      frame.depth = Math.max(0, frame.depth - 1);
+      frame.expect = true;
+      return i + 1;
+    }
+    if (ch === "&" && (next === ">" || /[<>]$/.test(frame.word))) {
+      this.append(frame, ch);
+      return i + 1;
+    }
+    if (ch === ";" || ch === "|" || ch === "&") {
+      this.endWord(frame);
+      frame.expect = true;
+      if (ch === ";" && (next === ";" || next === "&") && frame.caseDepth > 0) {
+        frame.casePattern = true;
+        return i + (line[i + 2] === "&" ? 3 : 2);
+      }
+      return i + (next === ch || (ch === "|" && next === "&") ? 2 : 1);
+    }
+    this.append(frame, ch);
+    return i + 1;
+  }
+
+  private append(frame: ShellFrame, text: string, skip = false): void {
+    if (frame.word === "") frame.wordLine = this.lineIndex;
+    frame.word += text;
+    if (skip) frame.skip = true;
+  }
+
+  private endWord(frame: ShellFrame): void {
+    const { word, skip } = frame;
+    frame.word = "";
+    frame.skip = false;
+    if (word === "") return;
+    if (frame.functionHeader) {
+      frame.functionHeader = false;
+      this.functions.add(word.replace(/\($/, ""));
+      return;
+    }
+    if (frame.caseHeader) {
+      if (word === "in") {
+        frame.caseHeader = false;
+        frame.casePattern = true;
+      }
+      return;
+    }
+    if (!frame.expect || ASSIGNMENT.test(word)) return;
+    frame.expect = false;
+    if (word === "case") {
+      frame.caseDepth++;
+      frame.caseHeader = true;
+    } else if (word === "function") {
+      frame.functionHeader = true;
+    } else if (word.endsWith("(")) {
+      this.functions.add(word.slice(0, -1));
+    } else if (!skip && isCommandWord(word)) {
+      this.found.push({ command: word, line: frame.wordLine });
+    }
   }
 
   /** At `$(`, `$((`, `${` or a backtick, push its frame and return the characters it opened; otherwise 0. */
@@ -563,6 +576,7 @@ function scanMarkdown(text: string, isSkillFile: boolean, kinds: ReadonlySet<Ski
   let routeNotesLevel: number | null = null;
   let fence: { char: string; length: number; shell: boolean; promptOnly: boolean } | null = null;
   const functions = new Set<string>();
+  const commands: ShellCommand[] = [];
   let shell = new ShellCommandReader(functions);
   for (let index = bodyStart; index < lines.length; index++) {
     const line = lines[index];
@@ -608,11 +622,13 @@ function scanMarkdown(text: string, isSkillFile: boolean, kinds: ReadonlySet<Ski
       if (!/^\s*\$\s/.test(line)) continue;
       input = line.replace(/^\s*\$\s+/, "");
     }
-    for (const { command, line: at } of shell.read(input, index)) {
-      if (!context.declared.has(command) && !onPath(command, context)) report(at, "dead-path", `command not on PATH: ${command}`);
-    }
+    commands.push(...shell.read(input, index));
   }
-  return { violations, hasIdealResult };
+  // A function may be defined after a call to it, so calls are filtered once every fence is read.
+  for (const { command, line } of commands) {
+    if (!functions.has(command) && !context.declared.has(command) && !onPath(command, context)) report(line, "dead-path", `command not on PATH: ${command}`);
+  }
+  return { violations: violations.sort((a, b) => a.line - b.line), hasIdealResult };
 }
 
 /**
