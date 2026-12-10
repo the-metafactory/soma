@@ -194,25 +194,34 @@ test("audit checks a standalone open build root too", async () => {
   ]);
 });
 
+const ADD = ["add", "1", "--title", "New node", "--autonomy", "propose", "--checkpoint", "cp-new", "--json"];
+
 test.each([
-  { body: undefined, missing: ["## Deliverable", "## Acceptance criteria", "Live probe"] },
-  { body: "[NEEDS CLARIFICATION]", missing: ["## Deliverable", "## Acceptance criteria", "[NEEDS CLARIFICATION]", "Live probe"] },
-  { body: "## Deliverable", missing: ["## Acceptance criteria", "Live probe"] },
-  { body: "## Acceptance criteria", missing: ["## Deliverable", "Live probe"] },
-])(
-  "graph add accepts an incomplete build brief: %j",
-  async ({ body, missing }) => {
-    const run = fixture();
-    const created = JSON.parse(await run([
-      "add", "1", "--title", "Incomplete build", "--kind", "build", "--autonomy", "propose",
-      "--checkpoint", "cp-build", ...(body === undefined ? [] : ["--body", body]), "--json",
-    ])) as { node: string; parent: string };
-    expect(created).toMatchObject({ node: "900", parent: "1" });
-    const node = JSON.parse(await run(["node", "900", "--json"])) as NodeState;
-    expect(node.node.kind).toBe("build");
-    expect(node.body).toBe(body);
-    expect(findings(await run(["audit", "1", "--json"]))).toEqual([
-      { id: "900", missing },
-    ]);
-  },
-);
+  { name: "no body", body: undefined, missing: "## Deliverable, ## Acceptance criteria" },
+  { name: "no Deliverable", body: "## Acceptance criteria\n- x", missing: "## Deliverable" },
+  { name: "no Acceptance criteria", body: "## Deliverable\nx", missing: "## Acceptance criteria" },
+  { name: "the marker", body: `${READY}\n[NEEDS CLARIFICATION]`, missing: "[NEEDS CLARIFICATION]" },
+  { name: "other headings", body: "## Proposed work\nx\n\n## Acceptance\ny", missing: "## Deliverable, ## Acceptance criteria" },
+])("graph add refuses a build node with $name and files nothing", async ({ body, missing }) => {
+  const run = fixture();
+  await expect(run([...ADD, "--kind", "build", ...(body === undefined ? [] : ["--body", body])]))
+    .rejects.toThrow(`soma graph add refused: build-brief-not-ready — ${missing}`);
+  await expect(run(["node", "900", "--json"])).rejects.toThrow("No fixture node 900");
+});
+
+test("graph add reads the build kind as the runtime normalises it", async () => {
+  await expect(fixture()([...ADD, "--kind", " Build ", "--body", "x"])).rejects.toThrow("build-brief-not-ready");
+});
+
+test("graph add files a build node with both headings and no Live probe, which audit reports", async () => {
+  const run = fixture();
+  await run([...ADD, "--kind", "build", "--body", "## Deliverable\nx\n\n## Acceptance criteria\n- y"]);
+  expect(findings(await run(["audit", "1", "--json"]))).toEqual([{ id: "900", missing: ["Live probe"] }]);
+});
+
+test.each(["task", "grilling", "research"])("graph add checks only the marker for a %s node", async (kind) => {
+  const accepted = fixture();
+  expect(JSON.parse(await accepted([...ADD, "--kind", kind, "--body", "A question."]))).toMatchObject({ node: "900" });
+  await expect(fixture()([...ADD, "--kind", kind, "--body", "[NEEDS CLARIFICATION]"]))
+    .rejects.toThrow("soma graph add refused: build-brief-not-ready — [NEEDS CLARIFICATION]");
+});

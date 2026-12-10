@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `soma graph add` refuses a `--kind build` body missing `## Deliverable` or
+  `## Acceptance criteria`, and a body of any kind carrying
+  `[NEEDS CLARIFICATION]`, as `build-brief-not-ready`. Nothing is filed. A
+  missing `Live probe:` line stays an audit finding. (node #1284)
+
 - The Algorithm doctrine (`the-algorithm/references/algorithm.md`, 7.0.0)
   states the ideal result of a run, the verbs and the gates that refuse an
   incomplete one. Tier floors, the mandatory output blocks and the
