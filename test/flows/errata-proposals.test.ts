@@ -340,8 +340,8 @@ describe("proposeFromCluster with no repository (node #1283)", () => {
     const { somaHome, deps } = await memoryHarness(seed, { ...memoryRule, [field]: "~~~~~~~" });
     await proposeFromCluster(deps);
     const text = await readFile(join(somaHome, "proposals", "memory", `errata-${SLUG}-g1.md`), "utf8");
-    const opening = text.match(/^(~{4,})markdown\n/m);
-    if (opening === null || opening.index === undefined) throw new Error("Missing draft note fence.");
+    const opening = /^(~{4,})markdown\n/m.exec(text);
+    if (opening?.index === undefined) throw new Error("Missing draft note fence.");
     const fence = opening[1];
     const start = opening.index + opening[0].length;
     const end = text.indexOf(`\n${fence}\n`, start);
