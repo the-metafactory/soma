@@ -35,14 +35,15 @@ Audit had the highest count per invocation. Its trace explains the reduction:
 
 The local probe registry was enabled, so audit scanned the repository's open
 issues. Without a registry, those two GraphQL calls are absent. Parent absence
-is an expected REST 404 and still counts. Successful measurements had no
-unexpected backend errors. An earlier development probe rejected a malformed
-batch query; it was corrected before the successful after capture.
+is an expected REST 404 and still counts. Each measurement returned successfully.
+These captures did not count handled backend errors. An earlier development
+probe rejected a malformed batch query; it was corrected before the successful
+after capture.
 
 The same live harness then ran five alternating baseline/current pairs between
 23:50:34Z and 23:52:32Z. Every verb had the same count on all five samples,
-with identical output hashes in each pair and no unexpected errors. Audit's
-median and range were 18 [18, 18] before and 9 [9, 9] after. The
+with identical output hashes in each pair. Every invocation returned successfully.
+Audit's median and range were 18 [18, 18] before and 9 [9, 9] after. The
 [per-sample counts and hashes](graph-call-budget-2026-12-11.json) accompany this
 table.
 
@@ -55,6 +56,10 @@ depth-first result. Each selection retains the existing `20/3/3` widths,
 connection counts and pagination checks. It neither caches between processes
 nor skips a closed branch. Single-node reads and all write paths retain their
 fresh reads.
+
+Independent repair batches run with at most four batches in flight. Results
+are assembled in batch order. All batches settle before a quota fallback, and
+a non-quota failure in any batch refuses the read.
 
 Eight selections have a worst-case node expansion of 8 × 8,270 = 66,160, below
 GitHub's 500,000-node limit. Their primary-point estimate adds across aliases:
@@ -77,10 +82,14 @@ bun scripts/measure-graph-calls.ts --root 781 --repo the-metafactory/soma
 bun scripts/measure-graph-calls.ts --fixture --samples 5
 ```
 
-The script records independent transport counts, unexpected-error-free
-completion, operation groups and a SHA-256 of each verb's complete JSON object
-without telemetry. It exits nonzero on an unexpected error. A different probe
-registry or a changed map can change the live count or digest.
+The script records independent transport counts, operation groups and a SHA-256
+of each verb's complete JSON object without telemetry. It also counts rejected
+transport invocations as `transportFailures` and GraphQL responses containing
+errors as `graphqlErrorResponses`, including errors the store handles. The
+expected parent 404 contributes to `transportFailures`. It exits nonzero when
+an error escapes the CLI. Successful completion does not establish that the
+store handled no backend errors. A different probe registry or a changed map
+can change the live count or digest.
 
 To measure the old revision without switching this branch, extract its source
 into a temporary directory with `git archive`, copy the measurement script and
@@ -90,8 +99,8 @@ installed Soma runtime or persistent cache is involved.
 
 The fixture contains 65 nodes: one open root, eight closed children, and seven
 closed grandchildren per child. Its registry is absent. Five alternating
-before/after audit runs returned identical complete outputs with no unexpected
-errors:
+before/after audit runs returned identical complete outputs and completed
+successfully:
 
 | Fixture verb | Before REST | Before GraphQL | After REST | After GraphQL |
 | --- | ---: | ---: | ---: | ---: |

@@ -19,11 +19,23 @@ if (!Number.isSafeInteger(samples) || samples < 1) throw new Error("--samples mu
 for (let sample = 1; sample <= samples; sample += 1) {
   for (const verb of ["frontier", "audit", "node"]) {
     const calls: GitHubApiRequest[] = [];
-    const inner = createGhCliTransport({ hostname: "github.com" });
     const seeded = fixture ? graphCallFixture() : undefined;
-    const store = seeded?.store ?? createGitHubGraphStore({ repo, transport: async (request) => {
+    const inner = seeded?.transport ?? createGhCliTransport({ hostname: "github.com" });
+    let transportFailures = 0;
+    let graphqlErrorResponses = 0;
+    const store = createGitHubGraphStore({ repo, transport: async (request) => {
       calls.push(request);
-      return await inner(request);
+      try {
+        const response = await inner(request);
+        if (request.path === "graphql" && typeof response === "object" && response !== null
+          && "errors" in response && Array.isArray(response.errors) && response.errors.length > 0) {
+          graphqlErrorResponses += 1;
+        }
+        return response;
+      } catch (error) {
+        transportFailures += 1;
+        throw error;
+      }
     } });
     const output: unknown = JSON.parse(await runGraphCli(parseGraphArgs(["graph", verb, root, "--repo", repo, "--json"]), {
       createStore: () => store,
@@ -32,7 +44,7 @@ for (let sample = 1; sample <= samples; sample += 1) {
     if (typeof output !== "object" || output === null || Array.isArray(output)) throw new Error("Expected a JSON object");
     if ("githubCalls" in output) delete output.githubCalls;
     if ("gitlabCalls" in output) delete output.gitlabCalls;
-    const requests = seeded?.calls ?? calls;
+    const requests = calls;
     const rest = requests.filter((call) => call.path !== "graphql").length;
     const groups = new Map<string, number>();
     for (const call of requests) {
@@ -43,7 +55,7 @@ for (let sample = 1; sample <= samples; sample += 1) {
       groups.set(label, (groups.get(label) ?? 0) + 1);
     }
     console.log(JSON.stringify({
-      sample, verb, repo, root, rest, graphql: requests.length - rest, errors: 0,
+      sample, verb, repo, root, rest, graphql: requests.length - rest, transportFailures, graphqlErrorResponses,
       nodes: "nodes" in output ? output.nodes : undefined,
       outputSha256: new Bun.CryptoHasher("sha256").update(JSON.stringify(output)).digest("hex"),
       groups: Object.fromEntries(groups),

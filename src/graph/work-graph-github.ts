@@ -152,8 +152,20 @@ function isGraphQLRateLimitError(error: unknown): boolean {
   return (
     error instanceof WorkGraphError &&
     error.code === "backend" &&
-    /(?:API\s+)?rate limit (?:already )?exceeded/i.test(error.message)
+    /(?:API\s+)?rate limit (?:already )?exceeded|\bRATE_LIMITED\b/i.test(error.message)
   );
+}
+
+function assertGraphQLSuccess(response: Record<string, unknown>, context: string): void {
+  if (response.errors === undefined) return;
+  const errors = asArray(response.errors, context);
+  if (errors.length === 0) return;
+  const details = errors.map((entry) => {
+    const error = asRecord(entry, context);
+    const message = typeof error.message === "string" ? error.message : "Unknown GraphQL error";
+    return typeof error.type === "string" ? `${error.type}: ${message}` : message;
+  }).join("; ");
+  throw new WorkGraphError("backend", `${context}: GraphQL returned errors: ${details}`);
 }
 
 function isMissingRestResource(error: unknown): boolean {
@@ -516,7 +528,7 @@ function subtreeFields(after: string): string {
 const SUBTREE_QUERY = `query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){issue(number:$number){${subtreeFields("$after")}}}}`;
 
 const SUBTREE_BATCH_SIZE = 8;
-export const GRAPH_COMMENT_BATCH_SIZE = 100;
+const GITHUB_COMMENT_BATCH_SIZE = 100;
 
 /**
  * GraphQL states are upper-case, and `state` also carries CLOSED-as-not-planned.
@@ -1312,7 +1324,7 @@ class GitHubGraphStore implements GraphStore {
     // against a cycle. Sub-issues are a tree today; the seam promises nothing.
     // Keyed by store id, not number: a sub-issue in a sibling repo may share one.
     const seen = new Set<string>([root.id]);
-    const completed = new Map<string, SubtreeNode>();
+    let completed: Map<string, SubtreeNode>;
 
     const visit = async (node: SubtreeNode, parent: NodeRef): Promise<void> => {
       const id = node.state.ref.id;
@@ -1334,32 +1346,7 @@ class GitHubGraphStore implements GraphStore {
 
     try {
       const rootNode = await this.fetchSubtree(root);
-      let pending = [rootNode];
-      const discovered = new Set<string>([root.id]);
-      while (pending.length > 0) {
-        const truncated: SubtreeNode[] = [];
-        const collect = (node: SubtreeNode): void => {
-          if (node.childrenTruncated) {
-            truncated.push(node);
-            return;
-          }
-          for (const child of node.children) {
-            if (discovered.has(child.state.ref.id)) continue;
-            discovered.add(child.state.ref.id);
-            collect(child);
-          }
-        };
-        for (const node of pending) collect(node);
-        pending = [];
-        for (let offset = 0; offset < truncated.length; offset += SUBTREE_BATCH_SIZE) {
-          const batch = truncated.slice(offset, offset + SUBTREE_BATCH_SIZE);
-          const fetched = await this.fetchSubtreeBatch(batch.map((node) => node.state.ref));
-          for (const [index, node] of fetched.entries()) {
-            completed.set(batch[index].state.ref.id, node);
-            pending.push(node);
-          }
-        }
-      }
+      completed = await this.repairTruncated(rootNode);
       for (const child of rootNode.children) await visit(child, root);
       return states;
     } catch (error) {
@@ -1368,6 +1355,47 @@ class GitHubGraphStore implements GraphStore {
       // GraphQL walk failed after contributing some states.
       return this.readSubtreeRest(root);
     }
+  }
+
+  private async repairTruncated(root: SubtreeNode): Promise<Map<string, SubtreeNode>> {
+    const completed = new Map<string, SubtreeNode>();
+    const discovered = new Set<string>([root.state.ref.id]);
+    const bounded = limitConcurrency(4);
+    let pending = [root];
+    while (pending.length > 0) {
+      const truncated: SubtreeNode[] = [];
+      const collect = (node: SubtreeNode): void => {
+        if (node.childrenTruncated) {
+          truncated.push(node);
+          return;
+        }
+        for (const child of node.children) {
+          if (discovered.has(child.state.ref.id)) continue;
+          discovered.add(child.state.ref.id);
+          collect(child);
+        }
+      };
+      for (const node of pending) collect(node);
+      const batches: SubtreeNode[][] = [];
+      for (let offset = 0; offset < truncated.length; offset += SUBTREE_BATCH_SIZE) {
+        batches.push(truncated.slice(offset, offset + SUBTREE_BATCH_SIZE));
+      }
+      const fetched = await Promise.allSettled(batches.map((batch) => bounded(async () =>
+        await this.fetchSubtreeBatch(batch.map((node) => node.state.ref)),
+      )));
+      for (const result of fetched) {
+        if (result.status === "rejected" && !isGraphQLRateLimitError(result.reason)) throw result.reason;
+      }
+      pending = [];
+      for (const [index, result] of fetched.entries()) {
+        if (result.status === "rejected") throw result.reason;
+        for (const [nodeIndex, node] of result.value.entries()) {
+          completed.set(batches[index][nodeIndex].state.ref.id, node);
+          pending.push(node);
+        }
+      }
+    }
+    return completed;
   }
 
   /**
@@ -1421,9 +1449,7 @@ class GitHubGraphStore implements GraphStore {
       return `n${index}: repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){issue(number:${number}){${subtreeFields("null")}}}`;
     });
     const response = asRecord(await this.transport({ method: "POST", path: "graphql", body: { query: `query{${fields.join("\n")}}` } }), "subtree batch");
-    if (response.errors !== undefined && asArray(response.errors, "subtree batch").length > 0) {
-      throw new WorkGraphError("backend", "subtree batch: GraphQL returned errors");
-    }
+    assertGraphQLSuccess(response, "subtree batch");
     const data = asRecord(response.data, "subtree batch");
     const results: SubtreeNode[] = [];
     for (const [index, ref] of refs.entries()) {
@@ -1459,11 +1485,12 @@ class GitHubGraphStore implements GraphStore {
     const cursors = new Set<string>();
 
     for (;;) {
-      const response = firstPage === undefined ? await this.transport({
+      const response = asRecord(firstPage === undefined ? await this.transport({
         method: "POST",
         path: "graphql",
         body: { query: SUBTREE_QUERY, variables: { owner, name, number: issueNumber, after } },
-      }) : { data: { repository: { issue: firstPage } } };
+      }) : { data: { repository: { issue: firstPage } } }, context);
+      assertGraphQLSuccess(response, context);
       firstPage = undefined;
       const issue = (response as { data?: { repository?: { issue?: unknown } | null } } | null)?.data?.repository
         ?.issue;
@@ -1701,8 +1728,8 @@ class GitHubGraphStore implements GraphStore {
   async listCommentsBatch(refs: readonly NodeRef[]): Promise<NodeComment[][]> {
     for (const ref of refs) this.checkedLocation(ref);
     const results: NodeComment[][] = [];
-    for (let offset = 0; offset < refs.length; offset += GRAPH_COMMENT_BATCH_SIZE) {
-      const batch = refs.slice(offset, offset + GRAPH_COMMENT_BATCH_SIZE);
+    for (let offset = 0; offset < refs.length; offset += GITHUB_COMMENT_BATCH_SIZE) {
+      const batch = refs.slice(offset, offset + GITHUB_COMMENT_BATCH_SIZE);
       try {
         results.push(...await this.fetchCommentBatch(batch));
       } catch (error) {
@@ -1737,9 +1764,7 @@ class GitHubGraphStore implements GraphStore {
       const response = asRecord(await this.transport({
         method: "POST", path: "graphql", body: { query: `query { ${fields.join("\n")} }` },
       }), context);
-      if (response.errors !== undefined && asArray(response.errors, context).length > 0) {
-        throw new WorkGraphError("backend", `${context}: GraphQL returned errors`);
-      }
+      assertGraphQLSuccess(response, context);
       const data = asRecord(response.data, context);
       const more: typeof entries = [];
       for (const entry of pending) {

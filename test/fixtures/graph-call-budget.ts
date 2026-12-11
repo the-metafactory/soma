@@ -1,6 +1,16 @@
 import { createGitHubGraphStore, encodeNodeBlock, WorkGraphError, type GitHubApiRequest } from "../../src/graph/index";
 
 export const REPO = "example/graph";
+
+export function isSubtreeBatchQuery(query: string): boolean {
+  return query.startsWith("query{n0:");
+}
+
+export function parseSubtreeBatchAliases(query: string): { alias: string; number: string }[] {
+  return [...query.matchAll(/(n\d+): repository[\s\S]*?issue\(number:(\d+)\)/gu)]
+    .map(([, alias, number]) => ({ alias, number }));
+}
+
 const AT = "2026-12-10T23:00:00Z";
 const children = new Map<number, number[]>([
   [1, Array.from({ length: 8 }, (_, index) => index + 2)],
@@ -27,8 +37,8 @@ export function graphCallFixture(createStore: typeof createGitHubGraphStore = cr
       if (query.includes("comments(first:")) {
         return { data: Object.fromEntries([...query.matchAll(/(n\d+): repository[\s\S]*?issue\(number: (\d+)\)/gu)].map(([, alias]) => [alias, { issue: { comments: connection([]) } }])) };
       }
-      if (query.startsWith("query{n0:")) {
-        return { data: Object.fromEntries([...query.matchAll(/(n\d+): repository[\s\S]*?issue\(number:(\d+)\)/gu)].map(([, alias, number]) => [alias, { issue: issue(Number(number)) }])) };
+      if (isSubtreeBatchQuery(query)) {
+        return { data: Object.fromEntries(parseSubtreeBatchAliases(query).map(({ alias, number }) => [alias, { issue: issue(Number(number)) }])) };
       }
       const variables = request.body?.variables;
       if (typeof variables !== "object" || variables === null || !("number" in variables) || typeof variables.number !== "number") throw new Error("Missing issue number");
@@ -40,5 +50,5 @@ export function graphCallFixture(createStore: typeof createGitHubGraphStore = cr
     throw new Error(`Unexpected request: ${request.path}`);
   };
   const store = createStore({ repo: REPO, transport });
-  return { calls, store };
+  return { calls, store, transport };
 }
