@@ -23,6 +23,10 @@ Spawn the reviewer with model `haiku`.
 
 Analyze the scan with Gemini 3 Pro.
 
+Team | Default Model
+-----|--------------
+Strategy | opus
+
 ## Facts
 
 Call the judge as `Agent(subagent_type="general-purpose", model="sonnet")`.

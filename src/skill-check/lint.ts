@@ -191,7 +191,7 @@ const MODEL_NAME = new RegExp(
  * a choice word earlier in the same clause, or a cell in a table column named Model or Tier.
  */
 const MODEL_CHOICE_CUE =
-  /\b(?:use|uses|using|used|run|runs|running|spawn|spawns|spawning|launch|launches|pick|picks|choose|chooses|select|selects|switch(?:es)? to|prefer|prefers|default(?:s)? to|route|routes|delegate|delegates|invoke|invokes|call|calls|default|defaults|fall ?back to|you are|act as)\b/gi;
+  /\b(?:use[sd]?|using|run(?:s|ning)?|spawn(?:s|ing)?|launch(?:es)?|picks?|chooses?|selects?|switch(?:es)? to|prefers?|defaults?|fall ?back to|routes?|delegates?|invokes?|calls?|you are|act as)\b/gi;
 /** A passive or past-tense description ("was run on", "is used by") reports, it does not choose. */
 const PASSIVE_BEFORE = /\b(?:was|were|been|is|are|be)\s+$/i;
 /** "model `haiku`", "**Model**: opus": the name labelled as the model to take. */
@@ -211,19 +211,26 @@ const CODE_KEY_BEFORE = /[\w"'`]\s*:\s*["'`]?$/;
 const QUOTED_KEY_BEFORE = /["'`][\w-]+["'`]\s*:\s*["'`]?$/;
 const MODEL_COLUMN = /\b(?:models?|tier)\b/i;
 
-/** The cells of a markdown table row, outer pipes dropped; null when the line is not a row. */
-function tableCells(line: string): string[] | null {
-  const trimmed = line.trim();
-  if (!trimmed.startsWith("|")) return null;
-  return trimmed.replace(/^\|/, "").replace(/\|$/, "").split("|");
+/** The cells of a markdown table row, outer pipes optional. */
+function tableCells(line: string): string[] {
+  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|");
+}
+
+/** The 0-based cell of a table row that holds the character at offset. */
+function tableColumnAt(line: string, offset: number): number {
+  const before = line.slice(0, offset);
+  return (before.match(/\|/g) ?? []).length - (before.trimStart().startsWith("|") ? 1 : 0);
 }
 
 function isTableSeparator(line: string): boolean {
   return /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(line);
 }
 
-/** The first model name the line uses as a choice of model; null when every name on it is data. */
-function modelChoice(line: string, inCode: boolean, modelColumns: ReadonlySet<number>): string | null {
+/**
+ * The first model name the line uses as a choice of model; null when every name on it is data.
+ * modelColumns is null outside a table, else the columns of the current table whose header names a model.
+ */
+function modelChoice(line: string, inCode: boolean, modelColumns: ReadonlySet<number> | null): string | null {
   for (const match of line.matchAll(new RegExp(MODEL_NAME.source, "gi"))) {
     const start = match.index;
     const before = line.slice(0, start);
@@ -234,10 +241,7 @@ function modelChoice(line: string, inCode: boolean, modelColumns: ReadonlySet<nu
     const code = inCode || inInlineCode;
     if (FLAG_BEFORE.test(before) || ASSIGN_BEFORE.test(before) || QUOTED_KEY_BEFORE.test(before)) continue;
     if (code && CODE_KEY_BEFORE.test(before)) continue;
-    if (modelColumns.size > 0 && line.trim().startsWith("|")) {
-      const column = (before.trim().replace(/^\|/, "").match(/\|/g) ?? []).length;
-      if (modelColumns.has(column)) return match[0];
-    }
+    if (modelColumns?.has(tableColumnAt(line, start)) === true) return match[0];
     const clauseStart = Math.max(0, ...[...before.matchAll(CLAUSE_END)].map((end) => end.index + end[0].length));
     const clause = before.slice(clauseStart);
     if (MODEL_LABEL_BEFORE.test(clause) || WITH_BEFORE.test(clause)) return match[0];
@@ -638,7 +642,7 @@ function scanMarkdown(text: string, isSkillFile: boolean, kinds: ReadonlySet<Ski
   const describesTriggers = isSkillFile && DESCRIPTION_TRIGGER.test(frontmatterDescription(lines, bodyStart));
   let hasIdealResult = false;
   let routeNotesLevel: number | null = null;
-  let modelColumns: ReadonlySet<number> = new Set();
+  let modelColumns: ReadonlySet<number> | null = null;
   let fence: { char: string; length: number; shell: boolean; promptOnly: boolean } | null = null;
   const functions = new Set<string>();
   const commands: ShellCommand[] = [];
@@ -675,10 +679,10 @@ function scanMarkdown(text: string, isSkillFile: boolean, kinds: ReadonlySet<Ski
       if (WORKFLOW_BANNER.test(line)) report(index, "ceremony", "workflow banner");
     }
     if (VOICE_CALL.test(line)) report(index, "ceremony", "voice notification call");
-    const cells = fence ? null : tableCells(line);
-    if (cells === null) modelColumns = new Set();
-    else if (isTableSeparator(lines[index + 1] ?? "")) {
-      modelColumns = new Set(cells.flatMap((cell, column) => (MODEL_COLUMN.test(cell.replace(/[*_`]/g, "")) ? [column] : [])));
+    // A table starts at a header row followed by a separator row and runs while lines hold a pipe.
+    if (fence || !line.includes("|")) modelColumns = null;
+    else if (!isTableSeparator(line) && isTableSeparator(lines[index + 1] ?? "")) {
+      modelColumns = new Set(tableCells(line).flatMap((cell, column) => (MODEL_COLUMN.test(cell.replace(/[*_`]/g, "")) ? [column] : [])));
     }
     const model = routeNotesLevel !== null ? null : modelChoice(line, fence !== null, modelColumns);
     if (model) report(index, "model-name", `model name "${model}" chosen outside a Route notes section`);

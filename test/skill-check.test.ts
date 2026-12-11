@@ -62,6 +62,7 @@ describe("soma skill check", () => {
       [18, "model-name", 'model name "opus" chosen outside a Route notes section'],
       [22, "model-name", 'model name "sonnet" chosen outside a Route notes section'],
       [24, "model-name", 'model name "Gemini 3" chosen outside a Route notes section'],
+      [28, "model-name", 'model name "opus" chosen outside a Route notes section'],
     ]);
   });
 
