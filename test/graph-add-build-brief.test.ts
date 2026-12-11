@@ -243,6 +243,9 @@ test.each([
   ["a continuation after a hard line break", `Files change here.  \n\tRepository: ${FOREIGN}`],
   ["a lazy continuation of a list item", `- src/graph\n    Repository: ${FOREIGN}`],
   ["a later paragraph of a list item", `- src/graph\n\n  Repository: ${FOREIGN}`],
+  ["an HTML paragraph", `<p>\nRepository: ${FOREIGN}\n</p>`],
+  ["a one-line HTML paragraph", `<p>Repository: ${FOREIGN}</p>`],
+  ["an HTML block after a comment", `<!-- note --> Repository: ${FOREIGN}`],
 ])("a Repository line in %s is declared", (_name, touched) => {
   expect(declaredRepositories(`## Touches\n\n${touched}\n`)).toEqual([FOREIGN]);
 });
@@ -252,6 +255,9 @@ test.each([
   ["a fenced code block", `\`\`\`\nRepository: ${FOREIGN}\n\`\`\``],
   ["a quote", `> Repository: ${FOREIGN}`],
   ["a comment", `<!--\nRepository: ${FOREIGN}\n-->`],
+  ["a comment inside a paragraph", `Files change here. <!--\nRepository: ${FOREIGN}\n-->`],
+  ["an unclosed comment", `<!--\nRepository: ${FOREIGN}`],
+  ["an HTML code block", `<div>\n<pre>\nRepository: ${FOREIGN}\n</pre>\n</div>`],
 ])("a Repository line in %s is not declared", (_name, touched) => {
   expect(declaredRepositories(`## Touches\n\n${touched}\n`)).toEqual([]);
   expect(declaredRepositories(`${READY}\nRepository: ${FOREIGN}\n\n## Touches\n- Repository: ${FOREIGN}\nsee Repository: ${FOREIGN}\n`)).toEqual([]);
