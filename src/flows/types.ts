@@ -53,14 +53,15 @@ export interface ErrataCluster {
 export type ErrataAnswerKind = "expired" | "dismissed" | "resolved";
 
 /**
- * What the ledger records about one cluster after it was clustered. `proposed` and
- * `unroutable` are appended by triage (node #852); the answer kinds are appended by
+ * What the ledger records about one cluster after it was clustered. `proposed`,
+ * `memory-proposed` (node #1283) and `unroutable` (node #852) are appended by triage; the answer kinds are appended by
  * the answer reader, which reads Vigil's `vigil.attention.resolved` records, and
  * triage only reads them. `ref` is the proposal ref the answer is about, so a
  * generation can be counted against the proposals that came before it.
  */
 export type ErrataClusterEvent =
   | { kind: "proposed"; clusterId: string; ref: string; generation: number; landing: string; proposalKind: ProposalKind; at: string }
+  | { kind: "memory-proposed"; clusterId: string; ref: string; generation: number; payloadHash: string; at: string }
   | { kind: "unroutable"; clusterId: string; repo: string | null; at: string }
   | { kind: "resolved"; clusterId: string; ref: string; nodeRef?: string; at: string }
   | { kind: "dismissed"; clusterId: string; ref: string; at: string }

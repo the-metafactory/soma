@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { createHash } from "node:crypto";
 import {
   errataClusterSlug, proposeFromCluster, readErrataLandingRegistry, runErrataTriage,
   type ErrataProposalDeps, type ErrataTriageDeps,
 } from "../../src/flows/errata";
-import { proposalQuotesComplaint, type ErrataProposalInput, type ErrataProposalVerdict } from "../../src/flows/errata-classifier";
+import { proposalQuotesComplaint, type ErrataMemoryRuleVerdict, type ErrataProposalInput, type ErrataProposalVerdict } from "../../src/flows/errata-classifier";
+import { parseMemoryNote } from "../../src/memory/index";
 import { proposalNodeSpec, readProposalFile } from "../../src/graph/index";
 import { publishRunFinished, runLedgerSpoolPath } from "../../src/flows/run-ledger";
 import { loadSomaConfig } from "../../src/home/index";
@@ -270,6 +272,138 @@ describe("proposeFromCluster", () => {
     expect(sessions).toEqual(["session-E1"]);
     expect(inputs[0]).toMatchObject({ landing: "the-metafactory/soma", members: [{ passedBy: "close-receipt the-metafactory/soma 848" }] });
     expect((await readProposalFile(somaHome, `errata-${errataClusterSlug({ kind: "check", passedBy: receipt })}-g1`)).frontMatter.landing).toBe("the-metafactory/soma");
+  });
+});
+
+const memoryRule: ErrataMemoryRuleVerdict = {
+  title: "Read the file before reporting a section complete",
+  rule: "Report a document section as complete only after reading its content back.",
+  recall_when: "Reporting that a written section or document is finished.",
+  reason: "Each rejection followed a completion report nothing had checked.",
+  backendVersion: "test-cli-1",
+};
+
+describe("proposeFromCluster with no repository (node #1283)", () => {
+  const members = [member("E1"), member("E2", { complaintAt: "2026-10-18T05:59:00.000Z" })];
+  const seed = [created(members[0]), created(members[1]), clustered("E1", "2026-10-15T05:00:00.000Z"), clustered("E2", "2026-10-15T05:10:00.000Z")];
+
+  async function memoryHarness(initial: ErrataEvent[] = seed, rule: ErrataMemoryRuleVerdict = memoryRule) {
+    const h = await harness(initial, buildBrief);
+    h.deps.classify = async () => { throw new Error("A repo draft has no repo to land on."); };
+    h.deps.cluster = cluster(["E1", "E2"]);
+    h.deps.members = members;
+    h.deps.resolveRepo = async () => undefined;
+    h.deps.classifyMemoryRule = async () => rule;
+    return h;
+  }
+
+  const memoryFiles = async (somaHome: string) => (await proposalFiles(somaHome)).includes("memory")
+    ? readdir(join(somaHome, "proposals", "memory")) : [];
+
+  test("writes the draft note, its evidence and its hash, and no memory note", async () => {
+    const { somaHome, deps, appended } = await memoryHarness();
+    const ref = `errata-${SLUG}-g1`;
+
+    expect(await proposeFromCluster(deps)).toMatchObject({
+      status: "memory-proposed", ref, envelopeRef: `soma:proposals/memory/${ref}.md`, generation: 1,
+    });
+    expect(await memoryFiles(somaHome)).toEqual([`${ref}.md`]);
+
+    const text = await readFile(join(somaHome, "proposals", "memory", `${ref}.md`), "utf8");
+    const frontMatter = Bun.YAML.parse(text.split("---\n")[1]) as Record<string, unknown>;
+    const payload = text.slice(text.indexOf("~~~~markdown\n") + "~~~~markdown\n".length, text.lastIndexOf("~~~~"));
+    const payloadHash = createHash("sha256").update(payload).digest("hex");
+    expect(frontMatter).toMatchObject({
+      landing: "memory", title: memoryRule.title, rule: memoryRule.rule, recall_when: memoryRule.recall_when,
+      type: "procedural", trust: "assistant", payload_hash: payloadHash,
+      errata: [{ id: "E1", complaint_date: "2026-10-15" }, { id: "E2", complaint_date: "2026-10-18" }],
+    });
+    expect(parseMemoryNote(payload)).toMatchObject({ type: "procedural", trust: "assistant", hook: memoryRule.recall_when });
+    expect(text).not.toContain("You said");
+
+    expect(appended()).toEqual([{ kind: "memory-proposed", clusterId: "EC1", ref, generation: 1, payloadHash, at }]);
+    // Only the harness's in-memory ledger took an event: nothing was written under memory/.
+    await expect(readdir(join(somaHome, "memory"))).rejects.toThrow(/ENOENT/);
+  });
+
+  test("a named but unregistered repository is still reported, not drafted", async () => {
+    const { somaHome, deps, appended } = await memoryHarness();
+    deps.resolveRepo = async () => "the-metafactory/cortex";
+    deps.classifyMemoryRule = async () => { throw new Error("No memory draft for a named repo."); };
+
+    expect(await proposeFromCluster(deps)).toEqual({ status: "unroutable", repo: "the-metafactory/cortex" });
+    expect(await proposalFiles(somaHome)).toEqual([]);
+    expect(appended()).toEqual([{ kind: "unroutable", clusterId: "EC1", repo: "the-metafactory/cortex", at }]);
+  });
+
+  test.each(["rule", "recall_when"] as const)("the preview fence contains a tilde run in %s", async (field) => {
+    const { somaHome, deps } = await memoryHarness(seed, { ...memoryRule, [field]: "~~~~~~~" });
+    await proposeFromCluster(deps);
+    const text = await readFile(join(somaHome, "proposals", "memory", `errata-${SLUG}-g1.md`), "utf8");
+    const opening = /^(~{4,})markdown\n/m.exec(text);
+    if (opening?.index === undefined) throw new Error("Missing draft note fence.");
+    const fence = opening[1];
+    const start = opening.index + opening[0].length;
+    const end = text.indexOf(`\n${fence}\n`, start);
+    expect(end).toBeGreaterThan(start);
+    const payload = text.slice(start, end + 1);
+    expect(payload).toContain("\n~~~~~~~\n");
+    expect(fence.length).toBeGreaterThan(7);
+    const frontMatter = Bun.YAML.parse(text.split("---\n")[1]) as Record<string, unknown>;
+    expect(frontMatter).toMatchObject({ payload_hash: createHash("sha256").update(payload).digest("hex") });
+    expect(parseMemoryNote(payload)).toMatchObject({ type: "procedural", trust: "assistant" });
+  });
+
+  test("a second run writes nothing new, even after another Errata joins", async () => {
+    const { somaHome, deps, appended } = await memoryHarness();
+    await proposeFromCluster(deps);
+    expect(await proposeFromCluster(deps)).toEqual({ status: "waiting" });
+    expect(appended()).toHaveLength(1);
+    expect(await memoryFiles(somaHome)).toHaveLength(1);
+
+    const later = await memoryHarness([...seed, ...appended(), clustered("E2", "2026-10-19T05:00:00.000Z")]);
+    expect(await proposeFromCluster(later.deps)).toEqual({ status: "waiting" });
+  });
+
+  test("an answered memory proposal and a newer Errata mint the next generation", async () => {
+    const first = await memoryHarness();
+    await proposeFromCluster(first.deps);
+    const { deps } = await memoryHarness([
+      ...seed, ...first.appended(), answered("dismissed", 1, "2026-10-16T05:00:00.000Z"), clustered("E2", "2026-10-17T05:00:00.000Z"),
+    ]);
+    expect(await proposeFromCluster(deps)).toMatchObject({ status: "memory-proposed", generation: 2 });
+  });
+
+  test("file-proposal refuses the memory proposal and files no node", async () => {
+    const { somaHome, deps } = await memoryHarness();
+    await proposeFromCluster(deps);
+    await expect(readProposalFile(somaHome, `memory/errata-${SLUG}-g1`)).rejects.toThrow(/landing: must be owner\/repo/);
+    await expect(readProposalFile(somaHome, `soma:proposals/memory/errata-${SLUG}-g1.md`)).rejects.toThrow(/landing: must be owner\/repo/);
+
+    const child = Bun.spawn([process.execPath, resolve(import.meta.dir, "../../src/cli.ts"), "graph", "file-proposal", `memory/errata-${SLUG}-g1`], {
+      env: { ...process.env, SOMA_HOME: somaHome }, stdout: "ignore", stderr: "pipe",
+    });
+    const stderr = await new Response(child.stderr).text();
+    expect(await child.exited).toBe(1);
+    expect(stderr).toContain("file-proposal refused");
+  });
+
+  test.each<[string, Partial<ErrataMemoryRuleVerdict>, RegExp]>([
+    ["a quoted complaint", { rule: complaint }, /quotes a complaint/],
+    ["an absolute path", { recall_when: "Editing /vault/customer/outline.md again." }, /names a private path/],
+    ["the session working directory", { title: "Check /checkout/soma first" }, /names a private path/],
+  ])("a draft carrying %s is refused and writes nothing", async (_name, override, error) => {
+    const { somaHome, deps, appended } = await memoryHarness(seed, { ...memoryRule, ...override });
+    await expect(proposeFromCluster(deps)).rejects.toThrow(error);
+    expect(await proposalFiles(somaHome)).toEqual([]);
+    expect(appended()).toEqual([]);
+  });
+
+  test("a draft naming the Soma home is refused", async () => {
+    const { somaHome, deps } = await memoryHarness();
+    deps.classifyMemoryRule = async () => ({ ...memoryRule, rule: `Read ${somaHome} before reporting.` });
+    await expect(proposeFromCluster(deps)).rejects.toThrow(/names a private path/);
+    expect(await proposalFiles(somaHome)).toEqual([]);
   });
 });
 
@@ -728,13 +862,73 @@ describe("runErrataTriage proposals", () => {
     expect(ledger.split('"kind":"proposed"').length - 1).toBe(1);
   });
 
-  test("a cluster no session can place is reported as naming no repo", async () => {
-    const { somaHome, deps, reports } = await triageHarness({ landing: registry, readTurn: async () => null });
+  test("a cluster no session can place yields a memory proposal, delivered once by ref", async () => {
+    const { somaHome, deps, reports } = await triageHarness({ landing: registry, readTurn: async () => null, classifyMemoryRule: async () => memoryRule });
 
-    expect((await runErrataTriage(deps)).unroutable).toBe(1);
-    const report = await readFile(join(somaHome, "outputs", "errata-unroutable-2026-10-15.md"), "utf8");
-    expect(report).toContain("name no repo");
-    expect(reports[0].resultRef).toContain("errata-unroutable-");
+    expect(await runErrataTriage(deps)).toMatchObject({ outcome: "succeeded", proposed: 1, unroutable: 0 });
+    expect(await readdir(join(somaHome, "proposals", "memory"))).toEqual([`errata-${SLUG}-g1.md`]);
+    expect(reports[0].proposalRefs).toEqual([`soma:proposals/memory/errata-${SLUG}-g1.md`]);
+    expect(reports[0].resultRef).toBeUndefined();
+
+    expect(await runErrataTriage(deps)).toMatchObject({ outcome: "succeeded", proposed: 0, unroutable: 0 });
+    expect(reports[1].proposalRefs).toBeUndefined();
+    expect(await readdir(join(somaHome, "proposals", "memory"))).toEqual([`errata-${SLUG}-g1.md`]);
+  });
+
+  test.each(["published", "spooled"] as const)("a failed memory batch retains its proposal after the run report is %s", async (delivery) => {
+    const { somaHome, deps, reports, refs } = await triageBacklog(2);
+    deps.readTurn = async () => null;
+    deps.classifyMemoryRule = async () => memoryRule;
+    deps.publishRun = async (report) => { reports.push(report); return delivery; };
+    const obstruction = join(somaHome, "proposals", "memory", `${refs[1]}.md`);
+    await mkdir(obstruction, { recursive: true });
+
+    expect(await runErrataTriage(deps)).toMatchObject({ outcome: "failed" });
+    expect(reports[0]).toMatchObject({ outcome: "failed" });
+    expect(reports[0].proposalRefs).toBeUndefined();
+    const path = join(somaHome, "proposals", "memory", `${refs[0]}.md`);
+    const original = await readFile(path, "utf8");
+    await expect(readdir(join(somaHome, "memory", "STATE", "errata", "proposal-deliveries"))).rejects.toThrow(/ENOENT/);
+
+    await rm(obstruction, { recursive: true });
+    expect(await runErrataTriage(deps)).toMatchObject({ outcome: "succeeded", proposed: 1 });
+    expect(reports[1].proposalRefs).toEqual(refs.map((ref) => `soma:proposals/memory/${ref}.md`));
+    expect(await readFile(path, "utf8")).toBe(original);
+    await runErrataTriage(deps);
+    expect(reports[2].proposalRefs).toBeUndefined();
+  });
+
+  test.each(["published", "spooled"] as const)("a memory proposal survives a report write failure when publication is %s", async (delivery) => {
+    const { somaHome, deps, reports } = await triageHarness({
+      landing: registry, readTurn: async () => null, classifyMemoryRule: async () => memoryRule,
+    });
+    deps.publishRun = async (report) => { reports.push(report); return delivery; };
+    const obstruction = join(somaHome, "memory", "STATE", "errata", "triage-runs");
+    await mkdir(join(obstruction, ".."), { recursive: true });
+    await writeFile(obstruction, "block the report directory");
+
+    expect(await runErrataTriage(deps)).toMatchObject({ outcome: "failed", proposed: 1 });
+    expect(reports[0]).toMatchObject({ outcome: "failed" });
+    expect(reports[0].proposalRefs).toBeUndefined();
+    await expect(readdir(join(somaHome, "memory", "STATE", "errata", "proposal-deliveries"))).rejects.toThrow(/ENOENT/);
+
+    await rm(obstruction);
+    deps.classifyMemoryRule = async () => { throw new Error("Must not redraft a committed proposal."); };
+    expect(await runErrataTriage(deps)).toMatchObject({ outcome: "succeeded", proposed: 0 });
+    expect(reports[1].proposalRefs).toEqual([`soma:proposals/memory/errata-${SLUG}-g1.md`]);
+    await runErrataTriage(deps);
+    expect(reports[2].proposalRefs).toBeUndefined();
+  });
+
+  test("a repo-less report from an earlier run is released into a memory proposal", async () => {
+    const { somaHome, deps } = await triageHarness({ landing: registry, readEvents: async () => [], readTurn: async () => null, classifyMemoryRule: async () => memoryRule });
+    const events: ErrataEvent[] = [created(member("E1")), clustered("E1", at), { kind: "unroutable", clusterId: "EC1", repo: null, at }];
+    const directory = join(somaHome, "memory", "STATE", "errata");
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, "ledger.jsonl"), events.map((event) => JSON.stringify(event)).join("\n") + "\n");
+
+    expect(await runErrataTriage(deps)).toMatchObject({ outcome: "succeeded", proposed: 1 });
+    expect(await runErrataTriage(deps)).toMatchObject({ outcome: "succeeded", proposed: 0 });
   });
 
   test("the proposal stage reads the config registry when the caller injects none", async () => {

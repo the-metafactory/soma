@@ -178,17 +178,21 @@ What a cluster is owed is folded from the ledger, never stored:
 | none | — | — | generation 1 |
 | `proposed` | none | any | nothing: the item is still open |
 | `proposed` | `expired`, `dismissed` or `resolved` | yes | the next generation |
-| `unroutable` | — | yes | the report again |
+| `unroutable` naming a repo | — | yes | the report again |
+| `unroutable` naming no repo | — | any | a memory proposal |
+
+A `memory-proposed` event reads as `proposed` in this table, and the two share one generation
+count. An `unroutable` event with no repo predates memory proposals; no run appends one now.
 
 Registering an `unroutable` cluster's named repo in `errata.landing` releases it for a
 proposal on the next triage run, without requiring a new Errata. An unroutable report
 does not consume a proposal generation.
 
-Triage appends the `proposed` and `unroutable` events. The answer kinds — `resolved`,
+Triage appends the `proposed`, `memory-proposed` and `unroutable` events. The answer kinds — `resolved`,
 `dismissed`, `expired` — are appended by the answer reader that drains Vigil's resolution
 records; triage only reads them to decide what a cluster is owed.
 
-Every committed `proposed` event also represents pending delivery. The next successful run
+Every committed `proposed` or `memory-proposed` event also represents pending delivery. The next successful run
 carries all pending refs as `proposal_refs` on its `execution.run.finished`, in the
 `soma:proposals/<ref>.md` form myelin requires. A failed batch, report write, or delivery
 before spooling leaves those refs pending; retry sends the existing files without drafting
@@ -204,6 +208,28 @@ proposal file stays written once.
 resolver, draft judge, clock, ledger reader and appender. `planClusterProposal` decides and
 drafts without writing; `commitClusterProposal` writes the file and appends the event.
 
+### Memory-rule proposals
+
+A ripe cluster with no close receipt and no working directory that names a repo is drafted as
+one procedural memory note (node #1283). The same applies when the transcript is gone, the
+directory has no `origin` remote or the remote is not on github.com. The draft call has the
+isolation of the repo draft, and the same local checks refuse it: a quoted complaint, an
+absolute local path, the Soma home or a session working directory. Each field is one line:
+`title` (120 characters), `rule`, one claim (300), `recall_when` (200) and `reason` (240).
+
+The file is `<soma-home>/proposals/memory/<ref>.md`, with the ref spelled as a repo proposal's
+is. Its front-matter holds `landing: memory`, `checkpoint`, `title`, `rule`, `recall_when`,
+`type: procedural`, `trust: assistant`, the member Errata ids with their Europe/Zurich complaint
+dates, and `payload_hash`. The body ends with the note exactly as it would be written, between
+tilde fences longer than any tilde run in the note; `payload_hash` is the SHA-256 of those bytes.
+`soma graph file-proposal` refuses
+the file because `memory` is not `owner/repo`, so its content never reaches a tracker. Delivery
+carries only `soma:proposals/memory/<ref>.md`.
+
+Triage never applies the draft: it writes nothing under `memory/` except its own ledger and
+state. Applying an approved draft belongs to the W3 apply path, which does not exist yet.
+A memory proposal counts in triage's `proposed` figure. `soma errata landed` does not measure it.
+
 ### Landing maps
 
 Soma's config registers the maps a proposal may land on (soma#903 D11):
@@ -218,8 +244,8 @@ Each row has to read the way the proposal front-matter reads: `owner/repo` and a
 integer root. The landing repo comes from evidence before any model runs — a member's close
 receipt names its repo, otherwise the rejected turn's working directory answers with its
 `origin` remote, and only a github.com remote names one. A ripe cluster whose repo the registry
-does not register, or whose sessions name no repo at all, gets no proposal and costs no
-inference. The run instead writes `<soma-home>/outputs/errata-unroutable-<date>.md` naming
+does not register gets no proposal and costs no inference; one whose sessions name no repo at
+all gets a [memory proposal](#memory-rule-proposals). For the unregistered repo the run writes `<soma-home>/outputs/errata-unroutable-<date>.md` naming
 every cluster still waiting for a landing map, carries it as the run's `result_ref`, and
 appends `unroutable` so the same cluster is not planned again until a newer Errata joins it
 or its repo gains a registered map.
