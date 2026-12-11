@@ -94,9 +94,12 @@ the PR's current head, and otherwise exits non-zero and names the failed check.
 GitHub's merge call pins the head but takes no expected base. A PR retargeted
 between the last base check and the merge call therefore still merges, into the
 new base; `read-back` then exits non-zero and names the branch it landed on, but
-the verb does not undo the merge. This race is accepted: only an account with
-write access can retarget another account's PR, and it could push to that
-branch directly.
+the verb does not undo the merge. The principal accepts this race (node #1294),
+because retargeting another account's PR takes write access. That does not make
+it harmless: a branch rule can bar the retargeting account from a branch that
+the shipping credential may still merge into, and the race then gets past that
+rule. A forge rule that also bars the shipping credential from updating the
+branch closes the race for that branch.
 
 A review of an earlier commit does not count, even when a rebase left the patch
 unchanged.
