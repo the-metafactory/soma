@@ -8,12 +8,14 @@ pack-id: soma-memory-v0.1.0
 
 # Memory
 
+## Ideal result
+
+The requested memory operation is done by one `soma memory` command and its output is reported as returned; no note file is edited by hand.
+
 Soma memory is a files-first store of markdown notes under the `memory/` tree.
 Durable and episodic notes carry frontmatter (id, type, created, last_verified,
-provenance, trust, source_of_truth, links, resurface_count). There is NO model in the loop:
-each operation is a deterministic `soma memory` CLI subcommand. This skill routes
-a memory request to the right subcommand and reads back its result — it never
-edits note files by hand.
+provenance, trust, source_of_truth, links, resurface_count). The CLI runs each
+operation deterministically.
 
 ## Note model (what lives where)
 
@@ -31,39 +33,31 @@ lower trust. Episodic notes (session digests, action logs) are written at
 `assistant` trust by the assistant itself. Consolidation NEVER mints or elevates
 trust — it only ages or relocates existing notes.
 
-## Fast Path
+## Guards
 
-1. Identify the requested operation from the routing table.
-2. Load ONLY that workflow file from `Workflows/`.
-3. Run the single `soma memory` command it specifies; report its output verbatim.
-4. Never hand-edit files under `memory/` — the CLI owns the schema, INDEX, and
-   event log. A hand edit can desync the INDEX; the audit flags a note NEWER than
-   INDEX by mtime, but a mtime-preserving edit slips past — always run
-   `soma memory reindex` after any manual change.
+- The CLI owns the note schema, INDEX, and event log. If an external edit has
+  already changed a note, use `soma memory reindex` as a separate repair operation.
+  Audit detects notes newer than INDEX by mtime. An edit that preserves mtime can
+  slip past that check.
+- Automated ranger runs and headless SDK runs cannot write intentions.
 
-## Routing
+## Route notes
+
+Load only the workflow for the requested operation. Use its single `soma memory`
+command and return that command's output verbatim.
 
 | Intent | Workflow | Command |
 |--------|----------|---------|
 | Save a one-shot topic reminder | `Workflows/Intentions.md` | `soma memory intend` / `intentions` / `cancel-intention` |
 | Save a durable fact / SOP | `Workflows/Remember.md` | `soma memory write …` |
 | Retrieve what is known about X | `Workflows/Recall.md` | `soma memory recall <query>` |
-| Log a session digest or a planned action | `Workflows/Remember.md` | `soma memory digest` / `soma memory action` |
+| Log a session digest or an action's plan, approval, or outcome | `Workflows/Remember.md` | `soma memory digest` / `soma memory action` |
 | Run maintenance (prune, digest, stale-mark, dedup) | `Workflows/Consolidate.md` | `soma memory consolidate` |
 | Check memory-tree health | `Workflows/Audit.md` | `soma memory audit` |
 
-## When To Use
-
-Use when the prompt is about REMEMBERING a durable fact, RECALLING what memory
-holds on a topic, LOGGING a session or an approved/executed action, running
-memory MAINTENANCE, saving a TOPIC REMINDER, or checking memory HEALTH.
-
-Do not use for: the pre-note line-grep `soma memory search` over the legacy
-`WORK/KNOWLEDGE` tree (that is a different, path-based tool); Algorithm run
-recall (`soma algorithm`); or any non-memory Soma command.
-
-Topic intentions use `Workflows/Intentions.md`. Automated
-ranger runs and headless SDK runs cannot write intentions.
+Use the path-based `soma memory search` for legacy `WORK/KNOWLEDGE` line searches
+and `soma algorithm` for Algorithm run recall. Route those requests and
+non-memory Soma commands outside these workflows.
 
 ## Promote a run lesson
 

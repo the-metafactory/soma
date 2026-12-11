@@ -49,7 +49,7 @@ The phases are OBSERVE, THINK, PLAN, BUILD, EXECUTE, VERIFY and LEARN, then COMP
 
 Writing the VSA: use the substrate's file tools and the `VSA` skill. On Claude Code a hook calls `algorithm sync-from-isa` on an edited `VSA.md`; elsewhere only what was recorded through the verbs reaches the run. The VSA frontmatter `phase:` mirrors the run for human readers and does not drive state.
 
-**Ideate and optimize runs:** `references/ideate-loop.md` and `references/optimize-loop.md` own those loops. Their parameters resolve through `references/parameter-schema.md` (preset, then focus, then individual overrides) into the `algorithm_config:` frontmatter; `references/target-types.md` and `references/eval-guide.md` cover optimize targets and evals.
+**Specialized runs.** [Ideate](ideate-loop.md) covers idea generation. For sustained optimization, see the [Hillclimb card reference](optimize-loop.md). Record resolved [parameters](parameter-schema.md) in `algorithm_config:` frontmatter by applying the preset, focus when applicable, and individual overrides in that order.
 
 ### Guards
 

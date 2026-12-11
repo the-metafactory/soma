@@ -152,6 +152,8 @@ When pass rate plateaus, try these in order:
 
 ### Scoring
 
+Give each output and criterion to the locally bound `JudgeOutput` capability for a binary verdict. `algorithm capabilities --list` shows the binding status, and `algorithm invoke` refuses an unbound capability. Retry an invalid verdict once, then count it as a failure. A positive verdict on an anti-criterion counts as a failure.
+
 **Per-experiment score:** `passes / (criteria_count x runs_per_experiment)`
 
 Where:

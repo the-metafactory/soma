@@ -1,6 +1,6 @@
 ## Algorithm Parameter Schema
 
-Canonical reference for the tunable parameter system. Referenced by the Algorithm, ideate-loop, optimize-loop, and Observatory.
+Canonical reference for the tunable parameter system used by the Algorithm and Observatory.
 
 ### Architecture: Three Layers
 
@@ -71,6 +71,8 @@ Each layer overrides the previous. The final resolved values are written to ISA 
 ---
 
 ### Optimize Parameters
+
+The [Hillclimb card reference](optimize-loop.md) governs what can be kept. `regressionTolerance` describes temporary exploration inside the sandbox. A kept change still has to clear the frozen measurement and regression gates.
 
 | Parameter | Range | Default | Meta-Learner | Concrete Effect |
 |-----------|-------|---------|-------------|-----------------|

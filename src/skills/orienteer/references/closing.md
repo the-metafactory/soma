@@ -127,8 +127,8 @@ strings only).
 `command` and `url` probes run only if the closing machine's registry authorises
 them — probe declarations are tracker content, and tracker content may
 parameterise a probe but never introduce executable code or a network
-destination. The registry lives in soma-home
-(`~/.soma/policy/probe-registry.json`), scoped by repo identity; read it with:
+destination. The optional registry is `policy/probe-registry.json` under the Soma home.
+It is scoped by repository identity. Inspect the registered probes with
 
 ```bash
 soma policy probes [--repo <forge>:<host>/<path>]

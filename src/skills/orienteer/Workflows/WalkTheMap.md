@@ -1,18 +1,24 @@
-# Workflow: Walk the map
+# Walk the map
 
-The user arrived with a map — a root node id or URL. A node is **optional**:
-without one, you pick the next decision, not the user.
+## Ideal result
 
-**One node per session**, research excepted. Other sessions may be writing the
-graph concurrently.
+The selected node has a checkable resolution and a checkpoint receipt. The map's decision index reflects its receipts and the reported frontier names the work that can be taken next.
 
-## 1. Load the map
+## Guards
 
-Even when the user names a child node, follow `parent` references to the root.
+- Claim one node before starting work. Research can span multiple nodes. When the principal supplies a map root without naming a node, take the first node in frontier order.
+- Apply the Constraints from every ancestor map and any explicitly inherited map. Report unreadable constraints or overlapping work before proposing an answer.
+- Resolve HITL nodes (`propose` or `approve`) in live exchange with the human. Close every node through `soma graph close` and derive the map's decision index from the receipts.
+
+## Route notes
+
+### 1. Load the map
+
+Even when the principal names a child node, follow `parent` references to the root.
 Keep ancestry reads small by filtering the structured response before loading
 it into context:
 
-```bash
+```text
 soma graph node <id> --json | jq '{ref, parent}'
 ```
 
@@ -20,7 +26,7 @@ Repeat for each parent; do not print a whole large map just to find its parent.
 Read the named decision's body with `soma graph node <id>`. For ancestor maps
 and the root, select sections:
 
-```bash
+```text
 soma graph node <root> --section Destination,Constraints,Notes
 soma graph node <root> --section "Not yet specified,Out of scope"
 soma graph frontier <root>
@@ -41,28 +47,23 @@ map. Do not load every child. Always scan frontier titles for overlapping work,
 even for a named node; open likely siblings before proposing scope or options.
 Report overlap so the principal can decide whether to combine or rescope it.
 
-## 2. Choose and claim
+### 2. Choose and claim
 
-```bash
+```text
 soma graph frontier <root>
 soma graph claim <id>
 ```
 
-If the user named a node, use it. Otherwise take the first frontier node in
-order. **Claim before any work** — the assignment is the claim, and it is what
-makes a concurrent session skip the node.
+If the principal named a node, use it. The assignment marks it as in flight so concurrent sessions can skip it.
 
 If the claim reports a lost race, pick another node. The verb re-reads after
 writing rather than assuming it won, so trust what it says.
 
-## 3. Resolve it
+### 3. Resolve it
 
 **Zoom as needed** — `soma graph node <id>` for any related or closed node on
 demand, rather than loading them up front. Invoke the skills the map's Notes
 name. If in doubt, use `/grilling` and `/domain-modeling`.
-
-A HITL node (`propose` / `approve`) resolves only through live exchange with the
-human. Never stand in for their side of it.
 
 Where a constraint touches the options you are weighing, make that **dimension
 visible in them** — cost under a budget constraint, effort under a deadline — so
@@ -73,7 +74,7 @@ alone.
 If resolving this node throws off work of its own, attach that **below this
 node**, never to the map (`references/fog.md`).
 
-## 4. Record the resolution
+### 4. Record the resolution
 
 Read `references/closing.md` first — the close refuses a hollow one, and the
 refusal is easier to avoid than to fix.
@@ -96,7 +97,7 @@ For a HITL node wanting a second opinion, the two-phase `--propose` →
 ratification → `--proposal-comment` sequence stands, and the proposal body is the
 resolution — do not pass both.
 
-## 5. Advance the frontier
+### 5. Advance the frontier
 
 - **Run the necessity test first** (`references/fog.md`): a surfaced item the
   destination's test does not need is one line under **Out of scope**, not a

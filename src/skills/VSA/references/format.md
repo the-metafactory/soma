@@ -113,7 +113,7 @@ Skill("VSA", "extract feature <name> as ephemeral file")
 ```
 
 `Scaffold` with ephemeral mode writes a derived view at
-`MEMORY/WORK/{slug}/_ephemeral/<feature>.md` containing only:
+`<soma-home>/memory/WORK/{slug}/_ephemeral/<feature>.md` containing only:
 
 - Vision and Goal as read-only context
 - relevant Constraints

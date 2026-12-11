@@ -8,12 +8,11 @@ nothing more. Each verb fails with the file's path when a VSA cannot be read.
 `soma vsa check` passes when every section that the VSA's `effort` tier
 requires (table in `references/format.md`) exists and is not empty, and
 exits 1 listing each missing or empty one. `--project` raises the tier to at
-least E3 and also requires Vision Levels 1, 2 and 3. It checks nothing else:
-the anti-criterion, antecedent, granularity, ID-stability and E5 interview
-rules in SKILL.md's Core Rules and `references/format.md` are yours to hold
-when you read the VSA. A failed check blocks
-nothing; at session end Soma logs a `lifecycle.tier-gate-unmet` event for an
-active VSA that fails it.
+least E3 and also requires Vision Levels 1, 2 and 3. Apply the anti-criterion,
+antecedent, granularity, ID-stability and E5 interview rules when reviewing the
+VSA. See [Guards](../SKILL.md#guards) and [the format reference](format.md).
+The check is advisory. At session end Soma logs a `lifecycle.tier-gate-unmet`
+event for an active VSA that fails it.
 
 ## soma vsa append
 

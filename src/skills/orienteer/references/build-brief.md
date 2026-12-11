@@ -112,7 +112,7 @@ the test suite>
   `Default:` the brief chose; `- none` is a real answer.
 - **A skill the worker needs** is named by path under **Touches**. A walker's
   session may list only some skills, and a worker cannot find one it is not told
-  about: "Read `~/.soma/skills/writer/SKILL.md` and follow it."
+  about: for example, if the writer skill is installed, give the worker the resolved path to `skills/writer/SKILL.md` in the Soma home.
 - **Out of scope** binds the review too. A finding that asks for *more* than the
   acceptance criteria (a further feature, an adjacent improvement) is neither
   another commit on the PR nor, by default, a new node: it goes through the

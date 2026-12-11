@@ -7,23 +7,20 @@ metadata:
 
 # The Algorithm
 
+## Ideal result
+
+A run whose VSA criteria each carry recorded evidence in run state before the work is called done.
+
 The Algorithm is Soma's portable execution doctrine. It turns work into a transition from current state to ideal state, captured as a VSA whose criteria are granular, binary, and verifiable.
 
 Prefer the Soma Algorithm harness over freeform execution when it is available. The harness is the deterministic layer; these files are the doctrine and substrate-facing instructions.
 
-## Use
+## Tools
 
-- Read `references/algorithm.md`: what a run must achieve, the verbs and the gates.
-- `Workflows/RunAlgorithm.md` is the CLI help for every verb, generated from `soma algorithm`.
-- Pick a card by task shape from the Playbooks section of the working method, when the soma-pstack pack's `playbooks` skill is installed; name principles from `references/principles.md`.
-- Treat Claude-specific hooks, voice curls, and Claude Code sub-agents as source history, not portable requirements.
+- [Run doctrine](references/algorithm.md) defines the criteria, verbs and gates.
+- [RunAlgorithm](Workflows/RunAlgorithm.md) carries the CLI help generated from `soma algorithm`.
+- [Principles](references/principles.md) names the engineering rules. Pick a card by task shape from the working method's Playbooks section when the soma-pstack pack's `playbooks` skill is installed.
 
-## Triggers
+## Facts and gotchas
 
-- algorithm
-- ideal state
-- VSA
-- ISC
-- verification criteria
-- current state to ideal state
-- substantial build/design/refactor/migration work
+The portable contract is the run state and its gates. Claude Code hooks and subagents are substrate-specific, and voice notifications belong to the source history.
