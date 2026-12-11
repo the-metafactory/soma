@@ -2,7 +2,8 @@ import { mkdtemp, mkdir, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, spyOn, test } from "bun:test";
-import { syncAlgorithmRunFromVsa } from "../src/flows/algorithm-vsa-sync";
+import { promoteAlgorithmRunMemory } from "../src/flows/memory-promotion";
+import { syncAlgorithmRunFromVsa, formatSyncResult } from "../src/flows/algorithm-vsa-sync";
 import { readAlgorithmRunById, writeAlgorithmRun } from "../src/algorithm/algorithm-store";
 import { syncBridgedPlanStep } from "../src/algorithm/algorithm";
 import { getCriteria } from "../src/vsa/vsa-accessors";
@@ -477,7 +478,7 @@ test("missing path is a no-op and never throws", async () => {
   });
 });
 
-test("promote-on-complete records learning and promotes when all criteria pass", async () => {
+test("promote-on-complete passes explicit lesson, trigger and evidence through the shared path", async () => {
   await withSomaHome(async (somaHome, dir) => {
     const vsaPath = await writeVsaFile(
       dir,
@@ -497,6 +498,9 @@ test("promote-on-complete records learning and promotes when all criteria pass",
       somaHome,
       promoteOnComplete: true,
       principalAuthority: true,
+      lesson: "Schema validation keeps malformed network messages out of domain logic.",
+      appliesWhen: "Accepting external input.",
+      evidence: ["ISC-1", "parser.test.ts"],
     });
 
     expect(result.phase).toBe("learn");
@@ -507,7 +511,12 @@ test("promote-on-complete records learning and promotes when all criteria pass",
     expect(run.learning.length).toBeGreaterThan(0);
 
     const promoted = await readFile(result.promotionPath!, "utf8");
-    expect(promoted).toContain("Promote goal");
+    expect(promoted).toContain("# Promote goal");
+    expect(promoted).toContain("Schema validation keeps malformed network messages out of domain logic.");
+    expect(promoted).toContain("## Recall When\n\nAccepting external input.");
+    expect(promoted).toContain("- ISC-1\n- parser.test.ts");
+    expect(promoted).not.toMatch(/## Source (Goal|Criteria|Decisions|Verification)/);
+    expect(promoted).not.toContain("key insight worth keeping");
   });
 });
 
@@ -626,5 +635,51 @@ test("an open BRIDGED plan step caps the sync at EXECUTE instead of discarding t
     // …and it stopped at the gate the bridged step blocks, rather than throwing past it.
     expect(getRunPhase(run)).toBe("execute");
     expect(run.planSteps.find((step) => step.id === stepId)?.status).toBe("open");
+  });
+});
+
+test("sync reports no promotion without a lesson despite learning, then enforces the shared cap", async () => {
+  await withSomaHome(async (somaHome, dir) => {
+    const vsaPath = await writeVsaFile(dir, "explicit-only", vsaMarkdown({
+      slug: "explicit-only", phase: "learn", goal: "Keep lessons bounded",
+      criteria: [{ id: "ISC-1", text: "verified", done: true }],
+      decisions: ["2026-05-29 Implicit decisions must stay in the run."],
+    }));
+    const options = { vsaPath, somaHome, substrate: "codex", promoteOnComplete: true, principalAuthority: true } as const;
+    const first = await syncAlgorithmRunFromVsa(options);
+    expect(first.promoted).toBe(false);
+    expect(formatSyncResult(first)).toContain("requires --lesson");
+    const { run, path } = await readAlgorithmRunById(first.runId!, { somaHome });
+    expect(run.learning.length).toBeGreaterThan(0);
+    expect(run.provenance.some((entry) => entry.operation === "memory.promote")).toBe(false);
+    expect(await Array.fromAsync(new Bun.Glob("**/PROMOTED/*.md").scan({ cwd: somaHome }))).toEqual([]);
+    expect(await Array.fromAsync(new Bun.Glob("**/semantic/*.md").scan({ cwd: somaHome }))).toEqual([]);
+    const missingTrigger = await syncAlgorithmRunFromVsa({ ...options, lesson: "Never promote implicit decisions." });
+    expect(missingTrigger.promotionReason).toContain("--applies-when");
+    const missingEvidence = await syncAlgorithmRunFromVsa({ ...options, lesson: "Never promote implicit decisions.", appliesWhen: "Completing runs." });
+    expect(missingEvidence.promotionReason).toContain("--evidence");
+    for (const [index, detail] of [
+      { title: "Atomic settings", lesson: "Write replacement configuration into a temporary sibling file and rename it only after serialization succeeds, so interrupted updates preserve the last readable version.", appliesWhen: "Persisting settings during concurrent reads.", evidence: ["config.test.ts"] },
+      { title: "Subprocess termination", lesson: "The component that starts a child process must also own cancellation cleanup and await termination, so aborted requests release descriptors and cannot leave subprocesses running.", appliesWhen: "Cancelling a request with a child process.", evidence: ["process.test.ts"] },
+    ].entries()) {
+      await promoteAlgorithmRunMemory({ somaHome, fromRun: run.id, store: index === 0 ? "learning" : "knowledge", principalAuthority: true, ...detail });
+    }
+    const { runSomaCli } = await import("../src/cli");
+    const args = ["algorithm", "sync-from-isa", "--isa", vsaPath, "--soma-home", somaHome, "--substrate", "codex",
+      "--promote-on-complete", "--principal-authority", "--lesson",
+      "Validate incoming network messages against their schema before passing them into domain logic, so malformed payloads produce useful errors at the boundary that received them.",
+      "--applies-when", "Accepting websocket payloads.", "--evidence", "ISC-1", "--evidence", "parser.test.ts"];
+    const promoted = await runSomaCli(args);
+    expect(promoted).toContain("promoted: ");
+    expect(promoted).not.toContain("promoted: no");
+    const { run: after } = await readAlgorithmRunById(run.id, { somaHome });
+    expect(after.provenance.filter((entry) => entry.operation === "memory.promote")).toHaveLength(3);
+    const runBefore = await readFile(path, "utf8");
+    const { somaMemoryEventsPath } = await import("../src/events/index");
+    const eventsBefore = await readFile(somaMemoryEventsPath(somaHome), "utf8");
+    const fourth = await runSomaCli(args);
+    expect(fourth).toContain(`Algorithm run ${run.id} has reached the cap of 3`);
+    expect(await readFile(path, "utf8")).toBe(runBefore);
+    expect(await readFile(somaMemoryEventsPath(somaHome), "utf8")).toBe(eventsBefore);
   });
 });

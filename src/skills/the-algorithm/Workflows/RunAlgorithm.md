@@ -130,5 +130,5 @@ Usage: soma algorithm resume --id <run-id> --until-phase <phase> [--substrate <i
 ## `algorithm sync-from-isa`
 
 ```text
-Usage: soma algorithm sync-from-isa --isa <path> --substrate <id> [--soma-home <dir>] [--home-dir <dir>] [--promote-on-complete] [--principal-authority]. --promote-on-complete requires --principal-authority (a deliberate, logged escalation) to mint the promotion's principal-trust durable note — omitting it refuses (fail-closed).
+Usage: soma algorithm sync-from-isa --isa <path> --substrate <id> [--soma-home <dir>] [--home-dir <dir>] [--promote-on-complete] [--principal-authority] [--lesson <text>] [--applies-when <text>] [--evidence <pointer> ...]. --promote-on-complete requires --principal-authority (a deliberate, logged escalation) to mint the promotion's principal-trust durable note — omitting it refuses (fail-closed). Promotion requires an explicit lesson (at most 600 characters), recall trigger and evidence; at most 3 lessons per run across all stores.
 ```

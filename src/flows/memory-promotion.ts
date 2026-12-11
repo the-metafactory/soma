@@ -13,7 +13,6 @@ import {
   type WritableNoteType,
 } from "../memory/index";
 import { getCriteria, getGoal } from "../vsa/index";
-import { getRunPhase } from "../algorithm/algorithm-lifecycle";
 import { SOMA_MEMORY_PROMOTION_STORE_DIRS } from "../core/index";
 import type { SubstrateId } from "../core/types";
 import type { SomaMemoryPromotionOptions, SomaMemoryPromotionResult } from "./types";
@@ -98,24 +97,28 @@ function promotionNoteType(store: SomaMemoryPromotionStore): WritableNoteType {
   return SOMA_MEMORY_BACKFILL_TYPE_MAP[SOMA_MEMORY_PROMOTION_STORE_DIRS[store]] ?? "semantic";
 }
 
-function checkedCriteria(run: AlgorithmRun): string[] {
-  return getCriteria(run.vsa).map((criterion) => {
-    const mark = criterion.status === "passed" ? "x" : criterion.status === "dropped" ? "-" : " ";
-    const verification = criterion.verification ? ` Evidence: ${criterion.verification}` : "";
-    return `- [${mark}] ${criterion.id}: ${criterion.text}${verification}`;
-  });
-}
+const MAX_PROMOTIONS_PER_RUN = 3;
+const MAX_LESSON_CHARACTERS = 600;
 
-function promotionLesson(run: AlgorithmRun, explicitLesson?: string): string {
-  if (explicitLesson?.trim()) return explicitLesson.trim();
-
-  const learned = run.learning.at(-1)?.text;
-  if (learned) return learned;
-
-  const decision = run.decisions.at(-1)?.text;
-  if (decision) return decision;
-
-  return getGoal(run.vsa) ?? "";
+function validatePromotionLesson(
+  run: AlgorithmRun,
+  options: Partial<Pick<SomaMemoryPromotionOptions, "lesson" | "appliesWhen" | "evidence">>,
+) {
+  const lesson = options.lesson?.trim();
+  const appliesWhen = options.appliesWhen?.trim();
+  const evidence = options.evidence?.map((pointer) => pointer.trim());
+  if (!lesson) throw new Error("Soma memory promotion requires --lesson; no implicit lesson is promoted.");
+  if (!appliesWhen) throw new Error("Soma memory promotion requires --applies-when.");
+  if (!evidence?.length || evidence.some((pointer) => !pointer)) {
+    throw new Error("Soma memory promotion requires at least one non-empty --evidence pointer.");
+  }
+  if (lesson.length > MAX_LESSON_CHARACTERS) {
+    throw new Error(`Soma memory promotion --lesson must be at most ${MAX_LESSON_CHARACTERS} characters.`);
+  }
+  if (lesson.toLowerCase() === getGoal(run.vsa)?.trim().toLowerCase()) {
+    throw new Error(`Soma memory promotion --lesson must differ from the goal of run ${run.id}.`);
+  }
+  return { lesson, appliesWhen, evidence };
 }
 
 function hasPromotionVerification(run: AlgorithmRun): boolean {
@@ -128,7 +131,8 @@ function renderPromotionContent(input: {
   title: string;
   store: SomaMemoryPromotionStore;
   lesson: string;
-  appliesWhen?: string;
+  appliesWhen: string;
+  evidence: string[];
   timestamp: string;
 }): string {
   return [
@@ -136,10 +140,7 @@ function renderPromotionContent(input: {
     "",
     `Promoted: ${input.timestamp}`,
     `Store: ${input.store}`,
-    `Source run: ${input.run.id}`,
-    `Source path: ${input.runPath}`,
-    `Phase: ${getRunPhase(input.run)}`,
-    `Effort: ${input.run.effort}`,
+    `Source run: [${input.run.id}](${input.runPath})`,
     "",
     "## Durable Lesson",
     "",
@@ -147,23 +148,11 @@ function renderPromotionContent(input: {
     "",
     "## Recall When",
     "",
-    input.appliesWhen?.trim() ?? "Recall when similar work, decisions, or relationship context appears.",
+    input.appliesWhen,
     "",
-    "## Source Goal",
+    "## Evidence",
     "",
-    getGoal(input.run.vsa) ?? "",
-    "",
-    "## Source Criteria",
-    "",
-    ...checkedCriteria(input.run),
-    "",
-    "## Source Decisions",
-    "",
-    ...(input.run.decisions.length > 0 ? input.run.decisions.map((entry) => `- ${entry.timestamp} ${entry.text}`) : ["No decisions recorded."]),
-    "",
-    "## Source Verification",
-    "",
-    ...(input.run.verification.length > 0 ? input.run.verification.map((entry) => `- ${entry.timestamp} ${entry.text}`) : ["No verification recorded."]),
+    ...input.evidence.map((pointer) => `- ${pointer}`),
   ].join("\n");
 }
 
@@ -255,7 +244,6 @@ async function promoteAlgorithmRunMemoryInternal(options: PromotionOptions): Pro
   const somaHome = paths.root();
   const timestamp = options.timestamp ?? new Date().toISOString();
   const { path: sourceRunPath, run } = await readAlgorithmRunById(options.fromRun, { somaHome });
-  const lesson = promotionLesson(run, options.lesson);
 
   if (!hasPromotionVerification(run)) {
     throw new Error(`Algorithm run ${run.id} has no verification evidence or passed criteria; refusing memory promotion.`);
@@ -265,6 +253,12 @@ async function promoteAlgorithmRunMemoryInternal(options: PromotionOptions): Pro
     throw new Error(
       "Soma memory promotion requires --principal-authority (a deliberate, logged escalation) to mint a principal-trust durable note; the option was not provided.",
     );
+  }
+
+  const lesson = validatePromotionLesson(run, options);
+  const promotionCount = run.provenance.filter((entry) => entry.operation === "memory.promote").length;
+  if (promotionCount >= MAX_PROMOTIONS_PER_RUN) {
+    throw new Error(`Algorithm run ${run.id} has reached the cap of ${MAX_PROMOTIONS_PER_RUN} memory promotions across all stores.`);
   }
 
   const promotedDir = paths.promoted(options.store);
@@ -278,8 +272,7 @@ async function promoteAlgorithmRunMemoryInternal(options: PromotionOptions): Pro
     runPath: sourceRunPath,
     title: options.title,
     store: options.store,
-    lesson,
-    appliesWhen: options.appliesWhen,
+    ...lesson,
     timestamp,
   })}\n`;
 

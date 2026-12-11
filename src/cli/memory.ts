@@ -167,9 +167,10 @@ export const MEMORY_COMMAND_HELP: { usage: string; subcommands: Record<MemoryAct
       "appends one `memory.recall` journal event per call for the retrieval-quality audit probe (`soma memory audit`).",
     promote:
       "Usage: soma memory promote --from-run <run-id> --store <learning|knowledge|relationship|work> --title <text> " +
-      "--principal-authority [--lesson <text>] [--applies-when <text>] [--substrate <s>] [--home-dir <dir>] [--soma-home <dir>]. " +
+      "--principal-authority --lesson <text> --applies-when <text> --evidence <pointer> [--evidence <pointer> ...] [--substrate <s>] [--home-dir <dir>] [--soma-home <dir>]. " +
       "--principal-authority is required: promotion mints a principal-trust durable note, a deliberate, logged escalation " +
-      "(same surface as `soma memory write --principal-authority`); omitting it refuses the promotion (fail-closed).",
+      "(same surface as `soma memory write --principal-authority`); omitting it refuses the promotion (fail-closed). " +
+      "Each lesson is one claim of at most 600 characters with a recall trigger and evidence; at most 3 promotions per source run across all stores.",
     write:
       "Usage: soma memory write --trigger <principal-correction|import> --body <text> " +
       "(create: --id <slug> --type <semantic|procedural> [--force | --upsert]) " +
@@ -702,6 +703,10 @@ function parseMemoryPromoteArgs(args: string[]): SomaMemoryPromotionOptions {
         options.appliesWhen = readOption(args, index, arg);
         index += 1;
         break;
+      case "--evidence":
+        (options.evidence ??= []).push(readOption(args, index, arg));
+        index += 1;
+        break;
       case "--principal-authority":
         options.principalAuthority = true;
         break;
@@ -714,6 +719,9 @@ function parseMemoryPromoteArgs(args: string[]): SomaMemoryPromotionOptions {
   if (!options.fromRun) missing.push("--from-run");
   if (!options.store) missing.push("--store");
   if (!options.title) missing.push("--title");
+  if (!options.lesson?.trim()) missing.push("--lesson");
+  if (!options.appliesWhen?.trim()) missing.push("--applies-when");
+  if (!options.evidence?.length || options.evidence.some((pointer) => !pointer.trim())) missing.push("--evidence");
   if (missing.length > 0) {
     throw new Error(`soma memory promote is missing required option(s): ${missing.join(", ")}.`);
   }

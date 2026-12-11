@@ -45,17 +45,18 @@ import { datePrefixSlug } from "../core/index";
 import { getRunPhase } from "../algorithm/algorithm-lifecycle";
 import { getCriteria, getDecisions, getGoal, isClosedCriterion, parseVsa, serializeVsa, type VerificationStateArtifact, type Checkpoint } from "../vsa/index";
 import { _promoteAlgorithmRunMemoryWithCallback } from "./memory-promotion";
+import type { SomaMemoryPromotionOptions } from "./types";
 import type { AlgorithmPhase, SubstrateId } from "../core/types";
 import type { AlgorithmPlanStep, AlgorithmRun } from "../algorithm/types";
 
-export interface SyncAlgorithmRunFromVsaOptions {
+export interface SyncAlgorithmRunFromVsaOptions extends Partial<Pick<SomaMemoryPromotionOptions, "lesson" | "appliesWhen" | "evidence">> {
   /** Absolute path to the VSA markdown file. */
   vsaPath: string;
   /** Substrate id to tag the run + events with. */
   substrate: SubstrateId;
   homeDir?: string;
   somaHome?: string;
-  /** When set and the VSA is complete, promote learning to the knowledge store. */
+  /** When set and the VSA is complete, promote an explicit lesson to the knowledge store. */
   promoteOnComplete?: boolean;
   /**
    * Deliberate-escalation gate forwarded to `promoteAlgorithmRunMemory` when
@@ -81,6 +82,7 @@ export interface SyncAlgorithmRunFromVsaResult {
   criteriaTotal: number;
   promoted: boolean;
   promotionPath: string | null;
+  promotionReason: string | null;
 }
 
 const PHASE_ORDER: AlgorithmPhase[] = ["observe", "think", "plan", "build", "execute", "verify", "learn", "complete"];
@@ -107,6 +109,7 @@ function noopResult(slug: string | null = null): SyncAlgorithmRunFromVsaResult {
     criteriaTotal: 0,
     promoted: false,
     promotionPath: null,
+    promotionReason: null,
   };
 }
 
@@ -553,7 +556,8 @@ async function syncAlgorithmRunFromVsaInner(
   // 4. Optional promote-on-complete.
   let promoted = false;
   let promotionPath: string | null = null;
-  if (options.promoteOnComplete === true && (allClosed || atLearn) && run.learning.length > 0) {
+  let promotionReason: string | null = null;
+  if (options.promoteOnComplete === true && (allClosed || atLearn)) {
     try {
       const result = await _promoteAlgorithmRunMemoryWithCallback(
         {
@@ -561,6 +565,9 @@ async function syncAlgorithmRunFromVsaInner(
           fromRun: run.id,
           store: "knowledge",
           title: getGoal(isa) ?? slug,
+          lesson: options.lesson ?? "",
+          appliesWhen: options.appliesWhen ?? "",
+          evidence: options.evidence ?? [],
           substrate: options.substrate,
           timestamp,
           principalAuthority: options.principalAuthority === true,
@@ -581,6 +588,7 @@ async function syncAlgorithmRunFromVsaInner(
       // `promotionState.becameDurable` is true — re-throw so the outer catch
       // surfaces it to the caller instead of swallowing it here.
       if (promotionState.becameDurable) throw error;
+      promotionReason = error instanceof Error ? error.message : String(error);
     }
   }
 
@@ -595,6 +603,7 @@ async function syncAlgorithmRunFromVsaInner(
     criteriaTotal: finalCriteria.length,
     promoted,
     promotionPath,
+    promotionReason,
   };
 }
 
@@ -623,5 +632,6 @@ export function formatSyncResult(result: SyncAlgorithmRunFromVsaResult): string 
     `criteria: ${result.criteriaPassed}/${result.criteriaTotal} passed`,
     `state: ${result.created ? "created" : result.noop ? "no-op (unchanged)" : "resumed"}`,
     `promoted: ${result.promoted ? (result.promotionPath ?? "yes") : "no"}`,
+    ...(result.promotionReason ? [`promotion reason: ${result.promotionReason}`] : []),
   ].join("\n");
 }

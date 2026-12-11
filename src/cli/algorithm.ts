@@ -112,8 +112,8 @@ export const ALGORITHM_COMMAND_HELP: { usage: string; subcommands: Record<Algori
     advance: "Usage: soma algorithm advance --id <run-id> [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>]",
     resume: "Usage: soma algorithm resume --id <run-id> --until-phase <phase> [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>]",
     "sync-from-isa":
-      "Usage: soma algorithm sync-from-isa --isa <path> --substrate <id> [--soma-home <dir>] [--home-dir <dir>] [--promote-on-complete] [--principal-authority]. " +
-      "--promote-on-complete requires --principal-authority (a deliberate, logged escalation) to mint the promotion's principal-trust durable note — omitting it refuses (fail-closed).",
+      "Usage: soma algorithm sync-from-isa --isa <path> --substrate <id> [--soma-home <dir>] [--home-dir <dir>] [--promote-on-complete] [--principal-authority] [--lesson <text>] [--applies-when <text>] [--evidence <pointer> ...]. " +
+      "--promote-on-complete requires --principal-authority (a deliberate, logged escalation) to mint the promotion's principal-trust durable note — omitting it refuses (fail-closed). Promotion requires an explicit lesson (at most 600 characters), recall trigger and evidence; at most 3 lessons per run across all stores.",
   },
 };
 
@@ -168,6 +168,9 @@ interface AlgorithmCliOptions {
   render?: boolean;
   vsaPath?: string;
   promoteOnComplete?: boolean;
+  lesson?: string;
+  appliesWhen?: string;
+  promotionEvidence?: string[];
   principalAuthority?: boolean;
   missedEarlyStep?: string;
   missedVerifyOrParallel?: string;
@@ -594,7 +597,11 @@ export function parseAlgorithmArgs(args: string[]): ParsedAlgorithmArgs {
         index += 1;
         break;
       case "--evidence":
-        options.evidence = readOption(rest, index, arg);
+        if (action === "sync-from-isa") {
+          (options.promotionEvidence ??= []).push(readOption(rest, index, arg));
+        } else {
+          options.evidence = readOption(rest, index, arg);
+        }
         index += 1;
         break;
       case "--evidence-kind":
@@ -629,6 +636,16 @@ export function parseAlgorithmArgs(args: string[]): ParsedAlgorithmArgs {
         break;
       case "--isa":
         options.vsaPath = readOption(rest, index, arg);
+        index += 1;
+        break;
+      case "--lesson":
+        if (action !== "sync-from-isa") throw new Error("--lesson is only valid for sync-from-isa.");
+        options.lesson = readOption(rest, index, arg);
+        index += 1;
+        break;
+      case "--applies-when":
+        if (action !== "sync-from-isa") throw new Error("--applies-when is only valid for sync-from-isa.");
+        options.appliesWhen = readOption(rest, index, arg);
         index += 1;
         break;
       case "--promote-on-complete":
@@ -1316,6 +1333,9 @@ export async function runAlgorithmCli(
       homeDir: options.homeDir,
       somaHome: options.somaHome,
       promoteOnComplete: options.promoteOnComplete === true,
+      lesson: options.lesson,
+      appliesWhen: options.appliesWhen,
+      evidence: options.promotionEvidence,
       principalAuthority: options.principalAuthority === true,
       env,
     });
