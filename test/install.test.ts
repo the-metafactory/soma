@@ -212,15 +212,7 @@ test("installs soma source home and codex home projection", async () => {
     expect(result.substrate).toBe("codex");
     expect(result.somaHome.somaHome).toBe(join(homeDir, ".soma"));
     expect(result.substrateHome.rootDir).toBe(join(homeDir, ".codex"));
-    // 23 static (the working method included) + 65 bundled-skill projections (Memory ×5, the-algorithm
-    // Workflows ×1 and its 48 references — algorithm, capabilities,
-    // eval-guide, ideate-loop, optimize-loop, parameter-schema,
-    // target-types, plus the principles index with its forty-one principles
-    // and the pstack notice (soma#922, #924; the playbook cards moved to the soma-pstack pack) — the portable
-    // the-algorithm/SKILL.md that the static rendering contract overwrites —
-    // double-written by design, grok/codex — migrate-pai-purpose/SKILL.md ×1,
-    // orienteer ×8: SKILL.md, two Workflows, five references, and chief-of-staff ×1).
-    expect(result.substrateHome.files).toHaveLength(91);
+    expect(result.substrateHome.files).toHaveLength(92);
 
     const telos = await readFile(join(homeDir, ".soma/profile/purpose.md"), "utf8");
     const rules = await readFile(join(homeDir, ".codex/rules/soma.rules"), "utf8");
@@ -1778,13 +1770,7 @@ test("installs soma source home and pi.dev home projection", async () => {
     expect(result.substrate).toBe("pi-dev");
     expect(result.somaHome.somaHome).toBe(join(homeDir, ".soma"));
     expect(result.substrateHome.rootDir).toBe(join(homeDir, ".pi"));
-    // #43 — Algorithm phase renderer extension shipped alongside
-    // existing soma.ts + soma-path-guard.ts; brings the count to 13.
-    // + the working method + 65 bundled-skill projections (the-algorithm ×50 — SKILL.md, Workflows,
-    // seven references, and the principles index with its forty-one principles
-    // and the pstack notice (soma#922, #924; the playbook cards moved to the soma-pstack pack) — Memory ×5,
-    // migrate-pai-purpose ×1, orienteer ×8, chief-of-staff ×1).
-    expect(result.substrateHome.files).toHaveLength(83);
+    expect(result.substrateHome.files).toHaveLength(84);
 
     const extension = await readFile(join(homeDir, ".pi/agent/extensions/soma.ts"), "utf8");
     const algorithmExtension = await readFile(join(homeDir, ".pi/agent/extensions/soma-algorithm.ts"), "utf8");

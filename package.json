@@ -19,6 +19,7 @@
     "check:skills": "bun scripts/check-skills.ts",
     "check:suppressions": "bun scripts/check-suppressions.ts",
     "test": "bun test --timeout=60000 --parallel=6",
+    "test:timings": "bun scripts/test-timings.ts",
     "test:portability": "bun test test/portability-ci.test.ts",
     "check-skill-version": "bun scripts/check-skill-version.ts",
     "check-release-privacy": "bun scripts/check-release-privacy.ts",

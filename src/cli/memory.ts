@@ -1,9 +1,11 @@
+import { cancelMemoryIntention, listMemoryIntentions, writeMemoryIntention, type CancelMemoryIntentionOptions, type ListMemoryIntentionsOptions, type WriteMemoryIntentionOptions } from "../memory/index";
 import { auditMemory, consolidateMemory, rebuildMemoryIndex, recallMemory, resurfaceMemoryNote, runMemoryBackfill, searchSomaMemory, verifyMemoryNote, writeMemoryAction, writeMemoryNote, writeSessionDigest } from "../memory/index";
 import { promoteAlgorithmRunMemory, reprojectSubstrateMemoryProjection, type ReprojectSubstrateMemoryProjectionResult } from "../flows/index";
 import { WRITABLE_NOTE_TYPES, isWritableNoteType, sanitizeNoteText, SOMA_MEMORY_ACTION_APPROVALS } from "../memory/index";
 import { SOMA_MEMORY_PROMOTION_STORES } from "../core/index";
 import type { SomaMemoryPromotionOptions, SomaMemoryPromotionResult } from "../flows/types";
 import type { SubstrateId } from "../core/types";
+import type { SomaFeedbackActor } from "../events/index";
 import type {
   SomaMemoryActionApproval,
   SomaMemoryActionOptions,
@@ -128,7 +130,12 @@ export interface ParsedMemoryBackfillArgs {
   options: SomaMemoryBackfillOptions;
 }
 
+type MemoryIntendCliOptions = Omit<WriteMemoryIntentionOptions, "actor">;
+
 export type ParsedMemoryArgs =
+  | { command: "memory"; action: "intend"; options: MemoryIntendCliOptions }
+  | { command: "memory"; action: "intentions"; options: ListMemoryIntentionsOptions }
+  | { command: "memory"; action: "cancel-intention"; options: CancelMemoryIntentionOptions }
   | ParsedMemorySearchArgs
   | ParsedMemoryRecallArgs
   | ParsedMemoryPromoteArgs
@@ -143,12 +150,15 @@ export type ParsedMemoryArgs =
   | ParsedMemoryAuditArgs
   | ParsedMemoryBackfillArgs;
 
-const MEMORY_ACTIONS = ["search", "recall", "promote", "write", "verify", "used", "reindex", "reproject", "digest", "action", "consolidate", "audit", "backfill"] as const;
+const MEMORY_ACTIONS = ["intend", "intentions", "cancel-intention", "search", "recall", "promote", "write", "verify", "used", "reindex", "reproject", "digest", "action", "consolidate", "audit", "backfill"] as const;
 type MemoryAction = (typeof MEMORY_ACTIONS)[number];
 
 export const MEMORY_COMMAND_HELP: { usage: string; subcommands: Record<MemoryAction, string> } = {
-  usage: "Usage: soma memory <search|recall|promote|write|verify|used|reindex|reproject|digest|action|consolidate|audit|backfill> ...",
+  usage: "Usage: soma memory <intend|intentions|cancel-intention|search|recall|promote|write|verify|used|reindex|reproject|digest|action|consolidate|audit|backfill> ...",
   subcommands: {
+    intend: "Usage: soma memory intend --trigger <phrase> [--trigger <phrase> ...] --body <text> --origin <principal|assistant> (--project <key> | --global) [--expires <YYYY-MM-DD>] [--home-dir <dir>] [--soma-home <dir>]. Interactive sessions only; assistant intentions expire within 30 days and have a cap of 10 live entries.",
+    intentions: "Usage: soma memory intentions [--all] [--home-dir <dir>] [--soma-home <dir>]. Lists live intentions, or every intention with its state.",
+    "cancel-intention": "Usage: soma memory cancel-intention <id> [--session <id>] [--home-dir <dir>] [--soma-home <dir>]. Appends cancellation without editing the intention file.",
     search: "Usage: soma memory search [query] [--query <text>] [--limit <n>] [--home-dir <dir>] [--soma-home <dir>]",
     recall:
       "Usage: soma memory recall <query> [--query <text>] [--limit <n>] [--home-dir <dir>] [--soma-home <dir>]. " +
@@ -236,6 +246,12 @@ export function parseMemoryArgs(args: string[]): ParsedMemoryArgs {
   }
 
   switch (action) {
+    case "intend":
+      return { command, action, options: parseMemoryIntendArgs(rest) };
+    case "intentions":
+      return { command, action, options: parseMemoryIntentionsArgs(rest) };
+    case "cancel-intention":
+      return { command, action, options: parseMemoryCancelIntentionArgs(rest) };
     case "search":
       return { command, action, options: parseMemorySearchArgs(rest) };
     case "recall":
@@ -263,6 +279,63 @@ export function parseMemoryArgs(args: string[]): ParsedMemoryArgs {
     case "backfill":
       return { command, action, options: parseMemoryBackfillArgs(rest) };
   }
+}
+
+function consumeIntentionHomeOption(args: string[], index: number, options: MemoryReindexOptions): boolean {
+  const arg = args[index];
+  if (arg === "--home-dir") options.homeDir = readOption(args, index, arg);
+  else if (arg === "--soma-home") options.somaHome = readOption(args, index, arg);
+  else return false;
+  return true;
+}
+
+function parseMemoryIntendArgs(args: string[]): MemoryIntendCliOptions {
+  const options: Partial<MemoryIntendCliOptions> & { triggers: string[] } = { triggers: [] };
+  for (let index = 0; index < args.length; index += 1) {
+    if (consumeIntentionHomeOption(args, index, options)) { index += 1; continue; }
+    const arg = args[index];
+    switch (arg) {
+      case "--trigger": options.triggers.push(readOption(args, index++, arg)); break;
+      case "--body": options.body = readOption(args, index++, arg); break;
+      case "--origin": {
+        const origin = readOption(args, index++, arg);
+        if (origin !== "principal" && origin !== "assistant") throw new Error("--origin must be principal or assistant.");
+        options.origin = origin;
+        break;
+      }
+      case "--project": options.project = readOption(args, index++, arg); break;
+      case "--global": options.global = true; break;
+      case "--expires": options.expires = readOption(args, index++, arg); break;
+      default: throw new Error(MEMORY_COMMAND_HELP.subcommands.intend);
+    }
+  }
+  const { body, origin } = options;
+  if (body === undefined || origin === undefined) throw new Error(MEMORY_COMMAND_HELP.subcommands.intend);
+  return { ...options, body, origin };
+}
+
+function parseMemoryIntentionsArgs(args: string[]): ListMemoryIntentionsOptions {
+  const options: ListMemoryIntentionsOptions = {};
+  for (let index = 0; index < args.length; index += 1) {
+    if (consumeIntentionHomeOption(args, index, options)) { index += 1; continue; }
+    if (args[index] === "--all") options.all = true;
+    else throw new Error(MEMORY_COMMAND_HELP.subcommands.intentions);
+  }
+  return options;
+}
+
+function parseMemoryCancelIntentionArgs(args: string[]): CancelMemoryIntentionOptions {
+  const options: Partial<CancelMemoryIntentionOptions> = {};
+  for (let index = 0; index < args.length; index += 1) {
+    if (consumeIntentionHomeOption(args, index, options)) { index += 1; continue; }
+    const arg = args[index];
+    if (arg === "--session") options.sessionId = readOption(args, index++, arg);
+    else if (!arg.startsWith("-") && options.id === undefined) options.id = arg;
+    else throw new Error(MEMORY_COMMAND_HELP.subcommands["cancel-intention"]);
+  }
+  const { id } = options;
+  if (!id) throw new Error(MEMORY_COMMAND_HELP.subcommands["cancel-intention"]);
+  return { ...options, id };
 }
 
 function parseMemoryBackfillArgs(args: string[]): SomaMemoryBackfillOptions {
@@ -919,8 +992,27 @@ function parseMemoryUsedArgs(args: string[]): SomaMemoryResurfaceOptions {
   return options as SomaMemoryResurfaceOptions;
 }
 
+export function memoryIntentionActor(env: NodeJS.ProcessEnv = process.env, headless = false): SomaFeedbackActor {
+  return env.RANGER_JOURNAL_PATH ? "automated"
+    : headless || env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk-") ? "sdk" : "interactive";
+}
+
 export async function runMemoryCli(parsed: ParsedMemoryArgs): Promise<string> {
   switch (parsed.action) {
+    case "intend": {
+      const intention = await writeMemoryIntention({ ...parsed.options, actor: memoryIntentionActor() });
+      return `Remembered intention ${intention.id} (${intention.origin}) for ${intention.triggers.map((phrase) => JSON.stringify(phrase)).join(", ")}; cancel with: soma memory cancel-intention ${intention.id}`;
+    }
+    case "intentions": {
+      const intentions = await listMemoryIntentions(parsed.options);
+      return intentions.length === 0 ? (parsed.options.all ? "No intentions." : "No live intentions.") : intentions.map((entry) =>
+        `${entry.id} [${entry.state}] (${entry.origin}, ${entry.global ? "global" : entry.project}, expires ${entry.expires}) ${entry.triggers.map((phrase) => JSON.stringify(phrase)).join(", ")}: ${JSON.stringify(entry.body)}`,
+      ).join("\n");
+    }
+    case "cancel-intention": {
+      const result = await cancelMemoryIntention(parsed.options);
+      return result.cancelled ? `Cancelled intention ${result.id}.` : `Intention ${result.id} is already retired.`;
+    }
     case "promote":
       return formatMemoryPromotionResult(await promoteAlgorithmRunMemory(parsed.options));
     case "write":
