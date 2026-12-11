@@ -203,7 +203,7 @@ function isPathToken(token: string): boolean {
   return token.includes("://") || /^[/~.]/.test(token) || /^[^/]*\.[a-z]{2,}\//i.test(token);
 }
 /** A clause ends at sentence punctuation or a table cell border. */
-const CLAUSE_END = /[.;!?|](?=\s|$)|\|/g;
+const CLAUSE_END = /[.;!?](?=\s|$)|\|/g;
 const FLAG_BEFORE = /(?:^|[\s"'`(])--?[A-Za-z][\w-]*[ =]\s*["'`]?$/;
 const ASSIGN_BEFORE = /=\s*["'`]?$/;
 /** `key: value` in code, or `"key": value` anywhere. */
@@ -214,6 +214,11 @@ const MODEL_COLUMN = /\b(?:models?|tier)\b/i;
 /** The cells of a markdown table row, outer pipes optional. */
 function tableCells(line: string): string[] {
   return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|");
+}
+
+/** The columns of a table header row that name a model or tier. */
+function modelColumnsOf(header: string): ReadonlySet<number> {
+  return new Set(tableCells(header).flatMap((cell, column) => (MODEL_COLUMN.test(cell.replace(/[*_`]/g, "")) ? [column] : [])));
 }
 
 /** The 0-based cell of a table row that holds the character at offset. */
@@ -682,7 +687,7 @@ function scanMarkdown(text: string, isSkillFile: boolean, kinds: ReadonlySet<Ski
     // A table starts at a header row followed by a separator row and runs while lines hold a pipe.
     if (fence || !line.includes("|")) modelColumns = null;
     else if (!isTableSeparator(line) && isTableSeparator(lines[index + 1] ?? "")) {
-      modelColumns = new Set(tableCells(line).flatMap((cell, column) => (MODEL_COLUMN.test(cell.replace(/[*_`]/g, "")) ? [column] : [])));
+      modelColumns = modelColumnsOf(line);
     }
     const model = routeNotesLevel !== null ? null : modelChoice(line, fence !== null, modelColumns);
     if (model) report(index, "model-name", `model name "${model}" chosen outside a Route notes section`);
