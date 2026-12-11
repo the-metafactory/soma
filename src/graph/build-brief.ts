@@ -8,14 +8,34 @@ const REPOSITORY_LINE = /^Repository:[\t ]*([\w.-]+(?:\/[\w.-]+)+)/gm;
 
 const COMMENT = /<!--[\s\S]*?-->/g;
 
-/** The visible text of an HTML block, without what `prose` drops from Markdown. */
+const HIDDEN_ELEMENT = /^(?:pre|blockquote|h[1-6]|script|style)$/;
+const LINE_ELEMENT = /^(?:br|p|div|li|tr|summary|details)$/;
+
+/**
+ * The visible text of an HTML block, without what `prose` drops from Markdown.
+ * An HTML parser finds the tag boundaries, since a quoted attribute may hold
+ * `>`, `<!--` or a tag.
+ */
 function htmlText(block: string): string {
-  const text = block
-    // A block comment that is never closed hides the rest of its block.
-    .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
-    .replace(/<(pre|blockquote|h[1-6]|script|style)\b[\s\S]*?(?:<\/\1>|$)/gi, "")
-    .replace(/<\/?(?:br|p|div|li|tr|summary|details)\b[^>]*>/gi, "\n")
-    .replace(/<\/?[a-z][^>]*>/gi, "")
+  const text = new HTMLRewriter()
+    .on("*", {
+      element(element) {
+        if (HIDDEN_ELEMENT.test(element.tagName)) {
+          element.remove();
+          return;
+        }
+        if (LINE_ELEMENT.test(element.tagName)) {
+          element.before("\n");
+          // `<br>` has no end tag to write after.
+          if (element.tagName !== "br") element.after("\n");
+        }
+        element.removeAndKeepContent();
+      },
+    })
+    .onDocument({ comments: (comment) => { comment.remove(); } })
+    .transform(block)
+    // An end tag that opened in an earlier block belongs to no element here.
+    .replace(/<\/[a-z][^<>]*>/gi, "\n")
     .replace(/^[\t ]+/gm, "");
   return `${text}\n`;
 }

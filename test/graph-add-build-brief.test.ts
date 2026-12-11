@@ -245,6 +245,10 @@ test.each([
   ["a later paragraph of a list item", `- src/graph\n\n  Repository: ${FOREIGN}`],
   ["an HTML paragraph", `<p>\nRepository: ${FOREIGN}\n</p>`],
   ["a one-line HTML paragraph", `<p>Repository: ${FOREIGN}</p>`],
+  ["an HTML paragraph with > in an attribute", `<p title="a > b">Repository: ${FOREIGN}</p>`],
+  ["an HTML paragraph with a comment opener in an attribute", `<p title="<!--">Repository: ${FOREIGN}</p>`],
+  ["an HTML paragraph with a code tag in an attribute", `<p title='<pre>'>Repository: ${FOREIGN}</p>`],
+  ["a line after a stray end tag", `</div>Repository: ${FOREIGN}`],
   ["an HTML block after a comment", `<!-- note --> Repository: ${FOREIGN}`],
 ])("a Repository line in %s is declared", (_name, touched) => {
   expect(declaredRepositories(`## Touches\n\n${touched}\n`)).toEqual([FOREIGN]);
