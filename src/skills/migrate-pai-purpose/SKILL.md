@@ -26,7 +26,7 @@ After a PAI migration, `purpose.md` holds only the four Purpose fields in a few 
   For related notes, add `--links` with comma-separated sibling IDs.
 
 - `soma precompact capture --session-id x` or a startup-context read shows the parsed `Mission:`. Verify the mission against the curated text before reprojecting.
-- `soma memory reindex` rebuilds `$SOMA_HOME/memory/INDEX.md`. Check that eligible principal-trust notes have pointers. `soma memory search --query "conditional yes"` or `soma memory recall "conditional yes"` can verify a note on that topic. Choose a query that matches the imported subject.
+- `soma memory reindex` rebuilds `$SOMA_HOME/memory/INDEX.md`. Check that eligible principal-trust notes have pointers. Use `soma memory recall "<topic>"` for each imported category. Confirm the returned note ID matches the one you wrote and its source-of-truth pointer resolves to the imported snapshot.
 - `soma reproject <substrate>` refreshes the substrate's projected memory pointers. On Claude Code, confirm them in `rules/soma/MEMORY.md` inside the Claude Code home.
 
 ## Guards
