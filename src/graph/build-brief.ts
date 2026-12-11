@@ -34,8 +34,10 @@ function htmlText(block: string): string {
     })
     .onDocument({ comments: (comment) => { comment.remove(); } })
     .transform(block)
-    // An end tag that opened in an earlier block belongs to no element here.
-    .replace(/<\/[a-z][^<>]*>/gi, "\n")
+    // The parser leaves unmatched end tags. One that ends a line element may
+    // have opened in an earlier block, so it breaks the line; an inline one
+    // is ignored, as a browser ignores it.
+    .replace(/<\/([a-z][^\s/<>]*)[^<>]*>/gi, (_tag, name: string) => (LINE_ELEMENT.test(name.toLowerCase()) ? "\n" : ""))
     .replace(/^[\t ]+/gm, "");
   return `${text}\n`;
 }

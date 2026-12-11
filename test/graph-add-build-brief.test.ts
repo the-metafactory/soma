@@ -261,6 +261,7 @@ test.each([
   ["a comment", `<!--\nRepository: ${FOREIGN}\n-->`],
   ["a comment inside a paragraph", `Files change here. <!--\nRepository: ${FOREIGN}\n-->`],
   ["an unclosed comment", `<!--\nRepository: ${FOREIGN}`],
+  ["a paragraph after a stray inline end tag", `<p>Notes </span>Repository: ${FOREIGN}</p>`],
   ["an HTML code block", `<div>\n<pre>\nRepository: ${FOREIGN}\n</pre>\n</div>`],
 ])("a Repository line in %s is not declared", (_name, touched) => {
   expect(declaredRepositories(`## Touches\n\n${touched}\n`)).toEqual([]);
