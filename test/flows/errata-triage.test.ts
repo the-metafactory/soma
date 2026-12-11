@@ -96,7 +96,18 @@ test("triage preserves the same-session Algorithm pass through the default linke
   await writeAlgorithmRun(run, { somaHome });
 
   deps.classifyTheme = async () => { throw new Error("A linked pass needs no theme."); };
-  expect(await runErrataTriage(deps)).toMatchObject({ outcome: "succeeded", promoted: 1, clustered: 1, ripe: 1 });
+  deps.resolveRepo = async () => undefined;
+  deps.classifyMemoryRule = async (input) => {
+    expect(input.members[0].passedBy).toBe(`algorithm-verify ${run.id} C1`);
+    return {
+      title: "Read back an artifact before declaring it verified",
+      rule: "Read the final artifact before reporting verification as passed.",
+      recall_when: "Reporting a verification result for a changed artifact.",
+      reason: "A rejection followed a recorded verification pass.",
+      backendVersion: "test-cli-1",
+    };
+  };
+  expect(await runErrataTriage(deps)).toMatchObject({ outcome: "succeeded", promoted: 1, clustered: 1, ripe: 1, proposed: 1, unroutable: 0 });
   const records = await readErrata(somaHome);
   expect(records).toHaveLength(1);
   expect(records[0]).toMatchObject({
