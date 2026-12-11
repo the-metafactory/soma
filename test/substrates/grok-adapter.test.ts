@@ -54,6 +54,7 @@ test("grok home projection renders the verified discovery surface (entry skill +
   expect(entrySkill).toContain("ISC-PORTABLE-1");
 
   const algorithmSkill = home.files.find((file) => file.path === "skills/the-algorithm/SKILL.md")?.content ?? "";
+  expect(algorithmSkill).toContain("# The Algorithm\n\n## Ideal result\n\nA run whose VSA criteria each carry recorded evidence in run state before the work is called done.");
   expect(algorithmSkill).toContain("name: the-algorithm");
   expect(algorithmSkill).toContain("## Grok Rendering Contract");
   expect(algorithmSkill).toContain("OBSERVE");

@@ -243,6 +243,7 @@ test("installs soma source home and codex home projection", async () => {
     expect(agents).toContain("@./skills/the-algorithm/SKILL.md");
     expect(agents).toContain("@./memories/soma/startup-context.md");
     expect(skill).toContain("name: soma");
+    expect(algorithmSkill).toContain("# The Algorithm\n\n## Ideal result\n\nA run whose VSA criteria each carry recorded evidence in run state before the work is called done.");
     expect(algorithmSkill).toContain("━━━ 👁️ OBSERVE ━━━ 1/7");
     expect(algorithmSkill).toContain("━━━ 📃 SUMMARY ━━━ 7/7");
     expect(algorithmSkill).toContain("Start with `Workflows/RunAlgorithm.md`");
