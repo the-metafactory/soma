@@ -52,6 +52,8 @@ export type PermissionsTableLoad =
 export interface PermissionMatch {
   action: PermissionAction | "permissions-table-edit";
   detail: string;
+  /** A raw forge merge (`gh pr merge`, `glab mr merge`). A loaded table refuses it whatever its grants say: `soma ship merge` is the agent's path to a merge. */
+  rawMerge?: true;
   /** The directory the matched command runs in; a grant's `cwd` is checked against it. Absent when the command can point itself elsewhere (`cd $X`, `--git-dir`, `GIT_DIR=`): then only a grant with no `cwd` covers it. */
   cwd?: string;
 }
@@ -197,9 +199,8 @@ const DEPLOY_VERBS: Partial<Record<string, (args: string[]) => boolean>> = {
 const MAIL_VERBS = new Set(["mail", "mailx", "sendmail", "msmtp", "mutt", "neomutt"]);
 const WEBHOOK_HOSTS = /^(?:https?:\/\/)?(?:hooks\.slack\.com|discord(?:app)?\.com\/api\/webhooks|api\.telegram\.org\/bot)/iu;
 
-/** Every non-git rule: the action, and when a segment's verb and arguments count as it. */
+/** Every non-git rule except a raw merge (`isRawMerge`): the action, and when a segment's verb and arguments count as it. */
 const CATALOG: readonly [PermissionAction, CommandRule][] = [
-  ["merge", (verb, args) => (verb === "gh" && args[0] === "pr" && args[1] === "merge") || (verb === "glab" && args[0] === "mr" && args[1] === "merge")],
   ["delete", (verb, args) => (verb === "gh" || verb === "glab") && args.slice(0, 3).includes("delete")],
   ["send", (verb, args) => (verb === "gh" && (args[0] === "pr" || args[0] === "issue") && args[1] === "comment") || (verb === "glab" && args[1] === "note")],
   ["deploy", (verb, args) => DEPLOY_VERBS[verb]?.(args) === true],
@@ -238,6 +239,21 @@ function gitSubcommand(args: string[]): { index: number; dir?: string; elsewhere
 }
 
 const PACKAGE_RUNNERS = new Set(["npx", "bunx", "pnpx"]);
+const FORGE_CLIS = new Set(["gh", "glab"]);
+
+/** `gh` and `glab` take `-R`/`--repo` anywhere (`gh -R owner/repo pr merge`, `gh pr -R owner/repo merge`); drop it and its value so the catalog sees the subcommands. */
+function dropForgeRepoFlag(args: string[]): string[] {
+  const kept: string[] = [];
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] === "-R" || args[index] === "--repo") index += 1;
+    else if (!args[index].startsWith("--repo=") && !/^-R./u.test(args[index])) kept.push(args[index]);
+  }
+  return kept;
+}
+
+function isRawMerge(verb: string, args: string[]): boolean {
+  return (verb === "gh" && args[0] === "pr" && args[1] === "merge") || (verb === "glab" && args[0] === "mr" && args[1] === "merge");
+}
 
 /** Resolve the verb a segment runs and its arguments, looking through `rtk`, `rtk proxy` and package runners (`npx`, `pnpm dlx`). */
 function segmentCommand(tokens: string[]): { verb: string; args: string[] } {
@@ -248,7 +264,9 @@ function segmentCommand(tokens: string[]): { verb: string; args: string[] } {
     index += PACKAGE_RUNNERS.has(name) ? 1 : 2;
     while (index < tokens.length && tokens[index].startsWith("-")) index += 1;
   }
-  return { verb: shellCommandName(tokens[index]), args: tokens.slice(index + 1) };
+  const verb = shellCommandName(tokens[index]);
+  const args = tokens.slice(index + 1);
+  return { verb, args: FORGE_CLIS.has(verb) ? dropForgeRepoFlag(args) : args };
 }
 
 function gitMatches(args: string[]): { actions: PermissionAction[]; dir?: string; elsewhere: boolean } {
@@ -397,6 +415,7 @@ export function classifyPermissionActions(options: PermissionGateOptions, table?
       const gitCwd = gitGrantCwd(git, tokens, grantCwd, options.homeDir);
       matches.push(...git.actions.map((action) => ({ action, detail: text, ...at(gitCwd) })));
     }
+    if (isRawMerge(verb, args)) matches.push({ action: "merge", detail: text, rawMerge: true, ...at(grantCwd) });
     for (const [action, rule] of CATALOG) if (rule(verb, args)) matches.push({ action, detail: text, ...at(grantCwd) });
     for (const target of shellWriteTargets(segment.tokens)) {
       if (touchesTable(target, tablePath, pathCwd, options.homeDir)) matches.push({ action: "permissions-table-edit", detail: text, ...at(grantCwd) });
@@ -419,10 +438,15 @@ function grantCovers(grant: PermissionGrant, match: PermissionMatch, homeDir: st
 const TABLE_EDIT_REASON =
   `Soma permissions table: no session may write, move or remove ${PERMISSIONS_TABLE_RELATIVE_PATH}; the principal edits it by hand, so no session can grant itself.`;
 
+function rawMergeReason(detail: string): string {
+  return `Soma permissions table: a raw merge is refused while a table is loaded, whatever its grants say (${detail}). Merge with \`soma ship merge <pr-number>\`, which checks the grant, the review on the head and CI before it merges.`;
+}
+
 /**
  * The gate. No table: the gate is off and only the table file itself is
  * protected. An invalid table: every action the catalog matches is denied
- * (fail closed). A valid table: each matched action takes its decision; "ask"
+ * (fail closed). A valid table: a raw `gh pr merge` or `glab mr merge` is
+ * denied whatever the grants say, and each other matched action takes its decision; "ask"
  * passes only under a grant that covers the directory the command runs in and
  * has not expired.
  */
@@ -444,6 +468,9 @@ export async function evaluatePermissionGate(options: PermissionGateOptions): Pr
       matches,
     };
   }
+
+  const rawMerge = matches.find((match) => match.rawMerge === true);
+  if (rawMerge !== undefined) return { decision: "deny", reason: rawMergeReason(rawMerge.detail), matches };
 
   const now = options.now ?? new Date();
   for (const match of matches) {

@@ -145,6 +145,24 @@ test("no session may write the table, with or without one present", async () => 
   }
 });
 
+test("node #1287: a loaded table refuses a raw merge whatever its grants say and names soma ship merge", async () => {
+  const granted = await home({ actions: ALL_ASK, grants: [{ action: "merge" }] });
+  for (const command of ["gh pr merge 12 --squash", "rtk gh pr merge 12 --squash", "gh -R acme/app pr merge 12", "gh --repo=acme/app pr merge 12", "gh pr -R acme/app merge 12", "gh pr merge -R acme/app 12", "cd /work/app && gh pr merge 12", "glab mr merge 7"]) {
+    const result = await evaluatePermissionGate({ ...granted, ...bash(command), cwd: "/work" });
+    expect(result.decision, command).toBe("deny");
+    expect(result.reason, command).toContain("soma ship merge");
+  }
+  const allowed = await home({ actions: { ...ALL_ASK, merge: "allow" } });
+  expect((await evaluatePermissionGate({ ...allowed, ...bash("gh pr merge 12 --squash") })).decision).toBe("deny");
+  expect((await evaluatePermissionGate({ ...granted, ...bash("soma ship merge 12") })).decision).toBe("allow");
+  expect((await evaluatePermissionGate({ ...granted, ...bash("gh pr view 12") })).decision).toBe("allow");
+
+  const none = await home();
+  expect((await evaluatePermissionGate({ ...none, ...bash("gh pr merge 12 --squash") })).decision).toBe("allow");
+  const invalid = await home("{not json");
+  expect((await evaluatePermissionGate({ ...invalid, ...bash("gh pr merge 12 --squash") })).decision).toBe("deny");
+});
+
 test("the catalog names each action and leaves ordinary commands alone", () => {
   const somaHome = "/h/.soma";
   const actions = (command: string) => classifyPermissionActions({ somaHome, ...bash(command) }).map((match) => match.action);
@@ -152,6 +170,8 @@ test("the catalog names each action and leaves ordinary commands alone", () => {
   expect(actions("rtk git push origin --delete old")).toEqual(["push", "delete"]);
   expect(actions("git push origin :old")).toEqual(["push", "delete"]);
   expect(actions("gh pr merge 12 --squash")).toEqual(["merge"]);
+  expect(actions("gh -R acme/app pr merge 12")).toEqual(["merge"]);
+  expect(actions("gh -R acme/app pr comment 12 -b hi")).toEqual(["send"]);
   expect(actions("npx --yes wrangler pages deploy dist")).toEqual(["deploy"]);
   expect(actions("wrangler pages deploy dist")).toEqual(["deploy"]);
   expect(actions("npm publish")).toEqual(["deploy"]);

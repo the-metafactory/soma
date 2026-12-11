@@ -67,7 +67,7 @@ runtime inspection and before the write-target check. Its stage is
 | --- | --- |
 | absent | The gate is off: only writes to the table file are denied. Behavior is unchanged until the principal writes a table. |
 | invalid or unreadable | Every action the catalog matches is denied (fail closed). Other tool calls run, so the session can still read and report. |
-| loaded | Each matched action takes its decision; `ask` needs a covering grant. A grant's `cwd` is checked against the directory the command runs in: the call's directory, moved by an earlier `cd` or by `git -C`. |
+| loaded | A raw `gh pr merge` or `glab mr merge` is denied whatever the table says about `merge`, with a reason that names `soma ship merge`. Each other matched action takes its decision; `ask` needs a covering grant. A grant's `cwd` is checked against the directory the command runs in: the call's directory, moved by an earlier `cd` or by `git -C`. |
 
 A permissions `ask` is held until the later stages run, so a write-target or
 inbound denial still wins. Claude Code has no portable "ask" in this hook, so an
@@ -109,15 +109,22 @@ one `remote.origin.url` in the current repository's own config names (`GIT_*`
 variables and `insteadOf` rewrites are not applied). The verb takes no
 `--soma-home`, repository or PR URL, so a caller cannot point it at another
 table or spend a grant on another repository. It does not stop a session that
-rewrites `HOME` or `origin` first, and it does not refuse a raw `gh pr merge`;
-the guard's `merge` action is what gates that. GitHub on `github.com` only.
+rewrites `HOME` or `origin` first. GitHub on `github.com` only.
+
+While a table is loaded, the policy guard denies an agent's raw `gh pr merge`
+or `glab mr merge` even under `merge: allow` or a covering grant, so the verb is
+the agent's path to a merge (node #1287). The guard still sees only these named
+commands: a `gh` alias, `gh api`, or a merge from inside a script is not
+caught (see the limits under "What the catalog matches"). The guard does not deny
+`soma ship merge` for the merge action: the verb checks the grant itself. With
+no table the raw command runs as before; with an invalid table it stays denied.
 
 ## What the catalog matches
 
 | Action | Commands |
 | --- | --- |
 | push | `git push` (also through `git -C`, `rtk`) |
-| merge | `gh pr merge`, `glab mr merge` |
+| merge | `gh pr merge`, `glab mr merge` (also through `rtk`, after a `cd`, or with `-R`/`--repo` anywhere); with a table loaded these are always denied, see `soma ship merge` |
 | deploy | `wrangler deploy/publish`, `vercel --prod/deploy`, `netlify deploy`, `fly deploy`, `firebase deploy`, `npm/pnpm/yarn/bun/cargo publish`, `kubectl apply`, `helm install/upgrade`, `terraform/tofu apply`; also through `npx`, `bunx`, `pnpx`, `pnpm dlx`, `yarn dlx` |
 | delete | `rm` with a recursive flag, `git branch -d/-D`, `git push --delete` or `:ref`, `git clean -f`, `gh`/`glab ... delete`, `find -delete`, `kubectl delete`, `terraform/tofu destroy` |
 | send | `mail`, `mailx`, `sendmail`, `msmtp`, `mutt`, `neomutt`, `gh pr/issue comment`, `glab ... note`, any argument naming a Slack, Discord or Telegram webhook |
@@ -126,7 +133,7 @@ the guard's `merge` action is what gates that. GitHub on `github.com` only.
 
 This is a pattern gate over named commands. It does not catch: a single-file
 `rm`, a push or send done from inside a script, an interpreter or an API call
-(`gh api`, `curl` to a non-webhook URL), a command built from variables, MCP
+(`gh api`, `curl` to a non-webhook URL), a `gh` or `glab` alias, a command built from variables, MCP
 tools, or a `cd` inside a subshell or script.
 
 A grant's `cwd` is only as good as the directory the guard can see. When the
