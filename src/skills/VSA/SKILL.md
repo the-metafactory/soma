@@ -35,7 +35,8 @@ Read [verb behavior](references/verbs.md) for exact flags, evidence requirements
 - Every tier requires an `Anti:` criterion. An experiential goal also requires an `Antecedent:` criterion that names a precondition for the intended experience.
 - Populate required sections for the active tier and omit unused optional sections. A product's root VSA uses E3+ structure. E5 requires an Interview before BUILD.
 - Keep the master VSA authoritative. A feature file is a derived view, and reconciliation merges by stable ISC ID.
-- Record changes to the commitments in Decisions. For verification, cite the criterion, the probe and the evidence it actually returned. An unchecked claim stays open.
+- Record changes to the commitments in Decisions. In Verification, link each result to its ISC, the probe and its observed outcome.
+- When documenting work already built, check each ISC directly established by a supplied probe result. Cite its source and distinguish reported results from probes you ran yourself. Update progress to match. A completion claim or suite total alone leaves individual criteria open. Honor any requirement for fresh verification.
 
 ## Facts and gotchas
 
