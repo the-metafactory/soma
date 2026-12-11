@@ -1461,3 +1461,48 @@ test("a failed batched subtree discards the partial walk and falls back only on 
     }
   }
 });
+
+for (const batched of [false, true]) {
+  for (const quota of [false, true]) {
+    test(`${batched ? "batched" : "single"} subtree response errors ${quota ? "use REST on quota exhaustion" : "retain diagnostics and refuse partial data"}`, async () => {
+      const requests: GitHubApiRequest[] = [];
+      const store = createGitHubGraphStore({ repo: REPO, transport: async (request) => {
+        requests.push(request);
+        if (request.path !== "graphql") return [];
+        const initial = { data: { repository: { issue: gql(495, "OPEN", conn([
+          gql(497, "OPEN", counted(1)), gql(498, "OPEN", counted(1)),
+        ])) } } };
+        if (batched && requests.length === 1) return initial;
+        return {
+          ...initial,
+          errors: [{ type: quota ? "RATE_LIMITED" : "FORBIDDEN", message: quota ? "Quota exhausted" : "Access refused" }],
+        };
+      } });
+      if (quota) {
+        expect(await store.readSubtree({ id: "495" })).toEqual([]);
+        expect(requests.at(-1)?.path).toBe(`repos/${REPO}/issues/495/sub_issues?per_page=100`);
+      } else {
+        await expect(store.readSubtree({ id: "495" })).rejects.toThrow("FORBIDDEN: Access refused");
+        expect(requests.every((request) => request.path === "graphql")).toBe(true);
+      }
+    });
+  }
+}
+
+test("comment response quota errors use REST and other response errors retain diagnostics", async () => {
+  for (const quota of [true, false]) {
+    const requests: GitHubApiRequest[] = [];
+    const store = createGitHubGraphStore({ repo: REPO, transport: async (request) => {
+      requests.push(request);
+      if (request.path !== "graphql") return [];
+      return { errors: [{ type: quota ? "RATE_LIMITED" : "FORBIDDEN", message: quota ? "Quota exhausted" : "Access refused" }] };
+    } });
+    if (quota) {
+      expect(await store.listCommentsBatch([{ id: "497" }])).toEqual([[]]);
+      expect(requests.at(-1)?.path).toBe(`repos/${REPO}/issues/497/comments`);
+    } else {
+      await expect(store.listCommentsBatch([{ id: "497" }])).rejects.toThrow("FORBIDDEN: Access refused");
+      expect(requests).toHaveLength(1);
+    }
+  }
+});
