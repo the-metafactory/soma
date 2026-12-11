@@ -221,7 +221,8 @@ The file is `<soma-home>/proposals/memory/<ref>.md`, with the ref spelled as a r
 is. Its front-matter holds `landing: memory`, `checkpoint`, `title`, `rule`, `recall_when`,
 `type: procedural`, `trust: assistant`, the member Errata ids with their Europe/Zurich complaint
 dates, and `payload_hash`. The body ends with the note exactly as it would be written, between
-`~~~~` fences; `payload_hash` is the SHA-256 of those bytes. `soma graph file-proposal` refuses
+tilde fences longer than any tilde run in the note; `payload_hash` is the SHA-256 of those bytes.
+`soma graph file-proposal` refuses
 the file because `memory` is not `owner/repo`, so its content never reaches a tracker. Delivery
 carries only `soma:proposals/memory/<ref>.md`.
 

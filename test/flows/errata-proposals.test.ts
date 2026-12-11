@@ -336,6 +336,24 @@ describe("proposeFromCluster with no repository (node #1283)", () => {
     expect(appended()).toEqual([{ kind: "unroutable", clusterId: "EC1", repo: "the-metafactory/cortex", at }]);
   });
 
+  test.each(["rule", "recall_when"] as const)("the preview fence contains a tilde run in %s", async (field) => {
+    const { somaHome, deps } = await memoryHarness(seed, { ...memoryRule, [field]: "~~~~~~~" });
+    await proposeFromCluster(deps);
+    const text = await readFile(join(somaHome, "proposals", "memory", `errata-${SLUG}-g1.md`), "utf8");
+    const opening = text.match(/^(~{4,})markdown\n/m);
+    if (opening === null || opening.index === undefined) throw new Error("Missing draft note fence.");
+    const fence = opening[1];
+    const start = opening.index + opening[0].length;
+    const end = text.indexOf(`\n${fence}\n`, start);
+    expect(end).toBeGreaterThan(start);
+    const payload = text.slice(start, end + 1);
+    expect(payload).toContain("\n~~~~~~~\n");
+    expect(fence.length).toBeGreaterThan(7);
+    const frontMatter = Bun.YAML.parse(text.split("---\n")[1]) as Record<string, unknown>;
+    expect(frontMatter).toMatchObject({ payload_hash: createHash("sha256").update(payload).digest("hex") });
+    expect(parseMemoryNote(payload)).toMatchObject({ type: "procedural", trust: "assistant" });
+  });
+
   test("a second run writes nothing new, even after another Errata joins", async () => {
     const { somaHome, deps, appended } = await memoryHarness();
     await proposeFromCluster(deps);
@@ -855,6 +873,51 @@ describe("runErrataTriage proposals", () => {
     expect(await runErrataTriage(deps)).toMatchObject({ outcome: "succeeded", proposed: 0, unroutable: 0 });
     expect(reports[1].proposalRefs).toBeUndefined();
     expect(await readdir(join(somaHome, "proposals", "memory"))).toEqual([`errata-${SLUG}-g1.md`]);
+  });
+
+  test.each(["published", "spooled"] as const)("a failed memory batch retains its proposal after the run report is %s", async (delivery) => {
+    const { somaHome, deps, reports, refs } = await triageBacklog(2);
+    deps.readTurn = async () => null;
+    deps.classifyMemoryRule = async () => memoryRule;
+    deps.publishRun = async (report) => { reports.push(report); return delivery; };
+    const obstruction = join(somaHome, "proposals", "memory", `${refs[1]}.md`);
+    await mkdir(obstruction, { recursive: true });
+
+    expect(await runErrataTriage(deps)).toMatchObject({ outcome: "failed" });
+    expect(reports[0]).toMatchObject({ outcome: "failed" });
+    expect(reports[0].proposalRefs).toBeUndefined();
+    const path = join(somaHome, "proposals", "memory", `${refs[0]}.md`);
+    const original = await readFile(path, "utf8");
+    await expect(readdir(join(somaHome, "memory", "STATE", "errata", "proposal-deliveries"))).rejects.toThrow(/ENOENT/);
+
+    await rm(obstruction, { recursive: true });
+    expect(await runErrataTriage(deps)).toMatchObject({ outcome: "succeeded", proposed: 1 });
+    expect(reports[1].proposalRefs).toEqual(refs.map((ref) => `soma:proposals/memory/${ref}.md`));
+    expect(await readFile(path, "utf8")).toBe(original);
+    await runErrataTriage(deps);
+    expect(reports[2].proposalRefs).toBeUndefined();
+  });
+
+  test.each(["published", "spooled"] as const)("a memory proposal survives a report write failure when publication is %s", async (delivery) => {
+    const { somaHome, deps, reports } = await triageHarness({
+      landing: registry, readTurn: async () => null, classifyMemoryRule: async () => memoryRule,
+    });
+    deps.publishRun = async (report) => { reports.push(report); return delivery; };
+    const obstruction = join(somaHome, "memory", "STATE", "errata", "triage-runs");
+    await mkdir(join(obstruction, ".."), { recursive: true });
+    await writeFile(obstruction, "block the report directory");
+
+    expect(await runErrataTriage(deps)).toMatchObject({ outcome: "failed", proposed: 1 });
+    expect(reports[0]).toMatchObject({ outcome: "failed" });
+    expect(reports[0].proposalRefs).toBeUndefined();
+    await expect(readdir(join(somaHome, "memory", "STATE", "errata", "proposal-deliveries"))).rejects.toThrow(/ENOENT/);
+
+    await rm(obstruction);
+    deps.classifyMemoryRule = async () => { throw new Error("Must not redraft a committed proposal."); };
+    expect(await runErrataTriage(deps)).toMatchObject({ outcome: "succeeded", proposed: 0 });
+    expect(reports[1].proposalRefs).toEqual([`soma:proposals/memory/errata-${SLUG}-g1.md`]);
+    await runErrataTriage(deps);
+    expect(reports[2].proposalRefs).toBeUndefined();
   });
 
   test("a repo-less report from an earlier run is released into a memory proposal", async () => {

@@ -1031,6 +1031,7 @@ async function planMemoryRule(
     body: [`# ${title}`, "", rule, "", "## Recall When", "", recallWhen].join("\n"),
   };
   const payload = serializeMemoryNote(note);
+  const fence = "~".repeat(Math.max(4, ...Array.from(payload.matchAll(/~+/g), (match) => match[0].length + 1)));
   const payloadHash = sha256Hex(payload);
   const checkpointId = errataCheckpointId(deps.cluster.key);
   const ref = `${checkpointId}-g${generation}`;
@@ -1052,7 +1053,7 @@ async function planMemoryRule(
     ...evidence.map((row) => `- ${row.id}, complaint of ${row.complaint_date}`), "",
     "## Draft note", "",
     "Not applied. `payload_hash` is the SHA-256 of the lines between the fences, final newline included.", "",
-    `~~~~markdown\n${payload}~~~~`, "",
+    `${fence}markdown\n${payload}${fence}`, "",
   ].join("\n");
   const proposalPath = memoryProposalRef(ref);
   return {
