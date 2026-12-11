@@ -45,6 +45,7 @@ import {
   filingBriefMissing,
   declaredRepositories,
   foreignRepository,
+  governingRepositories,
   normalizeKind,
   REPOSITORY_MISMATCH,
   declaresFullSuiteProbe,
@@ -1593,7 +1594,7 @@ async function refuseForeignRepository(graph: WorkGraph, repo: RepoRef, target: 
   // A child of a GitLab epic lands in the epic's home project, not in the epic's group.
   const filedIn = epic ? parent?.storeFields?.home : located?.path ?? repo.path;
   if (typeof filedIn !== "string") return; // An epic with no home project: createNode refuses it.
-  const declared = own.length > 0 ? own : declaredRepositories(parent?.body);
+  const declared = governingRepositories(own, parent?.body);
   const foreign = foreignRepository(declared, filedIn);
   if (foreign === undefined) return;
   const source = own.length > 0 ? "the brief" : `parent ${target}`;
@@ -2354,7 +2355,7 @@ async function runAudit(
     if (state.status !== "open" || state.node.kind !== "build") return [];
     const missing = buildBriefMissing(state.body);
     const own = declaredRepositories(state.body);
-    const declared = own.length > 0 ? own : declaredRepositories(repositoryParents.get(state.parent?.id ?? "")?.body);
+    const declared = governingRepositories(own, repositoryParents.get(state.parent?.id ?? "")?.body);
     // A GitHub sibling's id and every GitLab id carry the node's own repository.
     if (foreignRepository(declared, parseLocatedNodeId(state.ref.id)?.path ?? repoRef.path) !== undefined) missing.push(REPOSITORY_MISMATCH);
     return missing.length === 0 ? [] : [{ state, missing }];

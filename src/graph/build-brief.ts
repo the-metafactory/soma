@@ -11,12 +11,20 @@ const COMMENT = /<!--[\s\S]*?-->/g;
 const HIDDEN_ELEMENT = /^(?:pre|blockquote|h[1-6]|script|style)$/;
 const LINE_ELEMENT = /^(?:br|p|div|li|tr|summary|details)$/;
 
+type OpenElements = Map<string, number>;
+
+function count(open: OpenElements, name: string, by: number): void {
+  open.set(name, (open.get(name) ?? 0) + by);
+}
+
 /**
  * The visible text of an HTML block, without what `prose` drops from Markdown.
  * An HTML parser finds the tag boundaries, since a quoted attribute may hold
- * `>`, `<!--` or a tag.
+ * `>`, `<!--` or a tag. `open` counts the line elements that earlier blocks
+ * left open.
  */
-function htmlText(block: string): string {
+function htmlText(block: string, open: OpenElements): string {
+  const opened: OpenElements = new Map();
   const text = new HTMLRewriter()
     .on("*", {
       element(element) {
@@ -27,18 +35,30 @@ function htmlText(block: string): string {
         if (LINE_ELEMENT.test(element.tagName)) {
           element.before("\n");
           // `<br>` has no end tag to write after.
-          if (element.tagName !== "br") element.after("\n");
+          if (element.tagName !== "br") {
+            const name = element.tagName;
+            element.after("\n");
+            count(opened, name, 1);
+            element.onEndTag(() => count(opened, name, -1));
+          }
         }
         element.removeAndKeepContent();
       },
     })
     .onDocument({ comments: (comment) => { comment.remove(); } })
     .transform(block)
-    // The parser leaves unmatched end tags. One that ends a line element may
-    // have opened in an earlier block, so it breaks the line; an inline one
-    // is ignored, as a browser ignores it.
-    .replace(/<\/([a-z][^\s/<>]*)[^<>]*>/gi, (_tag, name: string) => (LINE_ELEMENT.test(name.toLowerCase()) ? "\n" : ""))
+    // The parser leaves unmatched end tags, which a browser ignores unless
+    // they close an element an earlier block opened. `</p>` and `</br>` break
+    // the line even unmatched.
+    .replace(/<\/([a-z][^\s/<>]*)[^<>]*>/gi, (_tag, tagName: string) => {
+      const name = tagName.toLowerCase();
+      if (name === "p" || name === "br") return "\n";
+      if (!open.get(name)) return "";
+      count(open, name, -1);
+      return "\n";
+    })
     .replace(/^[\t ]+/gm, "");
+  for (const [name, left] of opened) count(open, name, left);
   return `${text}\n`;
 }
 
@@ -49,12 +69,13 @@ function htmlText(block: string): string {
  * item does not count, but one on the item's later lines does.
  */
 function prose(markdown: string): string {
+  const open: OpenElements = new Map();
   return Bun.markdown.render(markdown, {
     paragraph: (text) => `${text}\n`,
     listItem: (text) => `- ${text}\n`,
     code: () => "",
     blockquote: () => "",
-    html: htmlText,
+    html: (block) => htmlText(block, open),
     heading: () => "",
     // A comment inside a paragraph arrives as text, not as `html`.
   }).replace(COMMENT, "");
@@ -65,6 +86,11 @@ export function declaredRepositories(body = ""): string[] {
   return selectMarkdownSections(body, ["Touches"]).sections.flatMap((section) =>
     // A sentence's closing period is not part of the name.
     Array.from(prose(section.markdown).matchAll(REPOSITORY_LINE), (match) => match[1].replace(/\.+$/, "")));
+}
+
+/** A brief's own declaration governs; a brief without one inherits its parent's. */
+export function governingRepositories(own: readonly string[], parentBody: string | undefined): readonly string[] {
+  return own.length > 0 ? own : declaredRepositories(parentBody);
 }
 
 /** The first declared repository that is not the one the node is filed in. */

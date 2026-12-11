@@ -250,6 +250,8 @@ test.each([
   ["an HTML paragraph with a code tag in an attribute", `<p title='<pre>'>Repository: ${FOREIGN}</p>`],
   ["a line after a stray end tag", `</div>Repository: ${FOREIGN}`],
   ["an HTML block after a comment", `<!-- note --> Repository: ${FOREIGN}`],
+  ["a line after the end of an element an earlier block opened", `<div>\n\n<p>Notes </div>Repository: ${FOREIGN}</p>`],
+  ["a line after a stray paragraph end tag", `<div>Notes </p>Repository: ${FOREIGN}</div>`],
 ])("a Repository line in %s is declared", (_name, touched) => {
   expect(declaredRepositories(`## Touches\n\n${touched}\n`)).toEqual([FOREIGN]);
 });
@@ -262,6 +264,8 @@ test.each([
   ["a comment inside a paragraph", `Files change here. <!--\nRepository: ${FOREIGN}\n-->`],
   ["an unclosed comment", `<!--\nRepository: ${FOREIGN}`],
   ["a paragraph after a stray inline end tag", `<p>Notes </span>Repository: ${FOREIGN}</p>`],
+  ["a paragraph after a stray block end tag", `<p>Notes </div>Repository: ${FOREIGN}</p>`],
+  ["a paragraph after an end tag whose element already closed", `<div>\n</div>\n\n<p>Notes </div>Repository: ${FOREIGN}</p>`],
   ["an HTML code block", `<div>\n<pre>\nRepository: ${FOREIGN}\n</pre>\n</div>`],
 ])("a Repository line in %s is not declared", (_name, touched) => {
   expect(declaredRepositories(`## Touches\n\n${touched}\n`)).toEqual([]);

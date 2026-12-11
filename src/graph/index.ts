@@ -8,7 +8,7 @@ export { checkGitLabConfinement, createGitLabGraphStore, createGlabCliTransport,
 export { CLOSE_DEADLINE_SEC, PROBE_ESCAPED_PREFIX, allProbesPassed, authorizeProbeTree, boundObserved, closeDeadlineSec, isProbeEscape, probeDirectory, resolvedProbePaths, runCommand, runProbe, runProbes, type CommandOutcome, type CommandRequest, type ProbeRunnerDeps, type ProbeRunnerOptions, type ResolvedProbePath } from "./work-graph-probes";
 export { PROBE_REFUSED_PREFIX, PROBE_REGISTRY_RELATIVE_PATH, PROBE_REGISTRY_VERSION, authorizeProbe, describeDeclaredCommand, isProbeRefusal, listProbeRegistryEntries, loadProbeRegistry, parseProbeRegistry, probeRegistryPath, type DeclaredCommand, type LoadProbeRegistryOptions, type ParseProbeRegistryInput, type ProbeAuthorization, type ProbeRegistry, type ProbeRegistryEntries, type ProbeRegistryHomeOptions, type RegistryCommandEntry } from "./work-graph-probe-registry";
 export { deriveAttestation, findGraphRoot, type AttestationInputs, type AttestationOutcome, type ConfinementDeps } from "./work-graph-attestation";
-export { buildBriefMissing, declaredRepositories, filingBriefMissing, foreignRepository, REPOSITORY_MISMATCH } from "./build-brief";
+export { buildBriefMissing, declaredRepositories, filingBriefMissing, foreignRepository, governingRepositories, REPOSITORY_MISMATCH } from "./build-brief";
 export { compareFrontier, rankSubtree, type FrontierRank } from "./work-graph-frontier-rank";
 export { checkSpawnBudget, spawnCaps, spawnReport, type SpawnCheck, type SpawnExcess, type SpawnReport } from "./work-graph-spawn";
 export { declaresFullSuiteProbe, isFullSuiteCommand } from "./full-suite-probe";
