@@ -8,7 +8,7 @@ const once = ["--label", LABEL, "--label", "other", "--once", ` ${MARKER} `];
 test("no marked node: creates with the marker as the body's last line, scoped to the first label", async () => {
   const fx = fixture([{ id: "5", author: "someone-else", body: `x\n\n${MARKER}` }]);
   const out = JSON.parse(await fx.run([...once, "--body", "words\n", "--json"])) as Record<string, unknown>;
-  expect(out).toEqual({ repo: "the-metafactory/soma", node: "900", parent: "7", blockedBy: [], existing: false });
+  expect(out).toEqual({ repo: "the-metafactory/soma", node: "900", parent: "7", blockedBy: [], existing: false, githubCalls: { rest: 0, graphql: 0 } });
   expect(fx.created[0]?.body).toBe(`words\n\n${MARKER}`);
   expect(fx.listedLabels).toEqual([LABEL]);
   expect(fx.listedAuthors).toEqual(["Ivy-Bot"]);
@@ -26,7 +26,7 @@ test("the marker is the whole body when none is given, and is not appended twice
 test("one marked node: returns it with its actual parent and creates nothing", async () => {
   const fx = fixture([{ id: "77", author: "ivy-bot", body: `words\r\n\r\n${MARKER}\r\n` }], { parents: { "77": "12" } });
   const out = JSON.parse(await fx.run([...once, "--json"])) as Record<string, unknown>;
-  expect(out).toEqual({ repo: "the-metafactory/soma", node: "77", parent: "12", blockedBy: [], existing: true });
+  expect(out).toEqual({ repo: "the-metafactory/soma", node: "77", parent: "12", blockedBy: [], existing: true, githubCalls: { rest: 0, graphql: 0 } });
   expect(await fx.run(once)).toBe(`Node 77 already carries ${MARKER} and sits under 12 (the-metafactory/soma); nothing new filed.`);
   expect(fx.created).toEqual([]);
   expect(fx.attached).toEqual([]);
@@ -35,7 +35,7 @@ test("one marked node: returns it with its actual parent and creates nothing", a
 test("one marked unattached node, left by a failed add: a retry attaches it under the requested parent", async () => {
   const fx = fixture([{ id: "77", author: "ivy-bot", body: MARKER }]);
   const out = JSON.parse(await fx.run([...once, "--json"])) as Record<string, unknown>;
-  expect(out).toEqual({ repo: "the-metafactory/soma", node: "77", parent: "7", blockedBy: [], existing: true });
+  expect(out).toEqual({ repo: "the-metafactory/soma", node: "77", parent: "7", blockedBy: [], existing: true, githubCalls: { rest: 0, graphql: 0 } });
   expect(fx.created).toEqual([]);
   expect(fx.attached).toEqual(["77"]);
 });
@@ -65,7 +65,7 @@ test("two marked nodes refuse and create nothing", async () => {
   expect(error.exitCode).toBe(1);
   expect(error.message).toBe(`nodes #9, #10 all carry ${MARKER}; nothing more is filed`);
   const json = fixture(listed);
-  expect(JSON.parse((await json.failure([...once, "--json"])).message)).toEqual({ error: "once-ambiguous", marker: MARKER, nodes: ["9", "10"] });
+  expect(JSON.parse((await json.failure([...once, "--json"])).message)).toEqual({ error: "once-ambiguous", marker: MARKER, nodes: ["9", "10"], githubCalls: { rest: 0, graphql: 0 } });
   expect([...plain.created, ...json.created]).toEqual([]);
 });
 
@@ -88,7 +88,7 @@ test("a listing that fails, or a store that cannot list, refuses and creates not
 
 test("without --once the add output keeps its shape", async () => {
   const fx = fixture();
-  expect(Object.keys(JSON.parse(await fx.run(["--label", LABEL, "--json"])) as object)).toEqual(["repo", "node", "parent", "blockedBy"]);
+  expect(Object.keys(JSON.parse(await fx.run(["--label", LABEL, "--json"])) as object)).toEqual(["repo", "node", "parent", "blockedBy", "githubCalls"]);
   expect(fx.listedLabels).toEqual([]);
 });
 
@@ -121,7 +121,7 @@ const dryRun = [...once, "--dry-run", "--json"];
 
 test("--dry-run reports the marked node with its parent and writes nothing", async () => {
   const fx = fixture([{ id: "77", author: "ivy-bot", body: `words\n\n${MARKER}` }], { parents: { "77": "12" } });
-  expect(JSON.parse(await fx.run([...dryRun, "--blocked-by", "40"]))).toEqual({ found: true, repo: "the-metafactory/soma", node: "77", parent: "12" });
+  expect(JSON.parse(await fx.run([...dryRun, "--blocked-by", "40"]))).toEqual({ found: true, repo: "the-metafactory/soma", node: "77", parent: "12", githubCalls: { rest: 0, graphql: 0 } });
   expect(await fx.run([...once, "--dry-run"])).toBe(`Node 77 carries ${MARKER} and sits under 12 (the-metafactory/soma); nothing filed.`);
   expect(fx.listedLabels).toEqual([LABEL, LABEL]);
   expect(fx.listedAuthors).toEqual(["Ivy-Bot", "Ivy-Bot"]);
@@ -131,14 +131,14 @@ test("--dry-run reports the marked node with its parent and writes nothing", asy
 
 test("--dry-run on an unattached marked node says parent null and does not attach it", async () => {
   const fx = fixture([{ id: "77", author: "ivy-bot", body: MARKER }]);
-  expect(JSON.parse(await fx.run(dryRun))).toEqual({ found: true, repo: "the-metafactory/soma", node: "77", parent: null });
+  expect(JSON.parse(await fx.run(dryRun))).toEqual({ found: true, repo: "the-metafactory/soma", node: "77", parent: null, githubCalls: { rest: 0, graphql: 0 } });
   expect(fx.created).toEqual([]);
   expect(fx.attached).toEqual([]);
 });
 
 test("--dry-run with no marked node prints found false and writes nothing", async () => {
   const fx = fixture([{ id: "1", author: "intruder", body: MARKER }, { id: "2", author: "ivy-bot", body: `${MARKER}\nmore` }]);
-  expect(JSON.parse(await fx.run(dryRun))).toEqual({ found: false });
+  expect(JSON.parse(await fx.run(dryRun))).toEqual({ found: false, githubCalls: { rest: 0, graphql: 0 } });
   expect(fx.created).toEqual([]);
   expect(fx.attached).toEqual([]);
 });
@@ -148,7 +148,7 @@ test("--dry-run with two marked nodes refuses with the --once ambiguity message"
   const json = fixture(listed);
   const refused = await json.failure(dryRun);
   expect(refused.exitCode).toBe(1);
-  expect(JSON.parse(refused.message)).toEqual({ error: "once-ambiguous", marker: MARKER, nodes: ["9", "10"] });
+  expect(JSON.parse(refused.message)).toEqual({ error: "once-ambiguous", marker: MARKER, nodes: ["9", "10"], githubCalls: { rest: 0, graphql: 0 } });
   const plain = fixture(listed);
   expect((await plain.failure([...once, "--dry-run"])).message).toBe(`nodes #9, #10 all carry ${MARKER}; nothing more is filed`);
   expect([...json.created, ...plain.created]).toEqual([]);

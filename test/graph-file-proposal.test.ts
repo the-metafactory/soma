@@ -186,8 +186,8 @@ test("every other kind files a grilling node at approve", async () => {
 test("the envelope's soma:proposals/<ref>.md form names the same proposal and marker", async () => {
   await writeProposal("errata-x-g2");
   const fx = fixture();
-  expect(JSON.parse(await run(fx, "soma:proposals/errata-x-g2.md", true))).toEqual({ ref: "the-metafactory/soma#901", created: true });
-  expect(JSON.parse(await run(fx, "errata-x-g2", true))).toEqual({ ref: "the-metafactory/soma#901", created: false });
+  expect(JSON.parse(await run(fx, "soma:proposals/errata-x-g2.md", true))).toEqual({ ref: "the-metafactory/soma#901", created: true, githubCalls: { rest: 0, graphql: 0 } });
+  expect(JSON.parse(await run(fx, "errata-x-g2", true))).toEqual({ ref: "the-metafactory/soma#901", created: false, githubCalls: { rest: 0, graphql: 0 } });
   expect(fx.created).toHaveLength(1);
 });
 
@@ -200,7 +200,7 @@ test("a second run finds the marker under the map and files nothing, even once t
     ],
   });
   expect(await run(fx, "errata-x-g1")).toContain("already filed as the-metafactory/soma#851");
-  expect(JSON.parse(await run(fx, "errata-x-g1", true))).toEqual({ ref: "the-metafactory/soma#851", created: false });
+  expect(JSON.parse(await run(fx, "errata-x-g1", true))).toEqual({ ref: "the-metafactory/soma#851", created: false, githubCalls: { rest: 0, graphql: 0 } });
   expect(fx.created).toHaveLength(0);
 });
 
@@ -211,7 +211,7 @@ test("a partial creation is recovered across retries without creating another no
   expect(fx.created).toHaveLength(1);
   expect(await refusal(run(fx, "errata-partial-g1"))).toContain("HTTP 403: sub-issue attachment refused");
   expect(fx.created).toHaveLength(1);
-  expect(JSON.parse(await run(fx, "soma:proposals/errata-partial-g1.md", true))).toEqual({ ref: "the-metafactory/soma#901", created: false });
+  expect(JSON.parse(await run(fx, "soma:proposals/errata-partial-g1.md", true))).toEqual({ ref: "the-metafactory/soma#901", created: false, githubCalls: { rest: 0, graphql: 0 } });
   expect((await fx.store.readSubtree({ id: "777" })).map((node) => node.ref.id)).toContain("901");
   expect(await run(fx, "errata-partial-g1")).toContain("already filed as the-metafactory/soma#901");
   expect(fx.created).toHaveLength(1);
@@ -264,9 +264,9 @@ test("GitHub membership failure is recovered by a fresh store on the next invoca
   expect(await refusal(invoke())).toContain("HTTP 403: attachment refused");
   expect(creates).toBe(1);
   expect(attached).toBe(false);
-  expect(JSON.parse(await invoke())).toEqual({ ref: "the-metafactory/soma#901", created: false });
+  expect(JSON.parse(await invoke())).toEqual({ ref: "the-metafactory/soma#901", created: false, githubCalls: { rest: expect.any(Number), graphql: 0 } });
   expect(attached).toBe(true);
-  expect(JSON.parse(await invoke())).toEqual({ ref: "the-metafactory/soma#901", created: false });
+  expect(JSON.parse(await invoke())).toEqual({ ref: "the-metafactory/soma#901", created: false, githubCalls: { rest: expect.any(Number), graphql: 0 } });
   expect(creates).toBe(1);
   expect(attaches).toBe(2);
 });
@@ -339,7 +339,7 @@ test("GitHub API authorship prevents recovery of forged detached markers, includ
     const invoke = runGraphCli(parseGraphArgs(["graph", "file-proposal", "errata-auth-g1", "--json"]), {
       somaHome: home, createStore: () => store,
     });
-    expect(await refusal(invoke)).toContain('not authenticated filer "ivy-agent"');
+    expect(JSON.parse(await refusal(invoke)).error).toContain('not authenticated filer "ivy-agent"');
     expect(calls).toContain("GET user");
     expect(calls.every((call) => call.startsWith("GET "))).toBe(true);
   }
@@ -348,7 +348,7 @@ test("GitHub API authorship prevents recovery of forged detached markers, includ
 test("authenticated marker authors match GitHub's case-insensitive logins", async () => {
   await writeProposal("errata-auth-g1");
   const fx = fixture({ children: [state("850", { parent: undefined, author: "JCFischer", body: proposalMarker("errata-auth-g1") })] });
-  expect(JSON.parse(await run(fx, "errata-auth-g1", true))).toEqual({ ref: "the-metafactory/soma#850", created: false });
+  expect(JSON.parse(await run(fx, "errata-auth-g1", true))).toEqual({ ref: "the-metafactory/soma#850", created: false, githubCalls: { rest: 0, graphql: 0 } });
   expect((await fx.store.readNode({ id: "850" })).parent).toEqual({ id: "777" });
   expect(fx.created).toHaveLength(0);
 });

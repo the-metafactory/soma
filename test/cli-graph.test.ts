@@ -802,7 +802,7 @@ test.each([
   expect(error).toMatchObject({ exitCode: 1 });
   const message = (error as SomaCliError).message;
   if (json) {
-    expect(message).toBe(JSON.stringify({ refused: true, written: [], unreadable: [{ id: "404", reason: "no such node 404" }] }, null, 2));
+    expect(message).toBe(JSON.stringify({ refused: true, written: [], unreadable: [{ id: "404", reason: "no such node 404" }], githubCalls: { rest: 0, graphql: 0 } }, null, 2));
   } else {
     expect(message).toBe(`soma graph ${verb} refused: 1 blocker(s) cannot be read, so nothing was written.\n- 404: no such node 404`);
   }
@@ -874,6 +874,7 @@ test("a partly wired add under --json fails with JSON, naming what landed and th
     written: ["97"],
     failed: [{ id: "96", reason: "edge write for 96 failed" }],
     attached: false,
+    githubCalls: { rest: 0, graphql: 0 },
   });
 });
 
@@ -2536,6 +2537,7 @@ test("audit build-brief scope reads no comments and omits findings it did not ch
   const scoped = JSON.parse(await run([...args, "--scope", "build-brief-not-ready", "--json"], store));
   expect(scoped).toEqual({
     repo: REPO, root: "495", nodes: 4,
+    githubCalls: { rest: 0, graphql: 0 },
     buildBriefNotReady: [
       { id: "495", missing: ["## Acceptance criteria", "Live probe"] },
       { id: "521", missing: ["## Deliverable", "## Acceptance criteria", "[NEEDS CLARIFICATION]", "Live probe"] },
@@ -2572,14 +2574,14 @@ test("full audits batch a 400-node map with bounded fan-out and read fresh recei
   };
   const args = ["graph", "audit", "1", "--repo", REPO, "--json"];
   const first = JSON.parse(await run(args, store));
-  expect(first).toEqual({ repo: REPO, root: "1", nodes: 400, closedWithoutReceipt: ["2"], openWithoutCheckpoint: [], openWithFullSuiteProbe: [], openWithBareBunTestProbe: [], openClaimed: [], buildBriefNotReady: [], spawn: expect.any(Object) });
-  expect(batches).toEqual(Array(17).fill(20));
+  expect(first).toEqual({ repo: REPO, root: "1", nodes: 400, closedWithoutReceipt: ["2"], openWithoutCheckpoint: [], openWithFullSuiteProbe: [], openWithBareBunTestProbe: [], openClaimed: [], buildBriefNotReady: [], spawn: expect.any(Object), githubCalls: { rest: 0, graphql: 0 } });
+  expect(batches).toEqual([100, 100, 100, 40]);
   expect(peak).toBeGreaterThan(1);
   expect(peak).toBeLessThanOrEqual(4);
 
   await store.postComment({ id: "2" }, validReceipt("cp-2"));
   expect(JSON.parse(await run(args, store)).closedWithoutReceipt).toEqual([]);
-  expect(batches).toEqual(Array(34).fill(20));
+  expect(batches).toEqual([100, 100, 100, 40, 100, 100, 100, 40]);
 });
 
 test("audit rejects unknown scopes and scope is an audit-only option", () => {
@@ -2591,7 +2593,7 @@ test("audit rejects unknown scopes and scope is an audit-only option", () => {
 test("a clean scoped audit does not claim receipt or checkpoint checks passed", async () => {
   const store = new FakeStore().seed("1", { node: { id: "1", title: "No gate", autonomy: "approve" }, status: "closed" });
   const args = ["graph", "audit", "1", "--repo", REPO, "--scope", "build-brief-not-ready"];
-  expect(JSON.parse(await run([...args, "--json"], store))).toEqual({ repo: REPO, root: "1", nodes: 1, buildBriefNotReady: [] });
+  expect(JSON.parse(await run([...args, "--json"], store))).toEqual({ repo: REPO, root: "1", nodes: 1, buildBriefNotReady: [], githubCalls: { rest: 0, graphql: 0 } });
   const text = await run(args, store);
   expect(text).toContain("other findings were not checked");
   expect(text).toContain("No build-brief-not-ready findings");
@@ -3153,6 +3155,7 @@ test("rule --json prints repo, node and the ruling's time and author", async () 
     repo: REPO,
     node: "700",
     ruling: { at: "2026-10-31T07:05:00.000Z", by: "ivy-agent" },
+    githubCalls: { rest: 0, graphql: 0 },
   });
 });
 
@@ -3248,4 +3251,11 @@ test("audit accepts an abandoned close as receipted, and decisions marks it aban
   const decisions = await run(["graph", "decisions", "495", "--repo", REPO], store);
   expect(decisions).toContain("ABANDONED");
   expect(decisions).toContain("upstream withdrawn");
+});
+
+test("close --json wraps its receipt preview with transport counts", async () => {
+  const store = autoGraph();
+  const args = ["graph", "close", "520", "--dry-run", "--repo", REPO, ...RESOLUTION];
+  const preview = await run(args, store);
+  expect(JSON.parse(await run([...args, "--json"], store))).toEqual({ output: preview, githubCalls: { rest: 0, graphql: 0 } });
 });

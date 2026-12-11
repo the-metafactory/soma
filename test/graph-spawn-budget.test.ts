@@ -135,7 +135,7 @@ test("add refuses at a map's declared open-node cap, walking up from a deep pare
   const fx = fixture(seeds);
   expect((await fx.refusal("3")).message).toContain("- map 1 has 2 open nodes, at its cap of 2\n");
   const json = JSON.parse((await fx.refusal("3", ["--json"])).message) as unknown;
-  expect(json).toEqual({ refused: true, written: [], overBudget: [{ cap: "openNodes", node: "1", count: 2, limit: 2 }] });
+  expect(json).toEqual({ refused: true, written: [], overBudget: [{ cap: "openNodes", node: "1", count: 2, limit: 2 }], githubCalls: { rest: 0, graphql: 0 } });
   expect(fx.created).toEqual([]);
 });
 
@@ -257,15 +257,16 @@ test("ranger's add: --over-budget with --once, --label and --json files once and
   const fx = fixture(atCap());
   const args = ["--label", LABEL, "--once", MARKER, "--over-budget", "ranger intake from discord=7", "--json"];
   const out = await fx.add("1", args);
-  expect(Object.keys(JSON.parse(out) as object)).toEqual(["repo", "node", "parent", "blockedBy", "existing", "overBudget"]);
+  expect(Object.keys(JSON.parse(out) as object)).toEqual(["repo", "node", "parent", "blockedBy", "existing", "overBudget", "githubCalls"]);
   expect(JSON.parse(out)).toEqual({
     repo: "the-metafactory/soma", node: "900", parent: "1", blockedBy: [], existing: false,
+    githubCalls: { rest: 0, graphql: 0 },
     overBudget: { reason: "ranger intake from discord=7", exceeded: [{ cap: "childrenPerNode", node: "1", count: 3, limit: 3 }] },
   });
   expect(fx.created[0]?.labels).toEqual([LABEL]);
   expect(fx.created[0]?.body?.endsWith(`ranger intake from discord=7\n\nExceeded: node 1 had 3 children, cap 3 per node.\n\n${MARKER}`)).toBe(true);
   const again = fixture({ ...atCap(), "900": { parent: "1" } }, [{ id: "900", author: "ivy-bot", body: MARKER }]);
-  expect(JSON.parse(await again.add("1", args))).toEqual({ repo: "the-metafactory/soma", node: "900", parent: "1", blockedBy: [], existing: true });
+  expect(JSON.parse(await again.add("1", args))).toEqual({ repo: "the-metafactory/soma", node: "900", parent: "1", blockedBy: [], existing: true, githubCalls: { rest: 0, graphql: 0 } });
   expect(again.created).toEqual([]);
 });
 
@@ -316,7 +317,7 @@ test("a root whose typed block does not parse refuses add, naming the root and t
   expect((await fx.refusal("2")).message).toBe(
     `soma graph add refused: map root 1 has a typed block that does not parse, so its spawn budget is unknown: ${BROKEN}. Repair the root's typed block, or pass --over-budget "<reason>" to file it anyway; the reason is recorded on the node.`,
   );
-  expect(JSON.parse((await fx.refusal("2", ["--json"])).message)).toEqual({ refused: true, written: [], budgetError: { root: "1", error: BROKEN } });
+  expect(JSON.parse((await fx.refusal("2", ["--json"])).message)).toEqual({ refused: true, written: [], budgetError: { root: "1", error: BROKEN }, githubCalls: { rest: 0, graphql: 0 } });
   expect(fx.created).toEqual([]);
   expect(fx.subtreeReads).toEqual([]);
 });
@@ -337,6 +338,7 @@ test("an unreadable ancestor refuses add without --over-budget, and files with i
   const out = JSON.parse(await fx.add("2", ["--over-budget", "ranger intake", "--label", LABEL, "--once", MARKER, "--json"])) as Record<string, unknown>;
   expect(out).toEqual({
     repo: "the-metafactory/soma", node: "900", parent: "2", blockedBy: [], existing: false,
+    githubCalls: { rest: 0, graphql: 0 },
     overBudget: { reason: "ranger intake", budgetUnreadable: "cannot read the spawn budget above 2: no such node 404" },
   });
   expect(fx.created[0]?.body).toBe(`## Over budget\n\nranger intake\n\nBudget not checked: cannot read the spawn budget above 2: no such node 404.\n\n${MARKER}`);

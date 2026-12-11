@@ -39,6 +39,8 @@ import { assertActiveCliRuntime } from "../substrates/index";
 // to re-implement it, becoming the second reader §2.7 forbids. No re-export — the
 // other importers use graph's public entry, so there is one path to each symbol.
 import {
+  withGraphCallCounts,
+  type GraphCallUsage,
   buildBriefMissing,
   filingBriefMissing,
   declaresFullSuiteProbe,
@@ -150,29 +152,31 @@ const MAX_MAP_ROOTS = 100;
 
 const EVIDENCE_KINDS: readonly WorkGraphEvidenceKind[] = ["specified", "probed", "tested", "judged", "approved"];
 
+const GRAPH_OUTPUT_OPTIONS = "[--json] [--calls]";
+
 export const GRAPH_COMMAND_HELP: { usage: string; subcommands: Record<GraphAction, string> } = {
   usage: "Usage: soma graph <maps|list|frontier|node|edit|claim|release|abandon|add|link|chart|close|audit|decisions|rule|file-proposal> ...",
   subcommands: {
-    maps: "Usage: soma graph maps --root <forge>:<host>/<path>#<iid>... --read-repo <forge>:<host>/<path>... [--read-namespace <gitlab>:<host>/<path>]... [--json]",
-    list: "Usage: soma graph list [--repo <forge>:<host>/<path>] [--root <id>] [--state open|closed|all] [--limit <n>] [--cursor <opaque>] [--read-repo <forge>:<host>/<path>]... [--read-namespace <gitlab>:<host>/<path>]... [--json] — one bounded page of nodes from one repository or one root's subtree; --state defaults to open, --limit to 50 and refuses above 100",
-    frontier: "Usage: soma graph frontier <root> [--repo <forge>:<host>/<path>] [--read-repo <forge>:<host>/<path>]... [--read-namespace <gitlab>:<host>/<path>]... [--json]",
-    node: "Usage: soma graph node <id> [--section <name,...>]... [--repo <forge>:<host>/<path>] [--read-repo <forge>:<host>/<path>]... [--read-namespace <gitlab>:<host>/<path>]... [--json]",
-    edit: "Usage: soma graph edit <id> [--title <text>] [--body-file <path>] | [--spawn-children-per-node <n>] [--spawn-open-nodes <n>] | [--spawn-budget none] [--repo <forge>:<host>/<path>] [--json] — the spawn flags set or change the caps on a map root (caps not named are kept); --spawn-budget none clears them",
-    claim: "Usage: soma graph claim <id> [--identity <login>] [--repo <forge>:<host>/<path>] [--json]",
+    maps: `Usage: soma graph maps --root <forge>:<host>/<path>#<iid>... --read-repo <forge>:<host>/<path>... [--read-namespace <gitlab>:<host>/<path>]... ${GRAPH_OUTPUT_OPTIONS}`,
+    list: `Usage: soma graph list [--repo <forge>:<host>/<path>] [--root <id>] [--state open|closed|all] [--limit <n>] [--cursor <opaque>] [--read-repo <forge>:<host>/<path>]... [--read-namespace <gitlab>:<host>/<path>]... ${GRAPH_OUTPUT_OPTIONS} — one bounded page of nodes from one repository or one root's subtree; --state defaults to open, --limit to 50 and refuses above 100`,
+    frontier: `Usage: soma graph frontier <root> [--repo <forge>:<host>/<path>] [--read-repo <forge>:<host>/<path>]... [--read-namespace <gitlab>:<host>/<path>]... ${GRAPH_OUTPUT_OPTIONS}`,
+    node: `Usage: soma graph node <id> [--section <name,...>]... [--repo <forge>:<host>/<path>] [--read-repo <forge>:<host>/<path>]... [--read-namespace <gitlab>:<host>/<path>]... ${GRAPH_OUTPUT_OPTIONS}`,
+    edit: `Usage: soma graph edit <id> [--title <text>] [--body-file <path>] | [--spawn-children-per-node <n>] [--spawn-open-nodes <n>] | [--spawn-budget none] [--repo <forge>:<host>/<path>] ${GRAPH_OUTPUT_OPTIONS} — the spawn flags set or change the caps on a map root (caps not named are kept); --spawn-budget none clears them`,
+    claim: `Usage: soma graph claim <id> [--identity <login>] [--repo <forge>:<host>/<path>] ${GRAPH_OUTPUT_OPTIONS}`,
     release:
-      "Usage: soma graph release <id> [--identity <login>] [--repo <forge>:<host>/<path>] [--json] — identity-bound self-release: abandon your own claim (only ever unassigns the acting identity)",
+      `Usage: soma graph release <id> [--identity <login>] [--repo <forge>:<host>/<path>] ${GRAPH_OUTPUT_OPTIONS} — identity-bound self-release: abandon your own claim (only ever unassigns the acting identity)`,
     abandon:
-      "Usage: soma graph abandon <id> --reason-file <path> [--identity <login>] [--repo <forge>:<host>/<path>] [--json] — close a node whose work was deliberately not done: closed as not planned, with an `abandoned` receipt carrying the reason; runs no probes, keeps dependents blocked, and only the acting identity that holds (or nobody holds) the node may do it",
-    add: "Usage: soma graph add <root> --title <text> --autonomy <auto|propose|approve> --checkpoint <id> [--kind <k>] [--label <name>]... [--body <text>|--body-file <path>] [--probe <json>]... [--blocked-by <ref>]... [--budget-tokens <n>] [--budget-invocations <n>] [--budget-minutes <n>] [--over-budget <reason>] [--isc <ISC-n>]... | [--isc-none <reason>] [--once <marker> [--dry-run]] [--repo <forge>:<host>/<path>] [--json] — a --kind build body needs the \"## Deliverable\" and \"## Acceptance criteria\" headings, and no body of any kind may carry [NEEDS CLARIFICATION]; otherwise nothing is filed (build-brief-not-ready). A task or build node in a repo whose default branch has a root VSA.md needs --isc naming each criterion it moves (a \"- [ ] ISC-n:\" line there) or --isc-none with the reason none fits; the body then opens with \"Serves: ISC-n.\" or \"ISC: none (<reason>)\", and a body that already has such a line counts without either flag. Refuses when the parent already has its map root's declared children-per-node cap of children, or the map is at its declared open-node cap; --over-budget files anyway and records the reason under \"## Over budget\" in the body. With --once, nothing is filed when a node under the first --label, authored by you, ends with <marker>; otherwise <marker> becomes the body's last line. --dry-run only reports that node, found or not, with its parent or null, and writes nothing",
-    link: "Usage: soma graph link <id> [--blocked-by <ref>]... [--parent <id>] [--repo <forge>:<host>/<path>] [--json] — add blocking edges to an existing node, then (with --parent) attach an unattached one; a <ref> may name another repo on the same forge (owner/name#N), a parent may not",
-    chart: "Usage: soma graph chart --title <text> --autonomy <auto|propose|approve> --checkpoint <id> [--serves G<n>] [--home-project <group/project> (required on GitLab)] [--spawn-children-per-node <n>] [--spawn-open-nodes <n>] [--label <name>]... [--body <text>|--body-file <path>] [--once <marker> [--dry-run]] [--repo <forge>:<host>/<path>] [--json] — with --once, nothing is charted when a node under the first --label, authored by you, ends with <marker>, and that node is printed with \"existing\": true; otherwise <marker> becomes the body's last line. --dry-run only reports that node, found or not, and writes nothing",
+      `Usage: soma graph abandon <id> --reason-file <path> [--identity <login>] [--repo <forge>:<host>/<path>] ${GRAPH_OUTPUT_OPTIONS} — close a node whose work was deliberately not done: closed as not planned, with an \`abandoned\` receipt carrying the reason; runs no probes, keeps dependents blocked, and only the acting identity that holds (or nobody holds) the node may do it`,
+    add: `Usage: soma graph add <root> --title <text> --autonomy <auto|propose|approve> --checkpoint <id> [--kind <k>] [--label <name>]... [--body <text>|--body-file <path>] [--probe <json>]... [--blocked-by <ref>]... [--budget-tokens <n>] [--budget-invocations <n>] [--budget-minutes <n>] [--over-budget <reason>] [--isc <ISC-n>]... | [--isc-none <reason>] [--once <marker> [--dry-run]] [--repo <forge>:<host>/<path>] ${GRAPH_OUTPUT_OPTIONS} — a --kind build body needs the "## Deliverable" and "## Acceptance criteria" headings, and no body of any kind may carry [NEEDS CLARIFICATION]; otherwise nothing is filed (build-brief-not-ready). A task or build node in a repo whose default branch has a root VSA.md needs --isc naming each criterion it moves (a "- [ ] ISC-n:" line there) or --isc-none with the reason none fits; the body then opens with "Serves: ISC-n." or "ISC: none (<reason>)", and a body that already has such a line counts without either flag. Refuses when the parent already has its map root's declared children-per-node cap of children, or the map is at its declared open-node cap; --over-budget files anyway and records the reason under "## Over budget" in the body. With --once, nothing is filed when a node under the first --label, authored by you, ends with <marker>; otherwise <marker> becomes the body's last line. --dry-run only reports that node, found or not, with its parent or null, and writes nothing`,
+    link: `Usage: soma graph link <id> [--blocked-by <ref>]... [--parent <id>] [--repo <forge>:<host>/<path>] ${GRAPH_OUTPUT_OPTIONS} — add blocking edges to an existing node, then (with --parent) attach an unattached one; a <ref> may name another repo on the same forge (owner/name#N), a parent may not`,
+    chart: `Usage: soma graph chart --title <text> --autonomy <auto|propose|approve> --checkpoint <id> [--serves G<n>] [--home-project <group/project> (required on GitLab)] [--spawn-children-per-node <n>] [--spawn-open-nodes <n>] [--label <name>]... [--body <text>|--body-file <path>] [--once <marker> [--dry-run]] [--repo <forge>:<host>/<path>] ${GRAPH_OUTPUT_OPTIONS} — with --once, nothing is charted when a node under the first --label, authored by you, ends with <marker>, and that node is printed with "existing": true; otherwise <marker> becomes the body's last line. --dry-run only reports that node, found or not, and writes nothing`,
     close:
-      "Usage: soma graph close <id> --resolution-file <path> [--gist <one line>] [--ci <checkRunId>@<headSha>] [--propose --body <text>|--body-file <path>] [--proposal-comment <id>] [--checkpoint <id>] [--evidence <json>]... [--identity <login>] [--dry-run [--run-probes]] [--repo <forge>:<host>/<path>] — a dry run lists command probes without running them; --run-probes runs them",
-    audit: "Usage: soma graph audit <root> [--scope build-brief-not-ready] [--repo <forge>:<host>/<path>] [--read-repo <forge>:<host>/<path>]... [--read-namespace <gitlab>:<host>/<path>]... [--json] [--verbose] — scoped audits omit unchecked findings; --verbose also lists the probe-registry entries open nodes use",
-    decisions: "Usage: soma graph decisions <root> [--write] [--repo <forge>:<host>/<path>] [--read-repo <forge>:<host>/<path>]... [--read-namespace <gitlab>:<host>/<path>]... [--json]",
-    rule: "Usage: soma graph rule <id> (--text <ruling>|--text-file <path>) [--repo <forge>:<host>/<path>] [--json] — append a dated ruling under the node body's ## Rulings section, before its typed block; append-only",
+      `Usage: soma graph close <id> --resolution-file <path> [--gist <one line>] [--ci <checkRunId>@<headSha>] [--propose --body <text>|--body-file <path>] [--proposal-comment <id>] [--checkpoint <id>] [--evidence <json>]... [--identity <login>] [--dry-run [--run-probes]] [--repo <forge>:<host>/<path>] ${GRAPH_OUTPUT_OPTIONS} — a dry run lists command probes without running them; --run-probes runs them`,
+    audit: `Usage: soma graph audit <root> [--scope build-brief-not-ready] [--repo <forge>:<host>/<path>] [--read-repo <forge>:<host>/<path>]... [--read-namespace <gitlab>:<host>/<path>]... ${GRAPH_OUTPUT_OPTIONS} [--verbose] — scoped audits omit unchecked findings; --verbose also lists the probe-registry entries open nodes use`,
+    decisions: `Usage: soma graph decisions <root> [--write] [--repo <forge>:<host>/<path>] [--read-repo <forge>:<host>/<path>]... [--read-namespace <gitlab>:<host>/<path>]... ${GRAPH_OUTPUT_OPTIONS}`,
+    rule: `Usage: soma graph rule <id> (--text <ruling>|--text-file <path>) [--repo <forge>:<host>/<path>] ${GRAPH_OUTPUT_OPTIONS} — append a dated ruling under the node body's ## Rulings section, before its typed block; append-only`,
     "file-proposal":
-      "Usage: soma graph file-proposal <proposal_ref> [--json] — file the node a <soma-home>/proposals/<ref>.md proposal describes under its landing map; a second run returns the node already filed",
+      `Usage: soma graph file-proposal <proposal_ref> ${GRAPH_OUTPUT_OPTIONS} — file the node a <soma-home>/proposals/<ref>.md proposal describes under its landing map; a second run returns the node already filed`,
   },
 };
 
@@ -180,6 +184,7 @@ interface GraphSharedOptions {
   readScope?: GraphReadScope;
   repo?: string;
   json?: boolean;
+  calls?: boolean;
 }
 
 export interface ParsedGraphFrontierArgs {
@@ -308,13 +313,13 @@ export interface ParsedGraphFileProposalArgs {
   action: "file-proposal";
   target: string;
   /** No `--repo`: the proposal's `landing` names the store. */
-  options: { json?: boolean };
+  options: Pick<GraphSharedOptions, "json" | "calls">;
 }
 
 export interface ParsedGraphMapsArgs {
   command: "graph";
   action: "maps";
-  options: { roots: string[]; readScope: GraphReadScope; json?: boolean };
+  options: Pick<GraphSharedOptions, "json" | "calls"> & { roots: string[]; readScope: GraphReadScope };
 }
 
 export interface ParsedGraphListArgs {
@@ -360,6 +365,9 @@ function readShared(options: GraphSharedOptions, args: string[], index: number, 
     case "--repo":
       options.repo = readOption(args, index, arg);
       return index + 1;
+    case "--calls":
+      options.calls = true;
+      return index;
     case "--json":
       options.json = true;
       return index;
@@ -766,10 +774,11 @@ function parseMapsArgs(args: string[]): ParsedGraphMapsArgs {
       roots.push(formatQualifiedNodeRef(parseQualifiedNodeRef(readOption(args, index, "--root"))));
       index += 1;
     } else if (args[index] === "--json") options.json = true;
+    else if (args[index] === "--calls") options.calls = true;
     else throw new Error(`Unknown option: ${args[index]}`);
   }
   if (roots.length === 0 || roots.length > MAX_MAP_ROOTS || options.readScope === undefined) throw new Error(GRAPH_COMMAND_HELP.subcommands.maps);
-  return { command: "graph", action: "maps", options: { roots: [...new Set(roots)], readScope: options.readScope, json: options.json } };
+  return { command: "graph", action: "maps", options: { roots: [...new Set(roots)], readScope: options.readScope, json: options.json, ...(options.calls === undefined ? {} : { calls: options.calls }) } };
 }
 
 function parseListArgs(args: string[]): ParsedGraphListArgs {
@@ -834,9 +843,9 @@ export function parseGraphArgs(args: string[]): ParsedGraphArgs {
   if (action === "close") return parseCloseArgs(resolvedTarget, rest);
   if (action === "rule") return parseRuleArgs(resolvedTarget, rest);
   if (action === "file-proposal") {
-    const unknown = rest.find((arg) => arg !== "--json");
+    const unknown = rest.find((arg) => arg !== "--json" && arg !== "--calls");
     if (unknown !== undefined) throw new Error(`Unknown option: ${unknown}`);
-    return { command, action, target: resolvedTarget, options: rest.length > 0 ? { json: true } : {} };
+    return { command, action, target: resolvedTarget, options: { ...(rest.includes("--json") ? { json: true } : {}), ...(rest.includes("--calls") ? { calls: true } : {}) } };
   }
 
   const options: GraphSharedOptions & { identity?: string; reasonFile?: string; title?: string; bodyFile?: string; spawnBudget?: SpawnBudget | null; write?: boolean; sections?: string[]; scope?: "build-brief-not-ready"; verbose?: boolean } = {};
@@ -2200,7 +2209,7 @@ async function runClose(
 
 /** Bound process fan-out while bulk-capable stores amortise tracker round trips. */
 const COMMENT_BATCH_CONCURRENCY = 4;
-const COMMENT_BATCH_SIZE = 20;
+const COMMENT_BATCH_SIZE = 100;
 
 interface ScannedNode {
   state: NodeState;
@@ -2736,7 +2745,7 @@ async function runList(parsed: ParsedGraphListArgs, deps: GraphCliDeps): Promise
   ].join("\n");
 }
 
-export async function runGraphCli(input: ParsedGraphArgs, overrides: Partial<GraphCliDeps> = {}): Promise<string> {
+async function executeGraphCli(input: ParsedGraphArgs, overrides: Partial<GraphCliDeps> = {}): Promise<string> {
   const deps: GraphCliDeps = { ...defaultDeps(), ...overrides };
   if (input.action === "maps") return await runMaps(input, deps);
   if (input.action === "list") return await runList(input, deps);
@@ -2790,4 +2799,48 @@ export async function runGraphCli(input: ParsedGraphArgs, overrides: Partial<Gra
     case "rule":
       return await runRule(parsed, graph, store, repo, deps);
   }
+}
+
+function usedGitLab(counts: GraphCallUsage): boolean {
+  return counts.gitlabCalls.rest + counts.gitlabCalls.graphql > 0;
+}
+
+function callFields(counts: GraphCallUsage): { githubCalls: GraphCallUsage["githubCalls"]; gitlabCalls?: GraphCallUsage["gitlabCalls"] } {
+  return {
+    githubCalls: counts.githubCalls,
+    ...(usedGitLab(counts) ? { gitlabCalls: counts.gitlabCalls } : {}),
+  };
+}
+
+function renderWithCalls(rendered: string, counts: GraphCallUsage): string {
+  let value: unknown;
+  try {
+    value = JSON.parse(rendered);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    value = { output: rendered };
+  }
+  const fields = typeof value === "object" && value !== null && !Array.isArray(value) ? value : { output: value };
+  return JSON.stringify({ ...fields, ...callFields(counts) }, null, 2);
+}
+
+export async function runGraphCli(input: ParsedGraphArgs, overrides: Partial<GraphCliDeps> = {}): Promise<string> {
+  return await withGraphCallCounts(async (counts, settle) => {
+    try {
+      const rendered = await executeGraphCli(input, overrides);
+      await settle();
+      return input.options.json === true ? renderWithCalls(rendered, counts) : rendered;
+    } catch (error) {
+      await settle();
+      if (input.options.json !== true) throw error;
+      const message = error instanceof Error ? error.message : String(error);
+      throw new SomaCliError(renderWithCalls(message.startsWith("{") ? message : JSON.stringify({ error: message }), counts), error instanceof SomaCliError ? error.exitCode : 1);
+    } finally {
+      if (input.options.calls === true) {
+        const warn = overrides.warn ?? defaultDeps().warn;
+        warn?.(`GitHub calls: REST ${counts.githubCalls.rest}, GraphQL ${counts.githubCalls.graphql}`);
+        if (usedGitLab(counts)) warn?.(`GitLab calls: REST ${counts.gitlabCalls.rest}, GraphQL ${counts.gitlabCalls.graphql}`);
+      }
+    }
+  });
 }

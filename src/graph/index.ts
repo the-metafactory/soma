@@ -17,3 +17,4 @@ export { findStaleRegistryEntries, type StaleRegistryFindings, type StaleRegistr
 export { RulingRefusal, formatRulingEntry, hasMetadataBlock, rulingStamp, spliceRuling } from "./work-graph-rulings";
 
 export { GRAPH_WRITE_VERBS, assertGraphRead, assertGraphWrite, permitsGraphRead, validateGraphReadScope, type GraphReadScope, type GraphWriteVerb } from "./work-graph-read-scope";
+export { withGraphCallCounts, type GraphCallCounts, type GraphCallUsage } from "./work-graph-calls";

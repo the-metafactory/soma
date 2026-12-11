@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { parseGraphArgs, runGraphCli } from "../src/cli/graph";
+import { isSubtreeBatchQuery, parseSubtreeBatchAliases } from "./fixtures/graph-call-budget";
 import { WorkGraph, WorkGraphError, SUBTREE_QUERY_PRIMARY_RATE_POINTS, checkGitHubConfinement, createGitHubGraphStore, decodeNodeBlock, encodeNodeBlock, estimateSubtreeQueryPrimaryRatePoints, ghApiArgs, hashGatedNodeFields, parseGhApiOutput, parseNodeSpec, type GitHubApiRequest, type ConfinementDeps, type GitHubApiTransport, type Probe } from "../src/graph/index";
 
 const REPO = "the-metafactory/soma";
@@ -34,7 +35,7 @@ test("comment batches retain each node's full posting order across independent c
   expect(queries[0]).toContain("comments(first: 100");
 });
 
-test("a 340-node GitHub comment scan takes 17 bounded requests on every read", async () => {
+test("a 340-node GitHub comment scan takes four bounded requests on every read", async () => {
   const sizes: number[] = [];
   const store = new WorkGraph(createGitHubGraphStore({ repo: REPO, transport: async (request) => {
     expect(request.path).toBe("graphql");
@@ -47,9 +48,9 @@ test("a 340-node GitHub comment scan takes 17 bounded requests on every read", a
   const refs = Array.from({ length: 340 }, (_, index) => ({ id: String(index + 1) }));
   expect(await store.listCommentsBatch(refs)).toEqual(Array.from({ length: 340 }, () => []));
   expect(await store.listCommentsBatch(refs)).toHaveLength(340);
-  expect(sizes).toEqual(Array(34).fill(20));
+  expect(sizes).toEqual([100, 100, 100, 40, 100, 100, 100, 40]);
   expect(await store.listCommentsBatch([])).toEqual([]);
-  expect(sizes).toHaveLength(34);
+  expect(sizes).toHaveLength(8);
 });
 
 test.each([
@@ -98,7 +99,7 @@ test("scoped audit skips receipt enrichment even for a closed root with a comple
     createStore: () => createGitHubGraphStore({ repo: REPO, transport }),
     resolveRepo: async () => ({ forge: "github", host: "github.com", path: REPO }),
   });
-  expect(JSON.parse(output)).toEqual({ repo: REPO, root: "497", nodes: 1, buildBriefNotReady: [] });
+  expect(JSON.parse(output)).toEqual({ repo: REPO, root: "497", nodes: 1, buildBriefNotReady: [], githubCalls: { rest: 3, graphql: 1 } });
   expect(calls.some((call) => call.path.includes("comments"))).toBe(false);
 });
 
@@ -116,7 +117,7 @@ test("scoped audit skips receipt enrichment when a closed descendant needs a sta
     createStore: () => createGitHubGraphStore({ repo: REPO, transport }),
     resolveRepo: async () => ({ forge: "github", host: "github.com", path: REPO }),
   });
-  expect(JSON.parse(output)).toEqual({ repo: REPO, root: "495", nodes: 2, buildBriefNotReady: [] });
+  expect(JSON.parse(output)).toEqual({ repo: REPO, root: "495", nodes: 2, buildBriefNotReady: [], githubCalls: { rest: 6, graphql: 1 } });
   expect(calls.some((call) => call.path.includes("comments"))).toBe(false);
 });
 
@@ -658,6 +659,12 @@ function subtreeTransport(
       }
       if (!(key in rest)) throw new Error(`unstubbed rest request: ${key}`);
       return rest[key];
+    }
+    const query = request.body?.query;
+    if (typeof query === "string" && isSubtreeBatchQuery(query)) {
+      const refs = parseSubtreeBatchAliases(query);
+      keys.push(`batch:${refs.map(({ number }) => number).join(",")}`);
+      return { data: Object.fromEntries(refs.map(({ alias, number }) => [alias, { issue: pages[number] }])) };
     }
     const variables = (request.body?.variables ?? {}) as { number?: number; after?: string | null };
     const key = variables.after == null ? String(variables.number) : `${variables.number}@${variables.after}`;
@@ -1407,4 +1414,166 @@ test("scoped foreign auto completion checks CI only in the permitted node reposi
 
 test("scoped completion refuses a traversal-shaped check-run identifier before transport", async () => {
   await expect(autoCurrentCloseReceipt({ conclusion: "success", head_sha: "deadbeef" }, true, "../../../../repos/example/private/issues/9")).rejects.toThrow("positive decimal");
+});
+
+test("batched subtree repairs retain independent pagination and depth-first output", async () => {
+  const { transport, keys } = subtreeTransport({
+    "495": gql(495, "OPEN", conn([gql(497, "CLOSED", counted(2)), gql(498, "OPEN", counted(1))])),
+    "497": gql(497, "CLOSED", conn([gql(501, "OPEN")], { totalCount: 2, hasNextPage: true, endCursor: "next" })),
+    "497@next": gql(497, "CLOSED", conn([gql(502, "OPEN")], { totalCount: 2 })),
+    "498": gql(498, "OPEN", conn([gql(503, "OPEN")])),
+  });
+  const states = await createGitHubGraphStore({ repo: REPO, transport }).readSubtree({ id: "495" });
+  expect(ids(states)).toEqual(["497", "501", "502", "498", "503"]);
+  expect(states.map((state) => state.parent?.id)).toEqual(["495", "497", "497", "495", "498"]);
+  expect(keys).toEqual(["495", "batch:497,498", "497@next"]);
+});
+
+for (const missing of ["issue", "child", "cursor"]) {
+  test(`a batched subtree with a missing ${missing} refuses the entire read`, async () => {
+    const { transport } = subtreeTransport({
+      "495": gql(495, "OPEN", conn([gql(497, "OPEN", counted(1)), gql(498, "OPEN", counted(1))])),
+      "497": missing === "issue" ? null : gql(497, "OPEN", conn([], { totalCount: 1, hasNextPage: missing === "cursor" })),
+      "498": gql(498, "OPEN", conn([gql(503, "OPEN")])),
+    });
+    await expect(createGitHubGraphStore({ repo: REPO, transport }).readSubtree({ id: "495" })).rejects.toThrow(WorkGraphError);
+  });
+}
+
+test("a failed batched subtree discards the partial walk and falls back only on quota exhaustion", async () => {
+  for (const quota of [true, false]) {
+    const requests: GitHubApiRequest[] = [];
+    const { transport } = subtreeTransport({
+      "495": gql(495, "OPEN", conn([gql(497, "OPEN", counted(1)), gql(498, "OPEN", counted(1))])),
+    }, { [`GET repos/${REPO}/issues/495/sub_issues?per_page=100`]: [] });
+    const store = createGitHubGraphStore({ repo: REPO, transport: async (request) => {
+      requests.push(request);
+      if (typeof request.body?.query === "string" && isSubtreeBatchQuery(request.body.query)) {
+        throw new WorkGraphError("backend", quota ? "API rate limit exceeded" : "HTTP 502");
+      }
+      return await transport(request);
+    } });
+    if (quota) {
+      expect(await store.readSubtree({ id: "495" })).toEqual([]);
+      expect(requests.at(-1)?.path).toBe(`repos/${REPO}/issues/495/sub_issues?per_page=100`);
+    } else {
+      await expect(store.readSubtree({ id: "495" })).rejects.toThrow("HTTP 502");
+      expect(requests.every((request) => request.path === "graphql")).toBe(true);
+    }
+  }
+});
+
+test("independent subtree batches overlap within a bound and retain depth-first order", async () => {
+  const parents = Array.from({ length: 20 }, (_, index) => gql(500 + index, "OPEN", conn([
+    gql(1000 + index * 2, "OPEN", counted(1)), gql(1001 + index * 2, "OPEN", counted(1)),
+  ])));
+  const releases: (() => void)[] = [];
+  let active = 0;
+  let peak = 0;
+  const store = createGitHubGraphStore({ repo: REPO, transport: async (request) => {
+    const query = request.body?.query;
+    if (typeof query !== "string" || !isSubtreeBatchQuery(query)) {
+      return { data: { repository: { issue: gql(495, "OPEN", conn(parents)) } } };
+    }
+    peak = Math.max(peak, ++active);
+    await new Promise<void>((resolve) => releases.push(resolve));
+    active -= 1;
+    return { data: Object.fromEntries(parseSubtreeBatchAliases(query).map(({ alias, number }) => [alias, {
+      issue: gql(Number(number), "OPEN", conn([gql(Number(number) + 1000, "OPEN")])),
+    }])) };
+  } });
+  const result = store.readSubtree({ id: "495" });
+  await Bun.sleep(0);
+  const initialBatches = releases.length;
+  for (let round = 0; round < 5; round += 1) {
+    for (const release of releases.splice(0).reverse()) release();
+    await Bun.sleep(0);
+  }
+  const states = await result;
+  expect(initialBatches).toBe(4);
+  expect(peak).toBe(4);
+  expect(ids(states)).toEqual(Array.from({ length: 20 }, (_, index) => [
+    String(500 + index), String(1000 + index * 2), String(2000 + index * 2),
+    String(1001 + index * 2), String(2001 + index * 2),
+  ]).flat());
+});
+
+for (const otherFailure of [false, true]) {
+  test(`subtree quota fallback waits for other batches${otherFailure ? " and refuses their non-quota failure" : " to finish"}`, async () => {
+    const requests: GitHubApiRequest[] = [];
+    const pending = Promise.withResolvers<undefined>();
+    const store = createGitHubGraphStore({ repo: REPO, transport: async (request) => {
+      requests.push(request);
+      if (request.path !== "graphql") return [];
+      const query = request.body?.query;
+      if (typeof query !== "string" || !isSubtreeBatchQuery(query)) {
+        return { data: { repository: { issue: gql(495, "OPEN", conn(
+          Array.from({ length: 16 }, (_, index) => gql(500 + index, "OPEN", counted(1))),
+        )) } } };
+      }
+      const refs = parseSubtreeBatchAliases(query);
+      if (refs[0].number === "500") throw new WorkGraphError("backend", "API rate limit exceeded");
+      await pending.promise;
+      if (otherFailure) throw new WorkGraphError("backend", "HTTP 502");
+      return { data: Object.fromEntries(refs.map(({ alias, number }) => [alias, { issue: gql(Number(number), "OPEN", conn([])) }])) };
+    } });
+    const result = store.readSubtree({ id: "495" });
+    const outcome = result.then((value) => ({ value }), (error: unknown) => ({ error }));
+    await Bun.sleep(0);
+    const beforeRelease = requests.map((request) => request.path);
+    pending.resolve(undefined);
+    const settled = await outcome;
+    if (otherFailure) {
+      expect(settled).toMatchObject({ error: { message: "HTTP 502" } });
+    } else {
+      expect(settled).toEqual({ value: [] });
+    }
+    expect(beforeRelease).toEqual(["graphql", "graphql", "graphql"]);
+    expect(requests.at(-1)?.path).toBe(otherFailure ? "graphql" : `repos/${REPO}/issues/495/sub_issues?per_page=100`);
+  });
+}
+
+for (const batched of [false, true]) {
+  for (const quota of [false, true]) {
+    test(`${batched ? "batched" : "single"} subtree response errors ${quota ? "use REST on quota exhaustion" : "retain diagnostics and refuse partial data"}`, async () => {
+      const requests: GitHubApiRequest[] = [];
+      const store = createGitHubGraphStore({ repo: REPO, transport: async (request) => {
+        requests.push(request);
+        if (request.path !== "graphql") return [];
+        const initial = { data: { repository: { issue: gql(495, "OPEN", conn([
+          gql(497, "OPEN", counted(1)), gql(498, "OPEN", counted(1)),
+        ])) } } };
+        if (batched && requests.length === 1) return initial;
+        return {
+          ...initial,
+          errors: [{ type: quota ? "RATE_LIMITED" : "FORBIDDEN", message: quota ? "Quota exhausted" : "Access refused" }],
+        };
+      } });
+      if (quota) {
+        expect(await store.readSubtree({ id: "495" })).toEqual([]);
+        expect(requests.at(-1)?.path).toBe(`repos/${REPO}/issues/495/sub_issues?per_page=100`);
+      } else {
+        await expect(store.readSubtree({ id: "495" })).rejects.toThrow("FORBIDDEN: Access refused");
+        expect(requests.every((request) => request.path === "graphql")).toBe(true);
+      }
+    });
+  }
+}
+
+test("comment response quota errors use REST and other response errors retain diagnostics", async () => {
+  for (const quota of [true, false]) {
+    const requests: GitHubApiRequest[] = [];
+    const store = new WorkGraph(createGitHubGraphStore({ repo: REPO, transport: async (request) => {
+      requests.push(request);
+      if (request.path !== "graphql") return [];
+      return { errors: [{ type: quota ? "RATE_LIMITED" : "FORBIDDEN", message: quota ? "Quota exhausted" : "Access refused" }] };
+    } }));
+    if (quota) {
+      expect(await store.listCommentsBatch([{ id: "497" }])).toEqual([[]]);
+      expect(requests.at(-1)?.path).toBe(`repos/${REPO}/issues/497/comments`);
+    } else {
+      await expect(store.listCommentsBatch([{ id: "497" }])).rejects.toThrow("FORBIDDEN: Access refused");
+      expect(requests).toHaveLength(1);
+    }
+  }
 });
