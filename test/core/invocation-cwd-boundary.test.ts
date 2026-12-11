@@ -22,19 +22,22 @@ const ALLOWED: Record<string, string> = {
   "substrates/adapters/codex/policy-targets.ts": "falls back only when the codex hook payload carries no cwd",
 };
 
-function codeLines(source: string): string[] {
-  return source.split("\n").filter((line) => {
+/** A read of the process cwd: a call, a reference (`map(process.cwd)`) or a destructure (`const { cwd } = process`). */
+const READS_PROCESS_CWD = /\bprocess\.cwd\b|\{[^}]*\bcwd\b[^}]*\}\s*=\s*process\b/u;
+
+async function readsProcessCwd(path: string): Promise<boolean> {
+  const source = await readFile(join(SRC, path), "utf8");
+  return source.split("\n").some((line) => {
     const trimmed = line.trim();
-    return !trimmed.startsWith("//") && !trimmed.startsWith("*") && !trimmed.startsWith("/*");
+    if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) return false;
+    return READS_PROCESS_CWD.test(line);
   });
 }
 
-test("only the allowlisted files under src/ read process.cwd(); everything else uses invocationCwd()", async () => {
+test("only the allowlisted files under src/ read the process cwd; everything else uses invocationCwd()", async () => {
   const offenders: string[] = [];
   for await (const path of new Bun.Glob("**/*.ts").scan({ cwd: SRC })) {
-    if (path in ALLOWED) continue;
-    const source = await readFile(join(SRC, path), "utf8");
-    if (codeLines(source).some((line) => line.includes("process.cwd()"))) offenders.push(path);
+    if (!(path in ALLOWED) && (await readsProcessCwd(path))) offenders.push(path);
   }
   expect(offenders).toEqual([]);
 });
@@ -42,8 +45,7 @@ test("only the allowlisted files under src/ read process.cwd(); everything else 
 test("every allowlisted file still reads process.cwd(), so the list does not outlive its reason", async () => {
   const stale: string[] = [];
   for (const path of Object.keys(ALLOWED)) {
-    const source = await readFile(join(SRC, path), "utf8");
-    if (!codeLines(source).some((line) => line.includes("process.cwd()"))) stale.push(path);
+    if (!(await readsProcessCwd(path))) stale.push(path);
   }
   expect(stale).toEqual([]);
 });
