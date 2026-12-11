@@ -65,6 +65,27 @@ recall (`soma algorithm`); or any non-memory Soma command.
 Topic intentions use `Workflows/Intentions.md`. Automated
 ranger runs and headless SDK runs cannot write intentions.
 
+## Promote a run lesson
+
+`soma memory promote` requires a verified source run, `--principal-authority`,
+`--title`, `--lesson`, `--applies-when`, and at least one `--evidence` pointer.
+Repeat `--evidence` for additional pointers (criterion ids, commits, paths, or URLs).
+Write one claim per lesson. Validation checks the 600-character limit after
+trimming and refuses a lesson equal to the run's goal. It does not count semantic
+claims. Supply a specific Recall When trigger.
+
+At most three lessons per source run can be promoted across all stores, counted
+from the run's `memory.promote` provenance entries. A fourth is refused before
+any promotion write. Promotion writes a lesson record under `PROMOTED/` and a
+durable procedural or semantic note with the title, claim, trigger, evidence,
+and a link to the source run. It writes no episode note or copied run sections.
+
+`algorithm sync-from-isa --promote-on-complete --principal-authority` uses the
+same rules and cap. Without an explicit `--lesson`, it reports no promotion,
+even when the run has learning entries. The lesson never falls back to learning,
+decisions, or the goal. Sync uses the run's goal as the note title, or its slug
+when no goal exists. Lesson options require `--promote-on-complete` on the CLI.
+
 ## Invariants (why the audit exists)
 
 - Notes always parse against the schema (M0).

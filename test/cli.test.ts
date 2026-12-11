@@ -1764,6 +1764,10 @@ test("cli promotes Algorithm run memory", async () => {
       "Promoted memories should be concise and searchable.",
       "--applies-when",
       "Recall when closing Algorithm runs.",
+      "--evidence",
+      "C1",
+      "--evidence",
+      "test/cli.test.ts",
       "--principal-authority",
     ]);
 
@@ -1775,6 +1779,9 @@ test("cli promotes Algorithm run memory", async () => {
     await expect(readFile(join(homeDir, ".soma/memory/LEARNING/PROMOTED", promotedFile!), "utf8")).resolves.toContain(
       "Promoted memories should be concise and searchable.",
     );
+    const content = await readFile(join(homeDir, ".soma/memory/LEARNING/PROMOTED", promotedFile!), "utf8");
+    expect(content).toContain("- C1\n- test/cli.test.ts");
+    expect(content).not.toContain("## Source Criteria");
     expect(output).toContain("noteId: learning-promotion-cli-lesson-promote-run-");
     expect(output).toMatch(/notePath: .*memory\/procedural\/learning-promotion-cli-lesson-promote-run-[0-9a-f]{8}\.md/);
   });

@@ -235,8 +235,9 @@ export interface SomaMemoryPromotionOptions {
   fromRun: string;
   store: SomaMemoryPromotionStore;
   title: string;
-  lesson?: string;
-  appliesWhen?: string;
+  lesson: string;
+  appliesWhen: string;
+  evidence: string[];
   timestamp?: string;
   /**
    * The deliberate-escalation gate for the principal-trust durable note that
@@ -248,6 +249,8 @@ export interface SomaMemoryPromotionOptions {
    */
   principalAuthority: boolean;
 }
+
+export type PromotionLessonFields = Pick<SomaMemoryPromotionOptions, "lesson" | "appliesWhen" | "evidence">;
 
 export interface SomaMemoryPromotionResult {
   somaHome: string;

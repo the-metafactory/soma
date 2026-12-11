@@ -167,9 +167,10 @@ export const MEMORY_COMMAND_HELP: { usage: string; subcommands: Record<MemoryAct
       "appends one `memory.recall` journal event per call for the retrieval-quality audit probe (`soma memory audit`).",
     promote:
       "Usage: soma memory promote --from-run <run-id> --store <learning|knowledge|relationship|work> --title <text> " +
-      "--principal-authority [--lesson <text>] [--applies-when <text>] [--substrate <s>] [--home-dir <dir>] [--soma-home <dir>]. " +
+      "--principal-authority --lesson <text> --applies-when <text> --evidence <pointer> [--evidence <pointer> ...] [--substrate <s>] [--home-dir <dir>] [--soma-home <dir>]. " +
       "--principal-authority is required: promotion mints a principal-trust durable note, a deliberate, logged escalation " +
-      "(same surface as `soma memory write --principal-authority`); omitting it refuses the promotion (fail-closed).",
+      "(same surface as `soma memory write --principal-authority`); omitting it refuses the promotion (fail-closed). " +
+      "Each lesson is one claim of at most 600 characters with a recall trigger and evidence; at most 3 promotions per source run across all stores.",
     write:
       "Usage: soma memory write --trigger <principal-correction|import> --body <text> " +
       "(create: --id <slug> --type <semantic|procedural> [--force | --upsert]) " +
@@ -700,6 +701,10 @@ function parseMemoryPromoteArgs(args: string[]): SomaMemoryPromotionOptions {
         break;
       case "--applies-when":
         options.appliesWhen = readOption(args, index, arg);
+        index += 1;
+        break;
+      case "--evidence":
+        (options.evidence ??= []).push(readOption(args, index, arg));
         index += 1;
         break;
       case "--principal-authority":

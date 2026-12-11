@@ -1025,7 +1025,9 @@ explicit learning paths that turn a verified run into a durable lesson:
 ```bash
 soma memory search --query "client sovereignty agency"
 soma memory search "client sovereignty agency"
-soma memory promote --from-run <run-id> --store learning --title "Reusable lesson"
+soma memory promote --from-run <run-id> --store learning --title "Reusable lesson" \
+  --principal-authority --lesson "<one claim, at most 600 characters>" \
+  --applies-when "<when to recall it>" --evidence "<criterion, commit, path, or URL>"
 soma feedback capture --text "you missed the arc-manifest check"
 ```
 
@@ -1034,7 +1036,8 @@ soma feedback capture --text "you missed the arc-manifest check"
 above. It accepts either `--query <text>` or a single positional query; when
 both are present, `--query` wins.
 
-Promotion is deliberate: a verified run can become durable learning. Feedback
+Promotion requires an explicit lesson, recall trigger, and evidence from a verified
+run. At most three lessons per run can be promoted across all stores. Feedback
 capture is weaker by design: it records candidate corrections, preferences, or
 learning events for review. Prompt excerpts are not stored by default; storing
 one requires explicit opt-in.

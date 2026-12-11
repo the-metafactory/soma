@@ -800,6 +800,8 @@ test("promotes an Algorithm run into durable Soma memory", async () => {
       store: "knowledge",
       substrate: "codex",
       title: "Consulting autonomy metric",
+      lesson: "Measure autonomy transfer, not dependency.",
+      evidence: ["C1", "docs/consulting.md"],
       appliesWhen: "Recall when designing AI consulting offers.",
       timestamp: "2026-05-14T12:30:00.000Z",
       principalAuthority: true,
@@ -835,6 +837,16 @@ test("promotes an Algorithm run into durable Soma memory", async () => {
     expect(note).toContain("trust: principal");
     expect(note).toContain("provenance: conversation");
     expect(note).toContain(`source_of_truth: ${result.path}`);
+    for (const body of [content, note]) {
+      expect(body).toContain("# Consulting autonomy metric");
+      expect(body).toContain("Measure autonomy transfer, not dependency.");
+      expect(body).toContain("## Recall When\n\nRecall when designing AI consulting offers.");
+      expect(body).toContain("## Evidence\n\n- C1\n- docs/consulting.md");
+      expect(body).toContain(`[consulting-lesson](${result.sourceRunPath})`);
+      expect(body).not.toMatch(/## Source (Goal|Criteria|Decisions|Verification)/);
+      expect(body).not.toContain("Consulting lesson becomes durable memory.");
+      expect(body).not.toContain("Promotion evidence is present.");
+    }
     const index = await rebuildMemoryIndex({ homeDir });
     expect(index.rendered).toBe(1);
     expect(index.admitted).toBe(1);
@@ -906,6 +918,9 @@ test("sanitizes Algorithm run ids in promotion filenames", async () => {
       fromRun: "nested/run:id",
       store: "learning",
       title: "Nested ID lesson",
+      lesson: "Hash the full run identifier before normalizing it for file names.",
+      appliesWhen: "Choosing file names for external identifiers.",
+      evidence: ["C1"],
       principalAuthority: true,
     });
 
@@ -991,6 +1006,9 @@ test("promotion fires onDurable after the durable artifacts land, before bookkee
         fromRun: "durable-cb-run",
         store: "knowledge",
         title: "Durable callback",
+        lesson: "Notify callers when both durable artifacts exist before appending bookkeeping events.",
+        appliesWhen: "Handling failures after durable writes.",
+        evidence: ["C1"],
         principalAuthority: true,
       },
       () => {
@@ -1003,5 +1021,122 @@ test("promotion fires onDurable after the durable artifacts land, before bookkee
     expect(note).toContain("trust: principal");
     const promoted = await readFile(result.path, "utf8");
     expect(promoted).toContain("Durable callback");
+  });
+});
+
+async function memorySnapshot(homeDir: string): Promise<Record<string, string>> {
+  const root = join(homeDir, ".soma", "memory");
+  const files: Record<string, string> = {};
+  for await (const path of new Bun.Glob("**/*").scan({ cwd: root, onlyFiles: true, dot: true })) {
+    files[path] = await readFile(join(root, path), "utf8");
+  }
+  return files;
+}
+
+const PROMOTION_LESSONS = [
+  {
+    title: "Atomic file replacement",
+    lesson: "Write replacement configuration into a temporary sibling file and rename it only after serialization succeeds, so interrupted updates preserve the last readable version.",
+    appliesWhen: "Persisting settings while another process may read them.",
+    evidence: ["src/config.ts:40"],
+  },
+  {
+    title: "Parser boundary validation",
+    lesson: "Validate incoming network messages against their schema before passing them into domain logic, so malformed payloads produce useful errors at the boundary that received them.",
+    appliesWhen: "Accepting external websocket messages from unknown clients.",
+    evidence: ["parser-contract.test.ts"],
+  },
+  {
+    title: "Cancellation resource ownership",
+    lesson: "The component that starts a child process must also own its cancellation cleanup and await termination, so aborted requests release descriptors and cannot leave subprocesses running.",
+    appliesWhen: "Designing request cancellation around subprocess execution.",
+    evidence: ["https://example.com/cancellation-evidence"],
+  },
+];
+
+test("promotion cap counts three provenance entries across procedural and semantic stores", async () => {
+  await withTempHome(async (homeDir) => {
+    await bootstrapSomaHome({ homeDir });
+    await writeVerifiedRun(homeDir, "bounded-run");
+    for (const [index, lesson] of PROMOTION_LESSONS.entries()) {
+      const result = await promoteAlgorithmRunMemory({
+        homeDir, fromRun: "bounded-run", store: index === 0 ? "learning" : "knowledge",
+        principalAuthority: true, ...lesson,
+      });
+      expect(result.notePath).toContain(index === 0 ? "/procedural/" : "/semantic/");
+    }
+    const { run } = await readAlgorithmRunById("bounded-run", { homeDir });
+    expect(run.provenance.filter((entry) => entry.operation === "memory.promote")).toHaveLength(3);
+    const before = await memorySnapshot(homeDir);
+    for (const store of ["learning", "knowledge", "relationship", "work"] as const) {
+      await expect(promoteAlgorithmRunMemory({
+        homeDir, fromRun: "bounded-run", store, title: "Fourth refused",
+        lesson: "Retry failed operations with a bounded delay.", appliesWhen: "Handling temporary outages.",
+        evidence: ["C1"], principalAuthority: true,
+      })).rejects.toThrow("bounded-run has reached the cap of 3");
+      expect(await memorySnapshot(homeDir)).toEqual(before);
+    }
+  });
+});
+
+test("promotion rejects missing explicit fields, oversized lessons and the source goal without writes", async () => {
+  await withTempHome(async (homeDir) => {
+    await bootstrapSomaHome({ homeDir });
+    await writeVerifiedRun(homeDir, "invalid-lesson");
+    const { run } = await readAlgorithmRunById("invalid-lesson", { homeDir });
+    await writeAlgorithmRun({
+      ...run,
+      learning: [{ timestamp: run.updatedAt, phase: "learn", text: "Do not use this implicit learning." }],
+      decisions: [{ timestamp: run.updatedAt, phase: "think", text: "Do not use this implicit decision." }],
+    }, { homeDir });
+    const valid: SomaMemoryPromotionOptions = {
+      homeDir, fromRun: "invalid-lesson", store: "learning", title: "Invalid lesson",
+      lesson: "Validate serialized input before using it.", appliesWhen: "Reading external input.",
+      evidence: ["C1"], principalAuthority: true,
+    };
+    const { lesson: _lesson, ...withoutLesson } = valid;
+    const { appliesWhen: _trigger, ...withoutTrigger } = valid;
+    const { evidence: _evidence, ...withoutEvidence } = valid;
+    const cases = [
+      { options: withoutLesson, error: "--lesson" },
+      { options: withoutTrigger, error: "--applies-when" },
+      { options: withoutEvidence, error: "--evidence" },
+      { options: { ...valid, lesson: "   " }, error: "--lesson" },
+      { options: { ...valid, appliesWhen: "   " }, error: "--applies-when" },
+      { options: { ...valid, evidence: [] }, error: "--evidence" },
+      { options: { ...valid, evidence: ["C1", "   "] }, error: "--evidence" },
+      { options: { ...valid, lesson: "x".repeat(601) }, error: "600 characters" },
+      { options: { ...valid, lesson: "  LESSON IS PROMOTED INTO MEMORY.  " }, error: "must differ from the goal" },
+    ];
+    const before = await memorySnapshot(homeDir);
+    for (const { options, error } of cases) {
+      await expect(Reflect.apply(promoteAlgorithmRunMemory, undefined, [options])).rejects.toThrow(error);
+      expect(await memorySnapshot(homeDir)).toEqual(before);
+    }
+    const { runSomaCli } = await import("../../src/cli");
+    const lessonOptions = [
+      ["--lesson", valid.lesson], ["--applies-when", valid.appliesWhen], ["--evidence", "C1"],
+    ];
+    for (const [missingFlag] of lessonOptions) {
+      await expect(runSomaCli([
+        "memory", "promote", "--home-dir", homeDir, "--from-run", valid.fromRun,
+        "--store", valid.store, "--title", valid.title, "--principal-authority",
+        ...lessonOptions.filter(([flag]) => flag !== missingFlag).flat(),
+      ])).rejects.toThrow(missingFlag);
+      expect(await memorySnapshot(homeDir)).toEqual(before);
+    }
+  });
+});
+
+test("promotion measures the trimmed lesson and accepts the 600-character boundary", async () => {
+  await withTempHome(async (homeDir) => {
+    await bootstrapSomaHome({ homeDir });
+    await writeVerifiedRun(homeDir, "lesson-boundary");
+    const lesson = "x".repeat(600);
+    const result = await promoteAlgorithmRunMemory({
+      homeDir, fromRun: "lesson-boundary", store: "learning", title: "Boundary lesson",
+      lesson: `  ${lesson}  `, appliesWhen: "  Boundary tests.  ", evidence: ["  SHA  "], principalAuthority: true,
+    });
+    expect(await readFile(result.path, "utf8")).toContain(`## Durable Lesson\n\n${lesson}\n\n## Recall When\n\nBoundary tests.\n\n## Evidence\n\n- SHA\n`);
   });
 });

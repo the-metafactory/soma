@@ -191,8 +191,19 @@ reconciles the STATE (it re-does nothing already done — idempotent), but it do
 back-fill the missing journal record: a subsequent no-op run writes no event, so the
 gap persists. Another governed path — and the second that MINTS trust — is
 `soma memory promote`: it takes a verified Algorithm run and writes a
-`principal`-trust durable note (the `PROMOTED/` verbatim record plus a
+`principal`-trust durable note (a `PROMOTED/` lesson record plus a
 `principal-correction`-trigger note pointing back at it as its `source_of_truth`).
+Each promotion requires `--title`, an explicit `--lesson` (at most
+600 characters after trimming), `--applies-when` (the Recall When trigger),
+and at least one non-empty `--evidence` pointer. Evidence is repeatable and
+accepts criterion ids, commits, paths, URLs, or other non-empty references.
+The lesson cannot equal the run's goal after trimming and case folding.
+The caller supplies one claim per lesson. Validation does not count semantic claims.
+Both files hold the title, claim, trigger, evidence, and source-run link.
+They do not copy the run's goal, criteria, decisions, or verification as sections,
+and promotion creates no episode note. A source run can promote at most three
+lessons across all stores, counted from its `memory.promote` provenance entries.
+Validation and the cap are checked before any promotion write.
 Promotion is the deliberate-escalation surface for durable memory, NOT a path that
 proves the principal initiated it: soma has no cryptographic principal
 authentication (the same recorded limitation the `principalAuthority` JSDoc calls
@@ -209,7 +220,13 @@ CALLER of that API, not an equally fail-closed surface: a `--promote-on-complete
 without `--principal-authority` is refused up front (a caller-configuration
 error), but once past that gate the hook wraps promotion in failure isolation so a
 bad VSA never breaks it — and that isolation SWALLOWS any PRE-durable promotion
-error (unverified run, EEXIST, run-not-found) as a no-op. Only a POST-durable
+error (missing lesson options, cap reached, unverified run, EEXIST, run-not-found)
+as a no-promotion result with a reason. Sync forwards explicit `--lesson`,
+`--applies-when`, and repeatable `--evidence` options. Without an explicit lesson,
+it promotes nothing, even when learning entries exist. Learning, decisions, and
+the goal are never used as a fallback lesson. Sync uses the run's goal as the
+note title, or its slug when no goal exists. Lesson options without
+`--promote-on-complete` are refused by the CLI. Only a POST-durable
 failure — the PROMOTED file and note already landed, but a later bookkeeping step
 (the `memory.promotion` event append or the run-provenance write) then threw — is
 re-thrown, because by then the caller must know the promotion is durable but
