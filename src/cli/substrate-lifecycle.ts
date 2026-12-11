@@ -225,8 +225,8 @@ function workspaceSubstrateHome(substrate: InstallSubstrate): string {
   // never looks. Its workspace home is `<cwd>/.dsh` — the same root shape
   // as the home projection, discovered by the same loader.
   if (substrate === "cursor") return cursorWorkspaceSubstrateHome();
-  if (substrate === "dsh") return resolveJoin(process.cwd(), defaultSubstrateHome("dsh"));
-  return resolveJoin(process.cwd(), defaultSubstrateHome(substrate), "soma");
+  if (substrate === "dsh") return resolveJoin(invocationCwd(), defaultSubstrateHome("dsh"));
+  return resolveJoin(invocationCwd(), defaultSubstrateHome(substrate), "soma");
 }
 
 function resolveJoin(...parts: string[]): string {
@@ -674,7 +674,7 @@ function projectionFilesFor(
 }
 
 function defaultSomaHomePath(homeDir?: string): string {
-  const base = homeDir ?? process.env.HOME ?? process.cwd();
+  const base = homeDir ?? process.env.HOME ?? invocationCwd();
   return resolveJoin(base, ".soma");
 }
 

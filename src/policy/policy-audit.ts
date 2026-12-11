@@ -1,3 +1,4 @@
+import { invocationCwd } from "../core/index";
 import { appendSomaMemoryEvent } from "../events/index";
 import { evaluateSomaPolicyBatch, evaluateSomaPolicyWithFilesystem, normalizeSomaPolicyPath, policyOptionsForTarget } from "./policy";
 import { somaMemoryPrivateRoots, somaProjectionPrivateRoots } from "./projection-private-roots";
@@ -46,8 +47,8 @@ async function recordSomaPolicyCheck(options: SomaPolicyCheckOptions, result: So
     kind: "policy.check",
     summary: `${result.decision}: ${result.reason}`,
     artifactPaths: [
-      normalizeSomaPolicyPath(options.destinationPath, process.cwd(), options.homeDir),
-      ...(options.sourcePath ? [normalizeSomaPolicyPath(options.sourcePath, process.cwd(), options.homeDir)] : []),
+      normalizeSomaPolicyPath(options.destinationPath, options.cwd ?? invocationCwd(), options.homeDir),
+      ...(options.sourcePath ? [normalizeSomaPolicyPath(options.sourcePath, options.cwd ?? invocationCwd(), options.homeDir)] : []),
     ],
     metadata: {
       action: options.action,

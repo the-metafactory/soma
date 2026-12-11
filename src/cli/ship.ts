@@ -1,4 +1,4 @@
-import { defaultSomaHome } from "../core/index";
+import { defaultSomaHome, invocationCwd } from "../core/index";
 import { loadPermissionsTable } from "../policy/permissions";
 import { githubShipForgeFor, shipMerge } from "../ship/index";
 
@@ -28,7 +28,7 @@ export function parseShipArgs(args: string[]): ParsedShipArgs {
 }
 
 export async function runShipCli(parsed: ParsedShipArgs): Promise<string> {
-  const cwd = process.cwd();
+  const cwd = invocationCwd();
   const result = await shipMerge({
     number: parsed.number,
     cwd,

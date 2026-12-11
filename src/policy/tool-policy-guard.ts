@@ -34,6 +34,7 @@ import {
 import { defaultInboundContentSecurityConfig, scanInboundContent } from "./inbound-security";
 import { inspectRuntimePolicy } from "./runtime-policy";
 import { evaluatePermissionGate } from "./permissions";
+import { invocationCwd } from "../core/index";
 import type { SubstrateId } from "../core/types";
 import type { RuntimePolicyDecision } from "./types";
 
@@ -83,7 +84,7 @@ function toolActionFor(normalizedToolName: string): SomaToolPolicyAction {
 }
 
 function buildInvocation(options: ToolCallPolicyGuardOptions, action: SomaToolPolicyAction): SomaPolicyToolInvocation {
-  const cwd = options.cwd ?? process.cwd();
+  const cwd = options.cwd ?? invocationCwd();
   const filePath = stringInput(options.toolInput, "file_path", "notebook_path", "path");
   return {
     toolName: options.toolName,

@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { invocationCwd } from "../../core/index";
 import type { SomaAdapter, Projection } from "../types";
 import type { ProjectionInput } from "../../home/types";
 import { activeVsaBundleFile } from "../../vsa/index";
@@ -48,7 +49,7 @@ export function isCursorSkillProjectionPath(path: string): boolean {
   return path.startsWith(CURSOR_SKILLS_DIR_PREFIX);
 }
 
-export function cursorWorkspaceSubstrateHome(cwd: string = process.cwd()): string {
+export function cursorWorkspaceSubstrateHome(cwd: string = invocationCwd()): string {
   return resolve(cwd);
 }
 

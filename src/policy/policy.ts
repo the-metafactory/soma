@@ -3,14 +3,14 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { evaluatePathGuard, SOMA_DEFAULT_PROTECTED_PATHS, SOMA_HOME_ALLOWED_MODIFY_SUBPATHS } from "./policy-path-guard";
 import { hasSomaPolicyPrivateMarker } from "./policy-marker";
-import { isInsidePath } from "../core/index";
+import { invocationCwd, isInsidePath } from "../core/index";
 import type { SomaPolicyBatchCheckOptions, SomaPolicyBatchCheckResult, SomaPolicyBatchTarget, SomaPolicyCheckOptions, SomaPolicyCheckResult, SomaPolicyFinding, SomaProtectedPath } from "./types";
 
 function resolveSomaHome(options: Pick<SomaPolicyCheckOptions, "homeDir" | "somaHome"> = {}): string {
   return resolve(options.somaHome ?? join(options.homeDir ?? homedir(), ".soma"));
 }
 
-export function normalizeSomaPolicyPath(path: string, baseDir = process.cwd(), homeDir?: string): string {
+export function normalizeSomaPolicyPath(path: string, baseDir = invocationCwd(), homeDir?: string): string {
   const expanded = path.startsWith("~/") ? join(homeDir ?? homedir(), path.slice(2)) : path;
   return resolve(isAbsolute(expanded) ? expanded : join(baseDir, expanded));
 }
@@ -113,7 +113,7 @@ function findPrivateMarkers(content: string, somaHome: string, homeDir?: string,
 
 function unresolvedPolicyScope(options: SomaPolicyCheckOptions): Omit<SomaPolicyScope, "destinationScopePath" | "sourceScopePath" | "rootScopes"> {
   const somaHome = resolveSomaHome(options);
-  const cwd = options.cwd ?? process.cwd();
+  const cwd = options.cwd ?? invocationCwd();
   const destinationPath = normalizeSomaPolicyPath(options.destinationPath, cwd, options.homeDir);
   const sourcePath = options.sourcePath ? normalizeSomaPolicyPath(options.sourcePath, cwd, options.homeDir) : undefined;
   const roots = somaPolicyPrivateRoots(somaHome, options.privateRoots);
@@ -165,7 +165,7 @@ function evaluateResolvedSomaPolicy(options: SomaPolicyCheckOptions, scope: Soma
 
 function evaluateResolvedSomaPathGuard(options: SomaPolicyCheckOptions & { action: "delete" | "modify" }, scope: SomaPolicyScope): SomaPolicyCheckResult {
   const { destinationPath, somaHome, roots } = scope;
-  const cwd = options.cwd ?? process.cwd();
+  const cwd = options.cwd ?? invocationCwd();
 
   // Convert all private roots to protected paths for delete/modify actions.
   // This ensures the somaHome itself is protected, not just user-specified paths.
