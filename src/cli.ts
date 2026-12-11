@@ -91,6 +91,10 @@ const COMMANDS = {
     const { parsePreCompactArgs, runPreCompactCli } = await import("./cli/precompact");
     return (args) => runPreCompactCli(parsePreCompactArgs(args));
   },
+  ship: async () => {
+    const { parseShipArgs, runShipCli } = await import("./cli/ship");
+    return (args) => runShipCli(parseShipArgs(args));
+  },
   skill: async () => {
     const { parseSkillArgs, runSkillCli } = await import("./cli/skill");
     return (args) => runSkillCli(parseSkillArgs(args));
@@ -193,14 +197,14 @@ async function loadVsaCommand(viaIsaAlias: boolean): Promise<CommandRunner> {
 async function loadCommandHelp(): Promise<Record<string, CommandHelp>> {
   const [
     algorithm, graph, goal, memory, telemetry, feedback, errata, judge, router, redact, tools, result, policy,
-    writeback, lifecycle, precompact, substrateLifecycle, skillProjection, onboarding, migrate, snapshots, run, runtime, vsa, jobs, skill,
+    writeback, lifecycle, precompact, substrateLifecycle, skillProjection, onboarding, migrate, snapshots, run, runtime, vsa, jobs, skill, ship,
   ] = await Promise.all([
     import("./cli/algorithm"), import("./cli/graph"), import("./cli/goal"), import("./cli/memory"), import("./cli/telemetry"),
     import("./cli/feedback"), import("./cli/errata"), import("./cli/judge"), import("./cli/router"), import("./cli/redact"),
     import("./cli/tools"), import("./cli/result"), import("./cli/policy"), import("./cli/writeback"), import("./cli/lifecycle"),
     import("./cli/precompact"), import("./cli/substrate-lifecycle"), import("./cli/skill-projection-cli"), import("./cli/onboarding"),
     import("./cli/migrate"), import("./cli/snapshots"), import("./cli/run"), import("./cli/runtime"), import("./cli/vsa"), import("./cli/jobs"),
-    import("./cli/skill"),
+    import("./cli/skill"), import("./cli/ship"),
   ]);
   return {
     algorithm: algorithm.ALGORITHM_COMMAND_HELP,
@@ -224,6 +228,7 @@ async function loadCommandHelp(): Promise<Record<string, CommandHelp>> {
     install: substrateLifecycle.SUBSTRATE_LIFECYCLE_COMMAND_HELP.install,
     uninstall: substrateLifecycle.SUBSTRATE_LIFECYCLE_COMMAND_HELP.uninstall,
     reproject: substrateLifecycle.SUBSTRATE_LIFECYCLE_COMMAND_HELP.reproject,
+    ship: ship.SHIP_COMMAND_HELP,
     skill: skill.SKILL_COMMAND_HELP,
     "project-skill": skillProjection.PROJECT_SKILL_COMMAND_HELP,
     "unproject-skill": skillProjection.UNPROJECT_SKILL_COMMAND_HELP,

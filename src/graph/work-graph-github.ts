@@ -68,7 +68,7 @@ import {
 import { GITHUB_DOTCOM, gitHubNodeId, parseLocatedNodeId, sameStore, validateRepoRef } from "./work-graph-ref";
 
 export interface GitHubApiRequest {
-  method: "GET" | "POST" | "PATCH" | "DELETE";
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   /** API path without a leading slash, e.g. `repos/owner/name/issues/1`. */
   path: string;
   body?: Record<string, unknown>;
