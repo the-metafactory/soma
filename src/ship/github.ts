@@ -9,6 +9,7 @@ const pullSchema = z.object({
   draft: z.boolean(),
   merged: z.boolean(),
   merge_commit_sha: z.string().nullable(),
+  user: z.object({ login: z.string() }).nullable(),
   head: z.object({ sha: z.string().min(1) }),
   base: z.object({ ref: z.string().min(1) }),
 });
@@ -56,6 +57,7 @@ export function createGitHubShipForge(repo: string, transport: GitHubApiTranspor
         open: pull.state === "open",
         draft: pull.draft,
         merged: pull.merged,
+        author: pull.user?.login ?? "",
         headSha: pull.head.sha,
         baseRef: pull.base.ref,
         ...(pull.merged && pull.merge_commit_sha !== null ? { mergeSha: pull.merge_commit_sha } : {}),

@@ -10,6 +10,8 @@ export interface ForgePull {
   open: boolean;
   draft: boolean;
   merged: boolean;
+  /** The login that opened the PR. */
+  author: string;
   headSha: string;
   baseRef: string;
   mergeSha?: string;
@@ -42,7 +44,7 @@ export interface ShipForge {
   squashMerge(number: number, headSha: string): Promise<void>;
 }
 
-export type ShipCheck = "permissions" | "reviewers" | "pull-request" | "base-branch" | "review" | "ci" | "merge" | "read-back";
+export type ShipCheck = "permissions" | "reviewers" | "authors" | "pull-request" | "base-branch" | "review" | "ci" | "merge" | "read-back";
 
 export class ShipRefusal extends Error {
   readonly check: ShipCheck;
@@ -91,7 +93,7 @@ function reviewedCommit(body: string): string | undefined {
 }
 
 /** Why this Sage review does not clear the head, or undefined when it does. Anything it cannot parse is a reason. */
-export function verdictRefusal(review: ForgeReview, headSha: string): string | undefined {
+function verdictRefusal(review: ForgeReview, headSha: string): string | undefined {
   if (review.state === "DISMISSED") return "was dismissed";
   if (review.commitSha !== headSha) return `has commit_id ${review.commitSha ?? "none"}, not the head`;
   const marked = reviewedCommit(review.body);
@@ -147,8 +149,13 @@ function checkCi(checks: ForgeCheck[], headSha: string): void {
   if (!checks.some((check) => check.result === "success")) throw new ShipRefusal("ci", `no successful check on ${headSha}`);
 }
 
+interface MergeAllowlists {
+  reviewers: readonly string[];
+  authors: readonly string[];
+}
+
 /** The table's answer, before the first forge call. */
-function checkTable(options: ShipMergeOptions): readonly string[] {
+function checkTable(options: ShipMergeOptions): MergeAllowlists {
   const loaded = options.table;
   if (loaded.status === "absent") throw new ShipRefusal("permissions", `no permissions table at ${loaded.path}`);
   if (loaded.status === "invalid") throw new ShipRefusal("permissions", `the permissions table at ${loaded.path} is invalid: ${loaded.error}`);
@@ -156,7 +163,9 @@ function checkTable(options: ShipMergeOptions): readonly string[] {
   if (refusal !== undefined) throw new ShipRefusal("permissions", `merge ${refusal.why} (${loaded.path})`);
   const reviewers = loaded.table.merge?.reviewers ?? [];
   if (reviewers.length === 0) throw new ShipRefusal("reviewers", `"merge.reviewers" in ${loaded.path} lists no login`);
-  return reviewers;
+  const authors = loaded.table.merge?.authors ?? [];
+  if (authors.length === 0) throw new ShipRefusal("authors", `"merge.authors" in ${loaded.path} lists no login`);
+  return { reviewers, authors };
 }
 
 function errorText(error: unknown): string {
@@ -177,10 +186,13 @@ function readBack(forge: ShipForge, number: number): Promise<ForgePull> {
 }
 
 /** The PR, if it can merge into the default branch now. */
-async function mergeablePull(forge: ShipForge, number: number, defaultBranch: string): Promise<ForgePull> {
+async function mergeablePull(forge: ShipForge, number: number, defaultBranch: string, authors: readonly string[]): Promise<ForgePull> {
   const pull = await lookup("pull-request", `cannot read ${forge.repo}#${number}`, () => forge.pull(number));
   if (pull.merged || !pull.open) throw new ShipRefusal("pull-request", `${forge.repo}#${number} is not open`);
   if (pull.draft) throw new ShipRefusal("pull-request", `${forge.repo}#${number} is a draft`);
+  if (!authors.some((login) => login.toLowerCase() === pull.author.toLowerCase())) {
+    throw new ShipRefusal("authors", `${forge.repo}#${number} was opened by ${pull.author || "an unknown account"}, who is not in "merge.authors"`);
+  }
   if (pull.baseRef !== defaultBranch) {
     throw new ShipRefusal("base-branch", `base is ${pull.baseRef}, not the default branch ${defaultBranch}`);
   }
@@ -189,18 +201,18 @@ async function mergeablePull(forge: ShipForge, number: number, defaultBranch: st
 
 /** Check every precondition at the current head, squash-merge pinned to it, and read the result back. */
 export async function shipMerge(options: ShipMergeOptions): Promise<ShipMergeResult> {
-  const reviewers = checkTable(options);
+  const { reviewers, authors } = checkTable(options);
   const forge = await options.forge();
   const { number } = options;
 
   const defaultBranch = await lookup("base-branch", `cannot read the default branch of ${forge.repo}`, () => forge.defaultBranch());
-  const pull = await mergeablePull(forge, number, defaultBranch);
+  const pull = await mergeablePull(forge, number, defaultBranch, authors);
   const reviews = await lookup("review", `cannot read the reviews of #${number}`, () => forge.reviews(number));
   checkReviews(reviews, reviewers, pull.headSha);
   checkCi(await lookup("ci", `cannot read the checks on ${pull.headSha}`, () => forge.checks(pull.headSha)), pull.headSha);
   // The merge call pins the head and takes no base, so read the base again as late
   // as possible. A retarget between this read and the merge shows in the read-back.
-  await mergeablePull(forge, number, defaultBranch);
+  await mergeablePull(forge, number, defaultBranch, authors);
 
   try {
     await forge.squashMerge(number, pull.headSha);

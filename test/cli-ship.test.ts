@@ -24,7 +24,7 @@ else if (path.includes("/reviews")) out(existsSync(dir + "/reviewed") ? [{ user:
 else if (path.includes("/check-runs")) out({ check_runs: [{ name: "test", status: "completed", conclusion: "success" }] });
 else if (path.includes("/status")) out({ statuses: [] });
 else if (path.includes("/actions/runs")) out({ workflow_runs: [] });
-else out({ state: merged ? "closed" : "open", draft: false, merged, merge_commit_sha: "${MERGE}", head: { sha: "${HEAD}" }, base: { ref: "main" } });
+else out({ user: { login: "worker-bot" }, state: merged ? "closed" : "open", draft: false, merged, merge_commit_sha: "${MERGE}", head: { sha: "${HEAD}" }, base: { ref: "main" } });
 `;
 
 test("soma ship merge refuses before a Sage review and merges after one at the head", async () => {
@@ -37,7 +37,7 @@ test("soma ship merge refuses before a Sage review and merges after one at the h
   await chmod(join(dir, "bin", "gh"), 0o755);
   await writeFile(
     join(dir, ".soma", "policy", "permissions.json"),
-    JSON.stringify({ actions: { merge: "ask" }, grants: [{ action: "merge" }], merge: { reviewers: ["sage-bot"] } }),
+    JSON.stringify({ actions: { merge: "ask" }, grants: [{ action: "merge" }], merge: { reviewers: ["sage-bot"], authors: ["worker-bot"] } }),
   );
   for (const argv of [["git", "init", "-q"], ["git", "remote", "add", "origin", "git@github.com:acme/app.git"]]) {
     expect(Bun.spawnSync(argv, { cwd: repo }).exitCode).toBe(0);

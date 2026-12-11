@@ -41,7 +41,7 @@ export interface PermissionsTable {
   patterns: Partial<Record<PermissionAction, string[]>>;
   grants: PermissionGrant[];
   /** What `soma ship merge` reads beyond the `merge` decision. */
-  merge?: { reviewers: string[] };
+  merge?: { reviewers: string[]; authors: string[] };
 }
 
 export type PermissionsTableLoad =
@@ -91,6 +91,12 @@ function isEnoent(error: unknown): boolean {
   return isRecord(error) && error.code === "ENOENT";
 }
 
+/** A list of logins, empty when the key is absent, undefined when it is anything else. */
+function loginList(value: unknown): string[] | undefined {
+  const list = value ?? [];
+  return Array.isArray(list) && list.every((login): login is string => typeof login === "string" && login.trim() !== "") ? list : undefined;
+}
+
 /** Validate a parsed table. Returns the error text, or the table. Unknown actions are an error, so a typo cannot pass as an absent entry. */
 export function parsePermissionsTable(raw: unknown): PermissionsTable | string {
   if (!isRecord(raw)) return "the table must be a JSON object";
@@ -134,11 +140,11 @@ export function parsePermissionsTable(raw: unknown): PermissionsTable | string {
   }
   let merge: PermissionsTable["merge"];
   if (raw.merge !== undefined) {
-    const reviewers = isRecord(raw.merge) ? (raw.merge.reviewers ?? []) : undefined;
-    if (!Array.isArray(reviewers) || !reviewers.every((login): login is string => typeof login === "string" && login.trim() !== "")) {
-      return "\"merge\" must be an object whose \"reviewers\" is a list of logins";
-    }
-    merge = { reviewers };
+    if (!isRecord(raw.merge)) return "\"merge\" must be an object";
+    const reviewers = loginList(raw.merge.reviewers);
+    const authors = loginList(raw.merge.authors);
+    if (reviewers === undefined || authors === undefined) return "\"merge.reviewers\" and \"merge.authors\" must be lists of logins";
+    merge = { reviewers, authors };
   }
   return { actions, patterns, grants, ...(merge === undefined ? {} : { merge }) };
 }

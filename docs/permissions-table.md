@@ -32,7 +32,7 @@ read `soma policy permissions` after a session that had shell access.
     "principal-content": "ask", "irreversible": "ask"
   },
   "patterns": { "send": ["^broadcast\\b"] },
-  "merge": { "reviewers": ["review-bot"] },
+  "merge": { "reviewers": ["review-bot"], "authors": ["worker-bot"] },
   "grants": [
     { "action": "push", "cwd": "~/work/acme/app", "until": "2027-01-31T00:00:00Z", "note": "feature branches" }
   ]
@@ -50,6 +50,8 @@ read `soma policy permissions` after a session that had shell access.
   its `until` has not passed (absent: no expiry).
 - `merge.reviewers`: the logins whose Sage review `soma ship merge` accepts.
   Absent or empty, the verb refuses every merge.
+- `merge.authors`: the logins whose PRs `soma ship merge` merges. Absent or
+  empty, the verb refuses every merge.
 
 An unknown action name, a bad decision, an invalid regex or an unparseable
 `until` makes the whole table invalid, so a typo cannot read as an absent
@@ -81,6 +83,7 @@ the PR's current head, and otherwise exits non-zero and names the failed check.
 | --- | --- |
 | `permissions` | The table is loaded and `merge` is `allow`, or `ask` with an unexpired grant covering the current directory. Checked before any forge call. |
 | `reviewers` | `merge.reviewers` lists at least one login. |
+| `authors` | `merge.authors` lists at least one login (checked before any forge call), and the account that opened the PR is one of them. |
 | `pull-request` | The PR is open and not a draft. |
 | `base-branch` | The base is the repository's default branch, read before the other checks and again just before the merge. |
 | `review` | A listed reviewer posted a review headed `## Sage code review — approved` or `— commented` (with or without `(prose only)`), whose `commit_id` and `sage:reviewed-commit` marker are both the head. An `approved` review is refused only if it lists or counts a blocker or major finding. A `commented` review may report only suggestions and nits. The latest such review of each listed reviewer decides, and a listed reviewer's change request on the head refuses. |
@@ -91,7 +94,9 @@ the PR's current head, and otherwise exits non-zero and names the failed check.
 GitHub's merge call pins the head but takes no expected base. A PR retargeted
 between the last base check and the merge call therefore still merges, into the
 new base; `read-back` then exits non-zero and names the branch it landed on, but
-the verb does not undo the merge.
+the verb does not undo the merge. This race is accepted: only an account with
+write access can retarget another account's PR, and it could push to that
+branch directly.
 
 A review of an earlier commit does not count, even when a rebase left the patch
 unchanged.

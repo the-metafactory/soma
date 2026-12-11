@@ -11,7 +11,7 @@ const OLD = "b".repeat(40);
 const MERGE = "c".repeat(40);
 const CWD = "/work/app";
 
-const GRANTED = { actions: { merge: "ask" }, grants: [{ action: "merge", cwd: "/work" }], merge: { reviewers: ["Sage-Bot"] } };
+const GRANTED = { actions: { merge: "ask" }, grants: [{ action: "merge", cwd: "/work" }], merge: { reviewers: ["Sage-Bot"], authors: ["Worker-Bot"] } };
 
 function loaded(raw: unknown): PermissionsTableLoad {
   const table = parsePermissionsTable(raw);
@@ -40,7 +40,7 @@ interface FakeState {
 }
 
 function fakeForge(state: FakeState = {}) {
-  const pull: ForgePull = { open: true, draft: false, merged: false, headSha: HEAD, baseRef: "main", ...state.pull };
+  const pull: ForgePull = { open: true, draft: false, merged: false, author: "worker-bot", headSha: HEAD, baseRef: "main", ...state.pull };
   const merges: [number, string][] = [];
   const calls: string[] = [];
   const forge: ShipForge = {
@@ -115,6 +115,11 @@ test("a table that does not allow the merge refuses before any forge call", asyn
     expect(refusal?.check).toBe("reviewers");
     expect(calls).toEqual([]);
   }
+  for (const authors of [undefined, []]) {
+    const { refusal, calls } = await run({}, loaded({ ...GRANTED, merge: { reviewers: ["sage-bot"], authors } }));
+    expect(refusal?.check).toBe("authors");
+    expect(calls).toEqual([]);
+  }
 });
 
 test("a review that does not clear the head refuses", async () => {
@@ -155,6 +160,8 @@ test("CI pending, red or missing, another base, a draft and a closed PR each ref
     [{ pull: { baseRef: "release" } }, "base-branch", "release"],
     [{ pull: { draft: true } }, "pull-request", "draft"],
     [{ pull: { open: false } }, "pull-request", "not open"],
+    [{ pull: { author: "someone-else" } }, "authors", "someone-else"],
+    [{ pull: { author: "" } }, "authors", "an unknown account"],
   ];
   for (const [state, check, named] of cases) {
     const { refusal, merges } = await run(state);
