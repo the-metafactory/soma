@@ -100,13 +100,15 @@ Use `--repo` for that same project when charting outside its checkout.
 
 ## 4. Create the nodes you can specify now
 
-```bash
+Usage notation. Choose one value for each alternative and substitute the placeholders before running the command.
+
+```text
 soma graph add <root> \
   --title "…" --autonomy <auto|propose|approve> --kind <research|prototype|grilling|task|build> \
   --checkpoint <id> --body-file <path> \
   [--probe '{"type":"command","run":"…","timeoutSec":600,"expectExit":0}'] \
   [--blocked-by <id>]… \
-  [--isc <ISC-n>]… | [--isc-none "<reason>"]
+  [--isc <ISC-n> ... | --isc-none "<reason>"]
 ```
 
 When filing a `build` or `task` node in a repo with a root `VSA.md`, pass
