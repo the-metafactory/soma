@@ -46,14 +46,18 @@ line with non-empty text under `## Acceptance criteria`, or carrying the literal
 `buildBriefNotReady` with the node `id` and a `missing` array naming absent
 headings, `Live probe`, and any marker found. A line outside the acceptance
 section or with only whitespace after `Live probe:` does not count. It checks
-structure only; empty or vague criteria and the probe's meaning
+structure and the declared repository: an open build node whose body, or failing
+that its parent's, declares another repository than its own is listed with
+`repository-mismatch`. Empty or vague criteria and the probe's meaning
 remain a review concern.
 
 `soma graph add --kind build` refuses a body missing either heading, and
 `soma graph add` refuses the marker for every kind; both name each missing item
 as `build-brief-not-ready` and file nothing. A missing `Live probe:` line is left
-to audit. `graph edit` and the store check nothing, so a consumer such as ranger
-may refuse to execute a not-ready node at walk time (`references/map.md`).
+to audit. `graph add --kind build` also refuses, as `repository-mismatch`, a node
+that would be filed outside its declared repository. `graph edit` and the store
+check nothing, so a consumer such as ranger may refuse to execute a not-ready
+node at walk time (`references/map.md`).
 
 **Name the mechanism at a security or matching boundary.** Where the change
 decides what is allowed, matched, or trusted, the brief states the approach:
@@ -90,6 +94,8 @@ the test suite>
 
 ## Touches
 
+Repository: <owner>/<name>
+
 <modules or areas, not line numbers>
 
 ## Assumptions
@@ -102,6 +108,11 @@ the test suite>
 - <adjacent work this node does not do>
 ```
 
+- **`Repository:`** names where the change lands, on its own line under
+  `## Touches`. A line in a code block, quote or comment does not count. A walker builds a node in the repository its issue is filed in,
+  so write the line when that could be in doubt, and file the node there with
+  `--repo`. A build brief without it inherits the line of its direct parent;
+  its own line overrides the parent's.
 - **Acceptance criteria** are testable and observable. "Fast", "robust",
   "clean" are not criteria. At least one criterion is a failure case, and the
   named seam is where the tests drive them; an untested failure path is what
