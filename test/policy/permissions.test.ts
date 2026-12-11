@@ -13,7 +13,7 @@ import { evaluateToolCallPolicyGuard } from "../../src/policy/tool-policy-guard"
 import { parsePolicyArgs, runPolicyCli } from "../../src/cli/policy";
 
 const ALL_ASK = {
-  push: "ask", merge: "ask", deploy: "ask", delete: "ask", send: "ask", spend: "ask",
+  push: "ask", "push-trunk": "ask", merge: "ask", deploy: "ask", delete: "ask", send: "ask", spend: "ask",
   "env-edit": "ask", "principal-content": "ask", irreversible: "ask",
 } as const;
 
@@ -115,17 +115,17 @@ test("a grant is checked against the directory the command runs in", async () =>
   const ctx = await home({ actions: ALL_ASK, grants: [{ action: "push", cwd: "/work/granted" }] });
   expect((await evaluatePermissionGate({ ...ctx, ...bash("cd /work/other && git push"), cwd: "/work/granted" })).decision).toBe("ask");
   expect((await evaluatePermissionGate({ ...ctx, ...bash("git -C /work/other push"), cwd: "/work/granted" })).decision).toBe("ask");
-  expect((await evaluatePermissionGate({ ...ctx, ...bash("cd sub && git push"), cwd: "/work/granted" })).decision).toBe("allow");
+  expect((await evaluatePermissionGate({ ...ctx, ...bash("cd sub && git push origin feat/x"), cwd: "/work/granted" })).decision).toBe("allow");
   for (const elsewhere of ["git --git-dir=/other/.git push", "git --work-tree /other push", "GIT_DIR=/other/.git git push", "cd $OTHER && git push", "git -C `pwd`/../x push",
     "pushd /work/granted && popd && git push", "cd - && git push", "pushd +1 && git push", "cd ~bob && git push",
     "export GIT_DIR=/other/.git && git push", "GIT_WORK_TREE=/other; git push", "declare -x GIT_DIR=/other/.git; git push",
     "typeset -x GIT_WORK_TREE=/other && git push"]) {
     expect((await evaluatePermissionGate({ ...ctx, ...bash(elsewhere), cwd: "/work/granted" })).decision).toBe("ask");
   }
-  const anywhere = await home({ actions: ALL_ASK, grants: [{ action: "push" }] });
+  const anywhere = await home({ actions: ALL_ASK, grants: [{ action: "push" }, { action: "push-trunk" }] });
   expect((await evaluatePermissionGate({ ...anywhere, ...bash("cd $OTHER && git push"), cwd: "/work" })).decision).toBe("allow");
   const root = await home({ actions: ALL_ASK, grants: [{ action: "push", cwd: "/" }] });
-  expect((await evaluatePermissionGate({ ...root, ...bash("git push"), cwd: "/work/any" })).decision).toBe("allow");
+  expect((await evaluatePermissionGate({ ...root, ...bash("git push origin feat/x"), cwd: "/work/any" })).decision).toBe("allow");
 });
 
 test("soma policy permissions fails when behavior.md gives it nothing to check", async () => {
@@ -166,7 +166,7 @@ test("node #1287: a loaded table refuses a raw merge whatever its grants say and
 test("the catalog names each action and leaves ordinary commands alone", () => {
   const somaHome = "/h/.soma";
   const actions = (command: string) => classifyPermissionActions({ somaHome, ...bash(command) }).map((match) => match.action);
-  expect(actions("git -C ../x push origin main")).toEqual(["push"]);
+  expect(actions("git -C ../x push origin main")).toEqual(["push-trunk", "push"]);
   expect(actions("rtk git push origin --delete old")).toEqual(["push", "delete"]);
   expect(actions("git push origin :old")).toEqual(["push", "delete"]);
   expect(actions("gh pr merge 12 --squash")).toEqual(["merge"]);
@@ -182,7 +182,7 @@ test("the catalog names each action and leaves ordinary commands alone", () => {
   expect(actions("rm .env.local")).toEqual(["env-edit"]);
   expect(classifyPermissionActions({ somaHome, toolName: "Edit", toolInput: { file_path: "app/.env.local" } }).map((m) => m.action)).toEqual(["env-edit"]);
   expect(actions("cat <<'EOF' > notes.md\ngit push origin main\nrm -rf /tmp/x\nEOF")).toEqual([]);
-  expect(actions("bash <<'EOF'\ngit push origin main\nEOF")).toEqual(["push"]);
+  expect(actions("bash <<'EOF'\ngit push origin main\nEOF")).toEqual(["push-trunk", "push"]);
   for (const benign of ["git status", "git commit -m 'push it'", "rm notes.txt", "gh pr view 12", "echo x > .env.example", "ls -la"]) {
     expect(actions(benign)).toEqual([]);
   }
@@ -210,6 +210,9 @@ test("every action a fixture behavior policy's permission boundaries list is in 
   const loosened = parsePermissionsTable({ actions: { ...ALL_ASK, push: "allow" } }) as PermissionsTable;
   expect(permissionBoundaryCoverage(policy, loosened).filter((item) => !item.covered).map((item) => item.action)).toEqual(["push"]);
 
+  const trunk = parseBehaviorPolicy("## Permission boundaries\n\nAsk before: pushing to main, pushing code.\n");
+  expect(permissionBoundaryCoverage(trunk, table).map((item) => item.action)).toEqual(["push-trunk", "push"]);
+
   const unknown = parseBehaviorPolicy("## Permission boundaries\n\nAsk before: rotating the cat.\n");
   expect(permissionBoundaryCoverage(unknown, table)).toEqual([{ text: "rotating the cat", covered: false }]);
 });
@@ -226,6 +229,163 @@ test("a permissions ask does not hide a later write-target deny", async () => {
   });
   expect(result.decision).toBe("deny");
   expect(result.stage).toBe("write-target");
+});
+
+function git(cwd: string, ...args: string[]): void {
+  const result = Bun.spawnSync(["git", ...args], { cwd, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+  if (result.exitCode !== 0) throw new Error("git " + args.join(" ") + ": " + result.stderr.toString());
+}
+
+/** A temp repo on `branch` with one commit, an origin remote whose HEAD names `remoteDefault`, and a feature branch tracking it. */
+async function repo(branch = "main", remoteDefault?: string): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "soma-push-trunk-"));
+  git(dir, "init", "-q", "-b", branch);
+  git(dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init");
+  git(dir, "remote", "add", "origin", "https://example.com/r.git");
+  if (remoteDefault !== undefined) {
+    git(dir, "update-ref", "refs/remotes/origin/" + remoteDefault, "HEAD");
+    git(dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/" + remoteDefault);
+  }
+  return dir;
+}
+
+test("a push to the default branch needs a push-trunk grant; a feature branch push does not", async () => {
+  const dir = await repo();
+  const ctx = await home({ actions: ALL_ASK, grants: [{ action: "push", cwd: dir }] });
+  for (const command of ["git push", "git push origin main", "git push origin HEAD:main", "git push origin feat:master", "git push origin HEAD", "git push -f origin +main", "git push origin refs/heads/main", "git push --all origin"]) {
+    const result = await evaluatePermissionGate({ ...ctx, ...bash(command), cwd: dir });
+    expect([command, result.decision]).toEqual([command, "ask"]);
+    expect(result.reason).toContain("push-trunk");
+    expect(result.reason).toContain(join(ctx.somaHome, "policy", "permissions.json"));
+  }
+  for (const command of ["git push -u origin feat/x", "git push origin HEAD:feat/x", "git push origin v1.0"]) {
+    const result = await evaluatePermissionGate({ ...ctx, ...bash(command), cwd: dir });
+    expect([command, result.decision]).toEqual([command, "allow"]);
+    expect(result.matches.map((match) => match.action)).not.toContain("push-trunk");
+  }
+
+  const { "push-trunk": _omitted, ...withoutTrunk } = ALL_ASK;
+  const omitted = await home({ actions: withoutTrunk, grants: [{ action: "push" }] });
+  const denied = await evaluatePermissionGate({ ...omitted, ...bash("git push origin main"), cwd: dir });
+  expect(denied.decision).toBe("deny");
+  expect(denied.reason).toContain("push-trunk is not in the table");
+});
+
+test("a push-trunk grant covering the repo lets the default-branch push through, in a worktree too", async () => {
+  const dir = await repo();
+  const granted = await home({ actions: ALL_ASK, grants: [{ action: "push-trunk", cwd: dir }] });
+  expect((await evaluatePermissionGate({ ...granted, ...bash("git push origin main"), cwd: dir })).decision).toBe("allow");
+  expect((await evaluatePermissionGate({ ...granted, ...bash("git push origin HEAD"), cwd: dir })).decision).toBe("allow");
+  const other = await repo();
+  expect((await evaluatePermissionGate({ ...granted, ...bash("git push origin main"), cwd: other })).decision).toBe("ask");
+
+  const worktree = join(await mkdtemp(join(tmpdir(), "soma-push-trunk-wt-")), "wt");
+  git(dir, "worktree", "add", "-q", "-b", "feat/y", worktree);
+  const ctx = await home({ actions: ALL_ASK, grants: [{ action: "push" }] });
+  expect((await evaluatePermissionGate({ ...ctx, ...bash("git push -u origin feat/y"), cwd: worktree })).decision).toBe("allow");
+  expect((await evaluatePermissionGate({ ...ctx, ...bash("git push origin HEAD"), cwd: worktree })).decision).toBe("allow");
+  expect((await evaluatePermissionGate({ ...ctx, ...bash("git push origin HEAD:main"), cwd: worktree })).decision).toBe("ask");
+});
+
+test("the default branch includes origin/HEAD", async () => {
+  const dir = await repo("trunk", "trunk");
+  const ctx = await home({ actions: ALL_ASK, grants: [{ action: "push" }] });
+  expect((await evaluatePermissionGate({ ...ctx, ...bash("git push origin trunk"), cwd: dir })).decision).toBe("ask");
+  expect((await evaluatePermissionGate({ ...ctx, ...bash("git push origin HEAD"), cwd: dir })).decision).toBe("ask");
+  git(dir, "checkout", "-q", "-b", "feat/y");
+  expect((await evaluatePermissionGate({ ...ctx, ...bash("git push origin HEAD"), cwd: dir })).decision).toBe("allow");
+});
+
+test("a push with no refspec counts as the default branch, whatever config says", async () => {
+  const dir = await repo();
+  git(dir, "checkout", "-q", "-b", "feat/y");
+  const ctx = await home({ actions: ALL_ASK, grants: [{ action: "push" }, { action: "push-trunk", cwd: dir }] });
+  for (const command of ["git push", "git push origin", "git push -u origin", "HOME=/tmp/x git push", "git -c remote.origin.push=HEAD:main push"]) {
+    const result = await evaluatePermissionGate({ ...ctx, ...bash(command), cwd: dir });
+    expect([command, result.decision]).toEqual([command, "ask"]);
+    expect(result.reason).toContain("name the branch");
+  }
+});
+
+test("documented gap: a source-only refspec is matched by its name, not by a remote.<name>.push remap", async () => {
+  const dir = await repo();
+  git(dir, "checkout", "-q", "-b", "feat/y");
+  git(dir, "config", "remote.origin.push", "refs/heads/feat/y:refs/heads/main");
+  const ctx = await home({ actions: ALL_ASK, grants: [{ action: "push" }] });
+  for (const command of ["git push -u origin feat/y", "git push origin HEAD", "git -c remote.origin.push=refs/heads/feat/y:refs/heads/main push origin feat/y"]) {
+    const result = await evaluatePermissionGate({ ...ctx, ...bash(command), cwd: dir });
+    expect([command, result.decision]).toEqual([command, "allow"]);
+    expect(result.matches.map((match) => match.action)).not.toContain("push-trunk");
+  }
+});
+
+test("a push of HEAD after another command, or in a reftable repo, counts as the default branch", async () => {
+  const dir = await repo();
+  git(dir, "checkout", "-q", "-b", "feat/y");
+  const ctx = await home({ actions: ALL_ASK, grants: [{ action: "push" }] });
+  const decide = async (command: string, cwd = dir) => (await evaluatePermissionGate({ ...ctx, ...bash(command), cwd })).decision;
+  expect(await decide("cd " + dir + " && git push origin HEAD", "/")).toBe("allow");
+  for (const command of ["git checkout main && git push origin HEAD", "git switch main; git push origin @", "git symbolic-ref HEAD refs/heads/main && git push origin HEAD"]) {
+    expect([command, await decide(command)]).toEqual([command, "ask"]);
+  }
+  expect(await decide("git checkout main && git push origin feat/y")).toBe("allow");
+
+  const reftable = await mkdtemp(join(tmpdir(), "soma-push-trunk-reftable-"));
+  // --ref-format needs git 2.45 or later; an older git has no reftable repos to guard.
+  if (Bun.spawnSync(["git", "init", "-q", "-b", "main", "--ref-format=reftable"], { cwd: reftable }).exitCode !== 0) return;
+  git(reftable, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init");
+  expect(await decide("git push origin HEAD", reftable)).toBe("ask");
+});
+
+test("a stub .git directory is skipped as git skips it, so a push of HEAD reads the enclosing repo", async () => {
+  const dir = await repo();
+  await mkdir(join(dir, "sub", ".git"), { recursive: true });
+  await writeFile(join(dir, "sub", ".git", "HEAD"), "ref: refs/heads/feat\n", "utf8");
+  const ctx = await home({ actions: ALL_ASK, grants: [{ action: "push" }] });
+  const result = await evaluatePermissionGate({ ...ctx, ...bash("cd sub && git push origin HEAD"), cwd: dir });
+  expect(result.decision).toBe("ask");
+  expect(result.reason).toContain("push-trunk");
+  expect(result.matches.find((match) => match.action === "push-trunk")?.cwd).toBe(join(dir, "sub"));
+});
+
+test("a destination written as heads/main is the default branch", async () => {
+  const dir = await repo();
+  const ctx = await home({ actions: ALL_ASK, grants: [{ action: "push" }] });
+  for (const command of ["git push origin HEAD:heads/main", "git push origin feat:refs/heads/master"]) {
+    expect([command, (await evaluatePermissionGate({ ...ctx, ...bash(command), cwd: dir })).decision]).toEqual([command, "ask"]);
+  }
+  expect((await evaluatePermissionGate({ ...ctx, ...bash("git push origin HEAD:feat/main"), cwd: dir })).decision).toBe("allow");
+});
+
+test("a push whose directory or target cannot be resolved counts as the default branch", async () => {
+  const dir = await repo();
+  const scoped = await home({ actions: ALL_ASK, grants: [{ action: "push" }, { action: "push-trunk", cwd: dir }] });
+  const detached = await repo();
+  git(detached, "checkout", "-q", "--detach");
+  const notRepo = await mkdtemp(join(tmpdir(), "soma-push-trunk-none-"));
+  const cases: [string, string][] = [
+    ["cd $X && git push origin feat/x", dir],
+    ["GIT_DIR=/other/.git git push origin feat/x", dir],
+    ["git push origin $BRANCH", dir],
+    ["git push origin 'refs/heads/*'", dir],
+    ["git push", detached],
+    ["git push", notRepo],
+  ];
+  for (const [command, cwd] of cases) {
+    const result = await evaluatePermissionGate({ ...scoped, ...bash(command), cwd });
+    expect([command, result.decision]).toEqual([command, "ask"]);
+    expect(result.reason).toContain("push-trunk");
+  }
+  const unscoped = await home({ actions: ALL_ASK, grants: [{ action: "push" }, { action: "push-trunk" }] });
+  for (const [command, cwd] of cases) {
+    expect([command, (await evaluatePermissionGate({ ...unscoped, ...bash(command), cwd })).decision]).toEqual([command, "allow"]);
+  }
+});
+
+test("no table: a push to the default branch is not gated", async () => {
+  const dir = await repo();
+  const ctx = await home();
+  expect((await evaluatePermissionGate({ ...ctx, ...bash("git push origin main"), cwd: dir })).decision).toBe("allow");
 });
 
 test("the composite guard reports a permissions denial as its own stage", async () => {

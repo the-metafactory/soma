@@ -27,7 +27,7 @@ read `soma policy permissions` after a session that had shell access.
 ```json
 {
   "actions": {
-    "push": "ask", "merge": "ask", "deploy": "ask", "delete": "ask",
+    "push": "ask", "push-trunk": "ask", "merge": "ask", "deploy": "ask", "delete": "ask",
     "send": "ask", "spend": "ask", "env-edit": "ask",
     "principal-content": "ask", "irreversible": "ask"
   },
@@ -124,6 +124,7 @@ no table the raw command runs as before; with an invalid table it stays denied.
 | Action | Commands |
 | --- | --- |
 | push | `git push` (also through `git -C`, `rtk`) |
+| push-trunk | a `git push` that writes the repo's default branch; see below |
 | merge | `gh pr merge`, `glab mr merge` (also through `rtk`, after a `cd`, or with `-R`/`--repo` anywhere); with a table loaded these are always denied, see `soma ship merge` |
 | deploy | `wrangler deploy/publish`, `vercel --prod/deploy`, `netlify deploy`, `fly deploy`, `firebase deploy`, `npm/pnpm/yarn/bun/cargo publish`, `kubectl apply`, `helm install/upgrade`, `terraform/tofu apply`; also through `npx`, `bunx`, `pnpx`, `pnpm dlx`, `yarn dlx` |
 | delete | `rm` with a recursive flag, `git branch -d/-D`, `git push --delete` or `:ref`, `git clean -f`, `gh`/`glab ... delete`, `find -delete`, `kubectl delete`, `terraform/tofu destroy` |
@@ -134,7 +135,14 @@ no table the raw command runs as before; with an invalid table it stays denied.
 This is a pattern gate over named commands. It does not catch: a single-file
 `rm`, a push or send done from inside a script, an interpreter or an API call
 (`gh api`, `curl` to a non-webhook URL), a `gh` or `glab` alias, a command built from variables, MCP
-tools, or a `cd` inside a subshell or script.
+tools, a `cd` inside a subshell or script, or a push that names only a source
+branch (`git push origin feat/x`) that git remaps to the default branch
+through `remote.<name>.push` (set in config, by `git -c` or by `GIT_CONFIG_*`):
+the guard matches such a push by the branch name it names and does not read
+that config. A default branch other than `main` or `master` is known only
+from `refs/remotes/<remote>/HEAD`; once that file is removed (`git remote
+set-head <remote> -d`, a single-file `rm`), a push to that branch does not
+match `push-trunk`.
 
 A grant's `cwd` is only as good as the directory the guard can see. When the
 command can point itself somewhere the guard cannot resolve (`cd $X`, `cd ~user`,
@@ -144,6 +152,39 @@ a prefix, `export`, `declare -x` or a bare assignment), the match has no known d
 `cwd` covers it. A `cd` inside `$( )`, a script that changes directory, and a
 variable exported before the tool call are not seen.
 Those stay under the prose rule and the principal's review.
+
+## Pushes to the default branch
+
+A `git push` that writes the default branch matches `push-trunk` as well as
+`push`. The default branch is `main`, `master`, and the branch
+`refs/remotes/<remote>/HEAD` names when that file exists. The guard reads
+`.git` files only (`HEAD`, `commondir`, the remote's `HEAD`), so
+a worktree works and the hook starts no process and makes no network call.
+
+The targets come from the push's refspecs: the destination after a `:`, else
+the source, with `HEAD` or `@` read as the current branch and `heads/main`
+read as `main`. A push with no refspec (`git push`, `git push origin`) is
+not resolved: git then follows `remote.<name>.push`, `push.default`,
+`remote.<name>.mirror` and the remote the branch config picks, and an agent
+can change all of that config. Name the branch instead:
+`git push -u origin feat/x` or `git push origin HEAD`. A push to a feature branch or a tag does not match
+`push-trunk`; the ordinary `push` decision still applies.
+
+The guard counts a push as one to the default branch (fail closed) when it
+cannot tell: a directory it cannot resolve (the `cd $X`, `GIT_DIR=` and
+`--git-dir` cases above), a refspec with a variable or a wildcard, `--all`,
+`--mirror` or `--branches`, or a push of `HEAD` where `.git/HEAD` cannot be
+read, is detached or is a reftable placeholder, a push of `HEAD` after any
+other command in the same tool call (`git checkout main && git push origin
+HEAD`), or a push with no refspec. Such a match has no known directory, so only a
+`push-trunk` grant without `cwd` covers it.
+
+A `push-trunk` grant also covers the `push` of the same command, since it is
+the narrower permission. A table without a `push-trunk` entry denies pushes
+to the default branch, like any action the table omits. When one command
+matches several actions, a denial is reported before an ask.
+
+Commits made on the default branch without a push are not gated.
 
 ## Coverage of behavior.md
 
