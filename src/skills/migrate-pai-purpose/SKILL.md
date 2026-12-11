@@ -55,7 +55,7 @@ If absent, run `soma migrate pai --apply` first (`SOMA_HOME` defaults to `~/.som
   grep -qE '^- ---' "$SOMA_HOME/profile/purpose.md" && echo "likely clobbered — inspect"
   ```
   Then **open the file and confirm**: a curated Purpose has a plain `Mission: <one real sentence>` and short bullet lists; a dump has the unfilled template header as its mission and many `- ---` separators. Confirm before acting — never treat the grep as proof on its own.
-- Recover: if a good projection still exists at a substrate's generated `PURPOSE.md` (e.g. `~/.claude/rules/soma/PURPOSE.md`), reconstruct `purpose.md` from it in the parser's format — `Mission: <one line>` then `## Missions` / `## Principles` / `## Commitments` with `- ` bullets. Otherwise curate a fresh 4-field distillation from `MISSION.md` + `BELIEFS.md` + `STRATEGIES.md` with the principal.
+- Recover: if a good projection still exists at a substrate's generated `PURPOSE.md` (if there is an existing Claude Code home, look for `rules/soma/PURPOSE.md` inside it), reconstruct `purpose.md` from it in the parser's format — `Mission: <one line>` then `## Missions` / `## Principles` / `## Commitments` with `- ` bullets. Otherwise curate a fresh 4-field distillation from `MISSION.md` + `BELIEFS.md` + `STRATEGIES.md` with the principal.
 - Verify the parse: `soma precompact capture --session-id x` (or any startup-context read) must show the real mission, not the placeholder.
 - Because migrate re-clobbers on every run (until soma#441 lands), **always re-run Step 1 after any `soma migrate pai`**.
 
@@ -103,4 +103,4 @@ If notes were written at principal trust, run a `reproject` so the projected `ru
 - **`migrate pai` re-clobbers `purpose.md`** every run (soma#441) → always re-do Step 1 after migrating.
 - **Empty templates** masquerade as content → Step 2 grep before promoting.
 - **Don't dump** the imported files into `purpose.md` → it ships in every prompt; keep it to the four distilled fields.
-- **Reading `~/.soma` (private) while `cd`'d inside a public tree** (e.g. `~/.claude/PAI`) trips the fail-closed policy guard as private→public egress → run from a neutral cwd with absolute paths.
+- **Reading `~/.soma` (private) while `cd`'d inside a public tree** (for example, a legacy `PAI` checkout inside the Claude Code home, if present) trips the fail-closed policy guard as private→public egress → run from a neutral cwd with absolute paths.

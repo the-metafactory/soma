@@ -1,6 +1,6 @@
 ## Algorithm Parameter Schema
 
-Canonical reference for the tunable parameter system. Referenced by the Algorithm, CLI, ideate-loop, optimize-loop, and Observatory.
+Canonical reference for the tunable parameter system. Referenced by the Algorithm, ideate-loop, optimize-loop, and Observatory.
 
 ### Architecture: Three Layers
 
@@ -178,7 +178,7 @@ The Meta-Learner (Ideate Phase 9) adjusts parameters within bounds:
 4. **All adjustments logged with rationale**
 
 **Default locked params:** `parallelAgents`, `maxCycles`, `maxIterations`, `targetMetric`
-**Auto-locked:** Any parameter the user explicitly set via `--param` override
+**Auto-locked:** Any parameter the user explicitly set with an individual override
 
 **Safeguards:**
 - Max adjustment per cycle: 15% of parameter range
@@ -224,23 +224,18 @@ algorithm_config:
 
 ---
 
-### CLI Integration
+### Configuration examples
 
-```bash
-# Presets
-algorithm -m ideate -p ISA --preset dream
-algorithm -m ideate -p ISA --preset wild-but-picky
-algorithm -m optimize -p ISA --preset aggressive
+These examples describe parameter choices. The bundled `soma algorithm` CLI has no preset, focus, or individual-parameter flags.
 
-# Focus dial
-algorithm -m ideate -p ISA --focus 0.2
+| Mode | Preset | Focus | Individual overrides |
+| --- | --- | --- | --- |
+| Ideate | `dream` | | |
+| Ideate | `wild-but-picky` | | |
+| Optimize | `aggressive` | | |
+| Ideate | | 0.2 | |
+| Ideate | | 0.2 | `selectionPressure=0.9` |
+| Optimize | | | `stepSize=0.8`, `regressionTolerance=0.3` |
+| Ideate | `explore` | | `generativeTemperature=0.9` |
 
-# Individual overrides (repeatable)
-algorithm -m ideate -p ISA --focus 0.2 --param selectionPressure=0.9
-algorithm -m optimize -p ISA --param stepSize=0.8 --param regressionTolerance=0.3
-
-# Preset + override
-algorithm -m ideate -p ISA --preset explore --param generativeTemperature=0.9
-```
-
-**Flag precedence:** `--param` > `--preset` overrides > `--focus` mapping > mode defaults
+**Example precedence, highest first:** Individual overrides, preset overrides, Focus mapping, mode defaults.
