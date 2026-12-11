@@ -4,14 +4,29 @@ import { normalizeKind } from "./work-graph";
 export const LIVE_PROBE = "Live probe";
 const NEEDS_CLARIFICATION = "[NEEDS CLARIFICATION]";
 export const REPOSITORY_MISMATCH = "repository-mismatch";
-// Markdown still reads a line indented up to three spaces as ordinary text.
-const REPOSITORY_LINE = /^ {0,3}Repository:[\t ]*`?([\w.-]+(?:\/[\w.-]+)+)/gm;
+const REPOSITORY_LINE = /^Repository:[\t ]*([\w.-]+(?:\/[\w.-]+)+)/gm;
 
-/** The `owner/name` of each `Repository:` line under `## Touches`; empty when the body names none. */
+/**
+ * The text a reader sees as prose: an indented line that continues a paragraph
+ * is part of it, while code, quotes, comments and headings are dropped. A list
+ * item keeps its marker, so a line inside one cannot pass for a line of its own.
+ */
+function prose(markdown: string): string {
+  return Bun.markdown.render(markdown, {
+    paragraph: (text) => `${text}\n`,
+    listItem: (text) => `- ${text}\n`,
+    code: () => "",
+    blockquote: () => "",
+    html: () => "",
+    heading: () => "",
+  });
+}
+
+/** The `owner/name` of each `Repository:` line in the prose under `## Touches`; empty when the body names none. */
 export function declaredRepositories(body = ""): string[] {
   return selectMarkdownSections(body, ["Touches"]).sections.flatMap((section) =>
     // A sentence's closing period is not part of the name.
-    Array.from(section.markdown.matchAll(REPOSITORY_LINE), (match) => match[1].replace(/\.+$/, "")));
+    Array.from(prose(section.markdown).matchAll(REPOSITORY_LINE), (match) => match[1].replace(/\.+$/, "")));
 }
 
 /** The first declared repository that is not the one the node is filed in. */

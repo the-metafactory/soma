@@ -236,6 +236,24 @@ test("declared repositories are the Repository lines under Touches only", () => 
   expect(declaredRepositories(touches("`the-metafactory/soma-pstack` (new)"))).toEqual([FOREIGN]);
   expect(declaredRepositories(`## Touches\n\n   Repository: ${FOREIGN}\n`)).toEqual([FOREIGN]);
   expect(declaredRepositories(`## Touches\n\n    Repository: ${FOREIGN}\n`)).toEqual([]);
+});
+
+test.each([
+  ["an indented paragraph continuation", `Files change here.\n    Repository: ${FOREIGN}`],
+  ["a continuation after a hard line break", `Files change here.  \n\tRepository: ${FOREIGN}`],
+  ["a lazy continuation of a list item", `- src/graph\n    Repository: ${FOREIGN}`],
+  ["a later paragraph of a list item", `- src/graph\n\n  Repository: ${FOREIGN}`],
+])("a Repository line in %s is declared", (_name, touched) => {
+  expect(declaredRepositories(`## Touches\n\n${touched}\n`)).toEqual([FOREIGN]);
+});
+
+test.each([
+  ["an indented code block", `Files change here.\n\n    Repository: ${FOREIGN}`],
+  ["a fenced code block", `\`\`\`\nRepository: ${FOREIGN}\n\`\`\``],
+  ["a quote", `> Repository: ${FOREIGN}`],
+  ["a comment", `<!--\nRepository: ${FOREIGN}\n-->`],
+])("a Repository line in %s is not declared", (_name, touched) => {
+  expect(declaredRepositories(`## Touches\n\n${touched}\n`)).toEqual([]);
   expect(declaredRepositories(`${READY}\nRepository: ${FOREIGN}\n\n## Touches\n- Repository: ${FOREIGN}\nsee Repository: ${FOREIGN}\n`)).toEqual([]);
 });
 

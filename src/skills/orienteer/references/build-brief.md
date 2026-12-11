@@ -109,7 +109,7 @@ Repository: <owner>/<name>
 ```
 
 - **`Repository:`** names where the change lands, on its own line under
-  `## Touches`. A walker builds a node in the repository its issue is filed in,
+  `## Touches`. A line in a code block, quote or comment does not count. A walker builds a node in the repository its issue is filed in,
   so write the line when that could be in doubt, and file the node there with
   `--repo`. A build brief without it inherits the line of its direct parent;
   its own line overrides the parent's.
