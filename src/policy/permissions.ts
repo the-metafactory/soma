@@ -9,6 +9,7 @@
  * action, extra command patterns, and grants. An action missing from the table
  * is denied, "ask" needs a grant, "deny" is never granted.
  */
+import { readFileSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -20,7 +21,7 @@ import { shellCommandName, shellSegments, skipCommandPrefixes, stripDataHeredocB
 export const PERMISSIONS_TABLE_RELATIVE_PATH = "policy/permissions.json";
 
 /** Every action the table can govern. Actions with no catalog entry are prose-only: the table records them, the guard cannot match them. */
-export const PERMISSION_ACTIONS = ["push", "merge", "deploy", "delete", "send", "spend", "env-edit", "principal-content", "irreversible"] as const;
+export const PERMISSION_ACTIONS = ["push", "push-trunk", "merge", "deploy", "delete", "send", "spend", "env-edit", "principal-content", "irreversible"] as const;
 export type PermissionAction = (typeof PERMISSION_ACTIONS)[number];
 
 /** The runtime-policy decisions without the advisory `alert`: a table entry either lets the action run, needs a grant, or refuses it. */
@@ -55,6 +56,8 @@ export interface PermissionMatch {
   detail: string;
   /** A raw forge merge (`gh pr merge`, `glab mr merge`). A loaded table refuses it whatever its grants say: `soma ship merge` is the agent's path to a merge. */
   rawMerge?: true;
+  /** The shell segment the match came from, so a granted `push-trunk` can cover the `push` of the same segment. */
+  segment?: number;
   /** The directory the matched command runs in; a grant's `cwd` is checked against it. Absent when the command can point itself elsewhere (`cd $X`, `--git-dir`, `GIT_DIR=`): then only a grant with no `cwd` covers it. */
   cwd?: string;
 }
@@ -270,7 +273,7 @@ function segmentCommand(tokens: string[]): { verb: string; args: string[] } {
   return { verb, args: FORGE_CLIS.has(verb) ? dropForgeRepoFlag(args) : args };
 }
 
-function gitMatches(args: string[]): { actions: PermissionAction[]; dir?: string; elsewhere: boolean } {
+function gitMatches(args: string[]): { actions: PermissionAction[]; dir?: string; elsewhere: boolean; push?: string[] } {
   const { index, dir, elsewhere } = gitSubcommand(args);
   const subcommand = args[index];
   const rest = args.slice(index + 1);
@@ -281,7 +284,138 @@ function gitMatches(args: string[]): { actions: PermissionAction[]; dir?: string
   }
   if (subcommand === "branch" && rest.some((arg) => arg === "-d" || arg === "-D" || arg === "--delete")) actions.push("delete");
   if (subcommand === "clean" && rest.some((arg) => /^-[a-zA-Z]*f/u.test(arg) || arg === "--force")) actions.push("delete");
-  return { actions, elsewhere, ...(dir === undefined ? {} : { dir }) };
+  return { actions, elsewhere, ...(dir === undefined ? {} : { dir }), ...(subcommand === "push" ? { push: rest } : {}) };
+}
+
+// ── Default-branch push: which branches a `git push` writes ─────────────────
+
+const DEFAULT_BRANCHES = ["main", "master"];
+const PUSH_VALUE_OPTIONS = new Set(["--repo", "-o", "--push-option", "--receive-pack", "--exec"]);
+const PUSH_ALL_OPTIONS = new Set(["--all", "--mirror", "--branches"]);
+
+/**
+ * The remote a push names and the branches it writes, `HEAD` standing for the
+ * current branch. Undefined when the arguments do not say: `--all`, a
+ * wildcard, a run-time value, or no refspec at all, since such a push follows
+ * `remote.<name>.push`, `push.default`, `remote.<name>.mirror` and the remote
+ * a branch config picks, all config the agent can change.
+ */
+function pushTargets(rest: string[]): { remote: string; targets: string[] } | undefined {
+  const positionals: string[] = [];
+  for (let index = 0; index < rest.length; index += 1) {
+    const arg = rest[index];
+    if (PUSH_ALL_OPTIONS.has(arg)) return undefined;
+    if (PUSH_VALUE_OPTIONS.has(arg)) index += 1;
+    else if (arg === "--") {
+      positionals.push(...rest.slice(index + 1));
+      break;
+    } else if (!arg.startsWith("-")) positionals.push(arg);
+  }
+  const [remote = "origin", ...refspecs] = positionals;
+  if (refspecs.length === 0) return undefined;
+  const targets: string[] = [];
+  for (const refspec of refspecs) {
+    if (refspec.startsWith("^")) continue;
+    const spec = refspec.replace(/^\+/u, "");
+    if (isDynamicPath(spec) || spec.includes("*") || spec === ":") return undefined;
+    const colon = spec.indexOf(":");
+    const dst = colon === -1 ? spec : spec.slice(colon + 1) || spec.slice(0, colon);
+    targets.push(dst);
+  }
+  return { remote, targets };
+}
+
+/** A filesystem error (it carries a code): the path is absent or unreadable, which the default-branch check reads as unknown. */
+function isFsError(error: unknown): boolean {
+  return isRecord(error) && typeof error.code === "string";
+}
+
+function readText(path: string): string | undefined {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    if (isFsError(error)) return undefined;
+    throw error;
+  }
+}
+
+/** The git directory and common directory for a working directory, found by walking up to a `.git` directory or `gitdir:` file. */
+function findGitDirs(start: string): { gitDir: string; commonDir: string } | undefined {
+  for (let dir = start; ; dir = dirname(dir)) {
+    const dotGit = join(dir, ".git");
+    let isDir: boolean | undefined;
+    try {
+      isDir = statSync(dotGit).isDirectory();
+    } catch (error) {
+      if (!isFsError(error)) throw error;
+    }
+    // Like git's discovery, a .git directory counts only when it looks like a repository (HEAD, objects/, refs/ or a commondir); a stub is skipped.
+    if (isDir === true && isGitDirectory(dotGit)) return { gitDir: dotGit, commonDir: dotGit };
+    if (isDir === false) {
+      const pointer = /^gitdir:\s*(.+)$/mu.exec(readText(dotGit) ?? "")?.[1]?.trim();
+      if (pointer === undefined) return undefined;
+      const gitDir = resolve(dir, pointer);
+      const common = readText(join(gitDir, "commondir"))?.trim();
+      return { gitDir, commonDir: common ? resolve(gitDir, common) : gitDir };
+    }
+    if (dirname(dir) === dir) return undefined;
+  }
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch (error) {
+    if (isFsError(error)) return false;
+    throw error;
+  }
+}
+
+function isGitDirectory(path: string): boolean {
+  if (readText(join(path, "HEAD")) === undefined) return false;
+  if (readText(join(path, "commondir")) !== undefined) return true;
+  return isDirectory(join(path, "objects")) && isDirectory(join(path, "refs"));
+}
+
+function isReftable(commonDir: string): boolean {
+  return isDirectory(join(commonDir, "reftable"));
+}
+
+function symbolicRef(text: string | undefined, prefix: string): string | undefined {
+  const ref = /^ref:\s*(\S+)/u.exec(text ?? "")?.[1];
+  return ref?.startsWith(prefix) ? ref.slice(prefix.length) : undefined;
+}
+
+/**
+ * Whether a push writes the repo's default branch: `main`, `master` or the
+ * branch `refs/remotes/<remote>/HEAD` names. Reads `.git` files only, no
+ * subprocess and no network. A directory, repository or target it cannot
+ * resolve counts as the default branch (fail closed): "unresolved".
+ */
+function pushesDefaultBranch(rest: string[], dir: string | undefined, headMayMove: boolean): "yes" | "no" | "unresolved" {
+  const parsed = pushTargets(rest);
+  if (parsed === undefined || dir === undefined) return "unresolved";
+  const dirs = findGitDirs(dir);
+  const defaults = new Set(DEFAULT_BRANCHES);
+  const remote = /^[\w.-]+$/u.test(parsed.remote) ? parsed.remote : "origin";
+  const remoteHead = dirs && symbolicRef(readText(join(dirs.commonDir, "refs", "remotes", remote, "HEAD")), `refs/remotes/${remote}/`);
+  if (remoteHead !== undefined) defaults.add(remoteHead);
+  const targets: string[] = [];
+  for (const target of parsed.targets) {
+    if (target !== "HEAD" && target !== "@") {
+      // git resolves a destination through refs/<dst> before refs/heads/<dst>, so heads/main is main.
+      const branch = /^(?:refs\/)?heads\/(.+)$/u.exec(target)?.[1];
+      if (branch !== undefined) targets.push(branch);
+      else if (!target.startsWith("refs/")) targets.push(target);
+      continue;
+    }
+    // HEAD is read before the command runs: an earlier segment (`git checkout main &&`) may move it, and a reftable repo keeps a placeholder there.
+    if (headMayMove || dirs === undefined || isReftable(dirs.commonDir)) return "unresolved";
+    const current = symbolicRef(readText(join(dirs.gitDir, "HEAD")), "refs/heads/");
+    if (current === undefined) return "unresolved";
+    targets.push(current);
+  }
+  return targets.some((target) => defaults.has(target)) ? "yes" : "no";
 }
 
 interface ShellWriteTarget {
@@ -371,7 +505,8 @@ function nextCwd(verb: string, args: string[], state: CwdState, homeDir: string 
 /**
  * Classify a tool call into the actions it takes, each with the directory it
  * runs in: the call's cwd, moved by a `cd` earlier in the command or by
- * `git -C`. Pure: no table read, no I/O.
+ * `git -C`. No table read; the only I/O is reading `.git` files to tell
+ * whether a `git push` writes the default branch.
  */
 export function classifyPermissionActions(options: PermissionGateOptions, table?: PermissionsTable): PermissionMatch[] {
   const toolName = options.toolName.toLowerCase();
@@ -397,7 +532,11 @@ export function classifyPermissionActions(options: PermissionGateOptions, table?
   let pathCwd = callCwd;
   let grantCwd: string | undefined = callCwd;
   // A heredoc body fed to a data sink (`cat <<EOF > notes.md`) is text, not commands.
+  let segmentIndex = -1;
+  // Set once a segment other than a directory change has run before the current one: it may have moved HEAD.
+  let ranCommand = false;
   for (const segment of shellSegments(tokenizeCommand(stripDataHeredocBodies(command), { newlineAsSeparator: true, keepRedirects: true }))) {
+    segmentIndex += 1;
     const tokens = stripRedirectTokens(segment.tokens);
     const text = segment.tokens.join(" ");
     const { verb, args } = segmentCommand(tokens);
@@ -414,7 +553,12 @@ export function classifyPermissionActions(options: PermissionGateOptions, table?
     if (verb === "git") {
       const git = gitMatches(args);
       const gitCwd = gitGrantCwd(git, tokens, grantCwd, options.homeDir);
-      matches.push(...git.actions.map((action) => ({ action, detail: text, ...at(gitCwd) })));
+      if (git.push !== undefined) {
+        const trunk = pushesDefaultBranch(git.push, gitCwd, ranCommand);
+        if (trunk === "yes") matches.push({ action: "push-trunk", detail: text, segment: segmentIndex, ...at(gitCwd) });
+        if (trunk === "unresolved") matches.push({ action: "push-trunk", detail: text + " (target not resolved, counted as the default branch; name the branch, as in git push origin <branch>)", segment: segmentIndex });
+      }
+      matches.push(...git.actions.map((action) => ({ action, detail: text, segment: segmentIndex, ...at(gitCwd) })));
     }
     if (isRawMerge(verb, args)) matches.push({ action: "merge", detail: text, rawMerge: true, ...at(grantCwd) });
     for (const [action, rule] of CATALOG) if (rule(verb, args)) matches.push({ action, detail: text, ...at(grantCwd) });
@@ -425,6 +569,7 @@ export function classifyPermissionActions(options: PermissionGateOptions, table?
     for (const [action, list] of Object.entries(table?.patterns ?? {}) as [PermissionAction, string[]][]) {
       if (list.some((pattern) => new RegExp(pattern, "iu").test(text))) matches.push({ action, detail: text, ...at(grantCwd) });
     }
+    ranCommand = true;
   }
   return matches;
 }
@@ -474,9 +619,15 @@ export async function evaluatePermissionGate(options: PermissionGateOptions): Pr
   if (rawMerge !== undefined) return { decision: "deny", reason: rawMergeReason(rawMerge.detail), matches };
 
   const now = options.now ?? new Date();
-  for (const match of matches) {
-    const refusal = permissionRefusal(loaded.table, match, options.homeDir, now);
-    if (refusal === undefined) continue;
+  const entries = matches.map((match) => ({ match, refusal: permissionRefusal(loaded.table, match, options.homeDir, now) }));
+  // A push to the default branch that push-trunk lets through needs no separate push grant: push-trunk is the narrower permission.
+  const trunkSegments = new Set(entries.filter(({ match, refusal }) => match.action === "push-trunk" && refusal === undefined).map(({ match }) => match.segment));
+  const trunkCovers = (match: PermissionMatch): boolean => match.action === "push" && loaded.table.actions.push === "ask" && trunkSegments.has(match.segment);
+  const refused = entries.flatMap(({ match, refusal }) => (refusal === undefined || trunkCovers(match) ? [] : [{ match, refusal }]));
+  // A denial outranks an ask, so a denied action is reported even when another match only needs a grant.
+  const first = refused.find((entry) => entry.refusal.decision === "deny") ?? refused.at(0);
+  if (first !== undefined) {
+    const { match, refusal } = first;
     return {
       decision: refusal.decision,
       reason: `Soma permissions table: ${match.action} ${refusal.why} (${match.detail}). Ask the principal; a grant goes in ${loaded.path}.`,
@@ -509,6 +660,7 @@ const BOUNDARY_KEYWORDS: readonly [RegExp, PermissionAction][] = [
   [/irreversible/iu, "irreversible"],
   [/delet|remov/iu, "delete"],
   [/deploy|publish/iu, "deploy"],
+  [/push\w*\b.*\b(?:main|master|trunk|default branch)\b/iu, "push-trunk"],
   [/push/iu, "push"],
   [/merg/iu, "merge"],
   [/money|spend|pay|purchas|buy/iu, "spend"],
