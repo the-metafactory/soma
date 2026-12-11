@@ -11,10 +11,12 @@ import { hashJudgmentInput, isEnoent, readJudgments, recordJudgment, type Judgme
 import { loadSomaConfig } from "../home/index";
 import { GITHUB_DOTCOM, parseProposal, parseRemoteUrl, proposalFrontMatterSchema, runCommand } from "../graph/index";
 import { type ProposalKind } from "../core/index";
+import { serializeMemoryNote, toNoteIdSlug } from "../memory/index";
+import type { SomaMemoryNote } from "../memory/types";
 import {
-  classifyErrataProposalWithClaude, classifyErrataThemeWithClaude, classifyErrataWithClaude,
-  validateErrataProposal, validateErrataTheme, validateErrataVerdict,
-  type ErrataProposalInput, type ErrataProposalVerdict, type ErrataThemeInput, type ErrataThemeVerdict, type ErrataTriageVerdict,
+  classifyErrataMemoryRuleWithClaude, classifyErrataProposalWithClaude, classifyErrataThemeWithClaude, classifyErrataWithClaude,
+  validateErrataMemoryRule, validateErrataProposal, validateErrataTheme, validateErrataVerdict,
+  type ErrataMemoryRuleInput, type ErrataMemoryRuleVerdict, type ErrataProposalInput, type ErrataProposalVerdict, type ErrataThemeInput, type ErrataThemeVerdict, type ErrataTriageVerdict,
 } from "./errata-classifier";
 import { publishRunFinished, type RunFinishedInput, type RunFinishedResult, type RunLedgerDeps } from "./run-ledger";
 import { localDate } from "./workdays";
@@ -82,7 +84,7 @@ function isAnswerEvent(event: ErrataEvent): event is Extract<ErrataClusterEvent,
 }
 
 function isClusterEventKind(kind: unknown): kind is ErrataClusterEvent["kind"] {
-  return kind === "proposed" || kind === "unroutable" || kind === "node-closed" || isAnswerKind(kind);
+  return kind === "proposed" || kind === "memory-proposed" || kind === "unroutable" || kind === "node-closed" || isAnswerKind(kind);
 }
 
 function isClusterEvent(event: ErrataEvent): event is ErrataClusterEvent {
@@ -97,8 +99,8 @@ function proposalRefField(data: Record<string, unknown>): string {
 }
 
 /**
- * A cluster event after clustering: the `proposed` and `unroutable` mints triage appends
- * (node #852), and the answers the answer reader appends from Vigil's resolution record.
+ * A cluster event after clustering: the `proposed`, `memory-proposed` and `unroutable` mints
+ * triage appends (node #852, node #1283), and the answers the answer reader appends from Vigil's resolution record.
  * A record this function cannot read fails the ledger read rather than going unnoticed.
  */
 function parseClusterEvent(data: Record<string, unknown>): ErrataClusterEvent | undefined {
@@ -123,6 +125,11 @@ function parseClusterEvent(data: Record<string, unknown>): ErrataClusterEvent | 
   }
   const generation = data.generation;
   if (typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 1) throw new Error("Invalid Errata proposal generation.");
+  if (kind === "memory-proposed") {
+    const payloadHash = stringField(data, "payloadHash");
+    if (!/^[a-f0-9]{64}$/u.test(payloadHash)) throw new Error("Invalid Errata memory proposal payload hash.");
+    return { kind, clusterId, ref, generation, payloadHash, at };
+  }
   const landing = proposalFrontMatterSchema.shape.landing.parse(data.landing);
   const proposalKind = proposalFrontMatterSchema.shape.proposal_kind.safeParse(data.proposalKind);
   if (!proposalKind.success) {
@@ -810,9 +817,10 @@ function foldClusterHistory(events: readonly ErrataEvent[], cluster: ErrataClust
       return;
     }
     if (!isClusterEvent(event) || event.clusterId !== cluster.id) return;
-    if (event.kind === "proposed") {
+    // A memory proposal waits for its answer exactly as a repo proposal does.
+    if (event.kind === "proposed" || event.kind === "memory-proposed") {
       history.generations++;
-      history.mint = { kind: event.kind, at: event.at, index };
+      history.mint = { kind: "proposed", at: event.at, index };
       history.answered = undefined;
       return;
     }
@@ -830,13 +838,14 @@ function foldClusterHistory(events: readonly ErrataEvent[], cluster: ErrataClust
  * What a ripe cluster is owed (soma#785 Q20, soma#903 D3). An unanswered proposal is still
  * open in Vigil, so nothing new is written for it even when more Errata join. A proposal an
  * answer closed stands until a newer Errata joins the cluster. An unroutable report also
- * stands until new evidence joins, unless its missing landing map has been registered.
+ * stands until new evidence joins, unless its missing landing map has been registered, or
+ * it named no repo: such a cluster is now owed a memory proposal (node #1283).
  */
 function proposalDecision(history: ClusterProposalHistory, registry: Readonly<Record<string, number>>): { action: "mint"; generation: number } | { action: "wait" } {
   const mint = history.mint;
   if (mint === undefined) return { action: "mint", generation: 1 };
   if (mint.kind === "proposed" && history.answered === undefined) return { action: "wait" };
-  if (mint.kind === "unroutable" && mint.repo !== null && Object.hasOwn(registry, mint.repo)) {
+  if (mint.kind === "unroutable" && (mint.repo === null || Object.hasOwn(registry, mint.repo))) {
     return { action: "mint", generation: history.generations + 1 };
   }
   const since = Date.parse(history.answered?.at ?? mint.at);
@@ -867,6 +876,8 @@ export interface ErrataProposalDeps {
   /** The `owner/repo` a working directory's `origin` remote points at. */
   resolveRepo?: (cwd: string) => Promise<string | undefined>;
   classify?: (input: ErrataProposalInput) => Promise<ErrataProposalVerdict>;
+  /** Draft judge for a cluster that names no repository (node #1283). */
+  classifyMemoryRule?: (input: ErrataMemoryRuleInput) => Promise<ErrataMemoryRuleVerdict>;
 }
 
 function ledgerReader(deps: Pick<ErrataProposalDeps, "somaHome" | "readLedger">): () => Promise<readonly ErrataEvent[]> {
@@ -876,12 +887,14 @@ function ledgerReader(deps: Pick<ErrataProposalDeps, "somaHome" | "readLedger">)
 /** What proposing one cluster decided, before anything is written. */
 export type ErrataProposalPlan =
   | { status: "propose"; ref: string; envelopeRef: string; path: string; content: string; generation: number; proposalKind: ProposalKind; event: ErrataEvent }
-  | { status: "unroutable"; repo: string | null; event: ErrataEvent }
+  | { status: "propose-memory"; ref: string; envelopeRef: string; path: string; content: string; generation: number; payloadHash: string; event: ErrataEvent }
+  | { status: "unroutable"; repo: string; event: ErrataEvent }
   | { status: "waiting" };
 
 export type ErrataProposalResult =
   | { status: "proposed"; ref: string; envelopeRef: string; path: string; generation: number; proposalKind: ProposalKind }
-  | { status: "unroutable"; repo: string | null }
+  | { status: "memory-proposed"; ref: string; envelopeRef: string; path: string; generation: number; payloadHash: string }
+  | { status: "unroutable"; repo: string }
   | { status: "waiting" };
 
 /** `errata.landing` as soma's config declares it, checked against the proposal front-matter grammar. */
@@ -986,11 +999,75 @@ function proposalBody(verdict: ErrataProposalVerdict, cites: readonly string[]):
     : ["## Question", "", verdict.question ?? "", "", "## The miss", "", verdict.defect, "", evidence].join("\n");
 }
 
+/** A memory proposal's ref under `proposals/`: its own directory, so it is never read as a repo proposal. */
+function memoryProposalRef(ref: string): string {
+  return `memory/${ref}`;
+}
+
+/**
+ * Draft the procedural memory note for a cluster that names no repository (node #1283). The
+ * file's `landing` is not `owner/repo`, so `soma graph file-proposal` refuses it, and nothing
+ * here writes under `memory/`. The note's exact bytes end the file, and `payload_hash` is
+ * their SHA-256, so an approval can name exactly what would be written.
+ */
+async function planMemoryRule(
+  deps: ErrataProposalDeps,
+  input: ErrataMemoryRuleInput,
+  members: readonly ErrataRecord[],
+  generation: number,
+  at: string,
+): Promise<ErrataProposalPlan> {
+  const verdict = await (deps.classifyMemoryRule ?? classifyErrataMemoryRuleWithClaude)(input);
+  validateErrataMemoryRule(verdict, input);
+  const title = verdict.title.trim();
+  const rule = verdict.rule.trim();
+  const recallWhen = verdict.recall_when.trim();
+  const day = at.slice(0, 10);
+  const note: SomaMemoryNote = {
+    id: toNoteIdSlug(title, { fallback: "errata-rule" }),
+    type: "procedural", created: day, last_verified: day, valid_until: null,
+    provenance: "consolidation", trust: "assistant", source_of_truth: null, project: null,
+    links: [], resurface_count: 0, hook: recallWhen,
+    body: [`# ${title}`, "", rule, "", "## Recall When", "", recallWhen].join("\n"),
+  };
+  const payload = serializeMemoryNote(note);
+  const payloadHash = sha256Hex(payload);
+  const checkpointId = errataCheckpointId(deps.cluster.key);
+  const ref = `${checkpointId}-g${generation}`;
+  const evidence = members.map((record) => ({ id: record.id, complaint_date: localDate("Europe/Zurich", new Date(record.complaintAt)) }));
+  const frontMatter = Bun.YAML.stringify({
+    landing: "memory",
+    checkpoint: checkpointId,
+    title,
+    rule,
+    recall_when: recallWhen,
+    type: note.type,
+    trust: note.trust,
+    errata: evidence,
+    payload_hash: payloadHash,
+  }, null, 2).trimEnd();
+  const content = [
+    "---", frontMatter, "---", "",
+    "## Evidence", "",
+    ...evidence.map((row) => `- ${row.id}, complaint of ${row.complaint_date}`), "",
+    "## Draft note", "",
+    "Not applied. `payload_hash` is the SHA-256 of the lines between the fences, final newline included.", "",
+    `~~~~markdown\n${payload}~~~~`, "",
+  ].join("\n");
+  const proposalPath = memoryProposalRef(ref);
+  return {
+    status: "propose-memory", ref, envelopeRef: proposalEnvelopeRef(proposalPath), generation, payloadHash,
+    path: join(deps.somaHome, "proposals", `${proposalPath}.md`), content,
+    event: { kind: "memory-proposed", clusterId: deps.cluster.id, ref, generation, payloadHash, at },
+  };
+}
+
 /**
  * Read one ripe cluster and decide what it is owed, writing nothing (soma#785 Q22). The
  * landing repo comes from evidence before any model runs: a close receipt names its repo,
  * otherwise the rejected turn's working directory does. A repo `errata.landing` does not
- * register is reported rather than proposed, and costs no inference. The draft is validated
+ * register is reported rather than proposed, and costs no inference; a cluster that names no
+ * repo at all is drafted as a memory rule instead (node #1283). A repo draft is validated
  * twice: as a verdict, and again as the file `soma graph file-proposal` will read.
  */
 export async function planClusterProposal(deps: ErrataProposalDeps): Promise<ErrataProposalPlan> {
@@ -1021,13 +1098,12 @@ export async function planClusterProposal(deps: ErrataProposalDeps): Promise<Err
 
   const at = now().toISOString();
   const mapRoot = landing === undefined ? undefined : registry[landing];
-  if (landing === undefined || mapRoot === undefined) {
-    return { status: "unroutable", repo: landing ?? null, event: { kind: "unroutable", clusterId: deps.cluster.id, repo: landing ?? null, at } };
+  if (landing !== undefined && mapRoot === undefined) {
+    return { status: "unroutable", repo: landing, event: { kind: "unroutable", clusterId: deps.cluster.id, repo: landing, at } };
   }
 
-  const input: ErrataProposalInput = {
+  const draftInput: ErrataMemoryRuleInput = {
     cluster: clusterKeySpelling(deps.cluster.key),
-    landing,
     members: members.map((record) => ({
       id: record.id,
       complaint: redactSomaFeedbackText(record.complaint),
@@ -1041,6 +1117,9 @@ export async function planClusterProposal(deps: ErrataProposalDeps): Promise<Err
     // Reject known private roots as well as the local path forms the validator checks.
     privateStrings: [deps.somaHome, ...workingDirs],
   };
+  if (landing === undefined) return planMemoryRule(deps, draftInput, members, decision.generation, at);
+
+  const input: ErrataProposalInput = { ...draftInput, landing };
   const verdict = await (deps.classify ?? classifyErrataProposalWithClaude)(input);
   // The draft is untrusted content even through an injected classifier.
   validateErrataProposal(verdict, input);
@@ -1085,7 +1164,7 @@ export async function commitClusterProposal(
   deps: Pick<ErrataProposalDeps, "somaHome" | "appendEvent">,
 ): Promise<void> {
   const append = deps.appendEvent ?? ((event: ErrataEvent) => writeEvent(deps.somaHome, event));
-  if (plan.status === "propose") {
+  if (plan.status === "propose" || plan.status === "propose-memory") {
     await writeFileAtomic(plan.path, plan.content);
   }
   await append(plan.event);
@@ -1100,9 +1179,11 @@ export async function proposeFromCluster(deps: ErrataProposalDeps): Promise<Erra
   const plan = await planClusterProposal(deps);
   if (plan.status === "waiting") return plan;
   await commitClusterProposal(plan, deps);
-  return plan.status === "unroutable"
-    ? { status: "unroutable", repo: plan.repo }
-    : { status: "proposed", ref: plan.ref, envelopeRef: plan.envelopeRef, path: plan.path, generation: plan.generation, proposalKind: plan.proposalKind };
+  if (plan.status === "unroutable") return { status: "unroutable", repo: plan.repo };
+  const { ref, envelopeRef, path, generation } = plan;
+  return plan.status === "propose-memory"
+    ? { status: "memory-proposed", ref, envelopeRef, path, generation, payloadHash: plan.payloadHash }
+    : { status: "proposed", ref, envelopeRef, path, generation, proposalKind: plan.proposalKind };
 }
 
 /**
@@ -1163,12 +1244,16 @@ async function deliveredIds(directory: string): Promise<Set<string>> {
 }
 
 /** A committed mint is pending until delivery is acknowledged, independently of drafting. */
-async function pendingProposalRefs(somaHome: string, events: readonly ErrataEvent[]): Promise<string[]> {
+async function pendingProposalRefs(somaHome: string, events: readonly ErrataEvent[]): Promise<{ ref: string; envelopeRef: string }[]> {
   const acknowledged = await deliveredIds(deliveryDirectory(somaHome, "proposal"));
   for (const event of events) {
     if (isAnswerEvent(event)) acknowledged.add(event.ref);
   }
-  return events.flatMap((event) => event.kind === "proposed" && !acknowledged.has(event.ref) ? [event.ref] : []);
+  return events.flatMap((event) => {
+    if ((event.kind !== "proposed" && event.kind !== "memory-proposed") || acknowledged.has(event.ref)) return [];
+    const path = event.kind === "memory-proposed" ? memoryProposalRef(event.ref) : event.ref;
+    return [{ ref: event.ref, envelopeRef: proposalEnvelopeRef(path) }];
+  });
 }
 
 async function acknowledgeDelivery(directory: string, ids: readonly string[]): Promise<void> {
@@ -1182,10 +1267,10 @@ async function acknowledgeDelivery(directory: string, ids: readonly string[]): P
 /** Recover notices from their mints, even if the original run never wrote its summary. */
 async function pendingUnroutableReport(somaHome: string, events: readonly ErrataEvent[], now: () => Date): Promise<{ ids: string[]; resultRef?: string }> {
   const acknowledged = await deliveredIds(deliveryDirectory(somaHome, "unroutable"));
-  const lastMints = new Map<string, Extract<ErrataEvent, { kind: "proposed" | "unroutable" }>>();
+  const lastMints = new Map<string, Extract<ErrataEvent, { kind: "proposed" | "memory-proposed" | "unroutable" }>>();
   // The ledger position distinguishes repeated notices even when their timestamps coincide.
   const pending = events.flatMap((event, index) => {
-    if (event.kind === "proposed" || event.kind === "unroutable") lastMints.set(event.clusterId, event);
+    if (event.kind === "proposed" || event.kind === "memory-proposed" || event.kind === "unroutable") lastMints.set(event.clusterId, event);
     if (event.kind !== "unroutable") return [];
     const id = sha256Hex(JSON.stringify([index, event.clusterId, event.repo, event.at]));
     return acknowledged.has(id) ? [] : [{ id, event }];
@@ -1238,7 +1323,7 @@ async function proposeRipeClusters(
   return run;
 }
 
-export interface ErrataTriageDeps extends RunLedgerDeps, Pick<ErrataProposalDeps, "landing" | "readTurn" | "resolveRepo"> {
+export interface ErrataTriageDeps extends RunLedgerDeps, Pick<ErrataProposalDeps, "landing" | "readTurn" | "resolveRepo" | "classifyMemoryRule"> {
   somaHome: string;
   now?: () => Date;
   readEvents?: () => Promise<readonly SomaMemoryEvent[]>;
@@ -1359,6 +1444,7 @@ export async function runErrataTriage(deps: ErrataTriageDeps): Promise<ErrataTri
       const proposals = await proposeRipeClusters({
         somaHome: deps.somaHome, now, landing: deps.landing ?? await readErrataLandingRegistry(deps.somaHome),
         readTurn: deps.readTurn, resolveRepo: deps.resolveRepo, classify: deps.classifyProposal,
+        classifyMemoryRule: deps.classifyMemoryRule,
       }, ripe);
       result.proposed = proposals.proposed;
       result.unroutable = proposals.unroutable;
@@ -1393,13 +1479,13 @@ export async function runErrataTriage(deps: ErrataTriageDeps): Promise<ErrataTri
       kind: "job", ref: "errata-triage", runId, startedAt, endedAt, outcome: result.outcome, detailRef,
       // myelin takes both fields only on a run that succeeded, so a failed run carries neither.
       ...(result.outcome === "succeeded" && notices.resultRef !== undefined ? { resultRef: notices.resultRef } : {}),
-      ...(pendingRefs.length > 0 ? { proposalRefs: pendingRefs.map(proposalEnvelopeRef) } : {}),
+      ...(pendingRefs.length > 0 ? { proposalRefs: pendingRefs.map((pending) => pending.envelopeRef) } : {}),
     };
     const delivery = await (deps.publishRun ?? ((input) => publishRunFinished(input, {
       somaHome: deps.somaHome, substrate: "custom", env: deps.env, publish: deps.publishRunFinished,
     })))(report);
     if (delivery === undefined || delivery === "published" || delivery === "spooled") {
-      await acknowledgeDelivery(deliveryDirectory(deps.somaHome, "proposal"), pendingRefs);
+      await acknowledgeDelivery(deliveryDirectory(deps.somaHome, "proposal"), pendingRefs.map((pending) => pending.ref));
       if (report.resultRef !== undefined) await acknowledgeDelivery(deliveryDirectory(deps.somaHome, "unroutable"), notices.ids);
     }
     return result;
