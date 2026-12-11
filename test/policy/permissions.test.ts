@@ -147,7 +147,7 @@ test("no session may write the table, with or without one present", async () => 
 
 test("node #1287: a loaded table refuses a raw merge whatever its grants say and names soma ship merge", async () => {
   const granted = await home({ actions: ALL_ASK, grants: [{ action: "merge" }] });
-  for (const command of ["gh pr merge 12 --squash", "rtk gh pr merge 12 --squash", "gh -R acme/app pr merge 12", "gh --repo=acme/app pr merge 12", "cd /work/app && gh pr merge 12", "glab mr merge 7"]) {
+  for (const command of ["gh pr merge 12 --squash", "rtk gh pr merge 12 --squash", "gh -R acme/app pr merge 12", "gh --repo=acme/app pr merge 12", "gh pr -R acme/app merge 12", "gh pr merge -R acme/app 12", "cd /work/app && gh pr merge 12", "glab mr merge 7"]) {
     const result = await evaluatePermissionGate({ ...granted, ...bash(command), cwd: "/work" });
     expect(result.decision, command).toBe("deny");
     expect(result.reason, command).toContain("soma ship merge");

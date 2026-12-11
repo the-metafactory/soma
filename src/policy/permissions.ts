@@ -199,7 +199,7 @@ const DEPLOY_VERBS: Partial<Record<string, (args: string[]) => boolean>> = {
 const MAIL_VERBS = new Set(["mail", "mailx", "sendmail", "msmtp", "mutt", "neomutt"]);
 const WEBHOOK_HOSTS = /^(?:https?:\/\/)?(?:hooks\.slack\.com|discord(?:app)?\.com\/api\/webhooks|api\.telegram\.org\/bot)/iu;
 
-/** Every non-git rule: the action, and when a segment's verb and arguments count as it. */
+/** Every non-git rule except a raw merge (`isRawMerge`): the action, and when a segment's verb and arguments count as it. */
 const CATALOG: readonly [PermissionAction, CommandRule][] = [
   ["delete", (verb, args) => (verb === "gh" || verb === "glab") && args.slice(0, 3).includes("delete")],
   ["send", (verb, args) => (verb === "gh" && (args[0] === "pr" || args[0] === "issue") && args[1] === "comment") || (verb === "glab" && args[1] === "note")],
@@ -241,15 +241,14 @@ function gitSubcommand(args: string[]): { index: number; dir?: string; elsewhere
 const PACKAGE_RUNNERS = new Set(["npx", "bunx", "pnpx"]);
 const FORGE_CLIS = new Set(["gh", "glab"]);
 
-/** `gh` and `glab` take `-R`/`--repo` before the subcommand (`gh -R owner/repo pr merge`); skip it so the catalog sees the subcommand. */
-function skipForgeRepoFlag(args: string[]): string[] {
-  let index = 0;
-  while (index < args.length) {
-    if (args[index] === "-R" || args[index] === "--repo") index += 2;
-    else if (args[index].startsWith("--repo=") || /^-R./u.test(args[index])) index += 1;
-    else break;
+/** `gh` and `glab` take `-R`/`--repo` anywhere (`gh -R owner/repo pr merge`, `gh pr -R owner/repo merge`); drop it and its value so the catalog sees the subcommands. */
+function dropForgeRepoFlag(args: string[]): string[] {
+  const kept: string[] = [];
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] === "-R" || args[index] === "--repo") index += 1;
+    else if (!args[index].startsWith("--repo=") && !/^-R./u.test(args[index])) kept.push(args[index]);
   }
-  return args.slice(index);
+  return kept;
 }
 
 function isRawMerge(verb: string, args: string[]): boolean {
@@ -267,7 +266,7 @@ function segmentCommand(tokens: string[]): { verb: string; args: string[] } {
   }
   const verb = shellCommandName(tokens[index]);
   const args = tokens.slice(index + 1);
-  return { verb, args: FORGE_CLIS.has(verb) ? skipForgeRepoFlag(args) : args };
+  return { verb, args: FORGE_CLIS.has(verb) ? dropForgeRepoFlag(args) : args };
 }
 
 function gitMatches(args: string[]): { actions: PermissionAction[]; dir?: string; elsewhere: boolean } {

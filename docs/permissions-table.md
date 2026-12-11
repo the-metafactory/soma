@@ -113,7 +113,9 @@ rewrites `HOME` or `origin` first. GitHub on `github.com` only.
 
 While a table is loaded, the policy guard denies an agent's raw `gh pr merge`
 or `glab mr merge` even under `merge: allow` or a covering grant, so the verb is
-the agent's only path to a merge (node #1287). The guard does not deny
+the agent's path to a merge (node #1287). The guard still sees only these named
+commands: a `gh` alias, `gh api`, or a merge from inside a script is not
+caught (see the limits under "What the catalog matches"). The guard does not deny
 `soma ship merge` for the merge action: the verb checks the grant itself. With
 no table the raw command runs as before; with an invalid table it stays denied.
 
@@ -122,7 +124,7 @@ no table the raw command runs as before; with an invalid table it stays denied.
 | Action | Commands |
 | --- | --- |
 | push | `git push` (also through `git -C`, `rtk`) |
-| merge | `gh pr merge`, `glab mr merge` (also through `rtk`, after a `cd`, or with `-R`/`--repo` before the subcommand); with a table loaded these are always denied, see `soma ship merge` |
+| merge | `gh pr merge`, `glab mr merge` (also through `rtk`, after a `cd`, or with `-R`/`--repo` anywhere); with a table loaded these are always denied, see `soma ship merge` |
 | deploy | `wrangler deploy/publish`, `vercel --prod/deploy`, `netlify deploy`, `fly deploy`, `firebase deploy`, `npm/pnpm/yarn/bun/cargo publish`, `kubectl apply`, `helm install/upgrade`, `terraform/tofu apply`; also through `npx`, `bunx`, `pnpx`, `pnpm dlx`, `yarn dlx` |
 | delete | `rm` with a recursive flag, `git branch -d/-D`, `git push --delete` or `:ref`, `git clean -f`, `gh`/`glab ... delete`, `find -delete`, `kubectl delete`, `terraform/tofu destroy` |
 | send | `mail`, `mailx`, `sendmail`, `msmtp`, `mutt`, `neomutt`, `gh pr/issue comment`, `glab ... note`, any argument naming a Slack, Discord or Telegram webhook |
@@ -131,7 +133,7 @@ no table the raw command runs as before; with an invalid table it stays denied.
 
 This is a pattern gate over named commands. It does not catch: a single-file
 `rm`, a push or send done from inside a script, an interpreter or an API call
-(`gh api`, `curl` to a non-webhook URL), a command built from variables, MCP
+(`gh api`, `curl` to a non-webhook URL), a `gh` or `glab` alias, a command built from variables, MCP
 tools, or a `cd` inside a subshell or script.
 
 A grant's `cwd` is only as good as the directory the guard can see. When the
