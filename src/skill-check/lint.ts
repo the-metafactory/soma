@@ -184,6 +184,70 @@ const MODEL_NAME = new RegExp(
   "i",
 );
 
+/**
+ * A model name is data, and passes, unless the line uses it as a choice of model
+ * (Q7 on map #1194). Data: a parameter or flag value (`model="haiku"`, `--model gpt-4`,
+ * `-m gemini-3-pro`), part of a URL or path, or a name in a description. A choice:
+ * a choice word earlier in the same clause, or a cell in a table column named Model or Tier.
+ */
+const MODEL_CHOICE_CUE =
+  /\b(?:use|uses|using|used|run|runs|running|spawn|spawns|spawning|launch|launches|pick|picks|choose|chooses|select|selects|switch(?:es)? to|prefer|prefers|default(?:s)? to|route|routes|delegate|delegates|invoke|invokes|call|calls|default|defaults|fall ?back to|you are|act as)\b/gi;
+/** A passive or past-tense description ("was run on", "is used by") reports, it does not choose. */
+const PASSIVE_BEFORE = /\b(?:was|were|been|is|are|be)\s+$/i;
+/** "model `haiku`", "**Model**: opus": the name labelled as the model to take. */
+const MODEL_LABEL_BEFORE = /\bmodels?\b[\s*_:`"'=]*$/i;
+/** "Analyze with Gemini 3 Pro": the tool the step runs on. */
+const WITH_BEFORE = /\bwith\s+(?:claude\s+)?[*_`"']*$/i;
+/** A URL or file path; a bare slash list ("opus/sonnet") is not one. */
+function isPathToken(token: string): boolean {
+  return token.includes("://") || /^[/~.]/.test(token) || /^[^/]*\.[a-z]{2,}\//i.test(token);
+}
+/** A clause ends at sentence punctuation or a table cell border. */
+const CLAUSE_END = /[.;!?|](?=\s|$)|\|/g;
+const FLAG_BEFORE = /(?:^|[\s"'`(])--?[A-Za-z][\w-]*[ =]\s*["'`]?$/;
+const ASSIGN_BEFORE = /=\s*["'`]?$/;
+/** `key: value` in code, or `"key": value` anywhere. */
+const CODE_KEY_BEFORE = /[\w"'`]\s*:\s*["'`]?$/;
+const QUOTED_KEY_BEFORE = /["'`][\w-]+["'`]\s*:\s*["'`]?$/;
+const MODEL_COLUMN = /\b(?:models?|tier)\b/i;
+
+/** The cells of a markdown table row, outer pipes dropped; null when the line is not a row. */
+function tableCells(line: string): string[] | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("|")) return null;
+  return trimmed.replace(/^\|/, "").replace(/\|$/, "").split("|");
+}
+
+function isTableSeparator(line: string): boolean {
+  return /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(line);
+}
+
+/** The first model name the line uses as a choice of model; null when every name on it is data. */
+function modelChoice(line: string, inCode: boolean, modelColumns: ReadonlySet<number>): string | null {
+  for (const match of line.matchAll(new RegExp(MODEL_NAME.source, "gi"))) {
+    const start = match.index;
+    const before = line.slice(0, start);
+    const token = /[^\s"'`(),<>[\]]*$/.exec(before)?.[0] ?? "";
+    const tokenEnd = /^[^\s"'`(),<>[\]]*/.exec(line.slice(start))?.[0] ?? "";
+    if (isPathToken(token + tokenEnd)) continue;
+    const inInlineCode = ((before.match(/`/g) ?? []).length % 2) === 1;
+    const code = inCode || inInlineCode;
+    if (FLAG_BEFORE.test(before) || ASSIGN_BEFORE.test(before) || QUOTED_KEY_BEFORE.test(before)) continue;
+    if (code && CODE_KEY_BEFORE.test(before)) continue;
+    if (modelColumns.size > 0 && line.trim().startsWith("|")) {
+      const column = (before.trim().replace(/^\|/, "").match(/\|/g) ?? []).length;
+      if (modelColumns.has(column)) return match[0];
+    }
+    const clauseStart = Math.max(0, ...[...before.matchAll(CLAUSE_END)].map((end) => end.index + end[0].length));
+    const clause = before.slice(clauseStart);
+    if (MODEL_LABEL_BEFORE.test(clause) || WITH_BEFORE.test(clause)) return match[0];
+    for (const cue of clause.matchAll(MODEL_CHOICE_CUE)) {
+      if (!PASSIVE_BEFORE.test(clause.slice(0, cue.index))) return match[0];
+    }
+  }
+  return null;
+}
+
 const SHELL_LANGS = new Set(["bash", "sh", "shell", "zsh", "console"]);
 const SHELL_WORDS = new Set([
   ".", ":", "alias", "case", "cd", "do", "done", "echo", "elif", "else", "esac", "eval", "exec", "exit", "export", "false", "fi", "for",
@@ -574,6 +638,7 @@ function scanMarkdown(text: string, isSkillFile: boolean, kinds: ReadonlySet<Ski
   const describesTriggers = isSkillFile && DESCRIPTION_TRIGGER.test(frontmatterDescription(lines, bodyStart));
   let hasIdealResult = false;
   let routeNotesLevel: number | null = null;
+  let modelColumns: ReadonlySet<number> = new Set();
   let fence: { char: string; length: number; shell: boolean; promptOnly: boolean } | null = null;
   const functions = new Set<string>();
   const commands: ShellCommand[] = [];
@@ -610,8 +675,13 @@ function scanMarkdown(text: string, isSkillFile: boolean, kinds: ReadonlySet<Ski
       if (WORKFLOW_BANNER.test(line)) report(index, "ceremony", "workflow banner");
     }
     if (VOICE_CALL.test(line)) report(index, "ceremony", "voice notification call");
-    const model = routeNotesLevel !== null ? null : MODEL_NAME.exec(line);
-    if (model) report(index, "model-name", `model name "${model[0]}" outside a Route notes section`);
+    const cells = fence ? null : tableCells(line);
+    if (cells === null) modelColumns = new Set();
+    else if (isTableSeparator(lines[index + 1] ?? "")) {
+      modelColumns = new Set(cells.flatMap((cell, column) => (MODEL_COLUMN.test(cell.replace(/[*_`]/g, "")) ? [column] : [])));
+    }
+    const model = routeNotesLevel !== null ? null : modelChoice(line, fence !== null, modelColumns);
+    if (model) report(index, "model-name", `model name "${model}" chosen outside a Route notes section`);
     if (!kinds.has("dead-path")) continue;
     const inShell = fence?.shell === true;
     for (const detail of deadPathsInLine(line, inShell, context)) report(index, "dead-path", detail);

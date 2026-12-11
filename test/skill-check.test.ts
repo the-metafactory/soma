@@ -54,10 +54,14 @@ describe("soma skill check", () => {
     expect(error.message).toContain("no-ideal/SKILL.md:1  missing-ideal-result");
   });
 
-  test("a model name is reported outside Route notes and allowed inside Route notes (model: …)", () => {
+  test("a model chosen outside Route notes is reported; a model named as data or inside Route notes (model: …) is not", () => {
     const report = checkSkills(join(CONTRACT, "models"));
     expect(report.violations.map((violation) => [violation.line, violation.kind, violation.detail])).toEqual([
-      [14, "model-name", 'model name "claude-opus-5-5" outside a Route notes section'],
+      [14, "model-name", 'model name "claude-opus-5-5" chosen outside a Route notes section'],
+      [16, "model-name", 'model name "haiku" chosen outside a Route notes section'],
+      [18, "model-name", 'model name "opus" chosen outside a Route notes section'],
+      [22, "model-name", 'model name "sonnet" chosen outside a Route notes section'],
+      [24, "model-name", 'model name "Gemini 3" chosen outside a Route notes section'],
     ]);
   });
 
