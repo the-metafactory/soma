@@ -6,86 +6,70 @@ const NEEDS_CLARIFICATION = "[NEEDS CLARIFICATION]";
 export const REPOSITORY_MISMATCH = "repository-mismatch";
 const REPOSITORY_LINE = /^Repository:[\t ]*([\w.-]+(?:\/[\w.-]+)+)/gm;
 
-const COMMENT = /<!--[\s\S]*?-->/g;
-
-const HIDDEN_ELEMENT = /^(?:pre|blockquote|h[1-6]|script|style)$/;
+const HIDDEN_ELEMENT = /^(?:pre|blockquote|h[3-6]|script|style)$/;
+const SECTION_HEADING = /^h[12]$/;
 const LINE_ELEMENT = /^(?:br|p|div|li|tr|summary|details)$/;
 
-type OpenElements = Map<string, number>;
-
-function count(open: OpenElements, name: string, by: number): void {
-  open.set(name, (open.get(name) ?? 0) + by);
-}
+// Control characters mark where a section heading opens and where its title ends.
+const HEADING = "\u0001";
+const HEADING_END = "\u0002";
+const MARKERS = new RegExp(`[${HEADING}${HEADING_END}]`, "g");
 
 /**
- * The visible text of an HTML block, without what `prose` drops from Markdown.
- * An HTML parser finds the tag boundaries, since a quoted attribute may hold
- * `>`, `<!--` or a tag. `open` counts the line elements that earlier blocks
- * left open.
+ * The text a reader sees as prose, with each H1 and H2 marked: code, quotes,
+ * comments and lower headings are dropped. The whole body is rendered and
+ * parsed once, so an end tag closes what an earlier block or section opened,
+ * and a quoted attribute may hold `>`, `<!--` or a tag. Only a list item's
+ * first line carries its marker, so a `Repository:` that opens an item does
+ * not count, but one on the item's later lines does.
  */
-function htmlText(block: string, open: OpenElements): string {
-  const opened: OpenElements = new Map();
-  const text = new HTMLRewriter()
+function visibleText(markdown: string): string {
+  return new HTMLRewriter()
     .on("*", {
       element(element) {
-        if (HIDDEN_ELEMENT.test(element.tagName)) {
+        const name = element.tagName;
+        if (HIDDEN_ELEMENT.test(name)) {
           element.remove();
           return;
         }
-        if (LINE_ELEMENT.test(element.tagName)) {
+        if (SECTION_HEADING.test(name)) {
+          element.before(`\n${HEADING}${name}${HEADING}`);
+          element.after(`${HEADING_END}\n`);
+        } else if (LINE_ELEMENT.test(name)) {
           element.before("\n");
           // `<br>` has no end tag to write after.
-          if (element.tagName !== "br") {
-            const name = element.tagName;
-            element.after("\n");
-            count(opened, name, 1);
-            element.onEndTag(() => count(opened, name, -1));
-          }
+          if (name !== "br") element.after("\n");
+          if (name === "li") element.prepend("- ");
         }
         element.removeAndKeepContent();
       },
     })
+    // A loose item wraps its first line in a paragraph.
+    .on("li > p:first-child", { element: (element) => { element.prepend("- "); } })
     .onDocument({ comments: (comment) => { comment.remove(); } })
-    .transform(block)
-    // The parser leaves unmatched end tags, which a browser ignores unless
-    // they close an element an earlier block opened. `</p>` and `</br>` break
-    // the line even unmatched.
-    .replace(/<\/([a-z][^\s/<>]*)[^<>]*>/gi, (_tag, tagName: string) => {
-      const name = tagName.toLowerCase();
-      if (name === "p" || name === "br") return "\n";
-      if (!open.get(name)) return "";
-      count(open, name, -1);
-      return "\n";
-    })
+    .transform(Bun.markdown.html(markdown.replace(MARKERS, "")))
+    // The parser leaves unmatched end tags, which a browser ignores, except
+    // that `</p>` and `</br>` still break the line.
+    .replace(/<\/([a-z][^\s/<>]*)[^<>]*>/gi, (_tag, name: string) => (/^(?:p|br)$/i.test(name) ? "\n" : ""))
     .replace(/^[\t ]+/gm, "");
-  for (const [name, left] of opened) count(open, name, left);
-  return `${text}\n`;
 }
 
-/**
- * The text a reader sees as prose: an indented line that continues a paragraph
- * is part of it, while code, quotes, comments and headings are dropped. Only a
- * list item's first line carries its marker, so a `Repository:` that opens an
- * item does not count, but one on the item's later lines does.
- */
-function prose(markdown: string): string {
-  const open: OpenElements = new Map();
-  return Bun.markdown.render(markdown, {
-    paragraph: (text) => `${text}\n`,
-    listItem: (text) => `- ${text}\n`,
-    code: () => "",
-    blockquote: () => "",
-    html: (block) => htmlText(block, open),
-    heading: () => "",
-    // A comment inside a paragraph arrives as text, not as `html`.
-  }).replace(COMMENT, "");
+/** The visible text under each `## Touches` heading. */
+function touchesText(body: string): string[] {
+  // After the split, each heading is its tag name followed by what comes after it.
+  const [, ...parts] = visibleText(body).split(HEADING);
+  return parts.flatMap((part, index) => {
+    if (index % 2 === 0 || parts[index - 1] !== "h2") return [];
+    const [title, text = ""] = part.split(HEADING_END);
+    return title.trim().toLowerCase() === "touches" ? [text] : [];
+  });
 }
 
 /** The `owner/name` of each `Repository:` line in the prose under `## Touches`; empty when the body names none. */
 export function declaredRepositories(body = ""): string[] {
-  return selectMarkdownSections(body, ["Touches"]).sections.flatMap((section) =>
+  return touchesText(body).flatMap((text) =>
     // A sentence's closing period is not part of the name.
-    Array.from(prose(section.markdown).matchAll(REPOSITORY_LINE), (match) => match[1].replace(/\.+$/, "")));
+    Array.from(text.matchAll(REPOSITORY_LINE), (match) => match[1].replace(/\.+$/, "")));
 }
 
 /** A brief's own declaration governs; a brief without one inherits its parent's. */

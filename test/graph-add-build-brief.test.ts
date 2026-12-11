@@ -269,7 +269,26 @@ test.each([
   ["an HTML code block", `<div>\n<pre>\nRepository: ${FOREIGN}\n</pre>\n</div>`],
 ])("a Repository line in %s is not declared", (_name, touched) => {
   expect(declaredRepositories(`## Touches\n\n${touched}\n`)).toEqual([]);
+});
+
+test("under Touches, a Repository mention that opens a list item or follows other text is not declared", () => {
   expect(declaredRepositories(`${READY}\nRepository: ${FOREIGN}\n\n## Touches\n- Repository: ${FOREIGN}\nsee Repository: ${FOREIGN}\n`)).toEqual([]);
+  expect(declaredRepositories(`## Touches\n\n- Repository: ${FOREIGN}\n\n- src/graph\n`)).toEqual([]);
+});
+
+test.each([
+  ["a block an earlier section opened is closed", `<div>\n\n## Touches\n\n<p>Notes </div>Repository: ${FOREIGN}</p>`],
+  ["a heading is underlined", `Touches\n---\n\nRepository: ${FOREIGN}`],
+])("a Repository line is declared under Touches when %s", (_name, body) => {
+  expect(declaredRepositories(body)).toEqual([FOREIGN]);
+});
+
+test.each([
+  ["an end tag follows the list that held its element", `## Touches\n\n<ul>\n<li>a\n</ul>\n\n<p>Notes </li>Repository: ${FOREIGN}</p>`],
+  ["Touches is a lower heading", `### Touches\n\nRepository: ${FOREIGN}`],
+  ["a later section has begun", `## Touches\n\n## Notes\n\nRepository: ${FOREIGN}`],
+])("a Repository line is not declared when %s", (_name, body) => {
+  expect(declaredRepositories(body)).toEqual([]);
 });
 
 test("graph add refuses a build brief that declares another repository, naming both and the --repo", async () => {
