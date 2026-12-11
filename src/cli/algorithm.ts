@@ -688,6 +688,12 @@ export function parseAlgorithmArgs(args: string[]): ParsedAlgorithmArgs {
     }
   }
 
+  if (action === "sync-from-isa" && !options.promoteOnComplete) {
+    if (options.lesson !== undefined) throw new Error("--lesson requires --promote-on-complete.");
+    if (options.appliesWhen !== undefined) throw new Error("--applies-when requires --promote-on-complete.");
+    if (options.promotionEvidence !== undefined) throw new Error("--evidence requires --promote-on-complete.");
+  }
+
   if (action === "new") {
     validateAlgorithmRunInput(run);
     const idBase = run.intent ?? run.goal ?? run.prompt;

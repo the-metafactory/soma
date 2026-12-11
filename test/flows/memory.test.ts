@@ -1113,6 +1113,18 @@ test("promotion rejects missing explicit fields, oversized lessons and the sourc
       await expect(Reflect.apply(promoteAlgorithmRunMemory, undefined, [options])).rejects.toThrow(error);
       expect(await memorySnapshot(homeDir)).toEqual(before);
     }
+    const { runSomaCli } = await import("../../src/cli");
+    const lessonOptions = [
+      ["--lesson", valid.lesson], ["--applies-when", valid.appliesWhen], ["--evidence", "C1"],
+    ];
+    for (const [missingFlag] of lessonOptions) {
+      await expect(runSomaCli([
+        "memory", "promote", "--home-dir", homeDir, "--from-run", valid.fromRun,
+        "--store", valid.store, "--title", valid.title, "--principal-authority",
+        ...lessonOptions.filter(([flag]) => flag !== missingFlag).flat(),
+      ])).rejects.toThrow(missingFlag);
+      expect(await memorySnapshot(homeDir)).toEqual(before);
+    }
   });
 });
 

@@ -250,6 +250,8 @@ export interface SomaMemoryPromotionOptions {
   principalAuthority: boolean;
 }
 
+export type PromotionLessonFields = Pick<SomaMemoryPromotionOptions, "lesson" | "appliesWhen" | "evidence">;
+
 export interface SomaMemoryPromotionResult {
   somaHome: string;
   store: SomaMemoryPromotionStore;

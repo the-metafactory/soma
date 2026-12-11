@@ -15,7 +15,7 @@ import {
 import { getCriteria, getGoal } from "../vsa/index";
 import { SOMA_MEMORY_PROMOTION_STORE_DIRS } from "../core/index";
 import type { SubstrateId } from "../core/types";
-import type { SomaMemoryPromotionOptions, SomaMemoryPromotionResult } from "./types";
+import type { PromotionLessonFields, SomaMemoryPromotionOptions, SomaMemoryPromotionResult } from "./types";
 import type { AlgorithmRun } from "../algorithm/types";
 import type { SomaMemoryPromotionStore } from "../core/index";
 
@@ -102,7 +102,7 @@ const MAX_LESSON_CHARACTERS = 600;
 
 function validatePromotionLesson(
   run: AlgorithmRun,
-  options: Partial<Pick<SomaMemoryPromotionOptions, "lesson" | "appliesWhen" | "evidence">>,
+  options: Partial<PromotionLessonFields>,
 ) {
   const lesson = options.lesson?.trim();
   const appliesWhen = options.appliesWhen?.trim();

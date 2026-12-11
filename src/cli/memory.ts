@@ -719,9 +719,6 @@ function parseMemoryPromoteArgs(args: string[]): SomaMemoryPromotionOptions {
   if (!options.fromRun) missing.push("--from-run");
   if (!options.store) missing.push("--store");
   if (!options.title) missing.push("--title");
-  if (!options.lesson?.trim()) missing.push("--lesson");
-  if (!options.appliesWhen?.trim()) missing.push("--applies-when");
-  if (!options.evidence?.length || options.evidence.some((pointer) => !pointer.trim())) missing.push("--evidence");
   if (missing.length > 0) {
     throw new Error(`soma memory promote is missing required option(s): ${missing.join(", ")}.`);
   }

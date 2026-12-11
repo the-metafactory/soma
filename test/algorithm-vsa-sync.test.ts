@@ -568,6 +568,23 @@ test("CLI: soma algorithm sync-from-isa wires through and reports a summary", as
   });
 });
 
+test("CLI: sync refuses lesson options without --promote-on-complete before writing", async () => {
+  await withSomaHome(async (somaHome, dir) => {
+    const { runSomaCli } = await import("../src/cli");
+    const vsaPath = await writeVsaFile(dir, "unused-lesson", vsaMarkdown({
+      slug: "unused-lesson", phase: "think", goal: "Refuse unused lesson flags",
+      criteria: [{ id: "ISC-1", text: "no sync writes" }],
+    }));
+    for (const flag of ["--lesson", "--applies-when", "--evidence"]) {
+      await expect(runSomaCli([
+        "algorithm", "sync-from-isa", "--isa", vsaPath,
+        "--soma-home", somaHome, "--substrate", "codex", flag, "Explicit promotion input",
+      ])).rejects.toThrow(`${flag} requires --promote-on-complete`);
+    }
+    expect(await Bun.file(join(somaHome, "memory", "STATE", "vsa-run-index.json")).exists()).toBe(false);
+  });
+});
+
 test("an open BRIDGED plan step caps the sync at EXECUTE instead of discarding the whole sync", async () => {
   await withSomaHome(async (somaHome, dir) => {
     // Regression (PR #555): the §2.7 sweep leaves a bridged open step `open`, which
