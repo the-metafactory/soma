@@ -1503,7 +1503,11 @@ async function runAdd(
   const { bodyFile, ...rest } = parsed.options.spec;
   const readGiven = () => resolveBody(deps, typeof rest.body === "string" ? rest.body : undefined, typeof bodyFile === "string" ? bodyFile : undefined);
   if (parsed.options.dryRun === true) {
-    const checkRepository = async () => refuseForeignRepository(graph, repo, parsed.target, rest.kind, await readGiven());
+    const checkRepository = async () => {
+      // Only a build node is checked; no other kind's dry run reads the body.
+      if (normalizeKind(rest.kind) !== "build") return;
+      await refuseForeignRepository(graph, repo, parsed.target, rest.kind, await readGiven());
+    };
     if (parsed.options.once !== undefined) {
       return await reportOnceNode(store, repo, parsed.options.once, parsed.options.json === true, "add", checkRepository);
     }

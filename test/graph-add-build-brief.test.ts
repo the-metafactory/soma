@@ -234,6 +234,8 @@ const MISMATCH = "soma graph add refused: repository-mismatch";
 test("declared repositories are the Repository lines under Touches only", () => {
   expect(declaredRepositories(touches("the-metafactory/soma."))).toEqual(["the-metafactory/soma"]);
   expect(declaredRepositories(touches("`the-metafactory/soma-pstack` (new)"))).toEqual([FOREIGN]);
+  expect(declaredRepositories(`## Touches\n\n   Repository: ${FOREIGN}\n`)).toEqual([FOREIGN]);
+  expect(declaredRepositories(`## Touches\n\n    Repository: ${FOREIGN}\n`)).toEqual([]);
   expect(declaredRepositories(`${READY}\nRepository: ${FOREIGN}\n\n## Touches\n- Repository: ${FOREIGN}\nsee Repository: ${FOREIGN}\n`)).toEqual([]);
 });
 
@@ -266,6 +268,11 @@ test.each([
   const run = fixture();
   await expect(run([...ADD, "--kind", "build", "--body", touches(FOREIGN), "--once", "probe", ...label, "--dry-run"]))
     .rejects.toThrow(`${MISMATCH} — the brief declares Repository: ${FOREIGN}`);
+});
+
+test("graph add --dry-run of a non-build node does not read the body file", async () => {
+  const add = [...ADD, "--kind", "task", "--body-file", "/nonexistent/brief.md", "--once", "probe", "--label", "probe", "--dry-run"];
+  expect(JSON.parse(await fixture()(add))).toMatchObject({ found: false });
 });
 
 test("graph add --dry-run without a --label still demands one for a brief that passes", async () => {

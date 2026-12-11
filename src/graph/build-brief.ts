@@ -4,7 +4,8 @@ import { normalizeKind } from "./work-graph";
 export const LIVE_PROBE = "Live probe";
 const NEEDS_CLARIFICATION = "[NEEDS CLARIFICATION]";
 export const REPOSITORY_MISMATCH = "repository-mismatch";
-const REPOSITORY_LINE = /^Repository:[\t ]*`?([\w.-]+(?:\/[\w.-]+)+)/gm;
+// Markdown still reads a line indented up to three spaces as ordinary text.
+const REPOSITORY_LINE = /^ {0,3}Repository:[\t ]*`?([\w.-]+(?:\/[\w.-]+)+)/gm;
 
 /** The `owner/name` of each `Repository:` line under `## Touches`; empty when the body names none. */
 export function declaredRepositories(body = ""): string[] {
