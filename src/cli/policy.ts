@@ -89,7 +89,7 @@ const POLICY_PROMOTE_USAGE =
 const POLICY_INSPECT_USAGE =
   "Usage: soma policy inspect --surface <prompt|tool_call|permission_request|config_change|governance_event> [--prompt <text>|--prompt-env <name>] [--tool-name <name> --tool-input-env <name>] [--permission-request-env <name>] [--config-change-env <name>] [--substrate <id>] [--record <all|deny|none>] [--json]";
 const POLICY_GUARD_USAGE =
-  "Usage: soma policy guard --substrate <id> --tool-name <name> --tool-input-env <name> [--cwd <dir>] [--soma-home <dir>] [--home-dir <dir>] [--private-root <dir>]… [--record <all|deny|none>] [--json]";
+  "Usage: soma policy guard --substrate <id> --tool-name <name> --tool-input-env <name> --cwd <dir> [--soma-home <dir>] [--home-dir <dir>] [--private-root <dir>]… [--record <all|deny|none>] [--json]";
 const POLICY_PROBES_USAGE =
   "Usage: soma policy probes [--repo <forge>:<host>/<path>] [--soma-home <dir>] [--home-dir <dir>] [--json]";
 

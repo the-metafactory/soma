@@ -12,6 +12,7 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { invocationCwd } from "../core/index";
 import type { BehaviorPolicy } from "./behavior-policy";
 import type { RuntimePolicyDecision } from "./types";
 import { shellCommandName, shellSegments, skipCommandPrefixes, stripDataHeredocBodies, tokenizeCommand } from "./runtime-policy";
@@ -374,7 +375,7 @@ function nextCwd(verb: string, args: string[], state: CwdState, homeDir: string 
  */
 export function classifyPermissionActions(options: PermissionGateOptions, table?: PermissionsTable): PermissionMatch[] {
   const toolName = options.toolName.toLowerCase();
-  const callCwd = resolve(options.cwd ?? process.cwd());
+  const callCwd = resolve(options.cwd ?? invocationCwd());
   const tablePath = resolve(permissionsTablePath(options.somaHome));
   const matches: PermissionMatch[] = [];
 

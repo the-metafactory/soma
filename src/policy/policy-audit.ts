@@ -1,3 +1,4 @@
+import { invocationCwd } from "../core/index";
 import { appendSomaMemoryEvent } from "../events/index";
 import { evaluateSomaPolicyBatch, evaluateSomaPolicyWithFilesystem, normalizeSomaPolicyPath, policyOptionsForTarget } from "./policy";
 import { somaMemoryPrivateRoots, somaProjectionPrivateRoots } from "./projection-private-roots";
@@ -40,14 +41,15 @@ async function recordSomaPolicyCheck(options: SomaPolicyCheckOptions, result: So
     return result;
   }
 
+  const cwd = options.cwd ?? invocationCwd();
   const event = await appendSomaMemoryEvent(result.somaHome, {
     timestamp: options.timestamp,
     substrate: options.substrate ?? "custom",
     kind: "policy.check",
     summary: `${result.decision}: ${result.reason}`,
     artifactPaths: [
-      normalizeSomaPolicyPath(options.destinationPath, process.cwd(), options.homeDir),
-      ...(options.sourcePath ? [normalizeSomaPolicyPath(options.sourcePath, process.cwd(), options.homeDir)] : []),
+      normalizeSomaPolicyPath(options.destinationPath, cwd, options.homeDir),
+      ...(options.sourcePath ? [normalizeSomaPolicyPath(options.sourcePath, cwd, options.homeDir)] : []),
     ],
     metadata: {
       action: options.action,

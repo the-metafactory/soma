@@ -58,7 +58,7 @@ export type ToolCallPolicyGuardDecision = RuntimePolicyDecision;
 export interface ToolCallPolicyGuardResult {
   decision: ToolCallPolicyGuardDecision;
   reason: string;
-  stage: "runtime" | "permissions" | "write-target" | "inbound" | "none";
+  stage: "cwd" | "runtime" | "permissions" | "write-target" | "inbound" | "none";
 }
 
 function stringInput(toolInput: Record<string, unknown>, ...keys: string[]): string {
@@ -82,8 +82,7 @@ function toolActionFor(normalizedToolName: string): SomaToolPolicyAction {
   }
 }
 
-function buildInvocation(options: ToolCallPolicyGuardOptions, action: SomaToolPolicyAction): SomaPolicyToolInvocation {
-  const cwd = options.cwd ?? process.cwd();
+function buildInvocation(options: ToolCallPolicyGuardOptions, cwd: string, action: SomaToolPolicyAction): SomaPolicyToolInvocation {
   const filePath = stringInput(options.toolInput, "file_path", "notebook_path", "path");
   return {
     toolName: options.toolName,
@@ -136,6 +135,18 @@ function isUnderUntrustedRoot(filePath: string, untrustedRoots: readonly string[
 export async function evaluateToolCallPolicyGuard(options: ToolCallPolicyGuardOptions): Promise<ToolCallPolicyGuardResult> {
   const record = options.record ?? "deny";
 
+  // 0. The tool call's working directory. Relative paths, `cd` segments and
+  // grants all resolve against it, and soma's own cwd or ARC_INVOCATION_CWD is
+  // not the session's, so a call that does not state one is refused.
+  const cwd = options.cwd;
+  if (cwd === undefined || !isAbsolute(cwd)) {
+    return {
+      decision: "deny",
+      reason: `Soma policy guard refuses a tool call without an absolute working directory (got ${cwd === undefined ? "none" : JSON.stringify(cwd)}); the substrate must pass --cwd.`,
+      stage: "cwd",
+    };
+  }
+
   // 1. Runtime-policy inspection.
   const runtime = await inspectRuntimePolicy({
     substrate: options.substrate,
@@ -160,7 +171,7 @@ export async function evaluateToolCallPolicyGuard(options: ToolCallPolicyGuardOp
     homeDir: options.homeDir,
     toolName: options.toolName,
     toolInput: options.toolInput,
-    cwd: options.cwd,
+    cwd,
   });
   if (permissions.decision === "deny") {
     return { decision: "deny", reason: permissions.reason, stage: "permissions" };
@@ -178,7 +189,7 @@ export async function evaluateToolCallPolicyGuard(options: ToolCallPolicyGuardOp
   };
 
   // 2. Write-target private-context check.
-  const invocation = buildInvocation(options, action);
+  const invocation = buildInvocation(options, cwd, action);
   const writeTargets = extractWriteTargets(targetConfig, normalizedToolName, invocation).filter((target) =>
     shouldCheckSomaPolicyTarget(targetConfig, target),
   );

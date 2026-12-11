@@ -215,6 +215,7 @@ describe("secret-read: the denial points at a redacting reader", () => {
         substrate: "claude-code",
         somaHome,
         homeDir: somaHome,
+        cwd: somaHome,
         toolName: "Read",
         toolInput: { file_path: "/srv/app/.env" },
         record: "none",
@@ -384,7 +385,7 @@ describe("secret-read through the projected Claude Code guard", () => {
 
   function runGuard(homeDir: string, toolInput: Record<string, unknown>) {
     const result = spawnSync(process.execPath, [join(homeDir, GUARD_REL)], {
-      input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Grep", tool_input: toolInput }),
+      input: JSON.stringify({ hook_event_name: "PreToolUse", cwd: "/", tool_name: "Grep", tool_input: toolInput }),
       encoding: "utf8",
       timeout: 60_000,
     });
