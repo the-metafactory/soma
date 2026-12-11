@@ -1,7 +1,8 @@
 /**
  * Node #1208 live probe, scripted: the installed Claude Code policy guard hook
  * denies `git push` when the principal's permissions table holds no grant, and
- * lets it through under one.
+ * lets it through under one. Node #1287: with a table and a merge grant, it
+ * still denies a raw `gh pr merge` and names `soma ship merge`.
  */
 import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -41,6 +42,11 @@ test("node #1208: the installed hook denies git push without a grant and allows 
 
     await writeFile(tablePath, JSON.stringify({ actions: { push: "ask" }, grants: [{ action: "push", cwd: repo }] }), "utf8");
     expect(runGuard(homeDir, "git push origin feat/x", repo).decision).toBe("allow");
+
+    await writeFile(tablePath, JSON.stringify({ actions: { merge: "ask" }, grants: [{ action: "merge", cwd: repo }] }), "utf8");
+    const merge = runGuard(homeDir, "gh pr merge 12 --squash", repo);
+    expect(merge.decision).toBe("deny");
+    expect(merge.reason).toContain("soma ship merge");
   } finally {
     await rm(homeDir, { recursive: true, force: true });
   }
