@@ -1,6 +1,6 @@
 ---
 name: orienteer
-description: "Plan a huge chunk of work — more than one agent session can hold — as a shared map of decision nodes on the work graph, and resolve them one at a time until the way to the destination is clear. Use to chart a map for a loose idea, or to walk an existing map's frontier. Every operation is a `soma graph` verb; nodes close only through their checkpoint gate."
+description: "Use to chart a shared map of decision nodes for a loose idea whose route to the destination needs more than one session, or to walk an existing map's frontier. Every operation is a `soma graph` verb and nodes close through their checkpoint gate."
 effort: medium
 version: 1.0.0
 metadata:
@@ -9,50 +9,17 @@ metadata:
 
 # Orienteer
 
-A loose idea has arrived — too big for one agent session, and wrapped in fog:
-the way from here to the **destination** isn't visible yet. Orienteering is
-about finding that way, not charging at the destination. This skill charts the
-way as a **shared map** on the work graph, then works its **decision nodes** —
-questions whose resolution is a decision, not slices of a build to execute — one
-at a time until the route is clear.
+## Ideal result
 
-The name is the practice: orienteering is checkpoint-based map navigation, and
-the route only counts if you pass the controls.
+A map whose frontier names the next takeable node, and every worked node closed through its checkpoint gate with a resolution someone else can check.
 
-## Fast path
+Chart a map when the path to the destination still needs decisions across sessions. Work directly when the route is clear and fits one session. If charting finds no fog, report that and stop.
 
-Walking an existing map is the common case. Its root node id is the map:
+## Route notes
 
-```bash
-soma graph frontier <root>     # what is takeable: open, unassigned, unblocked
-soma graph claim <id>          # claim ONE, before any work
-soma graph node <id>           # read it (body included), and any node it references
-#  … resolve it …
-soma graph close <id> --resolution-file <path> --gist "<one line>"
-soma graph decisions <root> --write   # re-derive the map's decision index from receipts
-```
+Use [Chart the map](Workflows/ChartTheMap.md) for a loose idea and [Walk the map](Workflows/WalkTheMap.md) for an existing map. The root node identifies the map.
 
-The gist rides the receipt and `decisions --write` projects every closed node's
-gist into the map body — the map's index is derived, never hand-edited. Then
-graduate any fog the answer sharpened. Read `Workflows/WalkTheMap.md` before step one.
-
-## When to use
-
-- A loose idea too big to hold in one session, where the *route* is unclear —
-  not just the work. Chart it: `Workflows/ChartTheMap.md`.
-- An existing map with open nodes. Walk it: `Workflows/WalkTheMap.md`.
-
-**Do not use** when the way to the destination is already clear and the whole
-journey fits one session — you don't need a map, you need to do the work. If
-charting surfaces no fog, say so and stop.
-
-## The verbs
-
-Every graph operation is a `soma graph` verb. **Never reach past them to the
-tracker's own CLI** — the verbs carry the rules (structural validation, cycle
-rejection, claim tie-break, the hollow-close refusal), and a raw tracker write is
-those rules not running. The backend hides behind the CLI; creation flags still
-reflect each forge's capabilities.
+## Tools
 
 | Verb | What it does |
 | --- | --- |
@@ -72,8 +39,9 @@ reflect each forge's capabilities.
 it defaults to the origin remote, and a node named in full (`…#N`) picks its own.
 A bare `owner/name` takes the remote's host, and refuses outside a checkout.
 
-## Invariants
+## Guards
 
+- Use `soma graph` for every graph operation. Its verbs enforce structural validation, cycle rejection, claim tie-breaks, and the checkpoint gate. Creation flags follow the forge's capabilities.
 - **Plan, don't do.** Each node resolves a decision. The pull to just do the
   work is usually the signal you've reached the edge of the map and it's time to
   hand off. Map **Notes** can override this (how a walked map allows **Build**

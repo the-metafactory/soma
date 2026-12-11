@@ -18,7 +18,8 @@ criteria structure.
   Principles should become probe-able `Anti:` ISCs where relevant.
 - **Experiential goals need antecedents.** Art, design, writing, brand, and
   other "has to land" work needs at least one `Antecedent:` ISC.
-- **Reconcile is deterministic.** A criterion the master lacks is added, not
-  refused, so split or renumber criteria in the master before reconcile runs.
+- **Reconcile is deterministic.** It adds criterion IDs absent from the master.
+  Check unfamiliar IDs against the master before reconciling, and keep the
+  parent ID for any intentional split.
 - **Executable contracts win over prose.** Parser, serializer, accessor, and
   workflow tests are canonical when prose drifts.

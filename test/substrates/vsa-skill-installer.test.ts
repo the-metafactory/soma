@@ -315,8 +315,8 @@ test("ship config: real src/skills/VSA description fits portable metadata limit"
   const description = /^description:\s*"([\s\S]*?)"$/m.exec(content)?.[1];
   expect(description).toBeDefined();
   expect(description!.length).toBeLessThanOrEqual(SOMA_SKILL_DESCRIPTION_MAX_LENGTH);
-  expect(content).toContain("## Fast Path");
-  expect(content).toContain("## Reference Loading");
+  expect(content).toMatch(/## Tools[\s\S]*?soma vsa check --project/);
+  expect(content).toMatch(/## Facts and gotchas[\s\S]*?references\/format\.md/);
 });
 
 test("an upgrade deletes an unedited file the source no longer ships and keeps an edited one", async () => {

@@ -94,7 +94,7 @@ Anti-criteria define what the output must NOT do. They prevent the optimizer fro
 - "The output must NOT hallucinate citations or make up sources."
 ```
 
-Anti-criteria are checked the same way as regular criteria but with inverted logic: a "yes" answer means failure.
+Ask whether the output satisfies the criterion as written. For the placeholder example, an output free of placeholders and TODO markers earns "yes". An output containing a TODO marker earns "no".
 
 ### Common Mistakes
 
@@ -151,6 +151,8 @@ When pass rate plateaus, try these in order:
 5. **Vary test inputs** — the current inputs may not stress the right behaviors.
 
 ### Scoring
+
+Give each output and criterion to the locally bound `JudgeOutput` capability for a binary verdict. `algorithm capabilities --list` shows the binding status, and `algorithm invoke` refuses an unbound capability. Retry an invalid verdict once, then count it as a failure.
 
 **Per-experiment score:** `passes / (criteria_count x runs_per_experiment)`
 

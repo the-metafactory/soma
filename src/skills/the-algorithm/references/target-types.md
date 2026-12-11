@@ -194,7 +194,7 @@ When the optimizer enters Phase 0 (TARGET ANALYSIS), it generates eval criteria 
 ### Cross-Type Concerns
 
 **All target types share:**
-- The same 8-step loop structure (from references/optimize-loop.md)
+- The [Hillclimb card](optimize-loop.md) for sustained improvement against a fixed measure
 - Guard rail semantics (ISC criteria as invariant assertions)
 - Results logging (results.tsv + ISA experiments table)
 - Plateau protocol

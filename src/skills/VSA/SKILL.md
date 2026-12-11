@@ -1,103 +1,51 @@
 ---
 name: VSA
-description: "Owns the Ideal State Artifact: the commitment-time scaffold for articulating done, deriving ISC criteria, planning features, recording decisions, and verifying work. Use for ideal state, VSA/ISC criteria, project specs, scaffolding, completeness checks (soma vsa check), appending entries (soma vsa append), reconciliation (soma vsa reconcile), or seeding an VSA from a repo."
+description: "Use to articulate an ideal state or project spec in an Ideal State Artifact (VSA), derive or audit ISC criteria, scaffold from a request, interview the principal, seed a project from its repository, extract or reconcile a feature VSA, or record decisions and verification."
 effort: medium
-version: 1.1.0
+version: 1.2.0
 pack-id: soma-vsa-v1.0.0
 ---
 
 # VSA
 
-The VSA is the document that articulates "done" for work whose ideal state is
-being pursued: a project, feature, library, infrastructure change, work session,
-art piece, or strategic decision. It acts as ideal-state articulation, test
-harness, done condition, verification record, and system of record.
+## Ideal result
 
-## Fast Path
+A VSA that `soma vsa check` passes, whose criteria are granular, binary and verifiable, and whose decisions and verification record match the work as built.
 
-1. Check, append and reconcile are `soma vsa` verbs: run the command from the
-   Verbs table below. For scaffold, interview or seed, pick the workflow from
-   the routing table.
-2. Load only that workflow file from `Workflows/`.
-3. Load `references/format.md` only when the task needs section, tier, ISC, or
-   reconciliation rules.
-4. Load `references/examples.md` only when scaffolding or comparing against an
-   exemplar.
-5. Load `references/gotchas.md` before reconcile, tier checks, or any edit that
-   might renumber criteria.
+The VSA records the commitment about what done means for a task or product. Use the Algorithm skill to run the Algorithm and the VSA skill to shape or maintain its artifact.
 
-Do not load the full examples directory by default. Pick the smallest example
-that matches the task tier and domain.
+## Tools
 
-## When To Use
-
-Use when the prompt mentions ideal state, VSA, ISC, ideal state criteria,
-project specification, articulating done, scaffolding an VSA, interviewing for
-an VSA, checking completeness, reconciling an ephemeral feature file back to a
-master VSA, or seeding an VSA from an existing project.
-
-Do not use for creating new skills, running the Algorithm itself, generating
-non-VSA artifacts, postmortems, decision logs, or engineering journals. Those
-are retrospective; the VSA is a commitment-time scaffold.
-
-## Workflow Routing
-
-When ambiguous, default to Scaffold for new VSAs and `soma vsa check` for
-audits.
-
-| Intent | Workflow | Load |
-| --- | --- | --- |
-| scaffold, create, generate, new VSA, extract feature as ephemeral | Scaffold | `Workflows/Scaffold.md` |
-| interview me, fill in, deepen, ask questions | Interview | `Workflows/Interview.md` |
-| seed, bootstrap from repo, draft from existing code | Seed | `Workflows/Seed.md` |
-
-When executing a workflow, emit:
-
-```text
-Running the **WorkflowName** workflow in the **VSA** skill to ACTION...
-```
-
-Then follow the selected workflow file. If that workflow includes a substrate
-notification step, execute it when the local substrate supports it; otherwise
-continue with the workflow text notification.
-
-## Verbs
-
-| Intent | Command |
+| Intent | Command or reference |
 | --- | --- |
-| check, audit, is this complete | `soma vsa check <slug>`, or `soma vsa check --project <repo-dir\|VSA.md>` for a product's root VSA |
-| append a decision, changelog or verification entry | `soma vsa append <slug> <decision\|changelog\|verification> ...` |
-| reconcile a feature or ephemeral VSA into its master | `soma vsa reconcile <slug> <feature-vsa-path> [--dry-run]` |
+| Check a task or audit its completeness | `soma vsa check <slug>` |
+| Check a product's root VSA | `soma vsa check --project <repo-dir\|VSA.md>` |
+| Append a decision, changelog or verification entry | `soma vsa append <slug> <decision\|changelog\|verification> ...` |
+| Reconcile a derived feature VSA into its master | `soma vsa reconcile <slug> <feature-vsa-path> [--dry-run]` |
+| Create a VSA from a request or extract a feature | [Scaffold](Workflows/Scaffold.md) |
+| Fill gaps or refine an existing VSA with the principal | [Interview](Workflows/Interview.md) |
+| Draft a VSA from a repository with no VSA | [Seed](Workflows/Seed.md) |
 
-Load `references/verbs.md` for exactly what each verb checks, refuses and
-writes.
+Default to Scaffold for a new VSA and the appropriate check verb for an audit.
+Read [verb behavior](references/verbs.md) for exact flags, evidence requirements and conflict handling.
 
-## Core Rules
+## Guards
 
-- Stable ISC IDs are sacred. Never renumber criteria after creation.
-- Empty sections are omitted unless the active tier requires them.
-- At least one `Anti:` ISC is required at every tier.
-- Experiential work requires at least one `Antecedent:` ISC.
-- Project VSAs require E3+ structure even when the active task is smaller.
-- Ephemeral feature files are derived views, never sources of truth.
-- Reconcile is deterministic and keyed by ISC ID.
+- Give every ISC one named tool probe with a binary result. Preserve ISC IDs on edit, split or reconciliation.
+- Every tier requires an `Anti:` criterion. An experiential goal also requires an `Antecedent:` criterion that names a precondition for the intended experience.
+- Populate required sections for the active tier and omit unused optional sections. A product's root VSA uses E3+ structure. E5 requires an Interview before BUILD.
+- Keep the master VSA authoritative. A feature file is a derived view, and reconciliation merges by stable ISC ID.
+- Record changes to the commitments in Decisions. In Verification, link each result to its ISC, the probe and its observed outcome.
+- When documenting work already built, check each ISC directly established by a supplied probe result. Cite its source and distinguish reported results from probes you ran yourself. Update progress to match. A completion claim or suite total alone leaves individual criteria open. Honor any requirement for fresh verification.
 
-Load `references/format.md` for the twelve-section body, tier gate, guardrail
-taxonomy, ID-stability contract, and Algorithm relationship.
+## Facts and gotchas
 
-## Reference Loading
-
-| Need | Load |
+| Need | Reference |
 | --- | --- |
-| Section order, tier requirements, guardrail taxonomy, ID stability | `references/format.md` |
-| Failure modes and non-obvious operational traps | `references/gotchas.md` |
-| What `soma vsa check`, `append` and `reconcile` check, refuse and write | `references/verbs.md` |
-| Example selection by tier and domain | `references/examples.md` |
-| Canonical full example | `Examples/canonical-vsa.md` |
-| Minimal E1 example | `Examples/e1-minimal.md` |
+| Section order, tier gates, project Vision, ID stability and Algorithm integration | [Format](references/format.md) |
+| Reconcile, edit and completeness traps | [Gotchas](references/gotchas.md) |
+| Closest example by tier and domain | [Example index](references/examples.md) |
+| Full structure and tone | [Canonical VSA](Examples/canonical-vsa.md) |
+| Smallest E1 shape | [Minimal example](Examples/e1-minimal.md) |
 
-## Example Selection
-
-Start with `Examples/canonical-vsa.md` only when you need the full shape or
-tone. Otherwise load `references/examples.md` and choose the closest small
-reference from that single map.
+Load the reference that answers the current question. For examples, choose the smallest close match.

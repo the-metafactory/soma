@@ -1,3 +1,5 @@
+import algorithmSkill from "../../../skills/the-algorithm/SKILL.md" with { type: "text" };
+
 /**
  * Shared seven-phase Algorithm rendering contract, projected as a
  * `the-algorithm/SKILL.md` by adapters whose substrate renders the
@@ -22,6 +24,8 @@
  * universal runtime guidance every substrate receives.
  */
 export function renderAlgorithmRenderingContract(substrateLabel: string): string {
+  const ideal = algorithmSkill.split(/^## Ideal result$/m)[1]?.trim().split(/\r?\n\r?\n/)[0];
+  if (!ideal) throw new Error("The bundled Algorithm skill needs an Ideal result.");
   return [
     "---",
     "name: the-algorithm",
@@ -31,6 +35,10 @@ export function renderAlgorithmRenderingContract(substrateLabel: string): string
     "---",
     "",
     "# The Algorithm",
+    "",
+    "## Ideal result",
+    "",
+    ideal,
     "",
     "Use this skill whenever Soma classifies the prompt as ALGORITHM or the user explicitly asks for the Algorithm, VSA, ideal state, criteria, or verification-first work.",
     "",

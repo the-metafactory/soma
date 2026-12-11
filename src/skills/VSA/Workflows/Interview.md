@@ -1,84 +1,38 @@
-# Interview Workflow
+# Interview
 
-Adaptive question-and-answer that fills in or deepens an VSA's prose sections. Used when the prompt alone doesn't carry enough signal to scaffold a strong VSA, or when the user wants to deliberately deepen an existing VSA.
+## Ideal result
 
-## When to invoke
+The VSA captures the principal's answers in its relevant sections and retains earlier commitments that still apply. Unresolved gaps are visible and the principal hears only the questions needed to resolve them.
 
-- After Scaffold at E5 (mandatory before BUILD per the tier completeness gate).
-- After Scaffold at any tier if `soma vsa check` reports a missing or empty section, or a section reads thin.
-- User directly: `Skill("VSA", "interview me on <vsa-path>")`
-- User directly with a specific section: `Skill("VSA", "interview me on the Vision section of <vsa-path>")`
+## Tools
 
-## Inputs
+| Input or intent | Contract |
+| --- | --- |
+| Deepen a VSA | `Skill("VSA", "interview me on <vsa-path>")`, where `isa_path` is the VSA to update. |
+| Focus the interview | Set `section`, for example `Skill("VSA", "interview me on the Vision section of <vsa-path>")`. |
+| Limit the interview | `max_questions` defaults to 8. |
+| Report remaining gaps | Run `soma vsa check <slug>` for a task VSA or `soma vsa check --project <path>` for a product. Report any gaps without blocking the principal from ending the interview. |
 
-| Input | Required | Description |
-|-------|----------|-------------|
-| isa_path | yes | Path to the VSA to deepen |
-| section | no | If supplied, only interview that section; otherwise walk all thin sections |
-| max_questions | no | Default 8; cap to keep interview tight |
+Use Interview before BUILD at E5. At other tiers, it can resolve missing sections or prose that does not yet name a decision, a boundary or a probe.
 
-## Procedure
+## Guards
 
-### Step 1 — Voice notification
+- Ask one plain-language question per turn and write the answer into the VSA as it arrives. A focused interview updates the requested section. Preserve earlier content where it still applies.
+- Use the latest answer when it contradicts an earlier commitment. Record the change in Decisions with the `refined:` prefix. If an aspiration has no concrete probe yet, record that uncertainty instead of marking it verified.
+- Finish when the scoped gaps are filled, the question cap is reached, the principal wants to stop, or two consecutive answers are skips or “I don't know.” Leave partial progress in the file. If interrupted, record the section and answered and skipped counts in Decisions.
 
-```bash
-curl -s -X POST http://localhost:31337/notify \
-  -H "Content-Type: application/json" \
-  -d '{"message": "Running the Interview workflow in the VSA skill"}' \
-  > /dev/null 2>&1 &
-```
+## Route notes
 
-### Step 2 — Read the VSA
+Start from the most foundational gap and use the principal's own language. For a rushed interview, prioritize the E2/E3 required sections and identify what remains to fill. Questions can draw on these probes when the section is thin.
 
-Load the VSA at `isa_path` and identify which sections are populated, thin, or missing.
-
-### Step 3 — Build the question queue
-
-Walk sections in priority order. For each section, ask zero or more questions only when the existing content is thin or missing.
-
-| Section | Probe questions (use when section is thin) |
-|---------|-------------------------------------------|
-| **Problem** | "What's broken right now?" / "Who feels this most acutely?" / "What does the cost of the broken state look like?" |
-| **Vision** | "When this is done, what does the user feel?" / "What does euphoric surprise look like for this work?" / "If a friend used it, what would make them tell another friend?" |
-| **Out of Scope** | "What would be tempting to add but distract from the core?" / "What scope decisions do you want to lock down so they don't drift?" |
-| **Principles** | "What truths must this work respect regardless of implementation choices?" / "What would you say to a future maintainer about how to think?" |
-| **Constraints** | "What are the architectural mandates that bound the solution space?" / "What do you not want anyone to ever try?" |
-| **Goal** | "In one or two sentences, what is the verifiable done state?" |
-| **Checkpoints** | "Walk me through the test that would prove ISC-N." / "Is this ISC actually one binary probe, or could it be split?" |
-| **Test Strategy** | "How would you actually verify ISC-N? What command, tool, or probe?" |
-| **Features** | "What feature units would you split this into?" / "What can run in parallel? What blocks the critical path?" |
-
-### Step 4 — Ask questions one at a time
-
-Each question is a single Output → wait for user answer → write the answer back into the VSA section (preserving prior content; appending or replacing as appropriate).
-
-Use plain text, no fancy formatting — this is conversation, not a form. Lead with the most foundational question first.
-
-### Step 5 — Write back to VSA after each answer
-
-After every user response, immediately Edit the VSA file. The user should feel the document filling up as they answer.
-
-### Step 6 — Stop conditions
-
-End the interview when any of:
-- All required sections per tier are populated to non-thin depth.
-- `max_questions` reached.
-- User says "that's enough" / "skip the rest" / "done."
-- The user's answers stop adding signal (two answers in a row are "I don't know" or "skip").
-
-### Step 7 — Final completeness check
-
-Run `soma vsa check <slug>` after the interview. Surface any remaining gaps but do not block — the user can iterate later.
-
-## Tone
-
-- Conversational, not formal. No "Question 1 of 8."
-- One question per turn. Never batch.
-- Use the user's own words from earlier answers when framing later questions.
-- If the user is rushed, drop to E2/E3 required sections only and flag the rest as "fill in later."
-
-## Failure modes
-
-- **User abandons mid-interview:** the partial population is still valuable. Save what you have, leave a Decisions entry: "interview paused at <section> — N questions answered, M skipped."
-- **User answers contradict the existing VSA:** treat new answers as the canonical source. Log the contradiction in Decisions with a `refined:` prefix.
-- **User answers are aspirational rather than concrete:** push gently — "what would a test that proves that look like?" If the user can't articulate, the ISC is not yet hard-to-vary; flag in Decisions.
+| Section | Question to adapt |
+| --- | --- |
+| Problem | What's broken, who feels it and what does it cost them? |
+| Vision | When this works, what would someone experience that would make them tell another person? |
+| Out of Scope | What tempting addition would distract from the core? |
+| Principles | What should a future maintainer respect across different implementations? |
+| Constraints | Which mandates bound the solution space? |
+| Goal | What observable result would mean done? |
+| Checkpoints | What would prove this criterion, and can any part pass independently? |
+| Test Strategy | Which command, tool or probe would decide it? |
+| Features | What units can be delivered, and what blocks each one? |

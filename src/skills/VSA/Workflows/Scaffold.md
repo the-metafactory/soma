@@ -1,62 +1,37 @@
-# Scaffold Workflow
+# Scaffold
 
-Generate a fresh VSA from a prompt at a specified effort tier. The output is a populated VSA file at the canonical location with all required sections per tier.
+## Ideal result
 
-## When to invoke
+A canonical VSA file captures the request as scoped, verifiable commitments at the selected tier. A full scaffold passes the applicable completeness check. A feature extraction contains the relevant portion of its master with stable criterion IDs and room to record the feature's evidence. Return the absolute path for the caller or Algorithm OBSERVE.
 
-- The Algorithm at OBSERVE: `Skill("VSA", "scaffold from prompt: <user message> at tier <tier>")`
-- User directly: `Skill("VSA", "scaffold from prompt: <prompt>")` — defaults tier to E3 if unspecified
-- Ephemeral feature mode: `Skill("VSA", "extract feature <name> as ephemeral file from <master-vsa-path>")`
+## Tools
 
-## Inputs
+| Input or intent | Contract |
+| --- | --- |
+| Scaffold from a request | `Skill("VSA", "scaffold from prompt: <prompt> at tier <tier>")`. The principal's direct request defaults to E3 if it omits the tier. |
+| `project` | With a project specified, use the project's `VSA.md` at its root. A known project can be resolved from `PROJECTS.md`. |
+| Task without a project | `<soma-home>/memory/WORK/{slug}/VSA.md`, with a slug of the form `YYYYMMDD-HHMMSS_kebab-task-description`. |
+| `ephemeral_feature` | `Skill("VSA", "extract feature <name> as ephemeral file from <master-vsa-path>")` selects a feature in the master VSA at `master_isa_path` and writes `<soma-home>/memory/WORK/{slug}/_ephemeral/<feature>.md`. |
+| Completeness | `soma vsa check <slug>` for a full task VSA, `soma vsa check --project <path>` for a product. Fill reported gaps before calling the full scaffold complete. |
 
-| Input | Required | Description |
-|-------|----------|-------------|
-| prompt | yes | The user's request — verbatim or distilled |
-| tier | yes | E1 / E2 / E3 / E4 / E5 |
-| project | no | If task targets a known project from PROJECTS.md, the project VSA path is used; otherwise a task VSA at `<soma-home>/memory/WORK/{slug}/VSA.md` |
-| ephemeral_feature | no | If set, scaffold a feature-file excerpt instead of a full VSA |
+`<soma-home>` is the configured shared Soma home. Substrates use that same home for task VSA writes and synchronization.
 
-## Output
+## Guards
 
-A markdown file at one of:
-- `<project-root>/VSA.md` — when `project` is supplied (existing project VSA is read-extended, not overwritten)
-- `<soma-home>/memory/WORK/{slug}/VSA.md` — when no project (slug = `YYYYMMDD-HHMMSS_kebab-task-description`)
-- `<soma-home>/memory/WORK/{slug}/_ephemeral/<feature>.md` — when `ephemeral_feature` is set
+- Extend an existing project VSA in place, preserving the commitments already recorded. Use the [format's](../references/format.md) tier and project Vision rules. Surface a mismatch between the requested tier and the work so the Algorithm can choose an appropriate tier.
+- An ISC passes the Splitting Test when one named probe decides it. Split criteria that join independently verifiable claims with “and” or “with,” can fail in separate parts, cover unnamed cases under “all” or “every,” or cross domain boundaries such as UI, API and data. Ground any criterion without a plausible probe before calling it verifiable.
+- Derive at least one `Anti:` from a scope or regression boundary. For experiential work, include an `Antecedent:` that names a precondition for the experience to land.
+- The soft decomposition floors are E2 ≥16, E3 ≥32, E4 ≥128 and E5 ≥256. If the VSA comes in under its floor, split genuine independent criteria or record the reason for the lower count in Decisions.
+- A feature extraction uses the feature's `satisfies:` IDs as recorded in the master. If an ID is missing from the master, surface the inconsistency and stop the extraction. Preserve the IDs and reconcile any resulting work through `soma vsa reconcile`.
 
-`<soma-home>` is the configured shared Soma home. Claude Code must write and sync task VSAs there instead of creating a parallel Claude-local work copy.
+## Facts and gotchas
 
-## Procedure
-
-### Step 1 — Voice notification
-
-```bash
-curl -s -X POST http://localhost:31337/notify \
-  -H "Content-Type: application/json" \
-  -d '{"message": "Running the Scaffold workflow in the VSA skill"}' \
-  > /dev/null 2>&1 &
-```
-
-### Step 2 — Pick the canonical template
-
-Always start by reading `Examples/canonical-vsa.md` for section headers and tone. For E1 reference, read `e1-minimal.md`. For E5 reference, pick the example closest to the work shape — `e5-enterprise.md`, `e5-desktop-app.md`, or `e5-album.md`.
-
-### Step 3 — Reverse-engineer the prompt
-
-Distill into:
-- Explicit wants (what user said they want)
-- Explicit not-wants (what user said they don't want — these become Out of Scope)
-- Implied not-wants (industry/context inference — these become Out of Scope)
-- Constraints implied by the domain (these become Constraints)
-- Principles implied by the user's TELOS (responsiveness, information density, operator-first, etc. — these become Principles)
-
-### Step 4 — Write frontmatter
+A new task VSA uses the shared format. Example frontmatter:
 
 ```yaml
 ---
-task: "8 word task description"
+task: "Concise task description"
 slug: YYYYMMDD-HHMMSS_kebab-description
-project: <name>            # only when targeting a known project
 effort: <tier>
 effort_source: <auto|explicit|gate-floor>
 phase: observe
@@ -67,65 +42,14 @@ updated: <ISO-8601>
 ---
 ```
 
-### Step 5 — Write required sections per tier
+Include `project: <name>` when a new VSA targets a known project.
 
-| Tier | Required Sections |
-|------|-------------------|
-| E1 | Goal, Checkpoints |
-| E2 | Problem, Goal, Checkpoints, Test Strategy |
-| E3 | Problem, Vision, Out of Scope, Constraints, Goal, Checkpoints, Features, Test Strategy |
-| E4 | All twelve sections |
-| E5 | All twelve sections + run Interview workflow before BUILD |
+A derived feature file includes the master's Vision and Goal as read-only context, the relevant Constraints, the Checkpoints named by the feature's `satisfies:` list, the matching Test Strategy and any relevant Decisions. Its Verification section starts empty. The header identifies the source and merge verb.
 
-**Project VSA override:** if `<project>/VSA.md` is the target, require E3+ sections regardless of the active task's tier.
+```markdown
+<!-- EPHEMERAL FEATURE FILE — derived from <master-vsa-path>. Reconcile via soma vsa reconcile <master-slug> <this-path>. -->
+```
 
-### Step 6 — Apply the Splitting Test to every ISC
+## Route notes
 
-Each ISC must satisfy the granularity rule: one binary tool probe per criterion.
-
-| Test | Split when... |
-|------|--------------|
-| "And"/"With" | Joins two verifiable things |
-| Independent failure | Part A can pass while B fails |
-| Scope words | "all", "every", "complete" → enumerate |
-| Domain boundary | Crosses UI/API/data/logic → one per boundary |
-| **No nameable probe** | You can't say which tool would verify it |
-
-### Step 7 — Anti-criteria reminder
-
-Before finishing, ask: **what must NOT happen?** At least one `Anti:` ISC is required. Anti-criteria typically derive from the Out of Scope section + regression-prevention concerns.
-
-### Step 8 — Antecedent (when goal is experiential)
-
-If the goal is experiential — art, design, content, anything that has to "land" — at least one `Antecedent:` ISC is required. The antecedent names a precondition that reliably produces the target experience.
-
-### Step 9 — Run the completeness check
-
-Before returning, run `soma vsa check <slug>` (or `soma vsa check --project <path>` for a project VSA). If it reports a required section missing or empty, fill it before declaring the scaffold complete.
-
-### Step 10 — Return the path
-
-Output the absolute path of the created VSA file. Algorithm OBSERVE consumes this path.
-
-## Ephemeral feature mode
-
-When `ephemeral_feature` is set:
-
-1. Read the master VSA at `master_isa_path`.
-2. Locate the feature in `## Features` matching `name == ephemeral_feature`.
-3. Extract:
-   - `## Vision` and `## Goal` from master (read-only context)
-   - `## Constraints` filtered to those relevant to this feature
-   - `## Checkpoints` ISCs whose IDs appear in the feature's `satisfies:` list, with stable IDs preserved
-   - `## Test Strategy` entries matching those ISCs
-   - `## Decisions` filtered to entries mentioning this feature's ISC IDs (optional)
-   - Empty `## Verification` section ready to populate
-4. Write to `<soma-home>/memory/WORK/{slug}/_ephemeral/<feature>.md`.
-5. Add a header comment: `<!-- EPHEMERAL FEATURE FILE — derived from <master-vsa-path>. Reconcile via `soma vsa reconcile <master-slug> <this-path>`. Do not hand-edit master from this file. -->`
-
-## Failure modes
-
-- **Tier mismatch:** caller asks for E1 sections but request is clearly E4 work. Surface the mismatch; let the Algorithm decide the correct tier.
-- **Missing required section:** `soma vsa check` reports it; fill it before returning.
-- **ISC count under tier floor:** at E2+, the ISC count must meet the soft floor (E2 ≥16, E3 ≥32, E4 ≥128, E5 ≥256). If under, either keep splitting or document the under-decomposition in `## Decisions`.
-- **ID collision in ephemeral mode:** if the feature's ISC IDs don't exist in master, abort and surface the inconsistency — this is a master-VSA error, not a Scaffold error.
+Distill the request into desired outcomes, explicit exclusions, any well-grounded scope inferences, domain constraints and applicable principles from the principal's Purpose. Use the [example index](../references/examples.md) for the nearest shape. The smallest E1 example shows the floor. The canonical example shows the full structure. The E5 enterprise, desktop and album examples cover different domains.

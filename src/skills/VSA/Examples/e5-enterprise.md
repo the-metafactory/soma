@@ -147,19 +147,19 @@ Deliver a multi-region active-active patient portal at `portal.beaconhealth.exam
 - [x] ISC-50: Production secrets live in AWS Secrets Manager; no secrets in env vars baked into images, no secrets in Terraform state.
 - [ ] ISC-51: Release notes for every production deploy are auto-generated from PR descriptions and posted to the change-management ticket.
 
-### Phase 1 Canary (2026-04-30 budget gate)
+### Canary readiness (2026-04-30 budget gate)
 
 - [x] ISC-52: Phase 1 scope shipped to canary at `portal.beaconhealth.example.org/canary`: identity + RBAC + read-only chart from Epic for 1 hospital + audit log + observability.
 - [x] ISC-53: Phase 1 canary serves ≥ 200 enrolled real-patient testers without P1 incident over a 14-day soak.
 - [x] ISC-54: Phase 1 canary passes a third-party HIPAA risk-assessment audit (HITRUST validated assessor) with zero open high-severity findings.
 
-### Phase 2 Cutover from Legacy MEDITECH (Q3 2026)
+### MEDITECH cutover acceptance (Q3 2026)
 
 - [ ] ISC-55: 14 Cascade Care hospitals (MEDITECH Expanse) integrated via FHIR R4; chart unification across Epic + MEDITECH live for ≥ 1,000 enrolled patients.
 - [ ] ISC-56: Phase 2 cutover plan signed off by Cascade Care CMIO and Beacon CMIO with explicit rollback criteria.
 - [ ] ISC-57: Legacy MEDITECH portal entry points redirect to the new portal with no patient action required; redirect uptime ≥ 99.95% for 90 days.
 
-### Phase 3 (Q4 2026)
+### Full population access and certification (Q4 2026)
 
 - [ ] ISC-58: 100% of patient population has access; legacy portal is decommissioned and the legacy database is sealed for archival retention.
 - [ ] ISC-59: Q4 audit by external HITRUST assessor returns "Certified" rating with no MRSAs (Major Required Supplemental Assessor) findings.

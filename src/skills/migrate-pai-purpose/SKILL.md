@@ -7,100 +7,58 @@ metadata:
 
 # Migrate PAI's life-OS into Soma Purpose + memory
 
-`soma migrate pai` moves identity + memory + a mechanical `purpose.md`. It does **not** decide where the rest of PAI's imported life-OS belongs, and its identity phase **overwrites `purpose.md`** with a raw concatenation each run. This skill finishes the job: it keeps the Purpose compartment lean and curated, and routes the imported breadth into Soma memory where recall can surface it — without bloating the Purpose that ships in every prompt.
+## Ideal result
 
-> Terminology: Soma's compartment is **Purpose**; the PAI life-OS term for it is *killed* in Soma (`Purpose` is the only word). Below, the PAI source directory `profile/imports/claude/TELOS/` and its filenames are referenced only as the literal imported artifacts they are.
+After a PAI migration, `purpose.md` holds only the four Purpose fields in a few curated lines each, every other imported category is a recall-able memory note that points at its snapshot, and a later `soma migrate pai` does not overwrite the curated file.
 
-## Core principle
+## Tools
 
-Soma's **Purpose** is four *portable* fields — `Mission / Missions / Principles / Commitments` — the durable "why" projected into every session. PAI's imported life-OS is a ~19-category tree. They are not the same size and must not be conflated:
+- The snapshot directory is `$SOMA_HOME/profile/imports/claude/TELOS/`. `SOMA_HOME` defaults to `~/.soma`. The source-of-truth pointer on each note is the path relative to the Soma home.
+- A new note uses `soma memory write` with the flags below. Use `--trigger import` for an unattended import or `--trigger principal-correction --principal-authority` once the principal confirms the specific distillation.
 
-- **Purpose-grade** content → *distilled* into the four Purpose fields (a few lines each).
-- **Context-grade** content (mental models, frames, challenges, lessons, narratives) → **Soma memory notes**, surfaced on demand by recall.
-- **Time-bound** content (status, projects) → work-state / algorithm-runs, never Purpose.
-
-Never dump whole imported files into `purpose.md`. The full snapshots already live under `profile/imports/claude/`; memory notes carry a **distillation** plus a `--source-of-truth` pointer back to the snapshot.
-
-## Disposition table
-
-Source files live under `profile/imports/claude/TELOS/`:
-
-| Imported file | Goes to | As |
-|---|---|---|
-| `MISSION.md` (M#) | Purpose → **Mission** (1–2 sentences) + **Missions** (the durable M0–Mn) | curated `purpose.md` |
-| `BELIEFS.md` (B#) | Purpose → **Principles** (the load-bearing few) **and** a memory note (full B-set) | both |
-| `STRATEGIES.md` (S#) + master-narrative filter | Purpose → **Commitments** (the decision filters) | curated `purpose.md` |
-| `MODELS.md` (MO#) | memory note | `semantic` |
-| `FRAMES.md` (FR#) | memory note | `semantic` |
-| `CHALLENGES.md` (C#) | memory note | `semantic` |
-| `LEARNED.md` | memory note | `semantic` |
-| `NARRATIVES.md`, `WISDOM.md`, `PROBLEMS.md`, `IDEAS.md`, `TRAUMAS.md`, `WRONG.md`, `PREDICTIONS.md`, `BOOKS.md`, `MOVIES.md` | memory note **iff non-empty** (see step 2) | `semantic` / `reference` |
-| `STATUS.md`, `PROJECTS.md` | work-state, not Purpose or durable memory | leave in archive |
-| `GOALS.md` (G#) | only durable goals → Purpose.Goals; project/time-bound rows → work-state | curated `purpose.md` |
-
-## Procedure
-
-### Step 0 — Preconditions
-The migration must have run so the snapshots exist:
-```
-ls "$SOMA_HOME/profile/imports/claude/TELOS/"      # expect MISSION.md, BELIEFS.md, …
-```
-If absent, run `soma migrate pai --apply` first (`SOMA_HOME` defaults to `~/.soma`).
-
-### Step 1 — Guard `purpose.md` (do this FIRST; it is the trap)
-`soma migrate pai`'s identity phase **regenerates and overwrites `profile/purpose.md`** on every run with a mechanical dump: the `Mission:` line becomes the source file's unfilled *template placeholder*, and Goals/Principles/Commitments become raw concatenations of the source `GOALS/BELIEFS/STRATEGIES` files — each content line prefixed with `- `, so the source `---` separators arrive as `- ---` lines, alongside tables and ascii diagrams. `soma-home.ts` reads Mission + section bullets straight from this file, so a clobbered `purpose.md` propagates garbage into every substrate on the next `reproject`. (Tracked upstream: `purpose.md` should be a reserved target — soma#441.)
-
-- Detect (a *signal to inspect*, language-agnostic, not a verdict): a raw dump reliably contains bulleted separator lines that a curated file never has —
+  ```sh
+  soma memory write --trigger import \
+    --id "$note_id" --type semantic \
+    --source-of-truth "profile/imports/claude/TELOS/$source_file" \
+    --recall-trigger "$when_to_recall_it" --body "$distilled_body"
   ```
-  grep -qE '^- ---' "$SOMA_HOME/profile/purpose.md" && echo "likely clobbered — inspect"
-  ```
-  Then **open the file and confirm**: a curated Purpose has a plain `Mission: <one real sentence>` and short bullet lists; a dump has the unfilled template header as its mission and many `- ---` separators. Confirm before acting — never treat the grep as proof on its own.
-- Recover: if a good projection still exists at a substrate's generated `PURPOSE.md` (if there is an existing Claude Code home, look for `rules/soma/PURPOSE.md` inside it), reconstruct `purpose.md` from it in the parser's format — `Mission: <one line>` then `## Missions` / `## Principles` / `## Commitments` with `- ` bullets. Otherwise curate a fresh 4-field distillation from `MISSION.md` + `BELIEFS.md` + `STRATEGIES.md` with the principal.
-- Verify the parse: `soma precompact capture --session-id x` (or any startup-context read) must show the real mission, not the placeholder.
-- Because migrate re-clobbers on every run (until soma#441 lands), **always re-run Step 1 after any `soma migrate pai`**.
 
-### Step 2 — Skip empty template files
-Many imported files ship as unfilled templates (e.g. `WISDOM.md`, `NARRATIVES.md` often contain only bracketed placeholders like `[Aphorism 1]`, `[Your one-line description]`, `[Quote]`). Promote a category **only if it has real content**:
-```
-grep -qE '\[[A-Za-z][^]]*\]|\bYour\b|\[Quote\]|\[Aphorism' FILE   # matches → likely a template; inspect before promoting
-```
-Read the file; if the substantive sections are placeholders, skip it. Do not create empty notes.
+  For related notes, add `--links` with comma-separated sibling IDs.
 
-### Step 3 — Write one memory note per promotable category
-For each non-empty context-grade file, **distill** it (don't paste the whole file) and write a note. Keep the principal's own voice/language in the body; write the `--recall-trigger` and `description`-facing text in the language the assistant reasons in (usually English) so lexical recall matches how topics arise.
+- `soma precompact capture --session-id x` or a startup-context read shows the parsed `Mission:`. Verify the mission against the curated text before reprojecting.
+- `soma memory reindex` rebuilds `$SOMA_HOME/memory/INDEX.md`. Check that eligible principal-trust notes have pointers. Use `soma memory recall "<topic>"` for each imported category. Confirm the returned note ID matches the one you wrote and its source-of-truth pointer resolves to the imported snapshot.
+- `soma reproject <substrate>` refreshes the substrate's projected memory pointers. On Claude Code, confirm them in `rules/soma/MEMORY.md` inside the Claude Code home.
 
-```
-soma memory write \
-  --trigger <see Step 4> \
-  --id <principal-<category>> --type semantic \
-  --source-of-truth "profile/imports/claude/TELOS/<FILE>.md" \
-  --recall-trigger "<one line: what this is + WHEN to surface it>" \
-  --links "<sibling ids, comma-separated>" \
-  --body "<a distilled few-line summary, one bullet per numbered item>"
-```
-Suggested ids: `principal-core-beliefs`, `principal-mental-models`, `principal-decision-frames`, `principal-challenges`, `principal-lessons-learned`. Cross-link siblings with `--links` so `[[id]]` graph edges form.
+## Guards
 
-### Step 4 — Trust (governance): pick the trigger deliberately
-Trust is DERIVED from `--trigger`; there is no `--trust` flag. Governance **refuses** `--provenance import` under principal trust — imported content cannot silently ride in as principal.
+- Keep Purpose short because it projects into every session. Use one real `Mission: <one line>` and short `- ` bullet lists under `## Missions`, `## Principles` and `## Commitments`. Preserve source snapshots and put only distillations in Purpose and memory.
+- Inspect each source for substantive content before writing a note. Leave template-only files, including headings around placeholders, in the archive. Keep time-bound status and projects in work-state or Algorithm runs.
+- Confirm a suspected clobber by opening `profile/purpose.md` and examining the mission and lists. A `- ---` match is a signal to inspect. Preserve a sound existing curation and verify the parse before projecting recovered text.
+- Omit `--overwrite-reserved` on a legacy rerun to protect the curated `profile/purpose.md`. For an importer older than the #441 fix, use a separate private Soma home. When a rerun is needed, compare the curated file before and after to verify identical bytes.
+- Use `--principal-authority` only after the principal confirms the actual note. This gives the confirmed wording principal trust and conversation provenance. Keep the PAI origin explicit via `--source-of-truth`. Governance refuses `--provenance import` with that trigger. Keep unattended imports on the `import` trigger and preserve their quarantine.
+- Work from a neutral directory with absolute paths for private files. Reading a private Soma home while the working directory is a public checkout can trip the private-to-public egress guard.
 
-- **Principal-in-the-loop (recommended for install/onboarding):** show each distilled note to the principal; on their confirmation, write with `--trigger principal-correction --principal-authority` (default provenance `conversation`). This mints **principal** trust. Per the INDEX admission rule (`src/memory-index.ts`: a note is admitted if it is `principal`-trust OR resurfaced-and-verified ≥2×), a principal note's pointer enters `INDEX.md` on the next reindex and surfaces in every session. The PAI origin stays honest via `--source-of-truth`.
-- **Unattended/automated:** write with `--trigger import`. This mints **imported** trust: the note is searchable now (`soma memory search`) and, by the same admission rule, only enters the INDEX after being resurfaced-and-verified ≥2×. Do NOT fake conversation-provenance to force principal trust on bulk imports.
+## Facts and gotchas
 
-### Step 5 — Reindex and verify
-```
-soma memory reindex
-grep "principal-" "$SOMA_HOME/memory/INDEX.md"     # principal-trust notes should be listed
-soma memory search --query "conditional yes"        # on-demand recall should return the relevant note
-```
-If notes were written at principal trust, run a `reproject` so the projected `rules/soma/MEMORY.md` bundle (loaded into each session) picks up the new pointers.
+Soma calls the compartment **Purpose**. `TELOS` names the literal PAI snapshot directory. Disposition of substantive material in that directory:
 
-## How recall surfaces these (set expectations honestly)
-- **INDEX pointers** (always-on): by the admission rule above, principal-trust notes appear in the projected memory bundle every session — the assistant always *sees they exist* and pulls the full note when relevant. Imported-trust notes appear only after ≥2 resurfaces.
-- **On-demand search**: `soma memory search`/`recall` finds any note by lexical match at any trust — so `--recall-trigger`/description vocabulary matters.
-- There is **no** per-prompt auto-recall hook today (evented recall is roadmap). So it is "pointers present + full text on recognition/search", not "the exact paragraph auto-appears."
+| Imported file | Destination |
+|---|---|
+| `MISSION.md` (M#) | **Mission** in one or two sentences on a single line and the durable M0–Mn **Missions**. |
+| `BELIEFS.md` (B#) | The load-bearing few become **Principles**. Distill the full B-set in a memory note. |
+| `STRATEGIES.md` (S#) and the master-narrative filter | **Commitments** that guide decisions. |
+| `MODELS.md` (MO#), `FRAMES.md` (FR#), `CHALLENGES.md` (C#), `LEARNED.md` | One semantic note per category. |
+| `NARRATIVES.md`, `WISDOM.md`, `PROBLEMS.md`, `IDEAS.md`, `TRAUMAS.md`, `WRONG.md`, `PREDICTIONS.md`, `BOOKS.md`, `MOVIES.md` | One semantic note per substantive category, including material kept for reference. |
+| `STATUS.md`, `PROJECTS.md` | Keep the snapshot in the archive. Any active work belongs in work-state. |
+| `GOALS.md` (G#) | Use durable, mission-level entries to inform **Missions**. Route time-bound rows to work-state. |
 
-## Gotchas
-- **`migrate pai` re-clobbers `purpose.md`** every run (soma#441) → always re-do Step 1 after migrating.
-- **Empty templates** masquerade as content → Step 2 grep before promoting.
-- **Don't dump** the imported files into `purpose.md` → it ships in every prompt; keep it to the four distilled fields.
-- **Reading `~/.soma` (private) while `cd`'d inside a public tree** (for example, a legacy `PAI` checkout inside the Claude Code home, if present) trips the fail-closed policy guard as private→public egress → run from a neutral cwd with absolute paths.
+- Soma 0.25 supports `soma migrate pai` and includes #441, which reserves an existing `profile/purpose.md`. Current Soma removed the PAI importer. A pre-fix importer can overwrite Purpose with a raw `GOALS`/`BELIEFS`/`STRATEGIES` dump, including separator bullets, tables and diagrams, and can put a template placeholder on the `Mission:` line. That file feeds the next projection.
+- Current `--trigger import` derives quarantined trust. The note is discoverable through lexical search, recall shows a quarantine warning, and the note stays out of `INDEX.md`. Verification alone cannot elevate it. Active principal-trust notes are eligible for the index immediately. Other eligible non-quarantined notes need at least two verified resurfacings. There is no `--trust` flag.
+- Sessions load indexed pointers and can retrieve the full notes by search or recall. There is no per-prompt auto-recall hook.
+
+## Route notes
+
+- For missing snapshots, use pinned Soma 0.25 to plan `soma migrate pai --pai-repo "$pai_repo" --soma-home "$soma_home"` and apply the reviewed plan with `--apply`. Use `--pai-install "$pai_install"` when the source install is outside the default Claude Code home. `soma migrate pai --status --soma-home "$soma_home"` displays the migration manifest. Resume curation with current Soma after the import.
+- To spot a mechanical dump, try `grep -qE '^- ---' "$SOMA_HOME/profile/purpose.md"` and inspect the file. If clobbered, reconstruct it from a known-good substrate `PURPOSE.md` projection, for example `rules/soma/PURPOSE.md` in an existing Claude Code home. Otherwise curate the four fields with the principal using the imported Mission, Beliefs and Strategies and any durable mission-level goals.
+- A placeholder search such as `grep -qE '\[[A-Za-z][^]]*\]|\bYour\b' "$source"` can flag template-looking content, including `[Aphorism 1]`, `[Your one-line description]` and `[Quote]`. Inspect the substantive sections before deciding whether to promote the file.
+- Keep the principal's language and voice in each note body, with one short bullet per substantive numbered item. Write the recall trigger in the language in which the assistant usually reasons so likely searches find the note. The trigger also supplies the index descriptor. Suggested IDs include `principal-core-beliefs`, `principal-mental-models`, `principal-decision-frames`, `principal-challenges` and `principal-lessons-learned`. Cross-link siblings to form `[[id]]` edges.

@@ -1,25 +1,14 @@
-# Seed Workflow
+# Seed
 
-Bootstrap a draft project VSA from an existing repository's README, code structure, recent commits, and any pre-existing PRD-shaped artifacts. Used when a project predates the VSA framework and needs to be brought into the system without inventing fiction.
+## Ideal result
 
-## When to invoke
+A project without an existing VSA gets a reviewable draft grounded in its repository. The draft identifies the sources behind its claims, keeps open criteria unchecked and exposes gaps for the principal to refine. The report identifies the target and makes the review requirement explicit.
 
-- The Algorithm at OBSERVE on a project that has no `<project>/VSA.md` and the task is non-trivial: `Skill("VSA", "seed <project-path>")`
-- User directly when onboarding a project: `Skill("VSA", "seed ~/Projects/<repo>")`
-- Lazy-seed migration: a project's first task triggers Seed before any other workflow.
+## Tools
 
-## Inputs
+Use `Skill("VSA", "seed <project-path>")` for a project that predates the VSA, including its first non-trivial Algorithm OBSERVE task. `project_path` is the repository root. The optional `name` defaults to its basename and `tier` defaults to E3. A higher tier can guide the draft. With `dry_run` set, emit the proposed VSA to stdout. Otherwise write `<project_path>/VSA.md`.
 
-| Input | Required | Description |
-|-------|----------|-------------|
-| project_path | yes | Repository root (where the new `VSA.md` will be written) |
-| name | no | Project name; defaults to basename of project_path |
-| tier | no | Default E3 (the project VSA minimum). Override to E4/E5 for fully-fleshed bootstrap. |
-| dry_run | no | Default false. If true, emit the proposed VSA to stdout instead of writing. |
-
-## Output
-
-A new file at `<project_path>/VSA.md` populated with draft content sourced from the repository. Status report:
+Report the applicable fields. For a draft, use the actual sources, sections and ISC count.
 
 ```yaml
 status: created | dry_run | exists
@@ -27,118 +16,27 @@ path: <project_path>/VSA.md
 sources_consulted:
   - README.md
   - package.json
-  - tsconfig.json
-  - last 30 git commits
-  - existing PRD.md / SPEC.md / acceptance.yaml (if found)
+  - recent git commits
 sections_drafted: [Problem, Vision, Out of Scope, Constraints, Goal, Checkpoints, Test Strategy, Features]
-sections_skipped: [Principles, Decisions, Changelog, Verification]   # left for user to author
+sections_skipped: [Principles, Changelog, Verification]
 isc_count: 18
 review_required: true
 ```
 
-## Procedure
+## Guards
 
-### Step 1 — Voice notification
+- An existing `VSA.md` ends Seed with `status: exists` and preserves the file. Use Interview or Scaffold for changes to it.
+- A README is required. If absent, report the error and point to Scaffold from a prompt or a principal-supplied README. Leave a TODO in any section whose sources are silent, and cite the repository evidence behind the draft. For Vision, identify the missing result or experience for the principal to supply.
+- Source atomic Checkpoints from test files or acceptance artifacts. When both are absent, derive 6–10 conservative open criteria from the README and observable build, typecheck or deploy outcomes, and record their provisional origin in Decisions. Include an `Anti:` tied to an Out of Scope boundary and name an actual probe for each ISC whose verification is known. Mark unproven or missing probes for review.
+- Keep author-driven Principles, Changelog and Verification out until they have content. Reserve Decisions for repository provenance and the draft or refinement note unless the principal has supplied decisions. Use [Interview](Interview.md) to refine the draft before treating it as authoritative.
+- Seed writes the draft and reports it for review. Completeness checks, scoring and commits are outside Seed. A draft at E4 or E5 can still have gaps.
 
-```bash
-curl -s -X POST http://localhost:31337/notify \
-  -H "Content-Type: application/json" \
-  -d '{"message": "Running the Seed workflow in the VSA skill"}' \
-  > /dev/null 2>&1 &
-```
+## Facts and gotchas
 
-### Step 2 — Refuse if VSA already exists
+Seed frontmatter records `project: <name>`, `task: "Project VSA — <name>"`, the selected `effort`, `effort_source: explicit`, `phase: observe`, `progress: 0/<isc-count>`, `mode: interactive` and ISO-8601 `started` and `updated` values.
 
-If `<project_path>/VSA.md` exists, abort and emit `status: exists`. Seed never overwrites — the user uses Interview or Scaffold to deepen an existing project VSA.
+## Route notes
 
-### Step 3 — Inventory the repository
+The README's motivation and headline can ground Problem, Vision and Goal. Use a clear shipped or intended deliverable to state Goal in one to three sentences. Explicit non-goals in the README or spec can ground Out of Scope. Package, compiler and deploy configuration help identify Constraints. Existing docs such as `PRD.md`, `SPEC.md`, `SPECS.md`, `acceptance.yaml`, `acceptance.ts` and `requirements.md` can provide acceptance language and scope, and belong in the provenance when used.
 
-Read in this priority order:
-
-1. `README.md` — primary signal for Vision, Goal, sometimes Problem.
-2. `package.json` — name, description, dependencies (informs Constraints — runtime, frameworks).
-3. `tsconfig.json` / `bun.lockb` / `wrangler.toml` / `vite.config.*` — Constraints (runtime, deploy target).
-4. Recent 30 git commits — informs Features (what's actively being built).
-5. Pre-existing PRD-shaped artifacts: `PRD.md`, `SPEC.md`, `SPECS.md`, `acceptance.yaml`, `acceptance.ts`, `requirements.md`. These become source material; cite them in Decisions.
-6. Top-level directory structure — informs Features (auth/, ui/, api/, etc. → feature units).
-
-### Step 4 — Draft Problem (from README + repository signals)
-
-If the README has a "Why" or "Motivation" section, lift it. Otherwise, infer from the README intro: "What does this repo solve that wasn't solved before?" Keep it 1–3 sentences.
-
-### Step 5 — Draft Vision (from README)
-
-Lift the README's headline pitch + any "What it feels like to use this" prose. If the README is dry, leave Vision as a stub with a comment: `<!-- TODO: author Vision — what does euphoric surprise look like for this project? -->`
-
-### Step 6 — Draft Out of Scope
-
-Mine for explicit "this is NOT" / "out of scope" / "we don't" / "non-goals" in README and PRD-shaped artifacts. If nothing found, leave a stub with a TODO comment.
-
-### Step 7 — Draft Constraints
-
-Inferred from package.json, tsconfig, deploy configs:
-- Runtime constraints (Bun-only, Node-compatible, etc.)
-- Framework constraints (Hono, Astro, VitePress)
-- Deploy constraints (Cloudflare Workers, GitHub Pages)
-- Dependency constraints (zero deps, specific dep versions)
-
-### Step 8 — Draft Goal
-
-If the project has a clear deliverable (a CLI, a website, an app), state it as 1–3 sentences. Otherwise, lift the README headline.
-
-### Step 9 — Draft Checkpoints from existing test files / acceptance criteria
-
-If the repo has `*.test.ts` files, walk them; each test name is a candidate ISC source. Convert to atomic ISCs preserving the granularity rule. Apply Splitting Test.
-
-If there's a `acceptance.yaml` or pre-existing checklist, port each entry to an ISC.
-
-If there is **no test suite or acceptance file**, draft 6–10 conservative ISCs covering build/deploy/typecheck plus the most obvious functional outcomes from README. Mark these `[ ]` and add a Decisions entry: "ISCs ISC-1..N seeded from README. To be refined by the user."
-
-Always include at least one anti-criterion derived from Out of Scope.
-
-### Step 10 — Draft Test Strategy
-
-For each ISC that has an obvious probe (build command, type-check, deploy command), populate the Test Strategy entry. Leave others as `# TODO` markers.
-
-### Step 11 — Draft Features from directory structure + recent commits
-
-For each top-level subdirectory of `src/` or main project directory, propose a Feature. Cross-reference recent commit messages to identify active features. Set `satisfies:` from ISCs that match each feature, `depends_on:` from inferable dependencies.
-
-### Step 12 — Skip Principles, Decisions, Changelog, Verification
-
-These are author-driven. Leave them out (Bitter Pill — empty sections never appear). Add a final TODO note in Decisions: "Seed-generated draft. Run `Skill('VSA', 'interview me on <path>')` to fill Principles, refine Vision and Goal, audit Checkpoints."
-
-### Step 13 — Write the file
-
-Write `<project_path>/VSA.md` with the drafted sections. Frontmatter:
-
-```yaml
----
-project: <name>
-task: "Project VSA — <name>"
-effort: <tier>
-effort_source: explicit
-phase: observe
-progress: 0/<isc-count>
-mode: interactive
-started: <ISO-8601>
-updated: <ISO-8601>
----
-```
-
-### Step 14 — Surface the review reminder
-
-Emit `review_required: true` in the report. Seed is a **draft** — the human-author pass is mandatory before the VSA is treated as authoritative. The user's first Algorithm task on the project should run Interview to refine.
-
-## What Seed does NOT do
-
-- **Does not invent fiction.** If the README is empty, the Vision section is empty. Don't fabricate to make the doc look complete.
-- **Does not score AI-generated content.** Seed produces stubs; Interview produces depth.
-- **Does not run `soma vsa check`.** Seeded VSAs are explicitly partial; checking a seeded VSA at E4 fails by design.
-- **Does not commit.** Seed writes the file; the user decides when to commit.
-
-## Failure modes
-
-- **No README:** abort with error. Seed needs at least one prose source. The user can manually create a stub README or run Scaffold from a prompt instead.
-- **Repository is too large:** if `git log --oneline | wc -l` > 5000, sample the most recent 100 commits for Features inference rather than walking everything.
-- **Pre-existing VSA detected:** abort with `status: exists`. Refuse to overwrite. Suggest Interview instead.
+Test names and acceptance checklists are candidates for Checkpoints. For Features, compare repository boundaries with the most recent 30 commits and map each proposed unit to its `satisfies:` ISCs and inferable `depends_on:` relationships. A repository with over 5,000 commits can be sampled from the most recent 100 for this purpose.

@@ -1,9 +1,18 @@
-# Workflow: Chart the map
+# Chart the map
 
-The user arrived with a loose idea. Charting is **one session's work and it
-hand-resolves nothing** — you end with a map and its first nodes, not answers.
+## Ideal result
 
-## 1. Name the destination, and what constrains the way there
+One session leaves a typed map with a testable destination, confirmed constraints, and checkpoint-backed nodes for the decisions that can already be specified. The report names the map, the frontier, and the fog that remains.
+
+## Guards
+
+- Chart decisions for later sessions to resolve. If the route is clear and fits one session, report that there is no fog and stop charting.
+- Treat a constraint found in memory or Purpose as a candidate. Have the principal confirm, amend, or drop it before it enters the map.
+- Propose the constraint in terms of the work. Keep private details, source notes, and raw recall output out of the tracker. Confirmation of a constraint grants no disclosure permission.
+
+## Route notes
+
+### 1. Name the destination and its constraints
 
 Run a `/grilling` and `/domain-modeling` session to pin down what this map is
 finding its way to — the spec, decision, or change. One or two lines that a
@@ -46,23 +55,9 @@ every answer that may no longer hold.
 there is no Soma home — orienteer runs in any repository — this pass is simply
 the question, asked.
 
-**Propose what you find; never assume it.** A constraint read out of a store is a
-candidate, not a fact about this effort: put it to the human and let them
-confirm, amend, or drop it. Silently assuming one is worse than never eliciting
-it, because the map then carries a predicate on every answer that nobody agreed
-to.
+Phrase a candidate constraint as, for example, *"no budget for paid services"*. Confirmed constraints go in the map's **Constraints** section (`references/map.md`).
 
-**Propose the constraint, never the source.** That store holds a principal's
-private material — health, finances, relationships, whatever they have recorded
-— and a map body is an issue on a tracker, as public as the repository holding
-it. So translate before you ask: put *"no budget for paid services"* to the
-human, not the note you read it in, and never paste recall output into the map.
-They are confirming a constraint on this effort, not approving a disclosure, and
-should not have to catch one on your behalf.
-
-What survives goes in the map's **Constraints** section (`references/map.md`).
-
-## 2. Map the frontier
+### 2. Map the frontier
 
 Grill again, **breadth-first** this time: fan out across the whole space rather
 than deep on any one thread, surfacing the open decisions and the first steps
@@ -72,7 +67,7 @@ takeable now.
 whole journey small enough for one session — you don't need a map. Stop and ask
 the user how they'd like to proceed.
 
-## 3. Create the map
+### 3. Create the map
 
 The map is the typed root node: a GitHub issue or GitLab Epic whose body carries Destination, Constraints,
 and Notes filled in, Decisions-so-far empty, and the fog sketched into **Not yet
@@ -86,7 +81,7 @@ plan-don't-do default. Notes orient the session; anything an *answer* could
 violate is a constraint, and belongs in Constraints where a later session will
 check its options against it.
 
-```bash
+```text
 soma graph chart --title "…" --autonomy approve --checkpoint <id> \
   --body-file <path> \
   [--repo <forge>:<host>/<path>] [--home-project <group/project>]
@@ -98,7 +93,7 @@ On GitLab, `--home-project` is required. Its project must sit under the Epic's
 group; the typed root records it as `home`, and every new route node goes there.
 Use `--repo` for that same project when charting outside its checkout.
 
-## 4. Create the nodes you can specify now
+### 4. Create the nodes you can specify now
 
 Usage notation. Choose one value for each alternative and substitute the placeholders before running the command.
 
@@ -138,14 +133,14 @@ probe with no `cwd` sends a walkable node to provisioning.
 Check the result: `soma graph frontier <root>` should return exactly the nodes
 you expect to be takeable. A short frontier means a missing membership edge.
 
-## 5. Fire the research subagents
+### 5. Resolve independent research in parallel
 
 For each `research` node you just created, spin up a `/research` subagent to
 resolve it in parallel, capturing its findings on a throwaway `research/<name>`
 branch with a context pointer from the node. Research is the one kind that may
 resolve more than one per session.
 
-## 6. Stop
+### 6. Report the frontier
 
 Report the map by name, the frontier, and what stayed in the fog. Do not start
 resolving — that is the next session's work.
