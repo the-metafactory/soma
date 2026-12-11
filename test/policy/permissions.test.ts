@@ -219,6 +219,7 @@ test("a permissions ask does not hide a later write-target deny", async () => {
   const result = await evaluateToolCallPolicyGuard({
     substrate: "claude-code",
     ...ctx,
+    cwd: ctx.homeDir,
     toolName: "Write",
     toolInput: { file_path: join(ctx.homeDir, "app", ".env"), content: "SEE=" + ctx.somaHome + "/profile/identity.md" },
     record: "none",
