@@ -43,6 +43,10 @@ import {
   type GraphCallUsage,
   buildBriefMissing,
   filingBriefMissing,
+  declaredRepositories,
+  foreignRepository,
+  normalizeKind,
+  REPOSITORY_MISMATCH,
   declaresFullSuiteProbe,
   WorkGraph,
   WorkGraphError,
@@ -167,7 +171,7 @@ export const GRAPH_COMMAND_HELP: { usage: string; subcommands: Record<GraphActio
       `Usage: soma graph release <id> [--identity <login>] [--repo <forge>:<host>/<path>] ${GRAPH_OUTPUT_OPTIONS} — identity-bound self-release: abandon your own claim (only ever unassigns the acting identity)`,
     abandon:
       `Usage: soma graph abandon <id> --reason-file <path> [--identity <login>] [--repo <forge>:<host>/<path>] ${GRAPH_OUTPUT_OPTIONS} — close a node whose work was deliberately not done: closed as not planned, with an \`abandoned\` receipt carrying the reason; runs no probes, keeps dependents blocked, and only the acting identity that holds (or nobody holds) the node may do it`,
-    add: `Usage: soma graph add <root> --title <text> --autonomy <auto|propose|approve> --checkpoint <id> [--kind <k>] [--label <name>]... [--body <text>|--body-file <path>] [--probe <json>]... [--blocked-by <ref>]... [--budget-tokens <n>] [--budget-invocations <n>] [--budget-minutes <n>] [--over-budget <reason>] [--isc <ISC-n>]... | [--isc-none <reason>] [--once <marker> [--dry-run]] [--repo <forge>:<host>/<path>] ${GRAPH_OUTPUT_OPTIONS} — a --kind build body needs the "## Deliverable" and "## Acceptance criteria" headings, and no body of any kind may carry [NEEDS CLARIFICATION]; otherwise nothing is filed (build-brief-not-ready). A task or build node in a repo whose default branch has a root VSA.md needs --isc naming each criterion it moves (a "- [ ] ISC-n:" line there) or --isc-none with the reason none fits; the body then opens with "Serves: ISC-n." or "ISC: none (<reason>)", and a body that already has such a line counts without either flag. Refuses when the parent already has its map root's declared children-per-node cap of children, or the map is at its declared open-node cap; --over-budget files anyway and records the reason under "## Over budget" in the body. With --once, nothing is filed when a node under the first --label, authored by you, ends with <marker>; otherwise <marker> becomes the body's last line. --dry-run only reports that node, found or not, with its parent or null, and writes nothing`,
+    add: `Usage: soma graph add <root> --title <text> --autonomy <auto|propose|approve> --checkpoint <id> [--kind <k>] [--label <name>]... [--body <text>|--body-file <path>] [--probe <json>]... [--blocked-by <ref>]... [--budget-tokens <n>] [--budget-invocations <n>] [--budget-minutes <n>] [--over-budget <reason>] [--isc <ISC-n>]... | [--isc-none <reason>] [--once <marker> [--dry-run]] [--repo <forge>:<host>/<path>] ${GRAPH_OUTPUT_OPTIONS} — a --kind build body needs the "## Deliverable" and "## Acceptance criteria" headings, and no body of any kind may carry [NEEDS CLARIFICATION]; otherwise nothing is filed (build-brief-not-ready). A --kind build node is refused (repository-mismatch) when a "Repository: <owner>/<name>" line under "## Touches", in its body or else its parent's, names another repository than the one it would be filed in. A task or build node in a repo whose default branch has a root VSA.md needs --isc naming each criterion it moves (a "- [ ] ISC-n:" line there) or --isc-none with the reason none fits; the body then opens with "Serves: ISC-n." or "ISC: none (<reason>)", and a body that already has such a line counts without either flag. Refuses when the parent already has its map root's declared children-per-node cap of children, or the map is at its declared open-node cap; --over-budget files anyway and records the reason under "## Over budget" in the body. With --once, nothing is filed when a node under the first --label, authored by you, ends with <marker>; otherwise <marker> becomes the body's last line. --dry-run only reports that node, found or not, with its parent or null, and writes nothing; when none is found it still applies the repository-mismatch refusal`,
     link: `Usage: soma graph link <id> [--blocked-by <ref>]... [--parent <id>] [--repo <forge>:<host>/<path>] ${GRAPH_OUTPUT_OPTIONS} — add blocking edges to an existing node, then (with --parent) attach an unattached one; a <ref> may name another repo on the same forge (owner/name#N), a parent may not`,
     chart: `Usage: soma graph chart --title <text> --autonomy <auto|propose|approve> --checkpoint <id> [--serves G<n>] [--home-project <group/project> (required on GitLab)] [--spawn-children-per-node <n>] [--spawn-open-nodes <n>] [--label <name>]... [--body <text>|--body-file <path>] [--once <marker> [--dry-run]] [--repo <forge>:<host>/<path>] ${GRAPH_OUTPUT_OPTIONS} — with --once, nothing is charted when a node under the first --label, authored by you, ends with <marker>, and that node is printed with "existing": true; otherwise <marker> becomes the body's last line. --dry-run only reports that node, found or not, and writes nothing`,
     close:
@@ -574,12 +578,14 @@ function parseAddArgs(target: string, rest: string[], chart = false): ParsedGrap
   if (labels.length > 0) options.spec.labels = labels;
   if (Object.keys(budget).length > 0) options.spec.budget = budget;
   if (Object.keys(spawnBudget).length > 0) options.spec.spawnBudget = spawnBudget;
-  if (onceMarker !== undefined) {
+  // An add dry run without a label still checks the repository, so runAdd raises the label error after that check.
+  const unlabelledAddDryRun = onceMarker !== undefined && labels.length === 0 && verb === "add" && options.dryRun === true;
+  if (onceMarker !== undefined && !unlabelledAddDryRun) {
     const label = labels.at(0);
     if (label === undefined) throw new Error(onceNeedsLabel(verb));
     options.once = { marker: onceMarker, label };
   }
-  if (options.dryRun === true && options.once === undefined) throw new Error(dryRunNeedsOnce(verb));
+  if (options.dryRun === true && options.once === undefined && !unlabelledAddDryRun) throw new Error(dryRunNeedsOnce(verb));
   if (options.spec.title === undefined) {
     throw new Error("soma graph add is missing required option: --title.");
   }
@@ -1494,11 +1500,17 @@ async function runAdd(
   repo: RepoRef,
   deps: GraphCliDeps,
 ): Promise<string> {
-  if (parsed.options.dryRun === true && parsed.options.once !== undefined) {
-    return await reportOnceNode(store, repo, parsed.options.once, parsed.options.json === true, "add");
-  }
   const { bodyFile, ...rest } = parsed.options.spec;
-  const given = await resolveBody(deps, typeof rest.body === "string" ? rest.body : undefined, typeof bodyFile === "string" ? bodyFile : undefined);
+  const readGiven = () => resolveBody(deps, typeof rest.body === "string" ? rest.body : undefined, typeof bodyFile === "string" ? bodyFile : undefined);
+  if (parsed.options.dryRun === true) {
+    const checkRepository = async () => refuseForeignRepository(graph, repo, parsed.target, rest.kind, await readGiven());
+    if (parsed.options.once !== undefined) {
+      return await reportOnceNode(store, repo, parsed.options.once, parsed.options.json === true, "add", checkRepository);
+    }
+    await checkRepository();
+    throw new SomaCliError(onceNeedsLabel("add"), 1);
+  }
+  const given = await readGiven();
   const blockedBy = parsed.options.blockedBy;
   const { once } = parsed.options;
   const json = parsed.options.json === true;
@@ -1507,6 +1519,7 @@ async function runAdd(
     if (found !== undefined) return finishOnceNode(graph, repo, found, parsed.target, blockedBy, once.marker, json);
   }
   refuseUnreadyBrief(rest.kind, given);
+  await refuseForeignRepository(graph, repo, parsed.target, rest.kind, given);
   const cited = await enforceIscCitation(store, repo, rest.kind, parsed.options.isc, given);
   const overBudget = await enforceSpawnBudget(graph, parsed.target, parsed.options.overBudget, json);
   const reasoned = overBudget === undefined ? cited : withOverBudgetSection(cited, overBudget);
@@ -1553,6 +1566,38 @@ async function runAdd(
 function refuseUnreadyBrief(kind: unknown, body: string | undefined): void {
   const unready = filingBriefMissing(kind, body);
   if (unready.length > 0) throw new SomaCliError(`soma graph add refused: build-brief-not-ready — ${unready.join(", ")}`, 1);
+}
+
+/**
+ * Refuse a build node bound for a repository other than the one its brief, or
+ * failing that its parent's, declares: a walker builds a node in the repository
+ * its issue is filed in.
+ */
+async function refuseForeignRepository(graph: WorkGraph, repo: RepoRef, target: string, kind: unknown, body: string | undefined): Promise<void> {
+  if (normalizeKind(kind) !== "build") return;
+  const own = declaredRepositories(body);
+  const located = repo.forge === "gitlab" ? parseLocatedNodeId(target) : undefined;
+  const epic = located?.sigil === "&";
+  let parent: NodeState | undefined;
+  if (own.length === 0 || epic) {
+    try {
+      parent = await graph.readNode({ id: target }, { includeCurrentCloseReceipt: false });
+    } catch (error) {
+      throw new SomaCliError(`soma graph add refused: cannot read parent ${target}, so the node's repository cannot be checked and nothing is filed: ${errorMessage(error)}`, 1);
+    }
+  }
+  // A child of a GitLab epic lands in the epic's home project, not in the epic's group.
+  const filedIn = epic ? parent?.storeFields?.home : located?.path ?? repo.path;
+  if (typeof filedIn !== "string") return; // An epic with no home project: createNode refuses it.
+  const declared = own.length > 0 ? own : declaredRepositories(parent?.body);
+  const foreign = foreignRepository(declared, filedIn);
+  if (foreign === undefined) return;
+  const source = own.length > 0 ? "the brief" : `parent ${target}`;
+  const wanted = displayRepo({ ...repo, path: foreign });
+  throw new SomaCliError(
+    `soma graph add refused: ${REPOSITORY_MISMATCH} — ${source} declares Repository: ${wanted}, but this node would be filed in ${displayRepo({ ...repo, path: filedIn })}, so nothing is filed. File it with --repo ${wanted}, under a parent in that repository.`,
+    1,
+  );
 }
 
 /**
@@ -1673,9 +1718,10 @@ async function finishOnceNode(graph: WorkGraph, repo: RepoRef, found: string, ta
   return lines.join("\n");
 }
 
-async function reportOnceNode(store: GraphStore, repo: RepoRef, once: OnceMarker, json: boolean, verb: OnceVerb): Promise<string> {
+async function reportOnceNode(store: GraphStore, repo: RepoRef, once: OnceMarker, json: boolean, verb: OnceVerb, beforeNotFound?: () => Promise<void>): Promise<string> {
   const found = await findOnceNode(store, once, json, verb);
   if (found === undefined) {
+    await beforeNotFound?.();
     return json ? JSON.stringify({ found: false }, null, 2) : `No node under ${once.label} by you carries ${once.marker} (${displayRepo(repo)}); nothing filed.`;
   }
   let parent: string | null;
@@ -2245,6 +2291,16 @@ async function scanClosedNodes(
   return { subtree, closed };
 }
 
+/** The subtree by id, plus the audited root's own parent when the root's brief has to inherit from it. */
+async function briefParents(graph: WorkGraph, subtree: readonly NodeState[]): Promise<Map<string, NodeState>> {
+  const nodes = new Map(subtree.map((state) => [state.ref.id, state]));
+  const root = subtree.at(0);
+  if (root?.parent !== undefined && root.status === "open" && root.node.kind === "build" && declaredRepositories(root.body).length === 0) {
+    nodes.set(root.parent.id, await graph.readNode(root.parent, { includeCurrentCloseReceipt: false }));
+  }
+  return nodes;
+}
+
 /**
  * What the gates cannot see, reported rather than guessed at (#588's lesson):
  *
@@ -2260,7 +2316,8 @@ async function scanClosedNodes(
  *   after `add`, so the principal decides per node.
  * - **Open and claimed** — informational: in flight somewhere, or stale.
  * - **Open build brief not ready** — required sections or live probe absent,
- *   or clarification outstanding. Reporting on kind does not enforce it at creation.
+ *   clarification outstanding, or a repository other than the node's declared.
+ *   Reporting on kind does not enforce it at creation.
  * - **Stale probe-registry entries** — a `cwd` that no longer exists, or an entry
  *   of this repo that no open node declares (node #1107). The registry stays
  *   principal-edited; the audit only says which entries to look at.
@@ -2288,9 +2345,14 @@ async function runAudit(
   const bareBunTest = full ? subtree.filter(
     (state) => state.status === "open" && state.node.probes?.some(isBareBunTestProbe),
   ) : [];
+  const repositoryParents = await briefParents(graph, subtree);
   const buildBriefNotReady = subtree.flatMap((state) => {
     if (state.status !== "open" || state.node.kind !== "build") return [];
     const missing = buildBriefMissing(state.body);
+    const own = declaredRepositories(state.body);
+    const declared = own.length > 0 ? own : declaredRepositories(repositoryParents.get(state.parent?.id ?? "")?.body);
+    // A GitHub sibling's id and every GitLab id carry the node's own repository.
+    if (foreignRepository(declared, parseLocatedNodeId(state.ref.id)?.path ?? repoRef.path) !== undefined) missing.push(REPOSITORY_MISMATCH);
     return missing.length === 0 ? [] : [{ state, missing }];
   });
   const registry = full && parsed.options.readScope === undefined ? await auditProbeRegistry(store, repoRef, deps) : undefined;

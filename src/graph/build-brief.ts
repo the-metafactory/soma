@@ -3,6 +3,20 @@ import { normalizeKind } from "./work-graph";
 
 export const LIVE_PROBE = "Live probe";
 const NEEDS_CLARIFICATION = "[NEEDS CLARIFICATION]";
+export const REPOSITORY_MISMATCH = "repository-mismatch";
+const REPOSITORY_LINE = /^Repository:[\t ]*`?([\w.-]+(?:\/[\w.-]+)+)/gm;
+
+/** The `owner/name` of each `Repository:` line under `## Touches`; empty when the body names none. */
+export function declaredRepositories(body = ""): string[] {
+  return selectMarkdownSections(body, ["Touches"]).sections.flatMap((section) =>
+    // A sentence's closing period is not part of the name.
+    Array.from(section.markdown.matchAll(REPOSITORY_LINE), (match) => match[1].replace(/\.+$/, "")));
+}
+
+/** The first declared repository that is not the one the node is filed in. */
+export function foreignRepository(declared: readonly string[], filedIn: string): string | undefined {
+  return declared.find((repository) => repository.toLowerCase() !== filedIn.toLowerCase());
+}
 
 /** Structural readiness only; callers decide whether to report or refuse work. */
 export function buildBriefMissing(body = ""): string[] {

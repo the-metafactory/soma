@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { parseGraphArgs, runGraphCli } from "../src/cli/graph";
-import { buildBriefMissing, renderCloseReceipt, type GraphStore, type NodeState } from "../src/graph/index";
+import { buildBriefMissing, declaredRepositories, renderCloseReceipt, type GraphStore, type NodeState } from "../src/graph/index";
 import { walkFakeSubtree } from "./fixtures/work-graph-fixtures";
 
 const REPO = { forge: "github", host: "github.com", path: "the-metafactory/soma" } as const;
@@ -33,6 +33,7 @@ function fixture(...children: NodeState[]) {
     attestation: "unverified",
     actingIdentity: async () => "ivy-agent",
     checkConfinement: unsupported,
+    listNodesByLabel: async () => [],
     createNode: async (spec, _rehome, options) => {
       const id = "900";
       nodes.set(id, {
@@ -224,4 +225,69 @@ test.each(["task", "grilling", "research"])("graph add checks only the marker fo
   expect(JSON.parse(await accepted([...ADD, "--kind", kind, "--body", "A question."]))).toMatchObject({ node: "900" });
   await expect(fixture()([...ADD, "--kind", kind, "--body", "[NEEDS CLARIFICATION]"]))
     .rejects.toThrow("soma graph add refused: build-brief-not-ready — [NEEDS CLARIFICATION]");
+});
+
+const touches = (repository: string): string => `${READY}\n## Touches\n\nRepository: ${repository}\n`;
+const FOREIGN = "the-metafactory/soma-pstack";
+const MISMATCH = "soma graph add refused: repository-mismatch";
+
+test("declared repositories are the Repository lines under Touches only", () => {
+  expect(declaredRepositories(touches("the-metafactory/soma."))).toEqual(["the-metafactory/soma"]);
+  expect(declaredRepositories(touches("`the-metafactory/soma-pstack` (new)"))).toEqual([FOREIGN]);
+  expect(declaredRepositories(`${READY}\nRepository: ${FOREIGN}\n\n## Touches\n- Repository: ${FOREIGN}\nsee Repository: ${FOREIGN}\n`)).toEqual([]);
+});
+
+test("graph add refuses a build brief that declares another repository, naming both and the --repo", async () => {
+  const run = fixture();
+  await expect(run([...ADD, "--kind", "build", "--body", touches(FOREIGN)])).rejects.toThrow(
+    `${MISMATCH} — the brief declares Repository: ${FOREIGN}, but this node would be filed in the-metafactory/soma, so nothing is filed. File it with --repo ${FOREIGN}`,
+  );
+  await expect(run(["node", "900", "--json"])).rejects.toThrow("No fixture node 900");
+});
+
+test("a build child with no Repository line inherits its parent's; its own line overrides", async () => {
+  const parent = state("2", touches(FOREIGN), "task");
+  const add = ["add", "2", ...ADD.slice(2), "--kind", "build", "--body"];
+  await expect(fixture(parent)([...add, READY])).rejects.toThrow(`${MISMATCH} — parent 2 declares Repository: ${FOREIGN}`);
+  const run = fixture(parent);
+  await run([...add, touches("The-Metafactory/Soma")]);
+  expect(findings(await run(["audit", "1", "--json"]))).toEqual([]);
+});
+
+test("graph add leaves other kinds and undeclared briefs alone", async () => {
+  expect(JSON.parse(await fixture()([...ADD, "--kind", "task", "--body", touches(FOREIGN)]))).toMatchObject({ node: "900" });
+  expect(JSON.parse(await fixture()([...ADD, "--kind", "build", "--body", READY]))).toMatchObject({ node: "900" });
+});
+
+test.each([
+  ["with a --label and no node found", ["--label", "probe"]],
+  ["without a --label", []],
+])("graph add --dry-run refuses a foreign repository %s", async (_name, label) => {
+  const run = fixture();
+  await expect(run([...ADD, "--kind", "build", "--body", touches(FOREIGN), "--once", "probe", ...label, "--dry-run"]))
+    .rejects.toThrow(`${MISMATCH} — the brief declares Repository: ${FOREIGN}`);
+});
+
+test("graph add --dry-run without a --label still demands one for a brief that passes", async () => {
+  await expect(fixture()([...ADD, "--kind", "build", "--body", READY, "--once", "probe", "--dry-run"]))
+    .rejects.toThrow("--once needs a --label");
+});
+
+test("audit reports repository-mismatch from the body or else the parent, in full and scoped output", async () => {
+  const run = fixture(
+    state("2", touches(FOREIGN)),
+    state("3", touches(FOREIGN), "task"),
+    { ...state("4", READY), parent: { id: "3" } },
+    { ...state("5", touches("the-metafactory/soma")), parent: { id: "3" } },
+    { ...state("6", touches(FOREIGN)), status: "closed" },
+  );
+  for (const scope of [[], ["--scope", "build-brief-not-ready"]]) {
+    expect(findings(await run(["audit", "1", ...scope, "--json"]))).toEqual([
+      { id: "2", missing: ["repository-mismatch"] },
+      { id: "4", missing: ["repository-mismatch"] },
+    ]);
+    expect(await run(["audit", "1", ...scope])).toMatch(/^- 2 Brief 2 .* — repository-mismatch$/m);
+  }
+  // The audited root inherits from a parent outside its own subtree.
+  expect(findings(await run(["audit", "4", "--json"]))).toEqual([{ id: "4", missing: ["repository-mismatch"] }]);
 });
