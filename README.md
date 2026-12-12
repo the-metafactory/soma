@@ -196,11 +196,27 @@ unchanged. Soma never writes the Reflex blueprints.
 of the file. `set-status` accepts `paused`, `achieved`, `dropped` or `draft`;
 becoming `active` requires `activate`. `list` prints ID, status, supports and
 sensor for every goal. Only `--wording` includes the private first body line;
-other body text is never printed. All goal commands accept `--soma-home <dir>`
+other body text is never printed. Goal commands other than `catalog` accept `--soma-home <dir>`
 or `--home-dir <dir>` (which resolves Soma to `<dir>/.soma` and Reflex to
 `<dir>/.config/reflex/personal-activations` unless a config or environment
 override is set).
 Keep wording in Soma home; use goal IDs in trackers, run metadata and logs.
+
+`soma goal catalog --wording --soma-home /absolute/canonical/path` returns
+private JSON for local display. Both flags are required. Version 1 has
+`coverage` for missions and goals, `records` with ID, title, kind, lifecycle
+and source, and `links` from goals to the listed missions they support.
+Mission lifecycle is `unknown`. Only an empty section or empty goals directory
+reports `ready` with no records. Missing, malformed or redirected sources
+report `unavailable`. Each mission must be a `- M1: Title` style bullet with
+a unique code. Keep stdout out of logs and shared events.
+
+The catalog uses descriptor-relative reads on macOS and glibc Linux
+(arm64 and x64). Unsupported systems report both collections unavailable. Limits are
+1 MiB per file, 8 MiB total for goals, 1,024 records per collection, 4,096
+entries per directory, 16,384 characters of frontmatter per goal,
+16,384 support references across all goals, and 1 MiB for
+the complete JSON response, split evenly between the two collections.
 
 `soma goal sweep` checks each active goal's pursuit, review date and sensor.
 It publishes three job runs through the run ledger, with check states `ok` or
