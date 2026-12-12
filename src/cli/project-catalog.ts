@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { parseDocument } from "yaml";
 import { z } from "zod";
 import type { CatalogDirectory } from "./catalog-directory";
@@ -12,8 +13,19 @@ const sortedIds = (id: z.ZodString) => z.array(id).max(1024)
 export const digest = z.string().regex(/^[a-f0-9]{64}$/);
 export const requestId = z.uuid().transform(id => id.toLowerCase());
 const receipt = z.strictObject({
-  requestId, projectId, previousRevision: digest, revision: digest, appliedAt: z.iso.datetime(), requestHash: digest,
+  requestId, projectId, previousRevision: digest, revision: digest, appliedAt: z.iso.datetime(), requestHash: digest, stateHash: digest,
 });
+export type Receipt = z.infer<typeof receipt>;
+
+export function hash(input: unknown) {
+  return createHash("sha256").update(JSON.stringify(input)).digest("hex");
+}
+
+export function receiptRevision(event: Omit<Receipt, "revision">, previous?: Receipt) {
+  return hash([previous?.revision, event.stateHash, event.requestHash, event.requestId,
+    event.projectId, event.previousRevision, event.appliedAt]);
+}
+
 const weight = z.number().positive();
 export const editableProject = z.strictObject({
   id: projectId,
@@ -33,11 +45,17 @@ const storedProject = editableProject.extend({
   addGoals: editableProject.shape.addGoals.default([]),
   excludeGoals: editableProject.shape.excludeGoals.default([]),
 });
-const document = z.strictObject({
-  version: z.literal(1),
-  projects: z.array(storedProject).max(1024),
-  receipts: z.array(receipt).max(2048).default([]).refine(entries => new Set(entries.map(r => r.requestId)).size === entries.length),
-});
+const document = z.discriminatedUnion("version", [
+  z.strictObject({
+    version: z.literal(1),
+    projects: z.array(storedProject.omit({ mode: true, directWeight: true, weights: true })).max(1024),
+  }),
+  z.strictObject({
+    version: z.literal(2),
+    projects: z.array(storedProject).max(1024),
+    receipts: z.array(receipt).min(1).max(2048).refine(entries => new Set(entries.map(r => r.requestId)).size === entries.length),
+  }),
+]);
 
 type Project = z.infer<typeof editableProject>;
 
@@ -92,23 +110,36 @@ export function parseProjects(text: string) {
   const doc = parseDocument(text, { logLevel: "error", prettyErrors: false });
   if (doc.errors.length || doc.warnings.length) throw new Error("Invalid project file");
   const data = document.parse(doc.toJS({ maxAliasCount: 0 }));
-  return { doc, ...data };
+  const receipts: Receipt[] = data.version === 2 ? data.receipts : [];
+  for (const [index, event] of receipts.entries()) {
+    if (receiptRevision(event, receipts[index - 1]) !== event.revision) throw new Error("Invalid receipt history");
+  }
+  return { doc, version: data.version, projects: data.projects, receipts };
 }
 
-export async function loadProjects(profile: CatalogDirectory) {
+function projectText(profile: CatalogDirectory) {
   const names = profile.names().filter(name => name.toLowerCase() === "projects.yaml");
   if (names.length && (names.length !== 1 || names[0] !== "projects.yaml")) throw new Error("Ambiguous project file");
-  const text = names.length ? profile.read("projects.yaml") : null;
-  const parsed = parseProjects(text ?? "version: 1\nprojects: []\n");
+  return names.length ? profile.read("projects.yaml") : null;
+}
+
+export async function projectSource(profile: CatalogDirectory, text = projectText(profile)) {
   const { records } = await profile.child("goals", catalogGoals);
   const goals = new Set(records.map(row => row.id));
-  const resolved = resolveProjects(parsed.projects, goals);
-  return { ...parsed, goals, text, resolved, identity: profile.identity() };
+  return { identity: profile.identity(), text, goals };
+}
+
+export async function loadProjects(profile: CatalogDirectory, text = projectText(profile)) {
+  const parsed = parseProjects(text ?? "version: 1\nprojects: []\n");
+  const source = await projectSource(profile, text);
+  const resolved = resolveProjects(parsed.projects, source.goals);
+  return { ...parsed, ...source, resolved };
 }
 
 async function readProjects(profile: CatalogDirectory) {
-  const { text, resolved } = await loadProjects(profile);
+  const text = projectText(profile);
   if (text === null) return unavailable;
+  const { resolved } = await loadProjects(profile, text);
   const output = JSON.stringify({ version: 1, coverage: { projects: "ready" }, projects: resolved });
   if (Buffer.byteLength(output) >= maxBytes) throw new Error("Oversized project catalog");
   return output;

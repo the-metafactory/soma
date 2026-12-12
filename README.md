@@ -272,6 +272,15 @@ readable goals collection and no project file returns `missing`. An existing
 catalog returns `ready`. The revision covers the profile identity, project
 definitions, audit events and available goal IDs.
 
+New project files use storage version 2. Both commands still read version 1
+files without upgrading them. A read of an existing version 1 file returns
+`"requiresUpgrade": 1`. Before writing, obtain explicit approval to upgrade
+that file along with the proposed edit. Include `"upgradeFrom": 1` in that
+request only. The first approved edit and the format upgrade take effect
+together. **Soma 0.33.0 reports version 2 files as unavailable.** Keep a
+private copy before upgrading if you need to restore a version 1 file.
+The JSON request and response envelopes stay at version 1.
+
 After the principal approves the exact change, submit a complete project
 with a fresh request UUID and the revision you read. The caller obtains
 approval. The CLI requires its explicit confirmation on every write.
@@ -316,7 +325,9 @@ Missing confirmation, invalid relationships and malformed requests return
 Writes lock the profile directory, recheck the source and atomically
 replace `projects.yaml` with a private file containing both the projects
 and their `receipts`. Use the editor for concurrent changes. External
-writers must respect the same advisory lock. Each request is limited
+writers must respect the same advisory lock. Each receipt binds its state digest and the
+preceding receipt through SHA-256. This detects inconsistent history.
+It cannot authenticate the writer of a local file. Each request is limited
 to 256 KiB. The file and response are each limited to 1 MiB. Once 2,048
 receipts or a size limit would be exceeded, writes fail without pruning
 history.

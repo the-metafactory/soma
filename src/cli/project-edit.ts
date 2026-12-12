@@ -1,29 +1,27 @@
-import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { readSync } from "node:fs";
 import { parseDocument } from "yaml";
 import { z } from "zod";
-import { digest, editableProject, loadProjects, maxBytes, parseProjects, requestId, resolveProjects } from "./project-catalog";
+import { digest, editableProject, hash, loadProjects, maxBytes, parseProjects, type Receipt, receiptRevision, requestId, resolveProjects } from "./project-catalog";
 
 const request = z.union([
   z.strictObject({ version: z.literal(1), op: z.literal("read") }),
   z.strictObject({
-    version: z.literal(1), requestId, expectedRevision: digest, confirmed: z.literal(true), project: editableProject,
+    version: z.literal(1), requestId, upgradeFrom: z.literal(1).optional(), expectedRevision: digest, confirmed: z.literal(true), project: editableProject,
   }),
 ]);
 type Request = z.infer<typeof request>;
 type Write = Exclude<Request, { op: "read" }>;
 type Snapshot = Awaited<ReturnType<typeof loadProjects>>;
-type Receipt = Snapshot["receipts"][number];
 
-function hash(input: unknown) {
-  return createHash("sha256").update(JSON.stringify(input)).digest("hex");
+function stateDigest({ identity, goals }: Snapshot, exists: boolean, projects: Snapshot["projects"]) {
+  return hash([identity, exists, projects, [...goals].sort()]);
 }
 
-function revision({ identity, goals }: Snapshot, exists: boolean, projects: Snapshot["projects"], receipts: Receipt[]) {
-  const trail = receipts.map(({ requestId, projectId, previousRevision, appliedAt, requestHash }) =>
-    [requestId, projectId, previousRevision, appliedAt, requestHash]);
-  return hash([identity, exists, projects, [...goals].sort(), trail]);
+function snapshotRevision(state: Snapshot) {
+  const current = stateDigest(state, state.text !== null, state.projects);
+  const latest = state.receipts.at(-1);
+  return latest?.stateHash === current ? latest.revision : hash([current, latest?.revision]);
 }
 
 function readRequest() {
@@ -42,12 +40,12 @@ function readRequest() {
   return request.parse(payload);
 }
 
-function response(status: "missing" | "ready" | "replayed" | "applied", revision: string, projects: Snapshot["resolved"], event?: Receipt) {
+function response(status: "missing" | "ready" | "replayed" | "applied", revision: string, projects: Snapshot["resolved"], event?: Receipt, requiresUpgrade?: 1) {
   const receipt = event && {
     requestId: event.requestId, projectId: event.projectId, previousRevision: event.previousRevision,
     revision: event.revision, appliedAt: event.appliedAt,
   };
-  const output = JSON.stringify({ version: 1, status, revision, projects, receipt });
+  const output = JSON.stringify({ version: 1, status, revision, projects, receipt, requiresUpgrade });
   if (Buffer.byteLength(output) >= maxBytes) throw new Error("Oversized project snapshot");
   return output;
 }
@@ -61,10 +59,11 @@ function prepare(state: Snapshot, change: Write, requestHash: string) {
   const resolved = resolveProjects(projects, goals);
   const event = {
     requestId: change.requestId, previousRevision: change.expectedRevision, projectId: change.project.id,
-    requestHash, appliedAt: new Date().toISOString(), revision: "",
+    requestHash, appliedAt: new Date().toISOString(), stateHash: stateDigest(state, true, projects), revision: "",
   };
   const receipts = [...state.receipts, event];
-  event.revision = revision(state, true, projects, receipts);
+  event.revision = receiptRevision(event, state.receipts.at(-1));
+  doc.set("version", 2);
   doc.setIn(["projects", index], doc.createNode(change.project));
   if (doc.has("receipts")) doc.addIn(["receipts"], doc.createNode(event));
   else doc.set("receipts", doc.createNode([event]));
@@ -89,14 +88,16 @@ export async function editProjects(home: string) {
   try {
     const { withCatalogProfile } = await import("./catalog-directory");
     const state = await withCatalogProfile(home, loadProjects);
-    const current = revision(state, state.text !== null, state.projects, state.receipts);
-    if ("op" in input) return response(state.text === null ? "missing" : "ready", current, state.resolved);
+    const current = snapshotRevision(state);
+    const requiresUpgrade = state.text !== null && state.version === 1 ? 1 : undefined;
+    if ("op" in input) return response(state.text === null ? "missing" : "ready", current, state.resolved, undefined, requiresUpgrade);
     const requestHash = hash(input);
     const previous = state.receipts.find(entry => entry.requestId === input.requestId);
     if (previous) {
       return previous.requestHash === requestHash ? response("replayed", current, state.resolved, previous) : failure("conflict");
     }
     if (input.expectedRevision !== current) return failure("conflict");
+    if (input.upgradeFrom !== requiresUpgrade) return failure("invalid");
     let prepared;
     try {
       prepared = prepare(state, input, requestHash);

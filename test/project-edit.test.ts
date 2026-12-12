@@ -53,11 +53,13 @@ local("first edit creates a private project file, archives and replays without r
   expect(empty).toEqual({ version: 1, status: "missing", revision: expect.stringMatching(/^[a-f\d]{64}$/), projects: [] });
   expect(readdirSync(profile)).toEqual(["goals"]);
   const create = request(empty.revision);
+  expect(issue({ ...create, upgradeFrom: 1 })).toEqual(invalid);
   const created = issue(create);
   expect(created.status).toBe("applied");
   expect(created.receipt).toEqual({ requestId: create.requestId, previousRevision: empty.revision,
     revision: created.revision, projectId: row.id, appliedAt: expect.any(String) });
   expect(statSync(file).mode & 0o777).toBe(0o600);
+  expect(parse(readFileSync(file, "utf8")).version).toBe(2);
   const archived = issue(request(created.revision, { ...row, lifecycle: "archived" }));
   expect(archived.status).toBe("applied");
   const original = readFileSync(file, "utf8");
@@ -77,7 +79,8 @@ local("approved reparent preserves goals, comments and attribution, with single-
   writeFileSync(file, "# Keep this\nversion: 1\nprojects:\n- {id: P1, title: Parent, lifecycle: active, addGoals: [G1]}\n- {id: P2, title: Other, lifecycle: active}\n");
   const initial = issue(read);
   const child = { ...row, id: "P3", parent: "P1", contributesTo: ["P2"], mode: "weighted", weights: { P1: 2, P2: 1 }, directWeight: 2 };
-  const first = issue(request(initial.revision, child));
+  expect(initial.requiresUpgrade).toBe(1);
+  const first = issue({ ...request(initial.revision, child), upgradeFrom: 1 });
   expect(first.projects[2]).toEqual({ ...child, effectiveGoals: ["G1"] });
   const edit = request(first.revision, { ...child, parent: "P2", contributesTo: ["P1"] });
   const result = issue(edit);
@@ -150,4 +153,48 @@ local("edits bind the original profile and respect competing writers without lea
   expect(readdirSync(profile)).toEqual(["goals"]);
   expect(issue(create).status).toBe("applied");
   expect(readdirSync(profile).sort()).toEqual(["goals", "projects.yaml"]);
+});
+
+local("changing an earlier or latest receipt revision blocks reads, replay and pending edits", () => {
+  const create = request(issue(read).revision);
+  const first = issue(create);
+  const update = request(first.revision, { ...row, title: "Revised" });
+  const current = issue(update);
+  const pending = request(current.revision, { ...row, title: "Pending" });
+  const original = readFileSync(file, "utf8");
+  for (const index of [0, 1]) {
+    const data = parse(original);
+    data.receipts[index].revision = "f".repeat(64);
+    const altered = JSON.stringify(data);
+    writeFileSync(file, altered);
+    expect(issue(read)).toEqual(unavailable);
+    expect(issue(index ? update : create)).toEqual(unavailable);
+    expect(issue(pending)).toEqual(unavailable);
+    expect(readFileSync(file, "utf8")).toEqual(altered);
+  }
+});
+
+
+local("v1 profiles upgrade only with explicit consent and a downgrade cannot consume v2", () => {
+  const prior = "version: 1\nprojects: []\n";
+  writeFileSync(file, prior);
+  const listing = issue(read);
+  expect(listing.requiresUpgrade).toEqual(1);
+  const change = request(listing.revision);
+  expect(issue(change)).toEqual(invalid);
+  const approved = { ...change, upgradeFrom: 1 };
+  expect(issue({ ...approved, confirmed: false })).toEqual(invalid);
+  expect(readFileSync(file, "utf8")).toEqual(prior);
+  const result = issue(approved);
+  expect(result.status).toEqual("applied");
+  expect(issue(approved)).toEqual({ ...result, status: "replayed" });
+  expect(issue(read).requiresUpgrade).toBeUndefined();
+  const saved = parse(readFileSync(file, "utf8"));
+  expect(saved.version).toBe(2);
+  expect(saved.receipts).toHaveLength(1);
+  expect(issue({ ...request(result.revision), upgradeFrom: 1 })).toEqual(invalid);
+  writeFileSync(file, JSON.stringify({ ...saved, version: 1 }));
+  expect(issue(read)).toEqual(unavailable);
+  writeFileSync(file, JSON.stringify({ version: 1, projects: [{ ...row, mode: "weighted" }] }));
+  expect(issue(read)).toEqual(unavailable);
 });
