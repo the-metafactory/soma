@@ -85,7 +85,7 @@ function goalNumber(id: string): number {
   return Number(id.slice(1));
 }
 
-function splitGoalFile(content: string): { frontmatter: string; body: string } | undefined {
+export function splitGoalFile(content: string): { frontmatter: string; body: string } | undefined {
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/.exec(content);
   return match ? { frontmatter: match[1], body: match[2] } : undefined;
 }

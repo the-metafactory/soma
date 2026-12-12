@@ -29,18 +29,21 @@ function valueAfterPrefix(content: string, prefix: string, fallback: string): st
 
 // soma#784 D9: M0–Mn are missions, not goals. `## Goals` stays a silent load
 // alias so no home has to migrate; when both headings exist, `## Missions` wins.
-function purposeMissions(content: string): string[] {
-  return hasSection(content, "Missions") ? sectionBullets(content, "Missions") : sectionBullets(content, "Goals");
+export function purposeMissions(content: string, strict = false): string[] {
+  return sectionBullets(content, hasSection(content, "Missions") ? "Missions" : "Goals", strict);
 }
 
 function hasSection(content: string, heading: string): boolean {
   return content.split("\n").some((line) => line.trim() === `## ${heading}`);
 }
 
-function sectionBullets(content: string, heading: string): string[] {
+function sectionBullets(content: string, heading: string, strict = false): string[] {
   const lines = content.split("\n");
   const start = lines.findIndex((line) => line.trim() === `## ${heading}`);
 
+  if (strict && (start === -1 || lines.slice(start + 1).some(line => line.trim() === `## ${heading}`))) {
+    throw new Error("Missing or ambiguous section");
+  }
   if (start === -1) {
     return [];
   }
@@ -55,6 +58,8 @@ function sectionBullets(content: string, heading: string): string[] {
     const trimmed = line.trim();
     if (trimmed.startsWith("- ")) {
       items.push(trimmed.slice(2).trim());
+    } else if (strict && trimmed) {
+      throw new Error("Unsupported mission bullet");
     }
   }
 
