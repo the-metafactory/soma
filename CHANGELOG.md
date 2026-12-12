@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-12
+
+### Added
+
+- `soma goal projects --wording --soma-home /absolute/canonical/path` reads
+  `profile/projects.yaml` and reports inherited, added and excluded goals.
+  Invalid references, cycles and ambiguous documents return unavailable
+  coverage with an empty project list. The mission and goal catalog stays
+  unchanged. (#1363, #1365)
+
 ## [0.32.0] - 2026-12-12
 
 ### Added
@@ -1801,7 +1811,8 @@ but never tagged or published (registry latest was still 0.8.5).
 
 See git history. 0.1.x predates this changelog and was iterated rapidly during the initial ISA + adapter bootstrap. The 0.2.0 entry above marks the first stable surface.
 
-[Unreleased]: https://github.com/the-metafactory/soma/compare/v0.32.0...HEAD
+[Unreleased]: https://github.com/the-metafactory/soma/compare/v0.33.0...HEAD
+[0.33.0]: https://github.com/the-metafactory/soma/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/the-metafactory/soma/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/the-metafactory/soma/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/the-metafactory/soma/compare/v0.29.3...v0.30.0
