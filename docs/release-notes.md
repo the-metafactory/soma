@@ -5,6 +5,16 @@ lists every change. The
 [GitHub releases](https://github.com/the-metafactory/soma/releases) carry the
 tags.
 
+## 0.34.0
+
+[0.34.0](https://github.com/the-metafactory/soma/releases/tag/v0.34.0)
+adds approved local project edits. Send `{"version":1,"op":"read"}` on
+stdin to `soma goal project-edit --wording --soma-home /absolute/canonical/path`
+for a revision. Confirm the exact edit before writing. New files use storage
+version 2. Existing version 1 files require explicit upgrade approval and
+`"upgradeFrom":1` on the first edit. Soma 0.33.0 reports version 2 files
+as unavailable. Keep requests, snapshots and receipts private.
+
 ## 0.33.0
 
 [0.33.0](https://github.com/the-metafactory/soma/releases/tag/v0.33.0) adds
