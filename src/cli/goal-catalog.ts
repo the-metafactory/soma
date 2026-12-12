@@ -17,9 +17,9 @@ function missions(profile: CatalogDirectory) {
   const seen = new Set<string>();
   const rows = [];
   for (const line of purposeMissions(text, true)) {
-    const match = /^(M\d{1,127})\b(.*)$/.exec(line);
+    const match = /^(M\d{1,127})[:\s–—-]+([^:\s–—-].*)$/.exec(line);
     const id = match?.[1];
-    const title = match?.[2]?.replace(/^[:\s–—-]+/, "").trim();
+    const title = match?.[2]?.trim();
     if (!id || !title || title.includes("\r") || seen.has(id) || rows.length >= maxRecords) throw new Error("Invalid mission");
     seen.add(id);
     rows.push({ id, title, lifecycle: "unknown", kind: "mission", source: "soma" });
@@ -71,14 +71,16 @@ async function project(directory: CatalogDirectory) {
   const known = new Set(rows?.map(row => row.id));
   const goalRows = goal.status === "fulfilled" ? goal.value : undefined;
   const records = goalRows?.map(record => record.row);
+  // Charge every potential link before resolving it so mission availability
+  // cannot change goal coverage.
   const links = goalRows?.flatMap(({ row, supports }) =>
-    [...new Set(supports)].filter(to => known.has(to)).map(to => ({ from: row.id, to })));
+    [...new Set(supports)].map(to => ({ from: row.id, to })));
   const valid = records && links && fits({ records, links });
   return JSON.stringify({
     version: 1,
     coverage: { missions: rows ? "ready" : "unavailable", goals: valid ? "ready" : "unavailable" },
     records: [...(rows ?? []), ...(valid ? records : [])],
-    links: valid ? links : [],
+    links: valid ? links.filter(({ to }) => known.has(to)) : [],
   });
 }
 

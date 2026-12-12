@@ -142,3 +142,27 @@ local("oversized responses affect only their source and native dash separators a
   writeFileSync(purpose, "## Missions\n- M0 — " + "x".repeat(600000));
   expect((await catalog()).coverage).toEqual({ ...ready, missions: "unavailable" });
 });
+
+local("a malformed mission code cannot resolve a support by its numeric prefix", async () => {
+  writeFileSync(purpose, "## Missions\n- M1.2: Example");
+  writeFileSync(join(goals, "G5.md"), "---\nid: G5\nstatus: draft\nsupports: [M1]\n---\nVisible");
+  expect(await catalog()).toEqual({
+    version: 1, coverage: { ...ready, missions: "unavailable" },
+    records: [{ id: "G5", title: "Visible", lifecycle: "draft", kind: "goal", source: "soma" }],
+    links: [],
+  });
+});
+
+local("potential links count against the goal budget even when missions are missing", async () => {
+  const codes = Array.from({ length: 20 }, (_, index) => `M${index}`);
+  const file = join(goals, "G5.md");
+  const title = "x".repeat(524000);
+  writeFileSync(file, "---\nid: G5\nstatus: draft\n---\n" + title);
+  expect((await catalog()).coverage).toEqual(ready);
+
+  writeFileSync(file, `---\nid: G5\nstatus: draft\nsupports: [${codes.join(", ")}]\n---\n${title}`);
+  writeFileSync(purpose, "## Missions\n" + codes.map(code => `- ${code}: Title`).join("\n"));
+  expect((await catalog()).coverage).toEqual({ ...ready, goals: "unavailable" });
+  rmSync(purpose);
+  expect((await catalog()).coverage).toEqual(absent);
+});
