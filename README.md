@@ -196,7 +196,8 @@ unchanged. Soma never writes the Reflex blueprints.
 of the file. `set-status` accepts `paused`, `achieved`, `dropped` or `draft`;
 becoming `active` requires `activate`. `list` prints ID, status, supports and
 sensor for every goal. Only `--wording` includes the private first body line;
-other body text is never printed. Goal commands other than `catalog` and `projects` accept `--soma-home <dir>`
+other body text is never printed. Goal commands other than `catalog`, `projects`
+and `project-edit` accept `--soma-home <dir>`
 or `--home-dir <dir>` (which resolves Soma to `<dir>/.soma` and Reflex to
 `<dir>/.config/reflex/personal-activations` unless a config or environment
 override is set).
@@ -257,6 +258,68 @@ a readable goals collection reports `ready`. A missing or invalid file,
 unavailable goals, conflicting overrides, duplicate IDs, unsupported
 platform, more than 1,024 projects or a response over 1 MiB reports
 `unavailable` with no projects.
+
+#### Approved project edits
+
+`soma goal project-edit --wording --soma-home /absolute/canonical/path`
+reads one private JSON request from stdin. The launcher verifies the active
+CLI in the configured Soma home. The explicit path selects the target data.
+Keep stdin, stdout and the profile private.
+
+First send `{"version":1,"op":"read"}`. The reply contains `version`,
+`status`, `revision` and the resolved `projects`. A valid profile with a
+readable goals collection and no project file returns `missing`. An existing
+catalog returns `ready`. The revision covers the profile identity, project
+definitions, audit events and available goal IDs.
+
+After the principal approves the exact change, submit a complete project
+with a fresh request UUID and the revision you read. The caller obtains
+approval. The CLI requires its explicit confirmation on every write.
+
+```json
+{
+  "version": 1,
+  "requestId": "11111111-1111-4111-8111-111111111111",
+  "expectedRevision": "<64 lowercase hex characters from the read>",
+  "confirmed": true,
+  "project": {
+    "id": "P1",
+    "title": "Example",
+    "lifecycle": "active",
+    "parent": null,
+    "contributesTo": [],
+    "addGoals": [],
+    "excludeGoals": [],
+    "mode": "activity"
+  }
+}
+```
+
+An existing ID replaces that project's definition. Supply all four
+relationship fields, even when empty. Archive by setting `lifecycle` to
+`archived`. There is no delete action. Omit the computed `effectiveGoals`.
+The optional aggregation `mode` accepts `activity` (default), `equal` and
+`weighted`. Set a positive `directWeight` for direct work and use
+`weights` for positive weights keyed by parent or additional contribution
+target ID. Omitting an optional preference clears it on replacement.
+
+Inspect `status` in the response. An `applied` write returns the new snapshot
+and a `receipt` with `requestId`, `projectId`, `previousRevision`, `revision`
+and `appliedAt`. Retry the identical request after an interrupted response.
+A `replayed` reply carries the original receipt and the latest snapshot.
+A stale revision or reused request ID with a different normalized request
+returns `conflict`. Read again and reconfirm before resubmitting a change.
+Missing confirmation, invalid relationships and malformed requests return
+`invalid`. Unsafe paths, invalid sources and lock contention return
+`unavailable`. Errors never include record details.
+
+Writes lock the profile directory, recheck the source and atomically
+replace `projects.yaml` with a private file containing both the projects
+and their `receipts`. Use the editor for concurrent changes. External
+writers must respect the same advisory lock. Each request is limited
+to 256 KiB. The file and response are each limited to 1 MiB. Once 2,048
+receipts or a size limit would be exceeded, writes fail without pruning
+history.
 
 `soma goal sweep` checks each active goal's pursuit, review date and sensor.
 It publishes three job runs through the run ledger, with check states `ok` or
