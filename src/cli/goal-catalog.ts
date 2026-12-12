@@ -27,7 +27,7 @@ function missions(profile: CatalogDirectory) {
   return rows;
 }
 
-async function goals(directory: CatalogDirectory) {
+export async function catalogGoals(directory: CatalogDirectory) {
   const files = directory.names().filter(name => /^G\d+\.md$/.test(name)).sort();
   if (files.length > maxRecords) throw new Error("Too many goals");
   let remainingSupports = 16384;
@@ -48,12 +48,19 @@ async function goals(directory: CatalogDirectory) {
   });
   const { goals } = await validateGoalRecords(reads, []);
   if (goals.length !== files.length) throw new Error("Incomplete goal collection");
-  return goals.map(({ id, wording, status, supports }) => {
+  const goalRows = goals.map(({ id, wording, status, supports }) => {
     if (id.length > 128 || /[\r\n]/.test(wording) || supports.some(code => !/^M\d{1,127}$/.test(code))) {
       throw new Error("Invalid goal fields");
     }
     return { row: { id, title: wording, lifecycle: status, kind: "goal", source: "soma" }, supports };
   });
+  const records = goalRows.map(record => record.row);
+  // Charge every potential link before resolving it so mission availability
+  // cannot change goal coverage.
+  const links = goalRows.flatMap(({ row, supports }) =>
+    [...new Set(supports)].map(to => ({ from: row.id, to })));
+  if (!fits({ records, links })) throw new Error("Oversized goal collection");
+  return { records, links };
 }
 
 // Reserve half the response per collection so one oversized source never
@@ -65,28 +72,31 @@ function fits(value: unknown) {
 async function project(directory: CatalogDirectory) {
   const [mission, goal] = await Promise.allSettled([
     Promise.resolve().then(() => missions(directory)),
-    directory.child("goals", goals),
+    directory.child("goals", catalogGoals),
   ]);
   const rows = mission.status === "fulfilled" && fits(mission.value) ? mission.value : undefined;
   const known = new Set(rows?.map(row => row.id));
-  const goalRows = goal.status === "fulfilled" ? goal.value : undefined;
-  const records = goalRows?.map(record => record.row);
-  // Charge every potential link before resolving it so mission availability
-  // cannot change goal coverage.
-  const links = goalRows?.flatMap(({ row, supports }) =>
-    [...new Set(supports)].map(to => ({ from: row.id, to })));
-  const valid = records && links && fits({ records, links });
   return JSON.stringify({
     version: 1,
-    coverage: { missions: rows ? "ready" : "unavailable", goals: valid ? "ready" : "unavailable" },
-    records: [...(rows ?? []), ...(valid ? records : [])],
-    links: valid ? links.filter(({ to }) => known.has(to)) : [],
+    coverage: { missions: rows ? "ready" : "unavailable", goals: goal.status === "fulfilled" ? "ready" : "unavailable" },
+    records: [...(rows ?? []), ...(goal.status === "fulfilled" ? goal.value.records : [])],
+    links: goal.status === "fulfilled" ? goal.value.links.filter(({ to }) => known.has(to)) : [],
   });
 }
 
-export async function goalCatalog(home: string, platform = process.platform, arch = process.arch) {
+export async function readCatalog(
+  home: string,
+  read: (profile: CatalogDirectory) => Promise<string>,
+  unavailable: string,
+  platform = process.platform,
+  arch = process.arch,
+) {
   if ((platform !== "darwin" && platform !== "linux") || (arch !== "arm64" && arch !== "x64")) return unavailable;
   const { withCatalogProfile } = await import("./catalog-directory");
-  const [profile] = await Promise.allSettled([withCatalogProfile(home, project)]);
+  const [profile] = await Promise.allSettled([withCatalogProfile(home, read)]);
   return profile.status === "fulfilled" ? profile.value : unavailable;
+}
+
+export function goalCatalog(home: string, platform = process.platform, arch = process.arch) {
+  return readCatalog(home, project, unavailable, platform, arch);
 }
