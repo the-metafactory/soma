@@ -15,6 +15,10 @@ function loadFlock() {
   return flock;
 }
 
+export function lockExclusiveDescriptor(fd: number, description: string) {
+  if (loadFlock()(fd, LOCK_EX | LOCK_NB) !== 0) throw new LockBusyError(`${description} is locked`);
+}
+
 /**
  * Run `work` holding an OS advisory lock on `path` (a directory or file that already exists).
  * The kernel drops the lock when the descriptor closes or the process dies, so there is no lock
@@ -23,7 +27,7 @@ function loadFlock() {
 export async function withExclusiveLock<T>(path: string, work: () => Promise<T>): Promise<T> {
   const handle = await open(path, "r");
   try {
-    if (loadFlock()(handle.fd, LOCK_EX | LOCK_NB) !== 0) throw new LockBusyError(`${path} is locked`);
+    lockExclusiveDescriptor(handle.fd, path);
     return await work();
   } finally {
     await handle.close();

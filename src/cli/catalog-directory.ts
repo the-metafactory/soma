@@ -68,6 +68,18 @@ class CatalogDirectory {
   private remaining = 8 * limit;
   constructor(private readonly fd: number) {}
 
+  pin() {
+    const { openat } = (library ??= libc()).symbols;
+    const fd = openat(this.fd, Buffer.from(".\0"), directoryFlags);
+    if (fd < 0) throw new Error("Cannot pin catalog directory");
+    return fd;
+  }
+
+  identity() {
+    const { dev, ino } = fstatSync(this.fd, { bigint: true });
+    return `${dev}:${ino}`;
+  }
+
   names() {
     return entries(this.fd);
   }

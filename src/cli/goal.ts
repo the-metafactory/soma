@@ -22,7 +22,7 @@ import { readOption } from "./parse-utils";
 import type { GoalProposeDeps, GoalProposeOptions } from "../flows/index";
 import type { GoalAcceptDeps } from "../flows/index";
 
-const GOAL_ACTIONS = ["add", "activate", "set-status", "list", "catalog", "projects", "sense", "outline", "announce", "kinds", "sweep", "propose"] as const;
+const GOAL_ACTIONS = ["add", "activate", "set-status", "list", "catalog", "projects", "project-edit", "sense", "outline", "announce", "kinds", "sweep", "propose"] as const;
 type GoalAction = typeof GOAL_ACTIONS[number];
 
 export interface ParsedGoalArgs {
@@ -54,6 +54,7 @@ export const GOAL_COMMAND_HELP = {
     add: "Usage: soma goal add (--accept <hash> | --wording <text> [--supports M<n>...] [--sensor <activation-id>] [--review-by YYYY-MM-DD]) [--home-dir <dir>] [--soma-home <dir>]",
     activate: `Usage: soma goal activate G<n> [--home-dir <dir>] [--soma-home <dir>] ${ACTIVATIONS_DIRECTORY_HELP}`,
     "set-status": "Usage: soma goal set-status G<n> <paused|achieved|dropped|draft> [--home-dir <dir>] [--soma-home <dir>]",
+    "project-edit": "Usage: soma goal project-edit --wording --soma-home <canonical-absolute-directory> (private JSON on stdin)",
     projects: "Usage: soma goal projects --wording --soma-home <canonical-absolute-directory> (private JSON)",
     catalog: "Usage: soma goal catalog --wording --soma-home <canonical-absolute-directory> (private JSON)",
     list: "Usage: soma goal list [--wording] [--home-dir <dir>] [--soma-home <dir>]",
@@ -262,7 +263,7 @@ export function parseGoalArgs(args: string[]): ParsedGoalArgs {
     throw new Error(GOAL_COMMAND_HELP.usage);
   }
   const options: ParsedGoalArgs["options"] = { add: { wording: "", supports: [] }, includeWording: false };
-  if (action === "catalog" || action === "projects") {
+  if (action === "catalog" || action === "projects" || action === "project-edit") {
     const home = rest[0] === "--wording" && rest[1] === "--soma-home" ? rest[2]
       : rest[0] === "--soma-home" && rest[2] === "--wording" ? rest[1] : undefined;
     if (rest.length !== 3 || !home || !isAbsolute(home) || resolve(home) !== home || home === "/" || home.includes("\0")) {
@@ -331,8 +332,12 @@ export async function runGoalCli(
   dependencies: { activationsDir?: string; env?: Readonly<Record<string, string | undefined>>; feedSensor?: Partial<FeedSensorDeps>; activeItemSensor?: Partial<ActiveItemSensorDeps>; rateSensor?: Partial<RateSensorDeps>; queueSensor?: Partial<QueueSensorDeps>; outline?: Partial<GoalOutlineDeps>; announce?: Partial<GoalAnnounceDeps>; sweep?: Partial<GoalSweepDeps>; propose?: Partial<GoalProposeDeps>; accept?: GoalAcceptDeps } = {},
 ): Promise<string> {
   const { action, options } = parsed;
-  if (action === "catalog" || action === "projects") {
+  if (action === "catalog" || action === "projects" || action === "project-edit") {
     if (!options.includeWording || !options.somaHome) throw new SomaCliError(GOAL_COMMAND_HELP.subcommands[action], 2);
+    if (action === "project-edit") {
+      const { editProjects } = await import("./project-edit");
+      return editProjects(options.somaHome);
+    }
     if (action === "projects") {
       const { projectCatalog } = await import("./project-catalog");
       return projectCatalog(options.somaHome);

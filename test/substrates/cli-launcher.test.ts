@@ -24,8 +24,17 @@ test("Arc launcher executes the active CLI snapshot and fails closed without one
     expect(active.status).toBe(0);
     expect(active.stdout).toContain("FROZEN CLI");
 
+    const editArgs = [launcher, "goal", "project-edit", "--wording", "--soma-home", join(home, "data-only")];
+    const editor = spawnSync(process.execPath, editArgs, { env, encoding: "utf8" });
+    expect(editor.status).toBe(0);
+    expect(editor.stdout).toContain("FROZEN CLI");
+
     await chmod(join(staged.path, "src", "cli.ts"), 0o644);
     await writeFile(join(staged.path, "src", "cli.ts"), "console.log('TAMPERED CLI');\n");
+    const altered = spawnSync(process.execPath, editArgs, { env, encoding: "utf8" });
+    expect(altered.status).toBe(1);
+    expect(altered.stderr).toContain("CLI runtime is unloadable");
+    expect(altered.stdout).not.toContain("TAMPERED CLI");
     for (const action of ["node", "claim", "close"]) {
       const tampered = spawnSync(process.execPath, [launcher, "graph", action, "1"], { env, encoding: "utf8" });
       expect(tampered.status).toBe(1);
