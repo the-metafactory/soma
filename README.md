@@ -326,7 +326,8 @@ Writes lock the profile directory, recheck the source and atomically
 replace `projects.yaml` with a private file containing both the projects
 and their `receipts`. Use the editor for concurrent changes. External
 writers must respect the same advisory lock. Each receipt binds its state digest and the
-preceding receipt through SHA-256. This detects inconsistent history.
+preceding receipt through SHA-256. The file also stores the latest revision
+in `receiptHead` so an incomplete history fails validation.
 It cannot authenticate the writer of a local file. Each request is limited
 to 256 KiB. The file and response are each limited to 1 MiB. Once 2,048
 receipts or a size limit would be exceeded, writes fail without pruning

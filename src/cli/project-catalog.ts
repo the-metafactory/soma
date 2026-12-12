@@ -45,13 +45,15 @@ const storedProject = editableProject.extend({
   addGoals: editableProject.shape.addGoals.default([]),
   excludeGoals: editableProject.shape.excludeGoals.default([]),
 });
+export const projectDocumentV1 = z.strictObject({
+  version: z.literal(1),
+  projects: z.array(storedProject.omit({ mode: true, directWeight: true, weights: true })).max(1024),
+});
 const document = z.discriminatedUnion("version", [
-  z.strictObject({
-    version: z.literal(1),
-    projects: z.array(storedProject.omit({ mode: true, directWeight: true, weights: true })).max(1024),
-  }),
+  projectDocumentV1,
   z.strictObject({
     version: z.literal(2),
+    receiptHead: digest,
     projects: z.array(storedProject).max(1024),
     receipts: z.array(receipt).min(1).max(2048).refine(entries => new Set(entries.map(r => r.requestId)).size === entries.length),
   }),
@@ -111,6 +113,7 @@ export function parseProjects(text: string) {
   if (doc.errors.length || doc.warnings.length) throw new Error("Invalid project file");
   const data = document.parse(doc.toJS({ maxAliasCount: 0 }));
   const receipts: Receipt[] = data.version === 2 ? data.receipts : [];
+  if (data.version === 2 && data.receiptHead !== receipts.at(-1)?.revision) throw new Error("Missing receipt tail");
   for (const [index, event] of receipts.entries()) {
     if (receiptRevision(event, receipts[index - 1]) !== event.revision) throw new Error("Invalid receipt history");
   }

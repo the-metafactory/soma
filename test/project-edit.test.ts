@@ -4,6 +4,7 @@ import { linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
+import { projectDocumentV1 } from "../src/cli/project-catalog";
 import { parseGoalArgs } from "../src/cli/goal";
 
 const local = test.skipIf(!["darwin", "linux"].includes(process.platform) || !["arm64", "x64"].includes(process.arch));
@@ -175,9 +176,10 @@ local("changing an earlier or latest receipt revision blocks reads, replay and p
 });
 
 
-local("v1 profiles upgrade only with explicit consent and a downgrade cannot consume v2", () => {
+local("v1 profiles upgrade only with explicit consent and the v1 schema rejects v2", () => {
   const prior = "version: 1\nprojects: []\n";
   writeFileSync(file, prior);
+  expect(projectDocumentV1.safeParse(parse(prior)).success).toBe(true);
   const listing = issue(read);
   expect(listing.requiresUpgrade).toEqual(1);
   const change = request(listing.revision);
@@ -191,10 +193,24 @@ local("v1 profiles upgrade only with explicit consent and a downgrade cannot con
   expect(issue(read).requiresUpgrade).toBeUndefined();
   const saved = parse(readFileSync(file, "utf8"));
   expect(saved.version).toBe(2);
+  expect(projectDocumentV1.safeParse(saved).success).toBe(false);
+  expect(saved.receiptHead).toBe(result.revision);
   expect(saved.receipts).toHaveLength(1);
   expect(issue({ ...request(result.revision), upgradeFrom: 1 })).toEqual(invalid);
   writeFileSync(file, JSON.stringify({ ...saved, version: 1 }));
   expect(issue(read)).toEqual(unavailable);
   writeFileSync(file, JSON.stringify({ version: 1, projects: [{ ...row, mode: "weighted" }] }));
   expect(issue(read)).toEqual(unavailable);
+});
+
+local("a missing receipt tail cannot make an identical edit apply twice", () => {
+  const first = issue(request(issue(read).revision));
+  const duplicate = request(first.revision);
+  expect(issue(duplicate).status).toBe("applied");
+  const shortened = parse(readFileSync(file, "utf8"));
+  shortened.receipts.pop();
+  const text = JSON.stringify(shortened);
+  writeFileSync(file, text);
+  expect(issue(duplicate)).toEqual(unavailable);
+  expect(readFileSync(file, "utf8")).toBe(text);
 });

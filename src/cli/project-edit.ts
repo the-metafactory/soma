@@ -64,6 +64,7 @@ function prepare(state: Snapshot, change: Write, requestHash: string) {
   const receipts = [...state.receipts, event];
   event.revision = receiptRevision(event, state.receipts.at(-1));
   doc.set("version", 2);
+  doc.set("receiptHead", event.revision);
   doc.setIn(["projects", index], doc.createNode(change.project));
   if (doc.has("receipts")) doc.addIn(["receipts"], doc.createNode(event));
   else doc.set("receipts", doc.createNode([event]));
