@@ -219,6 +219,7 @@ local("projects passes goals only through parents, applies overrides and orders 
 local("projects refuses invalid versions, duplicate keys, aliases, private extras or unresolved graphs atomically", async () => {
   writeFileSync(join(goals, "G1.md"), "---\nid: G1\nstatus: draft\nsupports: []\n---\nPRIVATE\n");
   for (const source of [
+    "version: 1\nprojects: []\n---\nversion: 1\nprojects: [{id: P1, title: Example, lifecycle: active}]",
     "version: 2\nprojects: []", "version: 1\nprojects: []\nprojects: []",
     "version: 1\nprojects: [&x {id: P1, title: title, lifecycle: active, addGoals: &y [], excludeGoals: *y}]",
   ]) {

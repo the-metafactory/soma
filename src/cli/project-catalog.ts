@@ -34,8 +34,9 @@ function resolveProjects(projects: Project[], goals: Set<string>) {
   for (const row of projects) {
     const targets = row.parent ? [...row.contributesTo, row.parent] : row.contributesTo;
     if (row.parent && row.contributesTo.includes(row.parent)) throw new Error("Duplicate parent");
+    const additions = new Set(row.addGoals);
     if (row.addGoals.some(id => !goals.has(id)) ||
-        row.excludeGoals.some(id => !goals.has(id) || row.addGoals.includes(id))) {
+        row.excludeGoals.some(id => !goals.has(id) || additions.has(id))) {
       throw new Error("Invalid goal override");
     }
     const child = { row, pending: targets.length };
@@ -71,7 +72,7 @@ function resolveProjects(projects: Project[], goals: Set<string>) {
 async function readProjects(profile: CatalogDirectory) {
   const names = profile.names().filter(name => name.toLowerCase() === "projects.yaml");
   if (names.length !== 1 || names[0] !== "projects.yaml") throw new Error("Missing or ambiguous project file");
-  const doc = parseDocument(profile.read("projects.yaml"), { logLevel: "silent", prettyErrors: false });
+  const doc = parseDocument(profile.read("projects.yaml"), { logLevel: "error", prettyErrors: false });
   if (doc.errors.length || doc.warnings.length) throw new Error("Invalid project file");
   const { projects } = document.parse(doc.toJS({ maxAliasCount: 0 }));
   const { records } = await profile.child("goals", catalogGoals);
