@@ -200,7 +200,7 @@ unchanged. Soma never writes the Reflex blueprints.
 of the file. `set-status` accepts `paused`, `achieved`, `dropped` or `draft`;
 becoming `active` requires `activate`. `list` prints ID, status, supports and
 sensor for every goal. Only `--wording` includes the private first body line;
-other body text is never printed. Goal commands other than `catalog` accept `--soma-home <dir>`
+other body text is never printed. Goal commands other than `catalog` and `projects` accept `--soma-home <dir>`
 or `--home-dir <dir>` (which resolves Soma to `<dir>/.soma` and Reflex to
 `<dir>/.config/reflex/personal-activations` unless a config or environment
 override is set).
@@ -221,6 +221,46 @@ The catalog uses descriptor-relative reads on macOS and glibc Linux
 entries per directory, 16,384 characters of frontmatter per goal,
 16,384 support references across all goals, and 1 MiB for
 the complete JSON response, split evenly between the two collections.
+
+`soma goal projects --wording --soma-home /absolute/canonical/path` reads
+`profile/projects.yaml` and validates every goal ID against the same goals
+collection. Both flags are required. Keep the private JSON out of shared
+events and logs. The command never creates or edits records.
+
+```yaml
+version: 1
+projects:
+  - id: P1
+    title: Example
+    lifecycle: active
+    addGoals: [G1, G2]
+  - id: P2
+    title: Chapter
+    lifecycle: draft
+    parent: P1
+    excludeGoals: [G2]
+    contributesTo: [P3]
+  - id: P3
+    title: Collection
+    lifecycle: paused
+```
+
+Use a unique ID starting with P followed by 1–127 ASCII letters, digits,
+underscores or hyphens, a single-line title of 1–512 characters, and a
+lifecycle of `draft`, `active`, `paused`, `completed` or `archived`.
+Each project inherits goals from its one optional parent. It can drop
+inherited IDs with `excludeGoals` or assign IDs with `addGoals`. Additional
+`contributesTo` edges carry no inheritance. Together these edges and parent
+links must form an acyclic graph with no missing targets or duplicate edges.
+In this example P2 inherits G1 alone.
+
+Version 1 returns `coverage.projects` and `projects` with resolved
+`effectiveGoals`, absent parents as `null` and absent lists as `[]`.
+Records and ID lists sort lexicographically by ID. A valid empty list with
+a readable goals collection reports `ready`. A missing or invalid file,
+unavailable goals, conflicting overrides, duplicate IDs, unsupported
+platform, more than 1,024 projects or a response over 1 MiB reports
+`unavailable` with no projects.
 
 `soma goal sweep` checks each active goal's pursuit, review date and sensor.
 It publishes three job runs through the run ledger, with check states `ok` or

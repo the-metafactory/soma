@@ -166,3 +166,105 @@ local("potential links count against the goal budget even when missions are miss
   rmSync(purpose);
   expect((await catalog()).coverage).toEqual(absent);
 });
+
+const projectsUnavailable = { version: 1, coverage: { projects: "unavailable" }, projects: [] };
+const projectRow = { id: "P1", lifecycle: "active", title: "Example" };
+
+async function projectCatalog(path = home) {
+  return JSON.parse(await runSomaCli(["goal", "projects", "--wording", "--soma-home", path]));
+}
+
+function writeProjects(projects: unknown[]) {
+  writeFileSync(join(profile, "projects.yaml"), JSON.stringify({ version: 1, projects }));
+}
+
+test("projects requires both opt-ins and rejects implicit or ambiguous roots", () => {
+  for (const args of [
+    [], ["--wording"], ["--soma-home", home], ["--wording", "--home-dir", home],
+    ["--wording", "--soma-home", "."], ["--wording", "--soma-home", home + "/.."],
+    ["--wording", "--soma-home", home, "--wording"],
+  ]) {
+    expect(() => parseGoalArgs(["goal", "projects", ...args])).toThrow("Usage: soma goal projects");
+  }
+});
+
+local("projects passes goals only through parents, applies overrides and orders IDs deterministically", async () => {
+  for (const id of ["G1", "G2", "G3"]) {
+    writeFileSync(join(goals, id + ".md"), "---\nid: " + id + "\nstatus: draft\nsupports: []\n---\nPRIVATE\n");
+  }
+  const original = await catalog();
+  const rows = [
+    { ...projectRow, id: "P4", parent: "P2", contributesTo: ["P3", "P1"], addGoals: ["G2"] },
+    { ...projectRow, id: "P2", parent: "P1", excludeGoals: ["G2"] },
+    { ...projectRow, id: "P3", addGoals: ["G3"] },
+    { ...projectRow, addGoals: ["G2", "G1"] },
+  ];
+  writeProjects(rows);
+  const resolved = await projectCatalog();
+  const base = { ...projectRow, parent: null, contributesTo: [], addGoals: [], excludeGoals: [] };
+  expect(resolved).toEqual({
+    version: 1, coverage: { projects: "ready" },
+    projects: [
+      { ...base, addGoals: ["G1", "G2"], effectiveGoals: ["G1", "G2"] },
+      { ...base, id: "P2", parent: "P1", excludeGoals: ["G2"], effectiveGoals: ["G1"] },
+      { ...base, id: "P3", addGoals: ["G3"], effectiveGoals: ["G3"] },
+      { ...base, id: "P4", parent: "P2", contributesTo: ["P1", "P3"], addGoals: ["G2"], effectiveGoals: ["G1", "G2"] },
+    ],
+  });
+  writeProjects(rows.reverse());
+  expect(await projectCatalog()).toEqual(resolved);
+  expect(await catalog()).toEqual(original);
+});
+
+local("projects refuses invalid versions, duplicate keys, aliases, private extras or unresolved graphs atomically", async () => {
+  writeFileSync(join(goals, "G1.md"), "---\nid: G1\nstatus: draft\nsupports: []\n---\nPRIVATE\n");
+  for (const source of [
+    "version: 2\nprojects: []", "version: 1\nprojects: []\nprojects: []",
+    "version: 1\nprojects: [&x {id: P1, title: title, lifecycle: active, addGoals: &y [], excludeGoals: *y}]",
+  ]) {
+    writeFileSync(join(profile, "projects.yaml"), source);
+    expect(await projectCatalog()).toEqual(projectsUnavailable);
+  }
+  for (const invalid of [
+    { id: "P1" }, { id: "G3" }, { private: "PRIVATE" }, { title: "  " }, { title: "a\nb" },
+    { lifecycle: "achieved" }, { addGoals: ["G1", "G1"] }, { addGoals: ["G1"], excludeGoals: ["G1"] },
+    { addGoals: ["G7"] }, { excludeGoals: ["G8"] }, { parent: "P0" }, { contributesTo: ["P0"] },
+    { parent: "P2" }, { parent: "P1", contributesTo: ["P1"] }, { contributesTo: ["P1", "P1"] },
+  ]) {
+    writeProjects([projectRow, { ...projectRow, id: "P2", ...invalid }]);
+    expect(await projectCatalog()).toEqual(projectsUnavailable);
+  }
+  writeProjects([{ ...projectRow, parent: "P2" }, { ...projectRow, id: "P2", contributesTo: ["P1"] }]);
+  expect(await projectCatalog()).toEqual(projectsUnavailable);
+  writeProjects([projectRow]);
+  writeFileSync(join(goals, "G1.md"), "PRIVATE");
+  expect(await projectCatalog()).toEqual(projectsUnavailable);
+});
+
+local("projects distinguishes an authorized empty YAML file from missing, linked and redirected sources", async () => {
+  const file = join(profile, "projects.yaml");
+  expect(await projectCatalog()).toEqual(projectsUnavailable);
+  writeFileSync(file, "version: 1\nprojects: []\n");
+  expect(await projectCatalog()).toEqual({ version: 1, coverage: { projects: "ready" }, projects: [] });
+  symlinkSync(home, join(root, "alias"));
+  expect(await projectCatalog(join(root, "alias"))).toEqual(projectsUnavailable);
+  const other = join(root, "other");
+  linkSync(file, other);
+  expect(await projectCatalog()).toEqual(projectsUnavailable);
+  rmSync(file);
+  symlinkSync(other, file);
+  expect(await projectCatalog()).toEqual(projectsUnavailable);
+});
+
+local("projects bounds inherited goal expansion even when each input fits", async () => {
+  const ids = Array.from({ length: 16 }, (_, i) => "G" + String(i + 1).padStart(116, "2"));
+  for (const id of ids) {
+    writeFileSync(join(goals, id + ".md"), "---\nid: " + id + "\nstatus: draft\nsupports: []\n---\nPRIVATE\n");
+  }
+  const parent = { ...projectRow, addGoals: ids };
+  writeProjects([parent]);
+  expect((await projectCatalog()).coverage.projects).toBe("ready");
+  const children = Array.from({ length: 600 }, (_, i) => ({ ...projectRow, id: `PC${i}`, parent: "P1" }));
+  writeProjects([parent, ...children]);
+  expect(await projectCatalog()).toEqual(projectsUnavailable);
+});
