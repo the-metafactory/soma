@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.33.0-2A3F6A?labelColor=0E1726" />
+  <img alt="Version" src="https://img.shields.io/badge/version-0.34.0-2A3F6A?labelColor=0E1726" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-2A3F6A?labelColor=0E1726" />
   <img alt="Runs in" src="https://img.shields.io/badge/runs%20in-Codex%20%C2%B7%20Pi.dev%20%C2%B7%20Claude%20Code%20%C2%B7%20Cursor-2A3F6A?labelColor=0E1726" />
 </p>
@@ -30,14 +30,15 @@
 
 ---
 
-## Current release: 0.33.0
+## Current release: 0.34.0
 
-[0.33.0](https://github.com/the-metafactory/soma/releases/tag/v0.33.0) adds
-a private, read-only project hierarchy. Run
-`soma goal projects --wording --soma-home /absolute/canonical/path` to
-inspect effective goals. Projects inherit goals from their primary parent.
-Other contributions leave inheritance unchanged. Check `coverage.projects`
-before using results and keep the JSON out of logs and shared events.
+[0.34.0](https://github.com/the-metafactory/soma/releases/tag/v0.34.0)
+adds approved local project edits. Send `{"version":1,"op":"read"}` on
+stdin to `soma goal project-edit --wording --soma-home /absolute/canonical/path`
+for a revision. Confirm the exact edit before writing. New files use storage
+version 2. Existing version 1 files require explicit upgrade approval and
+`"upgradeFrom":1` on the first edit. Soma 0.33.0 reports version 2 files
+as unavailable. Keep requests, snapshots and receipts private.
 
 Earlier releases are summarized in [docs/release-notes.md](docs/release-notes.md).
 

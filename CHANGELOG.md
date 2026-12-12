@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-12
+
+### Added
+
+- `soma goal project-edit` accepts versioned, confirmed project changes
+  over stdin. It checks the revision, goal references and hierarchy, then
+  writes the project and its receipt together. Upgrading a version 1 file
+  requires explicit approval. Repeating
+  the same request returns the original receipt with the current snapshot.
+  The Arc launcher verifies the configured CLI artifact before dispatch.
+  (#1364, #1367)
+- Projects can specify activity, equal or weighted progress aggregation,
+  direct work weights and weights for outgoing contributions. (#1367)
+
 ## [0.33.0] - 2026-12-12
 
 ### Added
