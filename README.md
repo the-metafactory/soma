@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.31.0-2A3F6A?labelColor=0E1726" />
+  <img alt="Version" src="https://img.shields.io/badge/version-0.32.0-2A3F6A?labelColor=0E1726" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-2A3F6A?labelColor=0E1726" />
   <img alt="Runs in" src="https://img.shields.io/badge/runs%20in-Codex%20%C2%B7%20Pi.dev%20%C2%B7%20Claude%20Code%20%C2%B7%20Cursor-2A3F6A?labelColor=0E1726" />
 </p>
@@ -30,14 +30,18 @@
 
 ---
 
-## Current release: 0.31.0
+## Current release: 0.32.0
 
-[0.31.0](https://github.com/the-metafactory/soma/releases/tag/v0.31.0) adds
-scoped read-only graph operations. Callers can permit exact repositories or
-GitLab namespaces before Soma traverses membership and dependency edges or
-reads receipts. Denied dependencies remain unavailable and blocking. The new
-`graph maps` verb reads an explicitly configured set of permitted roots.
-See the [changelog](CHANGELOG.md#0310---2026-11-09).
+[0.32.0](https://github.com/the-metafactory/soma/releases/tag/v0.32.0) adds
+an opt-in local catalog of missions, goals and the links between them.
+Run `soma goal catalog --wording --soma-home /absolute/canonical/path`
+for private JSON. Keep the output out of logs and shared events.
+
+With a [permissions table](docs/permissions-table.md) loaded, use
+`soma ship merge <pr-number>` for GitHub pull requests and check the
+`push-trunk` rule before pushing to the default branch. Soma also adds
+one-shot memory intentions, skill checks and VSA reconciliation.
+See the [changelog](CHANGELOG.md#0320---2026-12-12).
 
 Earlier releases are summarized in [docs/release-notes.md](docs/release-notes.md).
 
