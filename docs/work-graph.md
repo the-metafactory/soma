@@ -822,6 +822,14 @@ verb for setting it on an existing root. Roots without it read as before, with
 no goal lookup or warning. VSAs can carry the same ID in authored frontmatter
 as `serves: G5`; their parser preserves it and applies the same advisory check.
 
+When the target repository has a root `VSA.md` on its default branch,
+`soma graph add` requires a citation for `task` and `build` nodes. Pass
+`--isc ISC-1` for a criterion listed there. Repeat the flag for additional
+criteria. If none applies, pass `--isc-none "reason"` with a specific reason.
+You can also put a line such as `Serves: ISC-1, ISC-2.` or
+`ISC: none (routine maintenance)` in the body and omit the flags. Soma
+checks cited IDs against the default branch before filing.
+
 Audit's `build-brief-not-ready` finding reports every open `kind: build` node
 missing the exact `## Deliverable` or `## Acceptance criteria` heading, or
 containing the literal `[NEEDS CLARIFICATION]` marker anywhere in its body.

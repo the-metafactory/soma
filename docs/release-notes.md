@@ -5,6 +5,19 @@ lists every change. The
 [GitHub releases](https://github.com/the-metafactory/soma/releases) carry the
 tags.
 
+## 0.32.0
+
+[0.32.0](https://github.com/the-metafactory/soma/releases/tag/v0.32.0) adds
+an opt-in local catalog of missions, goals and the links between them.
+Run `soma goal catalog --wording --soma-home /absolute/canonical/path`
+for private JSON. Keep the output out of logs and shared events.
+
+With a [permissions table](permissions-table.md) loaded, use
+`soma ship merge <pr-number>` for GitHub pull requests and check the
+`push-trunk` rule before pushing to the default branch. Soma also adds
+one-shot memory intentions, skill checks and VSA reconciliation.
+See the [changelog](../CHANGELOG.md#0320---2026-12-12).
+
 ## 0.31.0
 
 [0.31.0](https://github.com/the-metafactory/soma/releases/tag/v0.31.0) adds

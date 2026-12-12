@@ -7,7 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-12
+
 ### Added
+
+- `soma goal catalog --wording --soma-home /absolute/canonical/path` returns
+  private JSON for local display. Both flags are required. Check mission and
+  goal coverage separately. An unavailable source can leave the other
+  readable. Keep titles and output out of logs and shared events. (#1360)
+- `soma ship merge <pr-number>` checks permissions, the author, the default
+  branch, Sage review and CI before squash-merging the exact GitHub PR head.
+  It reads back the result to confirm the merge. (#1293)
+- `soma graph list` reads a bounded page of nodes. Graph creation and audit
+  check spawn budgets, and the frontier prioritizes work by what it
+  unblocks. (#1168, #1170)
+- `soma vsa check --project` checks the three levels of a product vision.
+  `soma vsa append` records decisions, lessons and verification evidence.
+  `soma vsa reconcile` brings a feature VSA into the master VSA. (#1171, #1239)
+- `soma memory intend`, `intentions` and `cancel-intention` manage one-shot
+  topic intentions. Errata can propose a procedural memory note when a
+  recurring issue has no repository. (#1298, #1336)
+- `soma skill check` checks bundled skill instructions, including multiline
+  shell examples and model-specific route notes. The new `chief-of-staff`
+  skill helps organize work. (#1174, #1225, #1265, #1304, #1334)
+- `soma algorithm show --id <run-id> --render` displays the current phase or
+  closing summary. The registry rejects unknown names and malformed rows. (#1244)
 
 - `bun run ablation` runs a task set under two or three instruction variants
   (old, new, none), has a different model grade each transcript blind against
@@ -24,10 +48,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The policy guard reads an optional [permissions table](docs/permissions-table.md).
+  With a table loaded, the guard denies raw `gh pr merge` and `glab mr merge`.
+  Default-branch pushes require a `push-trunk` decision alongside `push`.
+  Omitting `push-trunk` denies those pushes. (#1237, #1320, #1322)
+- Scoped graph stores reject writes before contacting the forge. Scoped
+  reads reuse dependency status and batch GitLab lookups. In VSA repositories,
+  [task and build nodes](docs/work-graph.md) must cite a criterion with
+  `--isc` or explain why none applies with `--isc-none`. (#1173, #1189–#1193)
+- Memory promotion writes up to three lessons per run. Session end no longer
+  scans every Algorithm run. (#1188, #1325)
+- Claude Code and Cursor projections avoid repeating rules. Principle
+  nudges and playbook cards state what the work must satisfy. (#1240,
+  #1242, #1263, #1264)
+
 - `soma graph add` refuses a `--kind build` body missing `## Deliverable` or
   `## Acceptance criteria`, and a body of any kind carrying
   `[NEEDS CLARIFICATION]`, as `build-brief-not-ready`. Nothing is filed. A
   missing `Live probe:` line stays an audit finding. (node #1284)
+
+- `soma algorithm classify` sets a tier only when the principal supplies
+  an explicit effort token. (#1236)
 
 - The Algorithm doctrine (`the-algorithm/references/algorithm.md`, 7.0.0)
   states the ideal result of a run, the verbs and the gates that refuse an
@@ -36,6 +77,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `references/mode-detection.md` is deleted, and `Workflows/RunAlgorithm.md`
   is generated from the CLI help (`bun run generate-run-algorithm-workflow`).
   (node #1205)
+
+### Fixed
+
+- Merge grants now resolve against the caller's directory under Arc.
+  The guard expands `~/` grants even when no home directory is passed.
+  (#1291, #1340)
 
 ## [0.31.0] - 2026-11-09
 
@@ -1754,7 +1801,9 @@ but never tagged or published (registry latest was still 0.8.5).
 
 See git history. 0.1.x predates this changelog and was iterated rapidly during the initial ISA + adapter bootstrap. The 0.2.0 entry above marks the first stable surface.
 
-[Unreleased]: https://github.com/the-metafactory/soma/compare/v0.30.0...HEAD
+[Unreleased]: https://github.com/the-metafactory/soma/compare/v0.32.0...HEAD
+[0.32.0]: https://github.com/the-metafactory/soma/compare/v0.31.0...v0.32.0
+[0.31.0]: https://github.com/the-metafactory/soma/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/the-metafactory/soma/compare/v0.29.3...v0.30.0
 [0.29.3]: https://github.com/the-metafactory/soma/compare/v0.29.2...v0.29.3
 [0.29.2]: https://github.com/the-metafactory/soma/compare/v0.29.1...v0.29.2
