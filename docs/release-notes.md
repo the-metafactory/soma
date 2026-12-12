@@ -5,6 +5,15 @@ lists every change. The
 [GitHub releases](https://github.com/the-metafactory/soma/releases) carry the
 tags.
 
+## 0.33.0
+
+[0.33.0](https://github.com/the-metafactory/soma/releases/tag/v0.33.0) adds
+a private, read-only project hierarchy. Run
+`soma goal projects --wording --soma-home /absolute/canonical/path` to
+inspect effective goals. Projects inherit goals from their primary parent.
+Other contributions leave inheritance unchanged. Check `coverage.projects`
+before using results and keep the JSON out of logs and shared events.
+
 ## 0.32.0
 
 [0.32.0](https://github.com/the-metafactory/soma/releases/tag/v0.32.0) adds
