@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { main, sideEffects, evaluateGate, summarize, verifyScored, type RunRecord, type AblationReport, type Worker, type WorkerInput, type Judge, type JudgeInput } from "../scripts/ablation";
+import { main, sideEffects, evaluateGate, summarize, verifyScored, parseVariant, type RunRecord, type AblationReport, type Worker, type WorkerInput, type Judge, type JudgeInput } from "../scripts/ablation";
 import { summary } from "./ablation-summary";
 import type { ProcessResult } from "../scripts/knowledge-eval-trial";
 
@@ -284,6 +284,71 @@ describe("gate verdict", () => {
     expect(spread.mean_score).toBe(0.5);
     expect(spread.stddev_score).toBeCloseTo(0.5, 5);
     expect(markdown).toContain(report.variants.find((variant) => variant.label === GUARDED)?.sha256 ?? "missing");
+  });
+});
+
+describe("verify a member directory", () => {
+  const sha = (text: string): string => new Bun.CryptoHasher("sha256").update(text).digest("hex");
+  const member = (inside = ""): string => {
+    const root = mkdtempSync(join(tmpdir(), "ablation-member-"));
+    dirs.push(root);
+    const dir = join(root, inside);
+    mkdirSync(join(dir, "references"), { recursive: true });
+    writeFileSync(join(dir, "SKILL.md"), "skill\n");
+    writeFileSync(join(dir, "references", "b.md"), "bee\n");
+    writeFileSync(join(dir, "references", "a.md"), "ay\n");
+    writeFileSync(join(dir, "arc-manifest.yaml"), "ignored\n");
+    return dir;
+  };
+  const scored = "skill\n\nay\n\nbee\n";
+  const check = async (dir: string, ref?: string, cwd = dir): Promise<number> => {
+    const out = outDir();
+    mkdirSync(out);
+    const reportPath = join(out, "report.json");
+    writeFileSync(reportPath, JSON.stringify({ variants: [{ label: "new", sha256: sha(scored) }] }));
+    return main(["verify", "--report", reportPath, "--variant", "new=" + (ref === undefined ? dir : "skills/m"), ...(ref === undefined ? [] : ["--ref", ref])], undefined, cwd);
+  };
+
+  test("reads MATCH for the concatenation the runner scores, MISMATCH once any markdown file changes", async () => {
+    const dir = member();
+    expect(parseVariant("new=" + dir, "/").text).toBe(scored);
+    expect(await check(dir)).toBe(0);
+    writeFileSync(join(dir, "references", "b.md"), "bee changed\n");
+    expect(await check(dir)).toBe(1);
+  });
+
+  test("with --ref it reads the member as committed, not as edited since", async () => {
+    const dir = member("skills/m");
+    const repo = join(dir, "..", "..");
+    const git = (...args: string[]): void => {
+      const run = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: repo });
+      expect(run.exitCode).toBe(0);
+    };
+    git("init", "-q");
+    git("add", ".");
+    git("commit", "-q", "-m", "member");
+    writeFileSync(join(dir, "references", "a.md"), "edited after commit\n");
+    expect(await check(dir, "HEAD", repo)).toBe(0);
+    expect(await check(dir)).toBe(1);
+  });
+
+  test("a symlinked markdown file is left out whether read from disk or from a ref", async () => {
+    const dir = member("skills/m");
+    const repo = join(dir, "..", "..");
+    symlinkSync(join(dir, "references", "a.md"), join(dir, "references", "link.md"));
+    expect(parseVariant("new=" + dir, "/").text).toBe(scored);
+    for (const args of [["init", "-q"], ["add", "."], ["commit", "-q", "-m", "member"]]) {
+      expect(Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: repo }).exitCode).toBe(0);
+    }
+    expect(await check(dir, "HEAD", repo)).toBe(0);
+  });
+
+  test("a directory without SKILL.md is refused, and a changed non-markdown file does not matter", async () => {
+    const dir = member();
+    writeFileSync(join(dir, "arc-manifest.yaml"), "changed\n");
+    expect(await check(dir)).toBe(0);
+    rmSync(join(dir, "SKILL.md"));
+    expect(await check(dir)).toBe(2);
   });
 });
 

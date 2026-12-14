@@ -23,7 +23,10 @@ bun run ablation --tasks tasks.json --rubric rubric.json \
   written by the author of the rewrite proves nothing, and the runner cannot
   check who wrote it; `confirmed_by` puts the claim in the report.
 - `--variant <label>=<file>` or `--variant none`, at least two. The file's
-  text is appended to the system prompt; `none` appends nothing. Routing is
+  text is appended to the system prompt; `none` appends nothing. A member
+  directory works in place of a file: its text is `SKILL.md`, then its other
+  `.md` files in order of relative path, each joined to the last by one
+  newline (dot directories, `node_modules` and symlinks are skipped). Routing is
   out of scope: the skill-routing eval covers whether a description is chosen.
 - `--repeats <n>` (default 3; one run per task cannot separate a real
   difference from judge noise, so lower it only for a smoke test), `--model` (default the knowledge eval's pinned
@@ -124,7 +127,10 @@ bun run ablation verify --report report.json --variant new=skills/<member>/SKILL
 `verify` hashes each named file and compares it with the sha256 the report
 recorded for that variant. With `--ref` the file is read as committed at that
 ref from the git repository in the current directory; without it, from the
-working tree. It prints `MATCH` or `MISMATCH` per variant and exits 0 when
+working tree. Name the member directory (`--variant new=skills/<member>`) when
+the scored text was the member's markdown concatenated: `verify` builds it the
+way the runner does, so unchanged text reads `MATCH` and an edit to any `.md`
+in the directory reads `MISMATCH`. A file path keeps hashing that one file. It prints `MATCH` or `MISMATCH` per variant and exits 0 when
 all match, 1 when any differs, 2 when refused (no such variant, no scored
 text, unreadable file). A gate refuses the merge on a mismatch: the text changed
 after it was scored, so the evidence no longer describes it.
