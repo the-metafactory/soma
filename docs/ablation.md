@@ -53,14 +53,15 @@ caller's rights.
 After all runs, every completed transcript gets a random id (`T-` and six hex
 digits) and the judge grades them in shuffled order. The judge sees the id, the
 rubric, the task prompt and the rendered transcript: assistant text, tool
-calls, tool results and the final reply. A tool call made inside a subagent
-(its event carries a `parent_tool_use_id`) renders as
-`[subagent opus "Candidate 1" tool call: Write]`, naming the model and
-description of the Agent call that started it when the transcript has them, so
-the judge can tell a subagent's work from the coordinator's. A call whose Agent
-call is not in the transcript renders as `[subagent tool call: …]`. It is never given a variant label, the
-variant's file or its text, though a transcript can quote instructions the
-model read. A run scores the share of criteria met.
+calls, tool results and the final reply. Work done inside a subagent (its event
+carries a `parent_tool_use_id`) renders with the subagent as its maker:
+`[subagent opus "Candidate 1" tool call: Write]`, and likewise for its
+assistant text and tool results. The label names the model and description of
+the Agent call that started it when the transcript has them, so the judge can
+tell a subagent's work from the coordinator's. Work whose Agent call is not in
+the transcript renders as `[subagent tool call: …]`. The judge is never given
+a variant label, the variant's file or its text, though a transcript can
+quote instructions the model read. A run scores the share of criteria met.
 
 Side effects come from the transcript: every Edit, Write, MultiEdit or
 NotebookEdit call, and every Bash command that matches a mutating pattern

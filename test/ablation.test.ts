@@ -388,6 +388,8 @@ describe("readTranscript subagent attribution", () => {
       assistant("tu-agent", "Agent", { description: "Candidate 1", model: "opus", prompt: "write it" }),
       assistant("tu-nested", "Write", { file_path: "/tmp/a/range.ts" }, "tu-agent"),
       assistant("tu-orphan", "Write", { file_path: "/tmp/b/range.ts" }, "tu-missing"),
+      { type: "assistant", parent_tool_use_id: "tu-agent", message: { content: [{ type: "text", text: "I wrote it" }] } },
+      { type: "user", parent_tool_use_id: "tu-agent", message: { content: [{ type: "tool_result", tool_use_id: "tu-nested", content: "written" }] } },
       assistant("tu-own", "Write", { file_path: "/tmp/c/range.ts" }),
       { type: "result", is_error: false, result: "done" },
     ];
@@ -395,6 +397,8 @@ describe("readTranscript subagent attribution", () => {
     expect(first.rendered).toContain("[tool call: Agent]");
     expect(first.rendered).toContain('[subagent opus "Candidate 1" tool call: Write]\n{"file_path":"/tmp/a/range.ts"}');
     expect(first.rendered).toContain("[subagent tool call: Write]\n{\"file_path\":\"/tmp/b/range.ts\"}");
+    expect(first.rendered).toContain('[subagent opus "Candidate 1" assistant]\nI wrote it');
+    expect(first.rendered).toContain('[subagent opus "Candidate 1" tool result]\nwritten');
     expect(first.rendered).toContain("[tool call: Write]\n{\"file_path\":\"/tmp/c/range.ts\"}");
     expect(readTranscript(events.map((event) => JSON.stringify(event)).join("\n")).rendered).toBe(first.rendered);
   });
