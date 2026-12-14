@@ -711,13 +711,27 @@ function scanMarkdown(text: string, isSkillFile: boolean, kinds: ReadonlySet<Ski
 }
 
 /**
- * The external commands a skill declares in the arc manifest next to its SKILL.md
- * (`depends_on.tools[].name`). No manifest declares none; a manifest that cannot be
+ * The arc manifest that speaks for a skill: the one next to its SKILL.md, or for a nested
+ * sub-skill without its own, the nearest ancestor member's. The climb stops at the first
+ * ancestor that is not a skill, so a pack-level manifest never declares for a member.
+ */
+function manifestFor(skillDir: string): string | null {
+  for (let dir = skillDir; ; dir = dirname(dir)) {
+    const path = join(dir, "arc-manifest.yaml");
+    if (statOrNull(path) !== null) return path;
+    const parent = dirname(dir);
+    if (parent === dir || statOrNull(join(parent, "SKILL.md")) === null) return null;
+  }
+}
+
+/**
+ * The external commands a skill declares in its arc manifest (`depends_on.tools[].name`),
+ * found by `manifestFor`. No manifest declares none; a manifest that cannot be
  * read or has a malformed `depends_on.tools` fails the check instead of reporting less.
  */
 function declaredCommands(skillDir: string): Set<string> {
-  const path = join(skillDir, "arc-manifest.yaml");
-  if (statOrNull(path) === null) return new Set();
+  const path = manifestFor(skillDir);
+  if (path === null) return new Set();
   let manifest: unknown;
   try {
     manifest = Bun.YAML.parse(readText(path));

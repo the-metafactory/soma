@@ -115,6 +115,13 @@ describe("soma skill check", () => {
     ]);
   });
 
+  test("a nested sub-skill without its own manifest uses the nearest ancestor skill's depends_on.tools, never a pack-level manifest", () => {
+    const report = checkSkills(join(DEAD, "nested"), { only: "dead-path", pathEnv: join(DEAD, "bin") });
+    expect(report.violations.map((violation) => [violation.file, violation.line, violation.detail])).toEqual([
+      ["parent/Sub/SKILL.md", 16, "command not on PATH: absent-cli"],
+    ]);
+  });
+
   test("a malformed depends_on.tools fails the dead-path check instead of skipping less or more", () => {
     const root = tempDir();
     cpSync(join(DEAD, "declared", "tools"), root, { recursive: true });
