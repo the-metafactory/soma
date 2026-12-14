@@ -59,7 +59,7 @@ function treeHash(dir: string): string {
 function summary(label: string, score: number | null, reasons: string[] = []): VariantSummary {
   return {
     label, source: null, sha256: null, status: score === null ? "could-not-run" : "scored", reasons, task_count: 1, run_count: 1,
-    mean_score: score, min_score: score, max_score: score, side_effect_count: 0, worker_tokens: 0, judge_tokens: 0, wall_ms: 0, cost_usd: 0,
+    mean_score: score, min_score: score, max_score: score, stddev_score: score === null ? null : 0, side_effect_count: 0, worker_tokens: 0, judge_tokens: 0, wall_ms: 0, cost_usd: 0,
   };
 }
 

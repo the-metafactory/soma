@@ -25,7 +25,8 @@ bun run ablation --tasks tasks.json --rubric rubric.json \
 - `--variant <label>=<file>` or `--variant none`, at least two. The file's
   text is appended to the system prompt; `none` appends nothing. Routing is
   out of scope: the skill-routing eval covers whether a description is chosen.
-- `--repeats <n>` (default 1), `--model` (default the knowledge eval's pinned
+- `--repeats <n>` (default 3; one run per task cannot separate a real
+  difference from judge noise, so lower it only for a smoke test), `--model` (default the knowledge eval's pinned
   Claude model), `--judge-model` (default `claude-opus-5-5`; it must differ
   from `--model`), `--timeout-ms`, `--judge-timeout-ms`, `--claude-bin`,
   `--keep` (copy each project directory into the output; a failed copy is
@@ -66,9 +67,9 @@ rest), as a warning.
 ## Report and exit code
 
 `report.json` and `report.md` hold, per variant: status, task and run count,
-mean, minimum and maximum score, side-effect count, worker and judge tokens,
+mean, standard deviation, minimum and maximum score, side-effect count, worker and judge tokens,
 wall time and cost in USD (from the CLI's `total_cost_usd`, `unmeasured` when
-absent). Per run: score, unmet criteria with the judge's note, and the side
+absent). It also records the sha256 of each variant's scored text. Per run: score, unmet criteria with the judge's note, and the side
 effects. Raw transcripts are under `transcripts/`.
 
 A variant is `scored` only when every one of its runs completed and was
@@ -78,9 +79,52 @@ verdict that does not cover every criterion, makes the variant
 when every variant scored, 1 when any is `could-not-run`, and 2 when the run
 is refused.
 
-The report gives no verdict. Three to five tasks catch a large regression, not
-a small one; read the per-run rows and the transcripts before promoting a
-variant.
+Three to five tasks catch a large regression, not a small one; read the
+per-run rows and the transcripts before promoting a variant.
+
+## The re-port gate
+
+A report whose variants are labelled `old`, `new` and `none` states a gate
+verdict. It is **PASS** only when every variant is `scored`, the mean of
+`new` is at least the mean of `old`, and the mean of `new` is above the mean
+of `none`. Anything else is **ESCALATE**, with the reason:
+
+- **regression**: `new` scored below `old`.
+- **no lift over none**: `new` did not score above `none`. A tie counts.
+- **ceiling**: every variant scored the maximum, so the task set cannot show
+  lift. It counts as no lift; harder tasks are needed before the rewrite can be
+  judged.
+- **not scored**: a variant is `could-not-run`, or one of the three labels is
+  missing.
+
+A report with other labels (for example the route-note review) shows
+`NOT-APPLICABLE`. The gate does not change the exit code; read the verdict in
+`report.md`. An ESCALATE goes to the principal, not around the gate.
+
+A tie at the ceiling and a gap smaller than the spread are not evidence. Quote
+the spread next to the means, and rerun with more `--repeats` when the gap is
+inside it.
+
+### Evidence a PR must quote
+
+- the gate verdict and its reasons;
+- per variant: mean score, run count and standard deviation (or min to max);
+- the sha256 of the scored `new` text, and the result of the check below;
+- cost in USD, when the report has it.
+
+### Checking the merged text is the scored text
+
+```sh
+bun run ablation verify --report report.json --variant new=skills/<member>/SKILL.md --ref HEAD
+```
+
+`verify` hashes each named file and compares it with the sha256 the report
+recorded for that variant. With `--ref` the file is read as committed at that
+ref from the git repository in the current directory; without it, from the
+working tree. It prints `MATCH` or `MISMATCH` per variant and exits 0 when
+all match, 1 when any differs, 2 when refused (no such variant, no scored
+text, unreadable file). A gate refuses the merge on a mismatch: the text changed
+after it was scored, so the evidence no longer describes it.
 
 ## Route-note review
 
