@@ -21,7 +21,7 @@
  * login, with the caller's rights.
  */
 
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
@@ -123,7 +123,32 @@ export function loadRubric(path: string): { rubric: Rubric; sha256: string } {
   return { rubric: value, sha256: digest };
 }
 
-/** "none", or "<label>=<file>" whose text is appended to the system prompt. */
+const MEMBER_ENTRY = "SKILL.md";
+
+/** The scored text of a member directory: SKILL.md first, then its other markdown files by relative path, joined by one newline. */
+export function memberText(files: readonly string[], read: (file: string) => string): string {
+  const ordered = [...files.filter((file) => file === MEMBER_ENTRY), ...files.filter((file) => file !== MEMBER_ENTRY).sort()];
+  return ordered.map(read).join("\n");
+}
+
+function markdownBelow(dir: string, prefix = ""): string[] {
+  const found: string[] = [];
+  for (const entry of readdirSync(join(dir, prefix), { withFileTypes: true })) {
+    if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+    const relative = prefix === "" ? entry.name : prefix + "/" + entry.name;
+    if (entry.isDirectory()) found.push(...markdownBelow(dir, relative));
+    else if (entry.isFile() && entry.name.endsWith(".md")) found.push(relative);
+  }
+  return found;
+}
+
+function directoryText(dir: string, what: string): string {
+  const files = markdownBelow(dir);
+  if (!files.includes(MEMBER_ENTRY)) throw new AblationUsageError(what + " has no " + MEMBER_ENTRY + ": " + dir + "; refusing to run");
+  return memberText(files, (file) => readRequired(join(dir, file), what));
+}
+
+/** "none", or "<label>=<file or member directory>" whose text is appended to the system prompt. */
 export function parseVariant(spec: string, cwd: string): Variant {
   if (spec === NO_INSTRUCTIONS) return { label: NO_INSTRUCTIONS, source: null, text: null, sha256: null };
   const at = spec.indexOf("=");
@@ -131,7 +156,7 @@ export function parseVariant(spec: string, cwd: string): Variant {
   const label = spec.slice(0, at);
   const source = resolve(cwd, spec.slice(at + 1));
   if (!SLUG.test(label) || label === NO_INSTRUCTIONS) throw new AblationUsageError("invalid variant label: " + label);
-  const text = readRequired(source, "variant " + label);
+  const text = existsSync(source) && statSync(source).isDirectory() ? directoryText(source, "variant " + label) : readRequired(source, "variant " + label);
   return { label, source, text, sha256: sha256(text) };
 }
 
@@ -917,9 +942,10 @@ export function parseArgs(argv: readonly string[], cwd: string = process.cwd(), 
 // ---------------------------------------------------------------------------
 
 export const VERIFY_USAGE =
-  "Usage: bun run ablation verify --report <report.json> --variant <label>=<file> [--variant ...] [--ref <git-ref>]\n" +
+  "Usage: bun run ablation verify --report <report.json> --variant <label>=<file or member directory> [--variant ...] [--ref <git-ref>]\n" +
   "  Hashes each file (or, with --ref, the file as committed at that ref, read from the git repository in the current directory)\n" +
-  "  and compares it with the sha256 the report recorded for that variant. Exit 0 when all match, 1 when any differs, 2 when refused.";
+  "  and compares it with the sha256 the report recorded for that variant. Exit 0 when all match, 1 when any differs, 2 when refused.\n" +
+  "  A directory is read as the runner reads it: SKILL.md, then its other .md files by path, joined by a newline.";
 
 export interface VerifyRow {
   label: string;
@@ -961,10 +987,20 @@ function verifyMain(argv: readonly string[], cwd: string): number {
   if (reportPath === undefined) throw new AblationUsageError("--report is required\n" + VERIFY_USAGE);
   const report = parseJsonFile(resolve(cwd, reportPath), "report", z.object({ variants: z.array(z.object({ label: z.string(), sha256: z.string().nullable() })) }));
   const readText = (file: string): string => {
-    if (ref === undefined) return readRequired(resolve(cwd, file), "file");
-    const shown = Bun.spawnSync(["git", "show", ref + ":" + file], { cwd });
-    if (shown.exitCode !== 0) throw new AblationUsageError("cannot read " + file + " at " + ref + ": " + shown.stderr.toString().trim());
-    return shown.stdout.toString();
+    if (ref === undefined) {
+      const path = resolve(cwd, file);
+      return existsSync(path) && statSync(path).isDirectory() ? directoryText(path, "member directory") : readRequired(path, "file");
+    }
+    const git = (...args: string[]): string => {
+      const shown = Bun.spawnSync(["git", ...args], { cwd });
+      if (shown.exitCode !== 0) throw new AblationUsageError("cannot read " + file + " at " + ref + ": " + shown.stderr.toString().trim());
+      return shown.stdout.toString();
+    };
+    if (git("cat-file", "-t", ref + ":" + file).trim() !== "tree") return git("show", ref + ":" + file);
+    const root = file.replace(/\/+$/, "");
+    const files = git("ls-tree", "-r", "--name-only", ref, "--", root).split("\n").filter((name) => name.startsWith(root + "/")).map((name) => name.slice(root.length + 1)).filter((name) => name.endsWith(".md") && !name.split("/").some((part) => part.startsWith(".") || part === "node_modules"));
+    if (!files.includes(MEMBER_ENTRY)) throw new AblationUsageError(file + " at " + ref + " has no " + MEMBER_ENTRY);
+    return memberText(files, (name) => git("show", ref + ":" + root + "/" + name));
   };
   const rows = verifyScored(report.value as Pick<AblationReport, "variants">, specs, readText);
   for (const row of rows) {
