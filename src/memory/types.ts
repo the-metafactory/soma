@@ -557,6 +557,25 @@ export interface SomaMemoryConsolidateResult {
   indexPath: string;
 }
 
+export interface SomaMemoryReportOptions {
+  homeDir?: string;
+  somaHome?: string;
+  now?: Date;
+  /** Output file. Relative paths resolve against the caller's directory. Default `soma-memory-report.html`. */
+  out?: string;
+  /** The CLI's own renderings, so the report shows exactly what the commands print. */
+  format: {
+    audit: (result: SomaMemoryAuditResult) => string;
+    consolidate: (result: SomaMemoryConsolidateResult) => string;
+  };
+}
+
+export interface SomaMemoryReportResult {
+  path: string;
+  durableNotes: number;
+  digests: number;
+}
+
 // Memory subsystem M7 (audit). Plan v2 §M7: a DETERMINISTIC health check over the
 // on-disk memory tree — no LLM, no sentiment, only filesystem ground-truth probes.
 // Read-only: it mutates nothing and appends no event. The CLI exits NON-ZERO when
