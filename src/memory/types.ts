@@ -557,13 +557,6 @@ export interface SomaMemoryConsolidateResult {
   indexPath: string;
 }
 
-// Memory subsystem M7 (audit). Plan v2 §M7: a DETERMINISTIC health check over the
-// on-disk memory tree — no LLM, no sentiment, only filesystem ground-truth probes.
-// Read-only: it mutates nothing and appends no event. The CLI exits NON-ZERO when
-// `healthy` is false — any health-gating probe failing: an abnormal note root
-// (root-integrity), a schema-invalid note, a stale INDEX, or a stuck home-replication
-// clone (home-replication) — so it can gate CI /
-// a pre-consolidation check.
 export interface SomaMemoryReportOptions {
   homeDir?: string;
   somaHome?: string;
@@ -583,6 +576,13 @@ export interface SomaMemoryReportResult {
   digests: number;
 }
 
+// Memory subsystem M7 (audit). Plan v2 §M7: a DETERMINISTIC health check over the
+// on-disk memory tree — no LLM, no sentiment, only filesystem ground-truth probes.
+// Read-only: it mutates nothing and appends no event. The CLI exits NON-ZERO when
+// `healthy` is false — any health-gating probe failing: an abnormal note root
+// (root-integrity), a schema-invalid note, a stale INDEX, or a stuck home-replication
+// clone (home-replication) — so it can gate CI /
+// a pre-consolidation check.
 export interface SomaMemoryAuditOptions {
   homeDir?: string;
   somaHome?: string;

@@ -246,7 +246,7 @@ test("--out inside the memory tree is refused, directly or through a symlinked p
     await symlink(join(somaHome, "memory/semantic"), join(dir, "alias"));
     const before = await snapshot(somaHome);
     for (const out of [join(somaHome, "memory/INDEX.md"), join(somaHome, "memory/new/report.html"), join(dir, "alias/hostile.md")]) {
-      expect(writeMemoryReport({ somaHome, now: NOW, out, format: FORMAT })).rejects.toThrow("outside the memory tree");
+      await expect(writeMemoryReport({ somaHome, now: NOW, out, format: FORMAT })).rejects.toThrow("outside the memory tree");
     }
     expect(await snapshot(somaHome)).toEqual(before);
   });

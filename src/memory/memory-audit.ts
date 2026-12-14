@@ -95,23 +95,32 @@ async function classifyIndex(path: string): Promise<{ kind: "absent" | "symlink"
   return { kind: "file", mtimeMs: info.mtimeMs };
 }
 
+/** The note directories that make up the corpus. A new note root is added here only. */
+function memoryCorpusDirs(paths: SomaPaths): { durable: string[]; sessions: string; actions: string; archive: string } {
+  return {
+    durable: [paths.semantic(), paths.procedural()],
+    sessions: paths.episodic("sessions"),
+    actions: paths.episodic("actions"),
+    archive: paths.archive(),
+  };
+}
+
 /**
  * Every note file in the tree (durable + episodic + archive), parsed. The one
  * corpus definition behind the audit's counts, shared with `soma memory report`
  * so the two cannot disagree.
  */
-export async function scanMemoryTree(paths: SomaPaths): Promise<{
+async function scanMemoryTree(paths: SomaPaths): Promise<{
   durableFiles: string[];
   sessionFiles: string[];
   actionFiles: string[];
   archiveFiles: string[];
   parsed: { path: string; note: SomaMemoryNote | undefined }[];
 }> {
-  const durableFiles = (await Promise.all([paths.semantic(), paths.procedural()].map(listRealMarkdownFilesRec))).flat();
-  const [sessionFiles, actionFiles] = await Promise.all(
-    [paths.episodic("sessions"), paths.episodic("actions")].map(listRealMarkdownFilesRec),
-  );
-  const archiveFiles = await listRealMarkdownFilesRec(paths.archive());
+  const dirs = memoryCorpusDirs(paths);
+  const durableFiles = (await Promise.all(dirs.durable.map(listRealMarkdownFilesRec))).flat();
+  const [sessionFiles, actionFiles] = await Promise.all([dirs.sessions, dirs.actions].map(listRealMarkdownFilesRec));
+  const archiveFiles = await listRealMarkdownFilesRec(dirs.archive);
   const parsed = await runBoundedConcurrent(
     [...durableFiles, ...sessionFiles, ...actionFiles, ...archiveFiles],
     async (path) => ({ path, note: await parseFile(path) }),
@@ -121,19 +130,26 @@ export async function scanMemoryTree(paths: SomaPaths): Promise<{
 }
 
 export async function auditMemory(options: SomaMemoryAuditOptions = {}): Promise<SomaMemoryAuditResult> {
+  return (await auditMemoryTree(options)).audit;
+}
+
+/** The audit plus the notes it parsed, so `soma memory report` reads the tree once. */
+export async function auditMemoryTree(options: SomaMemoryAuditOptions): Promise<{
+  audit: SomaMemoryAuditResult;
+  parsed: { path: string; note: SomaMemoryNote | undefined }[];
+}> {
   const paths = createPaths(options);
   const somaHome = paths.root();
   const probes: SomaMemoryAuditProbe[] = [];
 
-  const durableDirs = [paths.semantic(), paths.procedural()];
-  const episodicDirs = [paths.episodic("sessions"), paths.episodic("actions")];
-  const archiveDir = paths.archive();
+  const dirs = memoryCorpusDirs(paths);
+  const archiveDir = dirs.archive;
 
   // Root integrity GATES health FIRST: a present-but-abnormal root (a symlink or
   // non-directory where a real note dir belongs) makes the corpus inaccessible/
   // untrusted — the walk skips it, so without this the tree would fail OPEN as
   // "empty and healthy". A missing root is genuinely empty and fine.
-  const rootDirs = [...durableDirs, ...episodicDirs, archiveDir, paths.episodic("digests")];
+  const rootDirs = [...dirs.durable, dirs.sessions, dirs.actions, archiveDir, paths.episodic("digests")];
   const treeIntegrity = await probeTreeIntegrity(rootDirs, somaHome);
 
   const { durableFiles, sessionFiles, actionFiles, parsed } = await scanMemoryTree(paths);
@@ -167,7 +183,7 @@ export async function auditMemory(options: SomaMemoryAuditOptions = {}): Promise
   // Single source of truth: healthy iff every HEALTH-GATING probe is ok. The
   // informational probes carry gatesHealth:false and never affect this.
   const healthy = probes.every((p) => !p.gatesHealth || p.ok);
-  return {
+  const audit: SomaMemoryAuditResult = {
     somaHome,
     healthy,
     notesByType: schema.notesByType,
@@ -179,6 +195,7 @@ export async function auditMemory(options: SomaMemoryAuditOptions = {}): Promise
     retrieval: journal.retrieval,
     probes,
   };
+  return { audit, parsed };
 }
 
 /**

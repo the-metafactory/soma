@@ -68,6 +68,6 @@ soma memory report [--out <path>]
 ```
 
 Writes one self-contained, read-only HTML page: overview counts and audit probes,
-durable notes, session and action digests, and the consolidate dry run. The file
-holds note text, so keep it local. Return the printed path; the command never
+durable notes, session and action digests, the consolidate dry run and the audit
+output. The file holds note text, so keep it local. Return the printed path; the command never
 opens or uploads it.

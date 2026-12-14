@@ -2,7 +2,7 @@ import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { createPaths, invocationCwd, isFsUtilsEnoent as isEnoent, isInsidePath } from "../core/index";
 import { parseTelemetryEventLine, somaMemoryEventsPath, streamEventLines } from "../events/index";
-import { auditMemory, scanMemoryTree } from "./memory-audit";
+import { auditMemoryTree } from "./memory-audit";
 import { consolidateMemory } from "./memory-consolidate";
 import { memoryIndexPath } from "./memory-index";
 import { NOFOLLOW_READ } from "./memory-journal";
@@ -15,7 +15,7 @@ import type { SomaMemoryNote, SomaMemoryReportOptions, SomaMemoryReportResult } 
  * file, and refuses an output path inside `memory/` (invariant M2).
  */
 
-export type ReportNoteStatus = "superseded" | "quarantined" | "stale" | "active";
+type ReportNoteStatus = "superseded" | "quarantined" | "stale" | "active";
 
 interface ReportNoteBase {
   id: string;
@@ -123,12 +123,12 @@ function monthlyWrites(notes: ReportDurableNote[], digests: ReportDigest[]): Mem
   }
 }
 
-export async function collectMemoryReport(options: SomaMemoryReportOptions): Promise<MemoryReportData> {
+async function collectMemoryReport(options: SomaMemoryReportOptions): Promise<MemoryReportData> {
   const paths = createPaths(options);
   const somaHome = paths.root();
   const now = options.now ?? new Date();
 
-  const audit = await auditMemory({ somaHome, now });
+  const { audit, parsed } = await auditMemoryTree({ somaHome, now });
   let consolidate: string;
   try {
     consolidate = options.format.consolidate(await consolidateMemory({ somaHome, now, dryRun: true }));
@@ -136,9 +136,7 @@ export async function collectMemoryReport(options: SomaMemoryReportOptions): Pro
     // The plan refuses some unhealthy trees; the report exists to show those.
     consolidate = `consolidate dry run failed: ${error instanceof Error ? error.message : String(error)}`;
   }
-  const { parsed } = await scanMemoryTree(paths);
-  const indexed = await indexedIds(somaHome);
-  const closedBy = await replacements(somaHome);
+  const [indexed, closedBy] = await Promise.all([indexedIds(somaHome), replacements(somaHome)]);
   const archiveRoot = paths.archive();
   const actionRoots = [paths.episodic("actions"), paths.archive("episodic", "actions")];
 
