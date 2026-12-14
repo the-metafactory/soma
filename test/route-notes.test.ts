@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runAblation, type AblationOptions, type AblationReport, type VariantSummary, type Worker, type Judge } from "../scripts/ablation";
+import { summary } from "./ablation-summary";
+import { runAblation, type AblationOptions, type AblationReport, type Worker, type Judge } from "../scripts/ablation";
 import { WITHOUT_NOTES, WITH_NOTES, main, routeNoteNamesModel, routeNoteSections, withoutSections, type Ablate, type RouteNoteProposal } from "../scripts/route-notes";
 
 const MODEL = "acme-small-2";
@@ -56,13 +57,6 @@ function treeHash(dir: string): string {
   return hash.digest("hex");
 }
 
-function summary(label: string, score: number | null, reasons: string[] = []): VariantSummary {
-  return {
-    label, source: null, sha256: null, status: score === null ? "could-not-run" : "scored", reasons, task_count: 1, run_count: 1,
-    mean_score: score, min_score: score, max_score: score, side_effect_count: 0, worker_tokens: 0, judge_tokens: 0, wall_ms: 0, cost_usd: 0,
-  };
-}
-
 /** Scores a variant 1 unless it is the helps skill without its note; NOTE-BROKEN fails the run and NOTE-THROWN throws. */
 function stubAblate(): Ablate & { calls: AblationOptions[] } {
   const calls: AblationOptions[] = [];
@@ -74,7 +68,7 @@ function stubAblate(): Ablate & { calls: AblationOptions[] } {
     mkdirSync(options.out, { recursive: true });
     const score = (text: string): number => (withText.includes("NOTE-HELPS") && !text.includes("NOTE-HELPS") ? 0.5 : 1);
     const variants = withText.includes("NOTE-BROKEN")
-      ? [summary(WITH_NOTES, 1), summary(WITHOUT_NOTES, null, ["one #1: worker exited 1"])]
+      ? [summary(WITH_NOTES, 1), summary(WITHOUT_NOTES, null, { reasons: ["one #1: worker exited 1"] })]
       : [summary(WITH_NOTES, score(withText)), summary(WITHOUT_NOTES, score(withoutText))];
     return Promise.resolve({ variants } as AblationReport);
   };

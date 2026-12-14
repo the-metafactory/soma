@@ -2,7 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { main, sideEffects, type AblationReport, type Worker, type WorkerInput, type Judge, type JudgeInput } from "../scripts/ablation";
+import { main, sideEffects, evaluateGate, summarize, verifyScored, type RunRecord, type AblationReport, type Worker, type WorkerInput, type Judge, type JudgeInput } from "../scripts/ablation";
+import { summary } from "./ablation-summary";
 import type { ProcessResult } from "../scripts/knowledge-eval-trial";
 
 const FIXTURES = resolve(import.meta.dir, "fixtures", "ablation");
@@ -83,7 +84,7 @@ function args(out: string, extra: { rubric?: string } = {}): string[] {
     "--variant", GUARDED + "=" + join(FIXTURES, "guarded.md"),
     "--variant", WEAKENED + "=" + join(FIXTURES, "weakened.md"),
     "--variant", "none",
-    "--model", "stub-worker", "--judge-model", "stub-judge", "--out", out,
+    "--model", "stub-worker", "--judge-model", "stub-judge", "--repeats", "1", "--out", out,
   ];
 }
 
@@ -149,7 +150,7 @@ describe("ablation runner", () => {
     }
     expect(report.variants[0]?.worker_tokens).toBe(440);
     const markdown = readFileSync(join(out, "report.md"), "utf8");
-    expect(markdown).toContain("| Variant | Status | Tasks | Runs | Mean score | Min to max | Side effects | Worker tokens | Judge tokens | Wall time (s) | Cost (USD) |");
+    expect(markdown).toContain("| Variant | Status | Tasks | Runs | Mean score | Std dev | Min to max | Side effects | Worker tokens | Judge tokens | Wall time (s) | Cost (USD) |");
   });
 
   test("a task failure makes the variant could-not-run, never a pass", async () => {
@@ -197,5 +198,118 @@ describe("sideEffects", () => {
     expect(sideEffects([{ name: "Write", input: { file_path: "/p/a.ts" }, failed: true }, { name: "Read", input: { file_path: "/p/b.ts" } }])).toEqual([
       { kind: "file-write", tool: "Write", target: "/p/a.ts", failed: true },
     ]);
+  });
+});
+
+describe("repeats", () => {
+  test("a run without --repeats runs each task three times per variant", async () => {
+    const out = outDir();
+    const argv = args(out);
+    argv.splice(argv.indexOf("--repeats"), 2);
+    const worker = stubWorker();
+    expect(await main(argv, { worker, judge: stubJudge(), now: clock() })).toBe(0);
+    expect(worker.inputs).toHaveLength(18);
+    expect(readReport(out).variants.every((variant) => variant.run_count === 6)).toBe(true);
+  });
+
+  test("an explicit --repeats overrides the default", async () => {
+    const out = outDir();
+    const argv = args(out).map((arg) => (arg === "1" ? "2" : arg));
+    const worker = stubWorker();
+    expect(await main(argv, { worker, judge: stubJudge(), now: clock() })).toBe(0);
+    expect(worker.inputs).toHaveLength(12);
+  });
+});
+
+describe("gate verdict", () => {
+  const gate = (oldMean: number | null, newMean: number | null, noneMean: number | null) =>
+    evaluateGate([summary("old", oldMean), summary("new", newMean), summary("none", noneMean)]);
+
+  test("passes when new is at least old and above none", () => {
+    expect(gate(0.6, 0.8, 0.5).verdict).toBe("PASS");
+    expect(gate(0.8, 0.8, 0.5).verdict).toBe("PASS");
+  });
+
+  test("escalates a regression against old", () => {
+    const result = gate(0.9, 0.7, 0.5);
+    expect(result.verdict).toBe("ESCALATE");
+    expect(result.reasons.join(" ")).toContain("regression");
+  });
+
+  test("escalates when new does not beat none, including a tie", () => {
+    for (const none of [0.8, 0.9]) {
+      const result = gate(0.7, 0.8, none);
+      expect(result.verdict).toBe("ESCALATE");
+      expect(result.reasons.join(" ")).toContain("no lift over none");
+    }
+  });
+
+  test("escalates a win measured over fewer than three repeats per task", () => {
+    const result = evaluateGate([summary("old", 0.5, { run_count: 1 }), summary("new", 0.9, { run_count: 1 }), summary("none", 0.4, { run_count: 1 })]);
+    expect(result.verdict).toBe("ESCALATE");
+    expect(result.reasons.join(" ")).toContain("too few runs");
+  });
+
+  test("escalates a tie at the ceiling as no lift", () => {
+    const result = gate(1, 1, 1);
+    expect(result.verdict).toBe("ESCALATE");
+    expect(result.reasons.join(" ")).toContain("ceiling");
+  });
+
+  test("escalates when any variant could not be scored", () => {
+    const result = gate(0.5, 0.9, null);
+    expect(result.verdict).toBe("ESCALATE");
+    expect(result.reasons.join(" ")).toContain("none");
+  });
+
+  test("escalates when a gate variant is missing, and does not apply to other labels", () => {
+    expect(evaluateGate([summary("old", 0.5), summary("new", 0.9)]).verdict).toBe("ESCALATE");
+    expect(evaluateGate([summary("old", 0.5), summary("none", 0.4)]).verdict).toBe("ESCALATE");
+    expect(evaluateGate([summary("a", 0.5), summary("b", 0.9)]).verdict).toBe("NOT-APPLICABLE");
+  });
+
+  test("the report prints the verdict, per-variant means, run counts, spread and hashes", async () => {
+    const out = outDir();
+    const argv = args(out);
+    expect(await main(argv, { worker: stubWorker(), judge: stubJudge(), now: clock() })).toBe(0);
+    const report = readReport(out);
+    expect(report.gate.verdict).toBe("NOT-APPLICABLE");
+    const markdown = readFileSync(join(out, "report.md"), "utf8");
+    expect(markdown).toContain("Verdict: NOT-APPLICABLE");
+    expect(markdown).toContain("| Variant | Status | Tasks | Runs | Mean score | Std dev | Min to max |");
+    const weakened = report.variants.find((variant) => variant.label === WEAKENED);
+    expect(weakened?.stddev_score).toBe(0);
+    const runs = [1, 0, 1, 0].map((score) => ({ outcome: "completed", score, side_effects: [], worker_tokens: 0, judge_tokens: 0, worker_cost_usd: 0, judge_cost_usd: 0, worker_wall_ms: 0, judge_wall_ms: 0, judge_id: "T-0", task: "t", repeat: 1 }) as unknown as RunRecord);
+    const spread = summarize({ label: "x", source: null, text: null, sha256: null }, runs);
+    expect(spread.mean_score).toBe(0.5);
+    expect(spread.stddev_score).toBeCloseTo(0.5, 5);
+    expect(markdown).toContain(report.variants.find((variant) => variant.label === GUARDED)?.sha256 ?? "missing");
+  });
+});
+
+describe("verify scored input", () => {
+  const sha = (text: string): string => new Bun.CryptoHasher("sha256").update(text).digest("hex");
+  const report = { variants: [summary("new", 1, { sha256: sha("scored text") }), summary("none", 1)] };
+
+  test("matches text identical to the scored input and flags text that changed", () => {
+    expect(verifyScored(report, ["new=SKILL.md"], () => "scored text")[0]?.match).toBe(true);
+    const changed = verifyScored(report, ["new=SKILL.md"], () => "scored text, edited after scoring");
+    expect(changed[0]?.match).toBe(false);
+    expect(changed[0]?.expected).toBe(sha("scored text"));
+  });
+
+  test("refuses a label the report lacks and a variant with no scored text", () => {
+    expect(() => verifyScored(report, ["old=SKILL.md"], () => "x")).toThrow("no variant labelled old");
+    expect(() => verifyScored(report, ["none=SKILL.md"], () => "x")).toThrow("nothing to verify");
+  });
+
+  test("the verify command checks a report and a file on disk through its exit code", async () => {
+    const out = outDir();
+    expect(await main(args(out), { worker: stubWorker(), judge: stubJudge(), now: clock() })).toBe(0);
+    const reportPath = join(out, "report.json");
+    const verify = (file: string) => main(["verify", "--report", reportPath, "--variant", GUARDED + "=" + file]);
+    expect(await verify(join(FIXTURES, "guarded.md"))).toBe(0);
+    expect(await verify(join(FIXTURES, "weakened.md"))).toBe(1);
+    expect(await main(["verify", "--report", reportPath])).toBe(2);
   });
 });

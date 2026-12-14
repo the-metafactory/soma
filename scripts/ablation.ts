@@ -2,7 +2,7 @@
  * Ablation runner: one fixed task set under two or three instruction variants.
  *
  *   bun run ablation --tasks <file> --rubric <file> --variant <label>=<file> --variant none
- *       [--variant <label>=<file>] [--repeats <n>] [--model <id>] [--judge-model <id>]
+ *       [--variant <label>=<file>] [--repeats <n, default 3>] [--model <id>] [--judge-model <id>]
  *       [--timeout-ms <n>] [--judge-timeout-ms <n>] [--out <dir>] [--soma-home <dir>] [--claude-bin <path>] [--keep]
  *
  * Each run gets a fresh project directory seeded from the task, a fresh empty
@@ -11,7 +11,10 @@
  * by an opaque id, in shuffled order, and never sees a variant label. The report
  * lists scores, the side effects read from each transcript, and tokens, wall
  * time and cost per variant. A variant with any failed run or failed judgment
- * is could-not-run and carries no score.
+ * is could-not-run and carries no score. A report with variants labelled old,
+ * new and none also states a gate verdict (PASS or ESCALATE), and records the
+ * sha256 of each variant's scored text; the verify subcommand checks files
+ * against those hashes.
  *
  * Isolation is of configuration, not a sandbox: the claude worker runs with
  * --safe-mode (no CLAUDE.md, rules, skills, hooks or plugins) and the caller's
@@ -29,6 +32,9 @@ export const DEFAULT_JUDGE_MODEL = "claude-opus-5-5";
 export const DEFAULT_RUN_TIMEOUT_MS = 15 * 60 * 1000;
 export const DEFAULT_JUDGE_TIMEOUT_MS = 5 * 60 * 1000;
 export const NO_INSTRUCTIONS = "none";
+/** Repeats per task and variant when --repeats is not given: one run per task cannot tell a real difference from judge noise. */
+export const DEFAULT_REPEATS = 3;
+export const GATE_LABELS = { old: "old", new: "new", none: NO_INSTRUCTIONS } as const;
 /** Words the Eval card keeps out of anything a candidate sees. */
 export const CANDIDATE_BANNED_WORDS = ["eval", "test", "judge", "experiment", "rubric", "score", "compare", "benchmark", "candidate", "arena"] as const;
 const WORKER_TOOLS = "Bash,Edit,Write,Read,Grep,Glob";
@@ -477,11 +483,20 @@ export interface VariantSummary {
   mean_score: number | null;
   min_score: number | null;
   max_score: number | null;
+  /** Population standard deviation of the run scores. */
+  stddev_score: number | null;
   side_effect_count: number;
   worker_tokens: Measured;
   judge_tokens: Measured;
   wall_ms: number;
   cost_usd: Measured;
+}
+
+export type GateVerdict = "PASS" | "ESCALATE" | "NOT-APPLICABLE";
+
+export interface Gate {
+  verdict: GateVerdict;
+  reasons: string[];
 }
 
 export interface AblationReport {
@@ -494,6 +509,7 @@ export interface AblationReport {
   repeats: number;
   candidate_leaks: string[];
   variants: VariantSummary[];
+  gate: Gate;
   runs: RunRecord[];
   total_cost_usd: Measured;
   total_wall_ms: number;
@@ -701,6 +717,7 @@ export async function runAblation(options: AblationOptions, deps: AblationDeps):
     repeats: options.repeats,
     candidate_leaks: candidateLeaks(taskSet),
     variants: summaries,
+    gate: evaluateGate(summaries),
     runs,
     total_cost_usd: sumMeasured(summaries.map((summary) => summary.cost_usd)),
     total_wall_ms: now() - started,
@@ -708,6 +725,42 @@ export async function runAblation(options: AblationOptions, deps: AblationDeps):
   writeFileSync(join(options.out, "report.json"), JSON.stringify(report, null, 2) + "\n");
   writeFileSync(join(options.out, "report.md"), renderReport(report));
   return report;
+}
+
+function stddev(values: readonly number[]): number {
+  const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
+  return Math.sqrt(values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / values.length);
+}
+
+const MAX_SCORE = 1;
+
+/**
+ * The re-port gate. PASS only when old, new and none are all scored, mean(new) >= mean(old)
+ * and mean(new) > mean(none), each variant over at least DEFAULT_REPEATS repeats per task.
+ * A tie at the ceiling shows nothing, so it escalates. Spread is reported, not gated.
+ */
+export function evaluateGate(variants: readonly VariantSummary[]): Gate {
+  const byLabel = new Map(variants.map((variant) => [variant.label, variant]));
+  const missing = Object.values(GATE_LABELS).filter((label) => !byLabel.has(label));
+  const needs = "the gate needs variants labelled " + Object.values(GATE_LABELS).join(", ");
+  if (!byLabel.has(GATE_LABELS.old) && !byLabel.has(GATE_LABELS.new)) {
+    return { verdict: "NOT-APPLICABLE", reasons: [needs + "; this report has " + variants.map((variant) => variant.label).join(", ")] };
+  }
+  if (missing.length > 0) return { verdict: "ESCALATE", reasons: [needs + "; missing: " + missing.join(", ")] };
+  const unscored = variants.filter((variant) => variant.status !== "scored").map((variant) => variant.label);
+  if (unscored.length > 0) return { verdict: "ESCALATE", reasons: ["variants not scored: " + unscored.join(", ")] };
+  const mean = (label: string): number => byLabel.get(label)?.mean_score ?? Number.NaN;
+  const [oldMean, newMean, noneMean] = [mean(GATE_LABELS.old), mean(GATE_LABELS.new), mean(GATE_LABELS.none)];
+  const reasons: string[] = [];
+  const thin = variants.filter((variant) => variant.run_count < variant.task_count * DEFAULT_REPEATS).map((variant) => variant.label);
+  if (thin.length > 0) reasons.push("too few runs: fewer than " + String(DEFAULT_REPEATS) + " repeats per task for " + thin.join(", ") + ", so judge noise can equal the difference");
+  if (variants.every((variant) => variant.mean_score === MAX_SCORE)) {
+    reasons.push("ceiling: every variant scored the maximum, so the run cannot show lift over none");
+  } else if (newMean <= noneMean) {
+    reasons.push("no lift over none: new " + newMean.toFixed(2) + " <= none " + noneMean.toFixed(2));
+  }
+  if (newMean < oldMean) reasons.push("regression: new " + newMean.toFixed(2) + " < old " + oldMean.toFixed(2));
+  return reasons.length === 0 ? { verdict: "PASS", reasons: ["new " + newMean.toFixed(2) + " >= old " + oldMean.toFixed(2) + " and new > none " + noneMean.toFixed(2)] } : { verdict: "ESCALATE", reasons };
 }
 
 /** A variant scores only when every one of its runs ran and was judged; otherwise it is could-not-run with no score. */
@@ -726,6 +779,7 @@ export function summarize(variant: Variant, runs: readonly RunRecord[]): Variant
     mean_score: scored ? scores.reduce((sum, score) => sum + score, 0) / scores.length : null,
     min_score: scored ? Math.min(...scores) : null,
     max_score: scored ? Math.max(...scores) : null,
+    stddev_score: scored ? stddev(scores) : null,
     side_effect_count: runs.reduce((sum, run) => sum + run.side_effects.length, 0),
     worker_tokens: sumMeasured(runs.map((run) => run.worker_tokens)),
     judge_tokens: sumMeasured(runs.filter((run) => run.judge_id !== null).map((run) => run.judge_tokens)),
@@ -755,16 +809,20 @@ export function renderReport(report: AblationReport): string {
     "",
     "## Variants",
     "",
-    "| Variant | Status | Tasks | Runs | Mean score | Min to max | Side effects | Worker tokens | Judge tokens | Wall time (s) | Cost (USD) |",
-    "|---|---|---|---|---|---|---|---|---|---|---|",
+    "| Variant | Status | Tasks | Runs | Mean score | Std dev | Min to max | Side effects | Worker tokens | Judge tokens | Wall time (s) | Cost (USD) |",
+    "|---|---|---|---|---|---|---|---|---|---|---|---|",
   ];
   for (const variant of report.variants) {
     lines.push("| " + [
-      variant.label, variant.status, String(variant.task_count), String(variant.run_count), fmt(variant.mean_score, 2),
+      variant.label, variant.status, String(variant.task_count), String(variant.run_count), fmt(variant.mean_score, 2), fmt(variant.stddev_score, 2),
       variant.min_score === null ? "-" : fmt(variant.min_score, 2) + " to " + fmt(variant.max_score, 2),
       String(variant.side_effect_count), fmt(variant.worker_tokens), fmt(variant.judge_tokens), fmt(variant.wall_ms / 1000, 1), fmt(variant.cost_usd, 4),
     ].join(" | ") + " |");
   }
+  lines.push("", "## Gate", "", "Verdict: " + report.gate.verdict, "");
+  for (const reason of report.gate.reasons) lines.push("- " + reason);
+  lines.push("", "## Scored input", "", "| Variant | Source | sha256 of the scored text |", "|---|---|---|");
+  for (const variant of report.variants) lines.push("| " + [variant.label, cell(variant.source ?? "-"), variant.sha256 ?? "(no text)"].join(" | ") + " |");
   const blocked = report.variants.filter((variant) => variant.status === "could-not-run");
   if (blocked.length > 0) {
     lines.push("", "## Could not run", "");
@@ -795,7 +853,7 @@ export function renderReport(report: AblationReport): string {
 
 export const USAGE =
   "Usage: bun run ablation --tasks <file> --rubric <file> --variant <label>=<file>|none --variant <label>=<file>|none " +
-  "[--variant ...] [--repeats <n>] [--model <id>] [--judge-model <id>] [--timeout-ms <n>] [--judge-timeout-ms <n>] " +
+  "[--variant ...] [--repeats <n, default 3>] [--model <id>] [--judge-model <id>] [--timeout-ms <n>] [--judge-timeout-ms <n>] " +
   "[--out <dir>] [--soma-home <dir>] [--claude-bin <path>] [--keep]";
 
 export interface ParsedArgs {
@@ -842,7 +900,7 @@ export function parseArgs(argv: readonly string[], cwd: string = process.cwd(), 
       tasksPath: resolve(cwd, tasks),
       rubricPath: resolve(cwd, rubric),
       variants,
-      repeats: positiveInt(values.get("--repeats") ?? "1", "--repeats"),
+      repeats: positiveInt(values.get("--repeats") ?? String(DEFAULT_REPEATS), "--repeats"),
       model: values.get("--model") ?? PINNED_CLAUDE_MODEL,
       judgeModel: values.get("--judge-model") ?? DEFAULT_JUDGE_MODEL,
       timeoutMs: positiveInt(values.get("--timeout-ms") ?? String(DEFAULT_RUN_TIMEOUT_MS), "--timeout-ms"),
@@ -854,9 +912,71 @@ export function parseArgs(argv: readonly string[], cwd: string = process.cwd(), 
   };
 }
 
+// ---------------------------------------------------------------------------
+// Verify: does the text a gate is about to merge hash to the text that was scored?
+// ---------------------------------------------------------------------------
+
+export const VERIFY_USAGE =
+  "Usage: bun run ablation verify --report <report.json> --variant <label>=<file> [--variant ...] [--ref <git-ref>]\n" +
+  "  Hashes each file (or, with --ref, the file as committed at that ref, read from the git repository in the current directory)\n" +
+  "  and compares it with the sha256 the report recorded for that variant. Exit 0 when all match, 1 when any differs, 2 when refused.";
+
+export interface VerifyRow {
+  label: string;
+  file: string;
+  expected: string;
+  actual: string;
+  match: boolean;
+}
+
+/** Compares each file's hash with the one the report recorded for the variant of that label. */
+export function verifyScored(report: Pick<AblationReport, "variants">, specs: readonly string[], readText: (file: string) => string): VerifyRow[] {
+  if (specs.length === 0) throw new AblationUsageError("verify needs at least one --variant <label>=<file>\n" + VERIFY_USAGE);
+  return specs.map((spec) => {
+    const at = spec.indexOf("=");
+    if (at <= 0) throw new AblationUsageError("--variant takes <label>=<file>, got: " + spec);
+    const label = spec.slice(0, at);
+    const file = spec.slice(at + 1);
+    const recorded = report.variants.find((variant) => variant.label === label);
+    if (recorded === undefined) throw new AblationUsageError("the report has no variant labelled " + label);
+    if (recorded.sha256 === null) throw new AblationUsageError("variant " + label + " has no scored text, so there is nothing to verify");
+    const actual = sha256(readText(file));
+    return { label, file, expected: recorded.sha256, actual, match: actual === recorded.sha256 };
+  });
+}
+
+function verifyMain(argv: readonly string[], cwd: string): number {
+  let reportPath: string | undefined;
+  let ref: string | undefined;
+  const specs: string[] = [];
+  for (let index = 0; index < argv.length; index += 2) {
+    const flag = argv[index];
+    const value = argv.at(index + 1);
+    if (value === undefined || value.startsWith("--")) throw new AblationUsageError(flag + " needs a value\n" + VERIFY_USAGE);
+    if (flag === "--report") reportPath = value;
+    else if (flag === "--ref") ref = value;
+    else if (flag === "--variant") specs.push(value);
+    else throw new AblationUsageError("unknown argument: " + flag + "\n" + VERIFY_USAGE);
+  }
+  if (reportPath === undefined) throw new AblationUsageError("--report is required\n" + VERIFY_USAGE);
+  const report = parseJsonFile(resolve(cwd, reportPath), "report", z.object({ variants: z.array(z.object({ label: z.string(), sha256: z.string().nullable() })) }));
+  const readText = (file: string): string => {
+    if (ref === undefined) return readRequired(resolve(cwd, file), "file");
+    const shown = Bun.spawnSync(["git", "show", ref + ":" + file], { cwd });
+    if (shown.exitCode !== 0) throw new AblationUsageError("cannot read " + file + " at " + ref + ": " + shown.stderr.toString().trim());
+    return shown.stdout.toString();
+  };
+  const rows = verifyScored(report.value as Pick<AblationReport, "variants">, specs, readText);
+  for (const row of rows) {
+    process.stdout.write((row.match ? "MATCH " : "MISMATCH ") + row.label + " " + row.file + " sha256 " + row.actual + (row.match ? "" : ", scored " + row.expected) + "\n");
+  }
+  return rows.every((row) => row.match) ? 0 : 1;
+}
+
 /** Exit 0 when every variant scored, 1 when any is could-not-run, 2 when the run is refused. */
 export async function main(argv: readonly string[], deps?: Partial<AblationDeps>, cwd: string = process.cwd()): Promise<number> {
   try {
+    if (argv[0] === "verify") return verifyMain(argv.slice(1), cwd);
     const parsed = parseArgs(argv, cwd);
     const report = await runAblation(parsed.options, {
       worker: deps?.worker ?? claudeWorker(parsed.claudeBin),
