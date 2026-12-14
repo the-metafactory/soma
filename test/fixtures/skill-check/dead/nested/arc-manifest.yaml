@@ -1,0 +1,7 @@
+schema: arc/v1
+name: pack
+version: 0.1.0
+type: pack
+depends_on:
+  tools:
+    - name: absent-cli
