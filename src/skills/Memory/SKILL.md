@@ -2,7 +2,7 @@
 name: Memory
 description: "Files-first assistant memory: durable notes (semantic/procedural), episodic session digests and action logs, one-shot topic intentions, a generated INDEX, deterministic consolidation, and a health audit. Use to remember a durable fact, recall what is known about a topic, log a session or action, save a topic reminder, run maintenance, or check memory-tree health. No LLM; every operation is a `soma memory` CLI call over markdown notes."
 effort: low
-version: 1.1.0
+version: 1.2.0
 pack-id: soma-memory-v0.1.0
 ---
 
@@ -54,6 +54,7 @@ command and return that command's output verbatim.
 | Log a session digest or an action's plan, approval, or outcome | `Workflows/Remember.md` | `soma memory digest` / `soma memory action` |
 | Run maintenance (prune, digest, stale-mark, dedup) | `Workflows/Consolidate.md` | `soma memory consolidate` |
 | Check memory-tree health | `Workflows/Audit.md` | `soma memory audit` |
+| Browse what the memory holds (one read-only HTML page) | `Workflows/Audit.md` | `soma memory report [--out <path>]` |
 
 Use the path-based `soma memory search` for legacy `WORK/KNOWLEDGE` line searches
 and `soma algorithm` for Algorithm run recall. Route those requests and
