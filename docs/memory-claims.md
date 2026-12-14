@@ -1,7 +1,7 @@
 # Soma memory: claims and evidence
 
 What Soma memory says it does, what implements each claim, what shows it holds,
-and where it does not. Statuses were set against `main` at b0ba256. A claim about
+and where it does not. Statuses were set against `main` at 0f85b9b. A claim about
 behavior that changes needs its row changed in the same PR.
 
 | Status | Meaning |
@@ -43,7 +43,8 @@ W3 decisions (table 7). Test names are quoted from the file named before them.
 | "Audit detects notes newer than INDEX by mtime." | `src/memory/memory-audit.ts` `probeIndexFreshness` | `test/memory-audit.test.ts`: "a durable note newer than INDEX.md is a stale-INDEX failure" | verified |
 | "An edit that preserves mtime can slip past that check." | `src/memory/memory-audit.ts` `probeIndexFreshness` compares mtimes only | No test pins the limit. | untested |
 | "Automated ranger runs and headless SDK runs cannot write intentions." | `src/cli/memory.ts` `memoryIntentionActor`; `src/memory/memory-intentions.ts` `writeMemoryIntention` | `test/cli-memory-intentions.test.ts`: "CLI rejects automated and SDK actors without writing to HOME" | verified (the actor is read from environment variables) |
-| Each routed operation has one `soma memory` command (`intend`, `intentions`, `cancel-intention`, `write`, `recall`, `digest`, `action`, `consolidate`, `audit`). | `src/cli/memory.ts` `parseMemoryArgs`, `runMemoryCli` | `test/cli-memory-intentions.test.ts`: "disposable HOME live probe"; `test/memory-recall.test.ts`: "parseMemoryArgs accepts recall with a positional query and --limit"; `test/memory-episodic.test.ts`: "runMemoryCli digest reports written then no-op on a repeat" | verified |
+| Each routed operation has one `soma memory` command (`intend`, `intentions`, `cancel-intention`, `write`, `recall`, `digest`, `action`, `consolidate`, `audit`, `report`). | `src/cli/memory.ts` `parseMemoryArgs`, `runMemoryCli` | `test/cli-memory-intentions.test.ts`: "disposable HOME live probe"; `test/memory-recall.test.ts`: "parseMemoryArgs accepts recall with a positional query and --limit"; `test/memory-episodic.test.ts`: "runMemoryCli digest reports written then no-op on a repeat"; `test/memory-report.test.ts`: "soma memory report prints the path and a one-line count" | verified |
+| "Browse what the memory holds (one read-only HTML page)" with `soma memory report`. | `src/memory/memory-report.ts` `writeMemoryReport` | `test/memory-report.test.ts`: "report changes nothing in the memory home, and the file is owner-only" | verified |
 | `soma memory search` does line searches over legacy `WORK/KNOWLEDGE` files. | `src/memory/memory.ts` `searchSomaMemory` | `test/flows/memory.test.ts`: "searches Soma memory and profile files with cited snippets" | verified |
 | "Save a one-shot topic reminder" (`soma memory intend`), to come back "the next time a topic comes up". | Storage only: `src/memory/memory-intentions.ts`. Nothing fires an intention. | `test/memory-intentions.test.ts`: "principal intention has immutable frontmatter, 90-day expiry and a body-free live entry" | contradicted: an intention is stored and never delivered. [#1281](https://github.com/the-metafactory/soma/issues/1281) |
 
@@ -115,8 +116,9 @@ unless the row says otherwise.
 | `consolidate --dry-run` touches nothing and prints the operations the real run applies. | `src/memory/memory-consolidate.ts` `planConsolidation` | `test/memory/memory-consolidate.test.ts`: "--dry-run changes nothing and its plan matches the subsequent real run" | verified |
 | State files are deleted only with `--gc-state`, after 7 days. | `planStateGc`, `applyStateGc` | `test/memory/memory-consolidate.test.ts`: "current-work state older than 7d is GC'd" | verified |
 | The Consolidate workflow: "nothing is auto-merged." | `planAutoMergePairs` | `test/memory/memory-consolidate.test.ts`: "#428: an assistant-trust near-dup pair is auto-merged" | contradicted: [#428](https://github.com/the-metafactory/soma/issues/428), recorded on [#1268](https://github.com/the-metafactory/soma/issues/1268). |
-| The audit is read-only. | `src/memory/memory-audit.ts` `auditMemory` | No test asserts that an audit changes no file. | untested |
+| The audit is read-only. | `src/memory/memory-audit.ts` `auditMemory` | `test/memory-report.test.ts`: "report changes nothing in the memory home, and the file is owner-only" (the report runs the audit) | verified |
 | Backfill writes every note at quarantined trust and is idempotent. | `src/memory/memory-backfill.ts` `runMemoryBackfill` | `test/memory-backfill.test.ts`: "every backfilled note lands at quarantined trust"; "idempotent rerun: 0 written" | verified |
+| The report file is owner-readable only, a path inside the memory tree is refused, and the command "never uploads or opens the file". | `src/memory/memory-report.ts` `writeMemoryReport`, `assertOutsideMemory` | `test/memory-report.test.ts`: "report changes nothing in the memory home, and the file is owner-only"; "--out inside the memory tree is refused, directly or through a symlinked parent"; "the page makes no request and renders note markup as literal text" | partial: no test asserts that the command neither uploads nor opens the file. |
 | Assistant intentions need one project, expire within 30 days and are capped at 10 live entries. | `src/memory/memory-intentions.ts` `writeMemoryIntention` | `test/memory-intentions.test.ts`: "assistant expiry is 30 days and may only be shortened"; "assistant global scope, missing project, and ambiguous scopes are refused without writes"; "the cap counts live assistant intentions across projects and allows principal writes" | verified |
 
 ## 7. W2 and W3 decisions
