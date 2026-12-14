@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { main, sideEffects, evaluateGate, summarize, verifyScored, parseVariant, type RunRecord, type AblationReport, type Worker, type WorkerInput, type Judge, type JudgeInput } from "../scripts/ablation";
@@ -330,6 +330,17 @@ describe("verify a member directory", () => {
     writeFileSync(join(dir, "references", "a.md"), "edited after commit\n");
     expect(await check(dir, "HEAD", repo)).toBe(0);
     expect(await check(dir)).toBe(1);
+  });
+
+  test("a symlinked markdown file is left out whether read from disk or from a ref", async () => {
+    const dir = member("skills/m");
+    const repo = join(dir, "..", "..");
+    symlinkSync(join(dir, "references", "a.md"), join(dir, "references", "link.md"));
+    expect(parseVariant("new=" + dir, "/").text).toBe(scored);
+    for (const args of [["init", "-q"], ["add", "."], ["commit", "-q", "-m", "member"]]) {
+      expect(Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: repo }).exitCode).toBe(0);
+    }
+    expect(await check(dir, "HEAD", repo)).toBe(0);
   });
 
   test("a directory without SKILL.md is refused, and a changed non-markdown file does not matter", async () => {

@@ -131,13 +131,18 @@ export function memberText(files: readonly string[], read: (file: string) => str
   return ordered.map(read).join("\n");
 }
 
+/** A member's text comes from regular .md files outside dot directories and node_modules; links are skipped in both the working tree and --ref reads. */
+function isMemberMarkdown(relative: string): boolean {
+  return relative.endsWith(".md") && !relative.split("/").some((part) => part.startsWith(".") || part === "node_modules");
+}
+
 function markdownBelow(dir: string, prefix = ""): string[] {
   const found: string[] = [];
   for (const entry of readdirSync(join(dir, prefix), { withFileTypes: true })) {
-    if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
     const relative = prefix === "" ? entry.name : prefix + "/" + entry.name;
+    if (entry.isDirectory() && !isMemberMarkdown(relative + "/x.md")) continue;
     if (entry.isDirectory()) found.push(...markdownBelow(dir, relative));
-    else if (entry.isFile() && entry.name.endsWith(".md")) found.push(relative);
+    else if (entry.isFile() && isMemberMarkdown(relative)) found.push(relative);
   }
   return found;
 }
@@ -148,6 +153,10 @@ function directoryText(dir: string, what: string): string {
   return memberText(files, (file) => readRequired(join(dir, file), what));
 }
 
+function readSource(path: string, what: string): string {
+  return existsSync(path) && statSync(path).isDirectory() ? directoryText(path, what) : readRequired(path, what);
+}
+
 /** "none", or "<label>=<file or member directory>" whose text is appended to the system prompt. */
 export function parseVariant(spec: string, cwd: string): Variant {
   if (spec === NO_INSTRUCTIONS) return { label: NO_INSTRUCTIONS, source: null, text: null, sha256: null };
@@ -156,7 +165,7 @@ export function parseVariant(spec: string, cwd: string): Variant {
   const label = spec.slice(0, at);
   const source = resolve(cwd, spec.slice(at + 1));
   if (!SLUG.test(label) || label === NO_INSTRUCTIONS) throw new AblationUsageError("invalid variant label: " + label);
-  const text = existsSync(source) && statSync(source).isDirectory() ? directoryText(source, "variant " + label) : readRequired(source, "variant " + label);
+  const text = readSource(source, "variant " + label);
   return { label, source, text, sha256: sha256(text) };
 }
 
@@ -987,10 +996,7 @@ function verifyMain(argv: readonly string[], cwd: string): number {
   if (reportPath === undefined) throw new AblationUsageError("--report is required\n" + VERIFY_USAGE);
   const report = parseJsonFile(resolve(cwd, reportPath), "report", z.object({ variants: z.array(z.object({ label: z.string(), sha256: z.string().nullable() })) }));
   const readText = (file: string): string => {
-    if (ref === undefined) {
-      const path = resolve(cwd, file);
-      return existsSync(path) && statSync(path).isDirectory() ? directoryText(path, "member directory") : readRequired(path, "file");
-    }
+    if (ref === undefined) return readSource(resolve(cwd, file), "file");
     const git = (...args: string[]): string => {
       const shown = Bun.spawnSync(["git", ...args], { cwd });
       if (shown.exitCode !== 0) throw new AblationUsageError("cannot read " + file + " at " + ref + ": " + shown.stderr.toString().trim());
@@ -998,7 +1004,13 @@ function verifyMain(argv: readonly string[], cwd: string): number {
     };
     if (git("cat-file", "-t", ref + ":" + file).trim() !== "tree") return git("show", ref + ":" + file);
     const root = file.replace(/\/+$/, "");
-    const files = git("ls-tree", "-r", "--name-only", ref, "--", root).split("\n").filter((name) => name.startsWith(root + "/")).map((name) => name.slice(root.length + 1)).filter((name) => name.endsWith(".md") && !name.split("/").some((part) => part.startsWith(".") || part === "node_modules"));
+    const files = git("ls-tree", "-r", ref, "--", root)
+      .split("\n")
+      .filter((line) => line !== "" && !line.startsWith("120000 "))
+      .map((line) => line.slice(line.indexOf("\t") + 1))
+      .filter((name) => name.startsWith(root + "/"))
+      .map((name) => name.slice(root.length + 1))
+      .filter(isMemberMarkdown);
     if (!files.includes(MEMBER_ENTRY)) throw new AblationUsageError(file + " at " + ref + " has no " + MEMBER_ENTRY);
     return memberText(files, (name) => git("show", ref + ":" + root + "/" + name));
   };

@@ -26,7 +26,7 @@ bun run ablation --tasks tasks.json --rubric rubric.json \
   text is appended to the system prompt; `none` appends nothing. A member
   directory works in place of a file: its text is `SKILL.md`, then its other
   `.md` files in order of relative path, each joined to the last by one
-  newline (dot directories and `node_modules` are skipped). Routing is
+  newline (dot directories, `node_modules` and symlinks are skipped). Routing is
   out of scope: the skill-routing eval covers whether a description is chosen.
 - `--repeats <n>` (default 3; one run per task cannot separate a real
   difference from judge noise, so lower it only for a smoke test), `--model` (default the knowledge eval's pinned
