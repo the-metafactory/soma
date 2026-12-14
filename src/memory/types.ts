@@ -564,6 +564,25 @@ export interface SomaMemoryConsolidateResult {
 // (root-integrity), a schema-invalid note, a stale INDEX, or a stuck home-replication
 // clone (home-replication) — so it can gate CI /
 // a pre-consolidation check.
+export interface SomaMemoryReportOptions {
+  homeDir?: string;
+  somaHome?: string;
+  now?: Date;
+  /** Output file. Relative paths resolve against the caller's directory. Default `soma-memory-report.html`. */
+  out?: string;
+  /** The CLI's own renderings, so the report shows exactly what the commands print. */
+  format: {
+    audit: (result: SomaMemoryAuditResult) => string;
+    consolidate: (result: SomaMemoryConsolidateResult) => string;
+  };
+}
+
+export interface SomaMemoryReportResult {
+  path: string;
+  durableNotes: number;
+  digests: number;
+}
+
 export interface SomaMemoryAuditOptions {
   homeDir?: string;
   somaHome?: string;

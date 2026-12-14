@@ -1,5 +1,5 @@
 import { cancelMemoryIntention, listMemoryIntentions, writeMemoryIntention, type CancelMemoryIntentionOptions, type ListMemoryIntentionsOptions, type WriteMemoryIntentionOptions } from "../memory/index";
-import { auditMemory, consolidateMemory, rebuildMemoryIndex, recallMemory, resurfaceMemoryNote, runMemoryBackfill, searchSomaMemory, verifyMemoryNote, writeMemoryAction, writeMemoryNote, writeSessionDigest } from "../memory/index";
+import { auditMemory, consolidateMemory, rebuildMemoryIndex, recallMemory, resurfaceMemoryNote, runMemoryBackfill, searchSomaMemory, verifyMemoryNote, writeMemoryAction, writeMemoryNote, writeMemoryReport, writeSessionDigest } from "../memory/index";
 import { promoteAlgorithmRunMemory, reprojectSubstrateMemoryProjection, type ReprojectSubstrateMemoryProjectionResult } from "../flows/index";
 import { WRITABLE_NOTE_TYPES, isWritableNoteType, sanitizeNoteText, SOMA_MEMORY_ACTION_APPROVALS } from "../memory/index";
 import { SOMA_MEMORY_PROMOTION_STORES } from "../core/index";
@@ -22,6 +22,7 @@ import type {
   SomaMemoryNoteType,
   SomaMemoryRecallOptions,
   SomaMemoryRecallResult,
+  SomaMemoryReportOptions,
   SomaMemoryResurfaceOptions,
   SomaMemoryResurfaceResult,
   SomaMemorySearchOptions,
@@ -124,6 +125,8 @@ export interface ParsedMemoryAuditArgs {
   options: SomaMemoryAuditOptions;
 }
 
+type MemoryReportCliOptions = Omit<SomaMemoryReportOptions, "format">;
+
 export interface ParsedMemoryBackfillArgs {
   command: "memory";
   action: "backfill";
@@ -148,13 +151,14 @@ export type ParsedMemoryArgs =
   | ParsedMemoryActionArgs
   | ParsedMemoryConsolidateArgs
   | ParsedMemoryAuditArgs
+  | { command: "memory"; action: "report"; options: MemoryReportCliOptions }
   | ParsedMemoryBackfillArgs;
 
-const MEMORY_ACTIONS = ["intend", "intentions", "cancel-intention", "search", "recall", "promote", "write", "verify", "used", "reindex", "reproject", "digest", "action", "consolidate", "audit", "backfill"] as const;
+const MEMORY_ACTIONS = ["intend", "intentions", "cancel-intention", "search", "recall", "promote", "write", "verify", "used", "reindex", "reproject", "digest", "action", "consolidate", "audit", "report", "backfill"] as const;
 type MemoryAction = (typeof MEMORY_ACTIONS)[number];
 
 export const MEMORY_COMMAND_HELP: { usage: string; subcommands: Record<MemoryAction, string> } = {
-  usage: "Usage: soma memory <intend|intentions|cancel-intention|search|recall|promote|write|verify|used|reindex|reproject|digest|action|consolidate|audit|backfill> ...",
+  usage: "Usage: soma memory <intend|intentions|cancel-intention|search|recall|promote|write|verify|used|reindex|reproject|digest|action|consolidate|audit|report|backfill> ...",
   subcommands: {
     intend: "Usage: soma memory intend --trigger <phrase> [--trigger <phrase> ...] --body <text> --origin <principal|assistant> (--project <key> | --global) [--expires <YYYY-MM-DD>] [--home-dir <dir>] [--soma-home <dir>]. Interactive sessions only; assistant intentions expire within 30 days and have a cap of 10 live entries.",
     intentions: "Usage: soma memory intentions [--all] [--home-dir <dir>] [--soma-home <dir>]. Lists live intentions, or every intention with its state.",
@@ -227,6 +231,12 @@ export const MEMORY_COMMAND_HELP: { usage: string; subcommands: Record<MemoryAct
       "EXITS NON-ZERO on any health-gating failure: an abnormal note root (root-integrity), a schema-invalid note, a stale INDEX, " +
       "or a stuck home-replication clone (rebase/merge in progress, detached HEAD, or an upstream ref not updated for " +
       "--replication-stale-hours, default 24).",
+    report:
+      "Usage: soma memory report [--out <path>] [--home-dir <dir>] [--soma-home <dir>]. " +
+      "Writes one self-contained, read-only HTML page over the memory home: overview counts and audit probes, " +
+      "durable notes, session and action digests, consolidate dry run and audit output. " +
+      "Default output is soma-memory-report.html in the current directory, owner-readable only; " +
+      "it holds note text, and a path inside the memory tree is refused. Never uploads or opens the file.",
     backfill:
       "Usage: soma memory backfill [--from <dir>] [--type <semantic|procedural>] [--project <key>] [--dry-run] [--home-dir <dir>] [--soma-home <dir>]. " +
       "Bulk-import legacy free-form markdown (default source: <somaHome>/memory category dirs) into schema-valid notes via the import trigger. " +
@@ -277,6 +287,8 @@ export function parseMemoryArgs(args: string[]): ParsedMemoryArgs {
       return { command, action, options: parseMemoryConsolidateArgs(rest) };
     case "audit":
       return { command, action, options: parseMemoryAuditArgs(rest) };
+    case "report":
+      return { command, action, options: parseMemoryReportArgs(rest) };
     case "backfill":
       return { command, action, options: parseMemoryBackfillArgs(rest) };
   }
@@ -405,6 +417,17 @@ function parseMemoryAuditArgs(args: string[]): SomaMemoryAuditOptions {
     } else {
       throw new Error(MEMORY_COMMAND_HELP.subcommands.audit);
     }
+  }
+  return options;
+}
+
+function parseMemoryReportArgs(args: string[]): MemoryReportCliOptions {
+  const options: MemoryReportCliOptions = {};
+  for (let index = 0; index < args.length; index += 1) {
+    if (consumeIntentionHomeOption(args, index, options)) { index += 1; continue; }
+    const arg = args[index];
+    if (arg === "--out") options.out = readOption(args, index++, arg);
+    else throw new Error(MEMORY_COMMAND_HELP.subcommands.report);
   }
   return options;
 }
@@ -1055,6 +1078,13 @@ export async function runMemoryCli(parsed: ParsedMemoryArgs): Promise<string> {
       // report is carried on the error so it is still shown.
       if (!audit.healthy) throw new SomaCliError(report, 1);
       return report;
+    }
+    case "report": {
+      const report = await writeMemoryReport({
+        ...parsed.options,
+        format: { audit: formatMemoryAuditResult, consolidate: formatMemoryConsolidateResult },
+      });
+      return `Soma memory report: ${report.path}\n${report.durableNotes} durable note(s), ${report.digests} digest(s)`;
     }
     case "backfill": {
       const result = await runMemoryBackfill(parsed.options);

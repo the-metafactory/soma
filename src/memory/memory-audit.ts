@@ -2,7 +2,7 @@ import { lstat, readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, relative } from "node:path";
 import { parseDigestPointerIds } from "./episodic-digest";
 import { DEFAULT_REPLICATION_STALE_HOURS, probeHomeReplication } from "./memory-audit-replication";
-import { createPaths, isFsUtilsEnoent as isEnoent, runBoundedConcurrent } from "../core/index";
+import { createPaths, isFsUtilsEnoent as isEnoent, runBoundedConcurrent, type SomaPaths } from "../core/index";
 import { listMemoryNotes } from "./memory-fs";
 import { memoryIndexPath } from "./memory-index";
 import { somaMemoryEventsPath } from "../events/index";
@@ -95,12 +95,36 @@ async function classifyIndex(path: string): Promise<{ kind: "absent" | "symlink"
   return { kind: "file", mtimeMs: info.mtimeMs };
 }
 
+/**
+ * Every note file in the tree (durable + episodic + archive), parsed. The one
+ * corpus definition behind the audit's counts, shared with `soma memory report`
+ * so the two cannot disagree.
+ */
+export async function scanMemoryTree(paths: SomaPaths): Promise<{
+  durableFiles: string[];
+  sessionFiles: string[];
+  actionFiles: string[];
+  archiveFiles: string[];
+  parsed: { path: string; note: SomaMemoryNote | undefined }[];
+}> {
+  const durableFiles = (await Promise.all([paths.semantic(), paths.procedural()].map(listRealMarkdownFilesRec))).flat();
+  const [sessionFiles, actionFiles] = await Promise.all(
+    [paths.episodic("sessions"), paths.episodic("actions")].map(listRealMarkdownFilesRec),
+  );
+  const archiveFiles = await listRealMarkdownFilesRec(paths.archive());
+  const parsed = await runBoundedConcurrent(
+    [...durableFiles, ...sessionFiles, ...actionFiles, ...archiveFiles],
+    async (path) => ({ path, note: await parseFile(path) }),
+    SCAN_CONCURRENCY,
+  );
+  return { durableFiles, sessionFiles, actionFiles, archiveFiles, parsed };
+}
+
 export async function auditMemory(options: SomaMemoryAuditOptions = {}): Promise<SomaMemoryAuditResult> {
   const paths = createPaths(options);
   const somaHome = paths.root();
   const probes: SomaMemoryAuditProbe[] = [];
 
-  // --- enumerate every note file in the tree (durable + episodic + archive) ---
   const durableDirs = [paths.semantic(), paths.procedural()];
   const episodicDirs = [paths.episodic("sessions"), paths.episodic("actions")];
   const archiveDir = paths.archive();
@@ -112,18 +136,9 @@ export async function auditMemory(options: SomaMemoryAuditOptions = {}): Promise
   const rootDirs = [...durableDirs, ...episodicDirs, archiveDir, paths.episodic("digests")];
   const treeIntegrity = await probeTreeIntegrity(rootDirs, somaHome);
 
-  const durableFiles = (await Promise.all(durableDirs.map(listRealMarkdownFilesRec))).flat();
-  const [sessionFiles, actionFiles] = await Promise.all(episodicDirs.map(listRealMarkdownFilesRec));
-  const archiveFiles = await listRealMarkdownFilesRec(archiveDir);
-  const allFiles = [...durableFiles, ...sessionFiles, ...actionFiles, ...archiveFiles];
+  const { durableFiles, sessionFiles, actionFiles, parsed } = await scanMemoryTree(paths);
 
-  const parsed = await runBoundedConcurrent(
-    allFiles,
-    async (path) => ({ path, note: await parseFile(path) }),
-    SCAN_CONCURRENCY,
-  );
-
-  const schema = probeSchema(parsed, allFiles.length, somaHome);
+  const schema = probeSchema(parsed, parsed.length, somaHome);
   const index = await probeIndexFreshness(somaHome, durableFiles);
   // CANONICAL digests only: a real `<YYYY-MM>.md` DIRECTLY under the digests root. A
   // nested or oddly-named file (e.g. `digests/nested/2026-07.md`) must not satisfy

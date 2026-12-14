@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `soma memory report [--out <path>]` writes one self-contained, read-only HTML
+  page over the memory home: overview counts, audit probes and writes per month,
+  durable notes, session and action digests, and the consolidate dry run.
+
 ## [0.34.0] - 2026-12-12
 
 ### Added

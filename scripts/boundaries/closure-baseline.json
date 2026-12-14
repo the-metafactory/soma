@@ -1,7 +1,7 @@
 {
   "core": 1500,
   "events": 3000,
-  "memory": 9500,
+  "memory": 10500,
   "purpose": 1000,
   "vsa": 5500,
   "tools": 3500,
@@ -17,5 +17,5 @@
   "jobs": 500,
   "skill-check": 2000,
   "ship": 15500,
-  "cli": 82500
+  "cli": 87000
 }

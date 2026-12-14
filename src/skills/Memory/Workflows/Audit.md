@@ -60,3 +60,14 @@ soma memory audit
 
 Return the report verbatim, then state the single next command to run for any
 failing gated probe. Do not claim "memory is healthy" unless the audit exited 0.
+
+## Browse the tree
+
+```
+soma memory report [--out <path>]
+```
+
+Writes one self-contained, read-only HTML page: overview counts and audit probes,
+durable notes, session and action digests, and the consolidate dry run. The file
+holds note text, so keep it local. Return the printed path; the command never
+opens or uploads it.
