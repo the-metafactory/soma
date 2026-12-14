@@ -137,12 +137,10 @@ async function collectMemoryReport(options: SomaMemoryReportOptions): Promise<Me
     consolidate = `consolidate dry run failed: ${error instanceof Error ? error.message : String(error)}`;
   }
   const [indexed, closedBy] = await Promise.all([indexedIds(somaHome), replacements(somaHome)]);
-  const archiveRoot = paths.archive();
-  const actionRoots = [paths.episodic("actions"), paths.archive("episodic", "actions")];
 
   const notes: ReportDurableNote[] = [];
   const digests: ReportDigest[] = [];
-  for (const { path, note } of parsed) {
+  for (const { path, note, action, archived } of parsed) {
     if (note === undefined) continue; // named by the schema probe
     const base = {
       id: note.id,
@@ -156,9 +154,9 @@ async function collectMemoryReport(options: SomaMemoryReportOptions): Promise<Me
     if (note.type === "episodic") {
       digests.push({
         ...base,
-        kind: actionRoots.some((root) => isInsidePath(path, root)) ? "action" : "session",
+        kind: action ? "action" : "session",
         fallback: note.hook === "session-end",
-        archived: isInsidePath(path, archiveRoot),
+        archived,
       });
       continue;
     }

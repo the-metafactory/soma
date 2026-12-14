@@ -2,7 +2,7 @@ import { lstat, readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, relative } from "node:path";
 import { parseDigestPointerIds } from "./episodic-digest";
 import { DEFAULT_REPLICATION_STALE_HOURS, probeHomeReplication } from "./memory-audit-replication";
-import { createPaths, isFsUtilsEnoent as isEnoent, runBoundedConcurrent, type SomaPaths } from "../core/index";
+import { createPaths, isFsUtilsEnoent as isEnoent, isInsidePath, runBoundedConcurrent, type SomaPaths } from "../core/index";
 import { listMemoryNotes } from "./memory-fs";
 import { memoryIndexPath } from "./memory-index";
 import { somaMemoryEventsPath } from "../events/index";
@@ -96,13 +96,22 @@ async function classifyIndex(path: string): Promise<{ kind: "absent" | "symlink"
 }
 
 /** The note directories that make up the corpus. A new note root is added here only. */
-function memoryCorpusDirs(paths: SomaPaths): { durable: string[]; sessions: string; actions: string; archive: string } {
+function memoryCorpusDirs(paths: SomaPaths): { durable: string[]; sessions: string; actions: string; archive: string; archivedActions: string } {
   return {
     durable: [paths.semantic(), paths.procedural()],
     sessions: paths.episodic("sessions"),
     actions: paths.episodic("actions"),
     archive: paths.archive(),
+    archivedActions: paths.archive("episodic", "actions"),
   };
+}
+
+/** A scanned note file, tagged with the corpus root it was listed under. */
+export interface ScannedNoteFile {
+  path: string;
+  note: SomaMemoryNote | undefined;
+  action: boolean;
+  archived: boolean;
 }
 
 /**
@@ -115,15 +124,20 @@ async function scanMemoryTree(paths: SomaPaths): Promise<{
   sessionFiles: string[];
   actionFiles: string[];
   archiveFiles: string[];
-  parsed: { path: string; note: SomaMemoryNote | undefined }[];
+  parsed: ScannedNoteFile[];
 }> {
   const dirs = memoryCorpusDirs(paths);
   const durableFiles = (await Promise.all(dirs.durable.map(listRealMarkdownFilesRec))).flat();
   const [sessionFiles, actionFiles] = await Promise.all([dirs.sessions, dirs.actions].map(listRealMarkdownFilesRec));
   const archiveFiles = await listRealMarkdownFilesRec(dirs.archive);
+  const tag = (files: string[], action: boolean, archived: boolean) => files.map((path) => ({ path, action, archived }));
   const parsed = await runBoundedConcurrent(
-    [...durableFiles, ...sessionFiles, ...actionFiles, ...archiveFiles],
-    async (path) => ({ path, note: await parseFile(path) }),
+    [
+      ...tag([...durableFiles, ...sessionFiles], false, false),
+      ...tag(actionFiles, true, false),
+      ...archiveFiles.map((path) => ({ path, action: isInsidePath(path, dirs.archivedActions), archived: true })),
+    ],
+    async (file) => ({ ...file, note: await parseFile(file.path) }),
     SCAN_CONCURRENCY,
   );
   return { durableFiles, sessionFiles, actionFiles, archiveFiles, parsed };
@@ -136,7 +150,7 @@ export async function auditMemory(options: SomaMemoryAuditOptions = {}): Promise
 /** The audit plus the notes it parsed, so `soma memory report` reads the tree once. */
 export async function auditMemoryTree(options: SomaMemoryAuditOptions): Promise<{
   audit: SomaMemoryAuditResult;
-  parsed: { path: string; note: SomaMemoryNote | undefined }[];
+  parsed: ScannedNoteFile[];
 }> {
   const paths = createPaths(options);
   const somaHome = paths.root();
