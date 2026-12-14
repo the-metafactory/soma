@@ -274,12 +274,21 @@ export interface TranscriptFacts {
   sawResult: boolean;
 }
 
+/** How the judge names the maker of a nested call: the Agent call's model and description, when the transcript has them. */
+function subagentLabel(input: Record<string, unknown> | undefined): string {
+  const parts = ["subagent"];
+  if (typeof input?.model === "string" && input.model !== "") parts.push(input.model);
+  if (typeof input?.description === "string" && input.description !== "") parts.push(JSON.stringify(clip(input.description, 80)));
+  return parts.join(" ");
+}
+
 /** Claude stream-json stdout, rendered for the judge, plus the facts the report needs. */
 export function readTranscript(stdout: string): TranscriptFacts {
   const facts = parseStream(stdout);
   const lines: string[] = [];
   let costUsd: Measured = "unmeasured";
   let sawResult = false;
+  const agents = new Map<string, string>();
   for (const line of stdout.split("\n")) {
     if (line.trim() === "") continue;
     let event: Record<string, unknown> | undefined;
@@ -303,7 +312,13 @@ export function readTranscript(stdout: string): TranscriptFacts {
       if (record === undefined) continue;
       if (event.type === "assistant" && record.type === "text" && typeof record.text === "string") lines.push("[assistant]\n" + clip(record.text, BLOCK_LIMIT * 2));
       if (event.type === "assistant" && record.type === "tool_use" && typeof record.name === "string") {
-        lines.push("[tool call: " + record.name + "]\n" + clip(JSON.stringify(record.input ?? {}), BLOCK_LIMIT));
+        const input = asRecord(record.input);
+        if (typeof record.id === "string" && (record.name === "Agent" || record.name === "Task")) {
+          agents.set(record.id, subagentLabel(input));
+        }
+        const parent = typeof event.parent_tool_use_id === "string" ? event.parent_tool_use_id : undefined;
+        const maker = parent === undefined ? "" : (agents.get(parent) ?? "subagent") + " ";
+        lines.push("[" + maker + "tool call: " + record.name + "]\n" + clip(JSON.stringify(record.input ?? {}), BLOCK_LIMIT));
       }
       if (event.type === "user" && record.type === "tool_result") {
         lines.push("[tool result" + (record.is_error === true ? ", error" : "") + "]\n" + clip(blockText(record.content), BLOCK_LIMIT));

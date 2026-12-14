@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { main, sideEffects, evaluateGate, summarize, verifyScored, parseVariant, type RunRecord, type AblationReport, type Worker, type WorkerInput, type Judge, type JudgeInput } from "../scripts/ablation";
+import { main, readTranscript, sideEffects, evaluateGate, summarize, verifyScored, parseVariant, type RunRecord, type AblationReport, type Worker, type WorkerInput, type Judge, type JudgeInput } from "../scripts/ablation";
 import { summary } from "./ablation-summary";
 import type { ProcessResult } from "../scripts/knowledge-eval-trial";
 
@@ -376,5 +376,26 @@ describe("verify scored input", () => {
     expect(await verify(join(FIXTURES, "guarded.md"))).toBe(0);
     expect(await verify(join(FIXTURES, "weakened.md"))).toBe(1);
     expect(await main(["verify", "--report", reportPath])).toBe(2);
+  });
+});
+
+describe("readTranscript subagent attribution", () => {
+  const assistant = (id: string, name: string, input: Record<string, unknown>, parent?: string) =>
+    ({ type: "assistant", ...(parent === undefined ? {} : { parent_tool_use_id: parent }), message: { model: "stub", content: [{ type: "tool_use", id, name, input }] } });
+
+  test("names the Agent call that made a nested tool call", () => {
+    const events = [
+      assistant("tu-agent", "Agent", { description: "Candidate 1", model: "opus", prompt: "write it" }),
+      assistant("tu-nested", "Write", { file_path: "/tmp/a/range.ts" }, "tu-agent"),
+      assistant("tu-orphan", "Write", { file_path: "/tmp/b/range.ts" }, "tu-missing"),
+      assistant("tu-own", "Write", { file_path: "/tmp/c/range.ts" }),
+      { type: "result", is_error: false, result: "done" },
+    ];
+    const first = readTranscript(events.map((event) => JSON.stringify(event)).join("\n"));
+    expect(first.rendered).toContain("[tool call: Agent]");
+    expect(first.rendered).toContain('[subagent opus "Candidate 1" tool call: Write]\n{"file_path":"/tmp/a/range.ts"}');
+    expect(first.rendered).toContain("[subagent tool call: Write]\n{\"file_path\":\"/tmp/b/range.ts\"}");
+    expect(first.rendered).toContain("[tool call: Write]\n{\"file_path\":\"/tmp/c/range.ts\"}");
+    expect(readTranscript(events.map((event) => JSON.stringify(event)).join("\n")).rendered).toBe(first.rendered);
   });
 });
