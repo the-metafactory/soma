@@ -94,16 +94,19 @@ of `none`. Anything else is **ESCALATE**, with the reason:
 - **ceiling**: every variant scored the maximum, so the task set cannot show
   lift. It counts as no lift; harder tasks are needed before the rewrite can be
   judged.
-- **not scored**: a variant is `could-not-run`, or one of the three labels is
-  missing.
+- **too few runs**: a variant ran fewer than three repeats per task, so judge
+  noise can equal the difference. An explicit `--repeats` below 3 is allowed
+  and always escalates.
+- **not scored**: a variant is `could-not-run`, or one or two of the three
+  labels are missing.
 
-A report with other labels (for example the route-note review) shows
-`NOT-APPLICABLE`. The gate does not change the exit code; read the verdict in
+A report with neither an `old` nor a `new` variant (for example the route-note
+review) shows `NOT-APPLICABLE`. The gate does not change the exit code; read the verdict in
 `report.md`. An ESCALATE goes to the principal, not around the gate.
 
-A tie at the ceiling and a gap smaller than the spread are not evidence. Quote
-the spread next to the means, and rerun with more `--repeats` when the gap is
-inside it.
+The gate does not weigh the spread: a PASS with a gap smaller than the
+standard deviation is still noise. Quote the spread next to the means, and rerun
+with more `--repeats` when the gap is inside it.
 
 ### Evidence a PR must quote
 

@@ -736,20 +736,24 @@ const MAX_SCORE = 1;
 
 /**
  * The re-port gate. PASS only when old, new and none are all scored, mean(new) >= mean(old)
- * and mean(new) > mean(none). A tie at the ceiling shows nothing, so it escalates.
+ * and mean(new) > mean(none), each variant over at least DEFAULT_REPEATS repeats per task.
+ * A tie at the ceiling shows nothing, so it escalates. Spread is reported, not gated.
  */
 export function evaluateGate(variants: readonly VariantSummary[]): Gate {
   const byLabel = new Map(variants.map((variant) => [variant.label, variant]));
   const missing = Object.values(GATE_LABELS).filter((label) => !byLabel.has(label));
-  if (missing.length === Object.values(GATE_LABELS).length || byLabel.get(GATE_LABELS.new) === undefined) {
-    return { verdict: "NOT-APPLICABLE", reasons: ["the gate needs variants labelled old, new and none; this report has " + variants.map((variant) => variant.label).join(", ")] };
+  const needs = "the gate needs variants labelled " + Object.values(GATE_LABELS).join(", ");
+  if (!byLabel.has(GATE_LABELS.old) && !byLabel.has(GATE_LABELS.new)) {
+    return { verdict: "NOT-APPLICABLE", reasons: [needs + "; this report has " + variants.map((variant) => variant.label).join(", ")] };
   }
-  if (missing.length > 0) return { verdict: "ESCALATE", reasons: ["the gate needs variants labelled old, new and none; missing: " + missing.join(", ")] };
+  if (missing.length > 0) return { verdict: "ESCALATE", reasons: [needs + "; missing: " + missing.join(", ")] };
   const unscored = variants.filter((variant) => variant.status !== "scored").map((variant) => variant.label);
   if (unscored.length > 0) return { verdict: "ESCALATE", reasons: ["variants not scored: " + unscored.join(", ")] };
   const mean = (label: string): number => byLabel.get(label)?.mean_score ?? Number.NaN;
   const [oldMean, newMean, noneMean] = [mean(GATE_LABELS.old), mean(GATE_LABELS.new), mean(GATE_LABELS.none)];
   const reasons: string[] = [];
+  const thin = variants.filter((variant) => variant.run_count < variant.task_count * DEFAULT_REPEATS).map((variant) => variant.label);
+  if (thin.length > 0) reasons.push("too few runs: fewer than " + String(DEFAULT_REPEATS) + " repeats per task for " + thin.join(", ") + ", so judge noise can equal the difference");
   if (variants.every((variant) => variant.mean_score === MAX_SCORE)) {
     reasons.push("ceiling: every variant scored the maximum, so the run cannot show lift over none");
   } else if (newMean <= noneMean) {
@@ -972,7 +976,7 @@ function verifyMain(argv: readonly string[], cwd: string): number {
 /** Exit 0 when every variant scored, 1 when any is could-not-run, 2 when the run is refused. */
 export async function main(argv: readonly string[], deps?: Partial<AblationDeps>, cwd: string = process.cwd()): Promise<number> {
   try {
-    if (argv[0] === "verify") return await Promise.resolve(verifyMain(argv.slice(1), cwd));
+    if (argv[0] === "verify") return verifyMain(argv.slice(1), cwd);
     const parsed = parseArgs(argv, cwd);
     const report = await runAblation(parsed.options, {
       worker: deps?.worker ?? claudeWorker(parsed.claudeBin),

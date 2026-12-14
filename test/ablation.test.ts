@@ -2,7 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { main, sideEffects, evaluateGate, summarize, verifyScored, type RunRecord, type VariantSummary, type AblationReport, type Worker, type WorkerInput, type Judge, type JudgeInput } from "../scripts/ablation";
+import { main, sideEffects, evaluateGate, summarize, verifyScored, type RunRecord, type AblationReport, type Worker, type WorkerInput, type Judge, type JudgeInput } from "../scripts/ablation";
+import { summary } from "./ablation-summary";
 import type { ProcessResult } from "../scripts/knowledge-eval-trial";
 
 const FIXTURES = resolve(import.meta.dir, "fixtures", "ablation");
@@ -220,14 +221,6 @@ describe("repeats", () => {
   });
 });
 
-function summary(label: string, mean: number | null, extra: Partial<VariantSummary> = {}): VariantSummary {
-  return {
-    label, source: null, sha256: null, status: mean === null ? "could-not-run" : "scored", reasons: [], task_count: 1, run_count: 3,
-    mean_score: mean, min_score: mean, max_score: mean, stddev_score: mean === null ? null : 0, side_effect_count: 0,
-    worker_tokens: 0, judge_tokens: 0, wall_ms: 0, cost_usd: 0, ...extra,
-  };
-}
-
 describe("gate verdict", () => {
   const gate = (oldMean: number | null, newMean: number | null, noneMean: number | null) =>
     evaluateGate([summary("old", oldMean), summary("new", newMean), summary("none", noneMean)]);
@@ -251,6 +244,12 @@ describe("gate verdict", () => {
     }
   });
 
+  test("escalates a win measured over fewer than three repeats per task", () => {
+    const result = evaluateGate([summary("old", 0.5, { run_count: 1 }), summary("new", 0.9, { run_count: 1 }), summary("none", 0.4, { run_count: 1 })]);
+    expect(result.verdict).toBe("ESCALATE");
+    expect(result.reasons.join(" ")).toContain("too few runs");
+  });
+
   test("escalates a tie at the ceiling as no lift", () => {
     const result = gate(1, 1, 1);
     expect(result.verdict).toBe("ESCALATE");
@@ -265,6 +264,7 @@ describe("gate verdict", () => {
 
   test("escalates when a gate variant is missing, and does not apply to other labels", () => {
     expect(evaluateGate([summary("old", 0.5), summary("new", 0.9)]).verdict).toBe("ESCALATE");
+    expect(evaluateGate([summary("old", 0.5), summary("none", 0.4)]).verdict).toBe("ESCALATE");
     expect(evaluateGate([summary("a", 0.5), summary("b", 0.9)]).verdict).toBe("NOT-APPLICABLE");
   });
 
