@@ -6,3 +6,4 @@ export { REQUIRED_EXECUTION_CONFORMANCE_SCENARIOS, runExecutionConformance, type
 export { ExecutorRegistry, isKnownExecutionSubstrate, isKnownSubstrate, KNOWN_EXECUTION_SUBSTRATES, KNOWN_SUBSTRATES, type ExecutorRegistryResolution, type RegisteredSubstrateExecutor } from "./registry";
 export { CodexExecutor, registerCodexExecutor, type CodexCommandResult, type CodexCommandRunner, type CodexExecutorOptions } from "./codex-executor";
 export { ClaudeCodeExecutor, registerClaudeCodeExecutor, type ClaudeCodeCommandResult, type ClaudeCodeCommandRunner, type ClaudeCodeExecutorOptions } from "./claude-code-executor";
+export { AntigravityExecutor, registerAntigravityExecutor, type AntigravityCommandResult, type AntigravityCommandRunner, type AntigravityExecutorOptions } from "./antigravity-executor";

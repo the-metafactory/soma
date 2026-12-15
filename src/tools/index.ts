@@ -77,6 +77,12 @@ export {
 } from "./wisdom";
 export { createAutoInferenceBackend } from "./inference/factory";
 export { createAnthropicApiBackend } from "./inference/backends/anthropic-api";
+export {
+  AntigravityBackend,
+  createAntigravityBackend,
+  type AntigravityBackendOptions,
+  type AntigravityEffort,
+} from "./inference/backends/antigravity";
 export { createClaudeCodeBackend } from "./inference/backends/claude-code";
 export { isoTimestamp, pathsForLearningOptions, safeFileToken } from "./learning/paths";
 export { transcriptContentToText } from "./learning/transcript";
