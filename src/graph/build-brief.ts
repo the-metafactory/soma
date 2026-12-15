@@ -4,7 +4,6 @@ import { normalizeKind } from "./work-graph";
 export const LIVE_PROBE = "Live probe";
 const NEEDS_CLARIFICATION = "[NEEDS CLARIFICATION]";
 export const REPOSITORY_MISMATCH = "repository-mismatch";
-const REPOSITORY_LINE = /^Repository:[\t ]*([\w.-]+(?:\/[\w.-]+)+)/gm;
 
 const HIDDEN_ELEMENT = /^(?:pre|blockquote|h[3-6]|script|style)$/;
 const SECTION_HEADING = /^h[12]$/;
@@ -13,7 +12,10 @@ const LINE_ELEMENT = /^(?:br|p|div|li|tr|summary|details)$/;
 // Control characters mark where a section heading opens and where its title ends.
 const HEADING = "\u0001";
 const HEADING_END = "\u0002";
-const MARKERS = new RegExp(`[${HEADING}${HEADING_END}]`, "g");
+const CODE = "\u0003";
+const MARKERS = new RegExp(`[${HEADING}${HEADING_END}${CODE}]`, "g");
+// Inline code may hold the name, but a line that opens in code is an example.
+const REPOSITORY_LINE = new RegExp(`^Repository:[\\t ]*${CODE}?([\\w.-]+(?:/[\\w.-]+)+)`, "gm");
 
 /**
  * The text a reader sees as prose, with each H1 and H2 marked: code, quotes,
@@ -35,6 +37,8 @@ function visibleText(markdown: string): string {
         if (SECTION_HEADING.test(name)) {
           element.before(`\n${HEADING}${name}${HEADING}`);
           element.after(`${HEADING_END}\n`);
+        } else if (name === "code") {
+          element.before(CODE);
         } else if (LINE_ELEMENT.test(name)) {
           element.before("\n");
           // `<br>` has no end tag to write after.

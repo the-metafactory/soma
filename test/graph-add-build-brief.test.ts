@@ -267,6 +267,8 @@ test.each([
   ["a paragraph after a stray block end tag", `<p>Notes </div>Repository: ${FOREIGN}</p>`],
   ["a paragraph after an end tag whose element already closed", `<div>\n</div>\n\n<p>Notes </div>Repository: ${FOREIGN}</p>`],
   ["an HTML code block", `<div>\n<pre>\nRepository: ${FOREIGN}\n</pre>\n</div>`],
+  ["inline code that opens the line", `\`Repository: ${FOREIGN}\``],
+  ["an HTML code element that opens the line", `<p><code>Repository: ${FOREIGN}</code></p>`],
 ])("a Repository line in %s is not declared", (_name, touched) => {
   expect(declaredRepositories(`## Touches\n\n${touched}\n`)).toEqual([]);
 });
