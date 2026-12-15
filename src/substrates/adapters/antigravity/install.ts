@@ -4,18 +4,25 @@ import { basename, join, resolve } from "node:path";
 import { isFsUtilsEnoent as isEnoent } from "../../../core/index";
 import { ANTIGRAVITY_DEFAULT_HOME, antigravityProjectionPrivateRoots } from "../../../policy/private-roots";
 import { skillsLoaderUnder, vsaSkillUnder, type SubstrateInstallSpec } from "../../install-spec";
+import type { ProjectionInput } from "../../../home/types";
+import type { Projection } from "../../types";
 import { removeProjectedSkillLinks } from "../../projected-skill-links";
-import { isAntigravitySkillProjectionPath, projectAntigravityHome } from "./adapter";
+import { isAntigravitySkillProjectionPath, projectAntigravity, projectAntigravityHome } from "./adapter";
 
-export const ANTIGRAVITY_STATIC_PROJECTION_FILES = [
+/** Written by a `--workspace` install, relative to `<cwd>/.agents`; the home projection writes them too. */
+export const ANTIGRAVITY_WORKSPACE_FILES = [
   "plugins/soma/plugin.json",
   "plugins/soma/rules/AGENTS.md",
   "plugins/soma/skills/soma/SKILL.md",
   "plugins/soma/skills/soma/memory-layout.md",
   "plugins/soma/skills/soma/policy.md",
-  "plugins/soma/skills/soma/lifecycle.md",
   "plugins/soma/skills/soma/communication.md",
   "plugins/soma/skills/soma/principles.md",
+] as const;
+
+export const ANTIGRAVITY_STATIC_PROJECTION_FILES = [
+  ...ANTIGRAVITY_WORKSPACE_FILES,
+  "plugins/soma/skills/soma/lifecycle.md",
 ] as const;
 
 export const ANTIGRAVITY_LIFECYCLE_FILES = [
@@ -56,6 +63,16 @@ async function shouldRemoveAntigravityTarget(target: string): Promise<boolean> {
   return false;
 }
 
+const WORKSPACE_ROOT = ".agents/";
+
+function buildWorkspaceOverlay(input: ProjectionInput): Projection {
+  const projection = projectAntigravity(input);
+  return {
+    ...projection,
+    files: projection.files.map((file) => ({ ...file, path: file.path.slice(WORKSPACE_ROOT.length) })),
+  };
+}
+
 export const antigravityInstallSpec: SubstrateInstallSpec<"antigravity"> = {
   substrate: "antigravity",
   defaultHome: ANTIGRAVITY_DEFAULT_HOME,
@@ -63,6 +80,10 @@ export const antigravityInstallSpec: SubstrateInstallSpec<"antigravity"> = {
   homeProjection: {
     build: (input, context) => projectAntigravityHome(input, context.somaHome, context.homeDir, context.somaRepoPath),
     isSkillProjectionPath: isAntigravitySkillProjectionPath,
+  },
+  workspaceProjection: {
+    files: ANTIGRAVITY_WORKSPACE_FILES,
+    build: buildWorkspaceOverlay,
   },
   ownedSubtrees: ["plugins/soma"],
   skillsLoaderDir: skillsLoaderUnder(),
