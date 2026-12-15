@@ -89,6 +89,16 @@ test("runtime wrappers sharing a string with genuine text are removed without dr
   expect(body).not.toContain("runtime context");
 });
 
+test.each(["bash-stdout", "bash-stderr", "tool-result", "tool_result", "command-name", "command-message", "user-prompt-submit-hook"])(
+  "enclosed %s wrappers are removed from mixed prompt text",
+  (tag) => {
+    const body = extractDigestBodyFromTranscript(jsonl(user(`Explain the design <${tag}>runtime noise #900</${tag}>`)))!;
+    expect(body).toContain('- intent: "Explain the design"');
+    expect(body).not.toContain("runtime noise");
+    expect(body).not.toContain(tag);
+  },
+);
+
 const RESEARCH = jsonl(
   user([{ type: "text", text: "How does login work?" }]),
   tool("Read", { file_path: "/work/project/src/login.ts" }),
@@ -103,6 +113,26 @@ test("research-only sessions retain intent and final without touched", () => {
     '- final: prompt="Explain the tradeoffs"; assistant="The simpler approach is sufficient."',
     '- tools: Read×1',
   ].join("\n"));
+});
+
+test.each([false, true])("an unanswered final prompt never inherits earlier assistant text (tool follows: %s)", (toolFollows) => {
+  const body = extractDigestBodyFromTranscript(jsonl(
+    user("Run the tests"),
+    assistant("Tests passed."),
+    user("Run the migration"),
+    ...(toolFollows ? [tool("Bash", { command: "bun run migrate" })] : []),
+  ))!;
+  expect(body).toContain('- final: prompt="Run the migration"; assistant="(no assistant text)"');
+  expect(body).not.toContain("Tests passed.");
+});
+
+test("wrapper-only messages and tool results do not clear the final assistant text", () => {
+  const body = extractDigestBodyFromTranscript(jsonl(
+    user("Run the tests"),
+    assistant("Tests passed."),
+    ...NOISE,
+  ))!;
+  expect(body).toContain('- final: prompt="Run the tests"; assistant="Tests passed."');
 });
 
 test("wrapper-only sessions return undefined even when assistant tools ran", () => {
@@ -134,6 +164,28 @@ test("refs in nested tool arguments are retained while result-only refs are excl
   ))!;
   expect(body).toContain('- touched: "team/repo#42", "#43"');
   expect(body).not.toContain("#44");
+});
+
+test("Write content and Edit replacements never supply touched refs", () => {
+  const body = extractDigestBodyFromTranscript(jsonl(
+    user("Update the styles and changelog"),
+    tool("Write", { file_path: "/work/project/style.css", content: "body { color: #333; background: #000000; } /* team/repo#42 */" }),
+    tool("Edit", { file_path: "/work/project/changes.md", old_string: "See #43", new_string: "See team/repo#44" }),
+    tool("Write", { file_path: "/work/project/later.ts", content: "" }),
+    tool("Bash", { command: "gh pr view #45" }),
+  ))!;
+  expect(body).toContain('- touched: "style.css", "changes.md", "later.ts", "#45"');
+  for (const ref of ["#333", "#000000", "team/repo#42", "#43", "team/repo#44"]) expect(body).not.toContain(ref);
+});
+
+test("notebook edits retain their relative path without refs from cell source", () => {
+  const body = extractDigestBodyFromTranscript(jsonl(
+    user("Update the notebook"),
+    tool("NotebookEdit", { notebook_path: "/work/project/analysis.ipynb", new_source: "#123 is a comment" }),
+  ))!;
+  expect(body).toContain('- touched: "analysis.ipynb"');
+  expect(body).not.toContain("#123");
+  expect(body).toContain('- tools: NotebookEdit×1');
 });
 
 test("paths under cwd are relative, sibling and external paths stay absolute", () => {
