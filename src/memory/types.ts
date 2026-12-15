@@ -393,7 +393,11 @@ export interface SomaMemoryDigestOptions {
   now?: Date;
   /** The session this digest summarizes — the one-per-session gate key. */
   sessionId: string;
-  /** The digest text: 8–15 non-empty lines of what happened / changed / open loops. */
+  /**
+   * The digest text: 8–15 non-empty lines of what happened / changed / open loops.
+   * Session-end fallbacks (`lifecycleEvent: "session-end"` and valid `tool:<name>`
+   * provenance) may be 2–15 non-empty lines.
+   */
   body: string;
   /**
    * Optional lifecycle-event label (e.g. `session-end`) recorded into the note's M0
