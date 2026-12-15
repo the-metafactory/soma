@@ -297,19 +297,40 @@ export async function fireMemoryIntentions(options: FireMemoryIntentionsOptions)
       const blocks: string[] = [];
       for (const entry of matched) {
         if (fired.has(entry.id)) continue;
-        const intention = parseIntention(await readFile(join(dir, `${entry.id}.md`), "utf8"));
-        const block = renderFiredIntention(intention, join("memory", "INTENTIONS", `${entry.id}.md`));
+        let block: string;
+        try {
+          const intention = parseIntention(await readFile(join(dir, `${entry.id}.md`), "utf8"));
+          block = renderFiredIntention(intention, join("memory", "INTENTIONS", `${entry.id}.md`));
+        } catch (error) {
+          if (error instanceof Error) continue;
+          throw error;
+        }
         const event = memoryIntentionEventSchema.parse({ id: entry.id, event: "fired", at: new Date().toISOString(), sessionId: options.sessionId });
-        await appendFile(join(dir, "fired.jsonl"), JSON.stringify(event) + "\n", { flag: "a" });
-        await appendSomaMemoryEvent(createPaths(options).root(), {
-          timestamp: event.at, substrate: "custom", kind: "memory.intention.fire",
-          summary: `Fired intention ${entry.id}.`,
-          artifactPaths: [join(dir, "fired.jsonl")],
-          metadata: { intentionId: entry.id, sessionId: options.sessionId },
-        });
+        try {
+          await appendFile(join(dir, "fired.jsonl"), JSON.stringify(event) + "\n", { flag: "a" });
+        } catch (error) {
+          if (error instanceof Error) continue;
+          throw error;
+        }
         blocks.push(block);
+        try {
+          await appendSomaMemoryEvent(createPaths(options).root(), {
+            timestamp: event.at, substrate: "custom", kind: "memory.intention.fire",
+            summary: `Fired intention ${entry.id}.`,
+            artifactPaths: [join(dir, "fired.jsonl")],
+            metadata: { intentionId: entry.id, sessionId: options.sessionId },
+          });
+        } catch (error) {
+          if (!(error instanceof Error)) throw error;
+        }
       }
-      if (blocks.length > 0) await refreshLive(options, await listMemoryIntentions({ ...options, now }));
+      if (blocks.length > 0) {
+        try {
+          await refreshLive(options, await listMemoryIntentions({ ...options, now }));
+        } catch (error) {
+          if (!(error instanceof Error)) throw error;
+        }
+      }
       return blocks.length === 0 ? undefined : blocks.join("\n\n");
     });
   } catch (error) {

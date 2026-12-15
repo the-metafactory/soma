@@ -100,3 +100,13 @@ test("project key comes from the repository, including a linked worktree", async
   expect(await resolveIntentionProject(join(root, "wt", "sub"))).toBe("soma");
   await rm(root, { recursive: true, force: true });
 });
+
+test("an unreadable second body does not discard the first fired block", async () => {
+  const first = await writeMemoryIntention(base);
+  const second = await writeMemoryIntention({ ...base, body: "Second body" });
+  await rm(join(store(), `${second.id}.md`));
+  const text = await fire("refactor the station code");
+  expect(text).toContain(`id="${first.id}"`);
+  expect(text).not.toContain(`id="${second.id}"`);
+  expect((await fired()).map((event) => event.id)).toEqual([first.id]);
+});
