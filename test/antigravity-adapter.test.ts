@@ -25,6 +25,7 @@ import {
 import { diagnoseAntigravityPluginValidation } from "../src/substrates/adapters/antigravity/doctor";
 import {
   ANTIGRAVITY_HOME_FILES,
+  ANTIGRAVITY_WORKSPACE_FILES,
   antigravityInstallSpec,
 } from "../src/substrates/adapters/antigravity/install";
 import { hasProvenanceHeader } from "../src/substrates/adapters/shared/provenance";
@@ -196,6 +197,9 @@ test("antigravity --workspace --apply writes the public-safe overlay and no priv
     expect(plan).not.toContain("Skills to project");
     await runSomaCli([...args, "--apply"]);
 
+    expect(ANTIGRAVITY_WORKSPACE_FILES.map((path) => `.agents/${path}`)).toEqual(
+      projectAntigravity(portableProjectionInput).files.map((file) => file.path),
+    );
     const written = (await readdir(workspaceHome, { recursive: true, withFileTypes: true }))
       .filter((entry) => !entry.isDirectory())
       .map((entry) => join(entry.parentPath, entry.name));
