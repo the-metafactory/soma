@@ -2,6 +2,7 @@ import { readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { defaultSubstrateHome } from "../../install-spec-registry";
+import { ANTIGRAVITY_LIFECYCLE_CONFIG_PATH } from "../antigravity/projection-constants";
 import { SOMA_CLAUDE_HOOK_CONFIG_RELATIVE_PATH } from "../claude-code/hooks";
 import { CODEX_LIFECYCLE_CONFIG_PATH } from "../codex/projection-constants";
 import { GROK_LIFECYCLE_CONFIG_PATH } from "../grok/projection-constants";
@@ -17,6 +18,7 @@ const LEGACY_BINDINGS = {
   codex: CODEX_LIFECYCLE_CONFIG_PATH,
   grok: GROK_LIFECYCLE_CONFIG_PATH,
   "pi-dev": PI_DEV_HOME_EXTENSION_PATH,
+  antigravity: ANTIGRAVITY_LIFECYCLE_CONFIG_PATH,
 } as const;
 
 export async function resolveInstalledLifecycleHomeDir(

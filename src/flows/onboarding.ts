@@ -263,6 +263,7 @@ export async function diagnoseSomaDoctor(options: SomaOnboardingOptions = {}): P
     "claude-code": join(detected.homeDir, ".claude", "hooks/soma/soma-policy-guard.config.json"),
     codex: join(detected.homeDir, ".codex", "hooks/soma-lifecycle.config.json"),
     grok: join(detected.homeDir, ".grok", "hooks/soma-lifecycle.config.json"),
+    antigravity: join(detected.homeDir, ".gemini/config", "plugins/soma/hooks/soma-lifecycle.config.json"),
   };
   const guardedHookConfig = guardedHookConfigs[substrate];
   const hasGuardedHook = guardedHookConfig !== undefined && await pathExists(guardedHookConfig);

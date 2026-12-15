@@ -2292,8 +2292,11 @@ for (const substrate of INSTALL_SUBSTRATES) {
       const installedVsaDir = spec.vsaSkillProjection.destinationDir(substrateRoot);
       const prefix = relative(substrateRoot, installedVsaDir).replace(/\\/g, "/");
 
-      // grok's post-install smoke runs the staged runtime, so grok stages the real one.
-      await runSomaCli(["install", substrate, "--apply", "--home-dir", homeDir], substrate === "grok" ? {} : STUB_RUNTIME);
+      // grok and antigravity post-install smokes run the staged runtime, so they stage the real one.
+      await runSomaCli(
+        ["install", substrate, "--apply", "--home-dir", homeDir],
+        substrate === "grok" || substrate === "antigravity" ? {} : STUB_RUNTIME,
+      );
 
       // Installed-home VSA file set (the source of truth for completeness).
       const installedVsaFiles = await walkRelativeFiles(installedVsaDir);

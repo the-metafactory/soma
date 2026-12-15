@@ -1,9 +1,16 @@
 import { homedir } from "node:os";
 import { resolve } from "node:path";
-import { inspectRuntimeArtifact, isRuntimeArtifactTarget, rollbackRuntimeArtifact, type RuntimeArtifactTarget } from "../substrates/index";
+import { inspectRuntimeArtifact, isRuntimeArtifactTarget, rollbackRuntimeArtifact, RUNTIME_ARTIFACT_TARGETS, type RuntimeArtifactTarget } from "../substrates/index";
 
 export interface ParsedRuntimeArgs { command: "runtime"; action: "status" | "rollback"; target: RuntimeArtifactTarget; somaHome?: string; }
-export const RUNTIME_COMMAND_HELP = { usage: "Usage: soma runtime <status|rollback> --target <cli|claude-code|codex|grok> [--soma-home <dir>]", subcommands: { status: "Usage: soma runtime status --target <cli|claude-code|codex|grok> [--soma-home <dir>]", rollback: "Usage: soma runtime rollback --target <cli|claude-code|codex|grok> [--soma-home <dir>]" } };
+const RUNTIME_TARGETS_USAGE = RUNTIME_ARTIFACT_TARGETS.join("|");
+export const RUNTIME_COMMAND_HELP = {
+  usage: `Usage: soma runtime <status|rollback> --target <${RUNTIME_TARGETS_USAGE}> [--soma-home <dir>]`,
+  subcommands: {
+    status: `Usage: soma runtime status --target <${RUNTIME_TARGETS_USAGE}> [--soma-home <dir>]`,
+    rollback: `Usage: soma runtime rollback --target <${RUNTIME_TARGETS_USAGE}> [--soma-home <dir>]`,
+  },
+};
 export function parseRuntimeArgs(args: string[]): ParsedRuntimeArgs {
   const [, action, ...rest] = args;
   if (action !== "status" && action !== "rollback") throw new Error(RUNTIME_COMMAND_HELP.usage);

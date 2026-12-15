@@ -3,7 +3,7 @@ import { lstat, open, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { registerSessionEndTranscriptHandler } from "../../../home/lifecycle-registry";
+import { registerSessionEndTranscriptHandler, type SessionEndDigestOutcome } from "../../../home/lifecycle-registry";
 import { hasSessionDigest, writeSessionDigest } from "../../../memory/index";
 import type { SomaMemoryDigestResult } from "../../../memory/index";
 import type { SubstrateId } from "../../../core/types";
@@ -216,7 +216,7 @@ export interface CodexSessionDigestOptions {
 }
 
 export interface CodexSessionDigestResult {
-  outcome: "written" | "duplicate" | "suppressed" | "skipped" | "unreadable" | "refused";
+  outcome: SessionEndDigestOutcome;
   digest?: SomaMemoryDigestResult;
   reason: string;
 }

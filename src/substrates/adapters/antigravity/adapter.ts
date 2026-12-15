@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
+import { defaultSomaRepoPath, resolveBunExecutable } from "../../../core/index";
 import type { Projection, SomaAdapter } from "../../types";
 import type { ProjectionInput } from "../../../home/types";
 import { activeVsaBundleFile } from "../../../vsa/index";
@@ -15,9 +16,17 @@ import {
   workingMethodFile,
 } from "../shared/index";
 import { withProvenance } from "../shared/provenance";
+import { readAntigravityHookAsset } from "./hooks/assets";
+import {
+  ANTIGRAVITY_HOOK_ENTRY_PATH,
+  ANTIGRAVITY_HOOKS_JSON_PATH,
+  ANTIGRAVITY_LIFECYCLE_CONFIG_PATH,
+  ANTIGRAVITY_PLUGIN_VERSION,
+  ANTIGRAVITY_POLICY_NORMALIZE_PATH,
+  ANTIGRAVITY_RULES_MAX_BYTES,
+} from "./projection-constants";
 
-export const ANTIGRAVITY_PLUGIN_VERSION = "1.0.0";
-export const ANTIGRAVITY_RULES_MAX_BYTES = 24_000;
+export { ANTIGRAVITY_PLUGIN_VERSION, ANTIGRAVITY_RULES_MAX_BYTES };
 
 const ANTIGRAVITY_SOMA_CLI = "cd $(cat ~/.gemini/config/plugins/soma/skills/soma/soma-repo.txt) && bun run soma";
 
@@ -145,7 +154,7 @@ function renderWorkspaceCore(): string {
   return [
     "## Assistant Context",
     "",
-    "This workspace overlay carries no principal profile, purpose, memory or active VSA, because it can be committed. The Soma home projection (`~/.gemini/config/plugins/soma/`) supplies them.",
+    "This workspace overlay carries no principal profile, purpose, memory or active VSA, because it can be committed. They live in the Soma home projection (`~/.gemini/config/plugins/soma/`), when one is installed; do not assume it is loaded.",
   ].join("\n");
 }
 
@@ -327,12 +336,62 @@ export function projectAntigravity(input: ProjectionInput): Projection {
   };
 }
 
+const ANTIGRAVITY_HOOK_TIMEOUT_SECONDS = 30;
+
+function formatAntigravityBunToken(bunPath: string): string {
+  if (!/\s/.test(bunPath)) return bunPath;
+  return process.platform === "win32"
+    ? JSON.stringify(bunPath)
+    : `'${bunPath.replaceAll("'", "'\\''")}'`;
+}
+
+function renderAntigravityHooksJson(bunPath: string): string {
+  const commandFor = (event: string) => `${formatAntigravityBunToken(bunPath)} ./hooks/soma-hook-entry.mjs ${event}`;
+  const entry = (event: string) => ({
+    command: commandFor(event),
+    timeout: ANTIGRAVITY_HOOK_TIMEOUT_SECONDS,
+  });
+
+  return `${JSON.stringify(
+    {
+      soma: {
+        SessionStart: [entry("SessionStart")],
+        PreInvocation: [entry("PreInvocation")],
+        PreToolUse: [{ matcher: ".*", hooks: [entry("PreToolUse")] }],
+        PostToolUse: [{ matcher: ".*", hooks: [entry("PostToolUse")] }],
+        Stop: [entry("Stop")],
+      },
+    },
+    null,
+    2,
+  )}\n`;
+}
+
+function renderAntigravityLifecycleConfig(
+  somaHome: string,
+  homeDir?: string,
+  somaRepoPath = defaultSomaRepoPath(),
+): string {
+  const trustedSomaRepo = somaRepoPath.trim().length > 0 ? somaRepoPath : defaultSomaRepoPath();
+  return `${JSON.stringify(
+    {
+      somaHome,
+      homeDir: resolve(homeDir ?? homedir()),
+      trustedSomaRepo,
+      bunPath: resolveBunExecutable(),
+    },
+    null,
+    2,
+  )}\n`;
+}
+
 export function projectAntigravityHome(
   input: ProjectionInput,
   somaHome: string,
-  _homeDir?: string,
-  _somaRepoPath = "",
+  homeDir?: string,
+  somaRepoPath = defaultSomaRepoPath(),
 ): Projection {
+  const bunPath = resolveBunExecutable();
   return {
     substrate: "antigravity",
     instructions: renderInstructions(input),
@@ -369,6 +428,22 @@ export function projectAntigravityHome(
       ...workingMethodFile(input, "plugins/soma/skills/soma/principles.md"),
       ...antigravityMemoryIndexFile(input),
       ...activeVsaBundleFile("antigravity", input.activeVsa),
+      {
+        path: ANTIGRAVITY_HOOKS_JSON_PATH,
+        content: renderAntigravityHooksJson(bunPath),
+      },
+      {
+        path: ANTIGRAVITY_HOOK_ENTRY_PATH,
+        content: readAntigravityHookAsset("soma-hook-entry.mjs"),
+      },
+      {
+        path: ANTIGRAVITY_POLICY_NORMALIZE_PATH,
+        content: readAntigravityHookAsset("soma-policy-normalize.mjs"),
+      },
+      {
+        path: ANTIGRAVITY_LIFECYCLE_CONFIG_PATH,
+        content: renderAntigravityLifecycleConfig(somaHome, homeDir, somaRepoPath),
+      },
     ],
   };
 }

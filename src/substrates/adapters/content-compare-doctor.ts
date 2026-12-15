@@ -6,7 +6,7 @@ import { mergeCursorRulesContent } from "./cursor/install";
 import { SomaHomeNotLoadableError, loadProjectionInputForDoctor } from "../doctor-projection-input";
 import { defaultSomaRepoPath } from "../../core/index";
 import { isFsUtilsEnoent as isEnoent, pathExists } from "../../core/index";
-import { runtimeArtifactActivePath, type GuardedRuntimeSubstrate } from "../runtime-artifact";
+import { isGuardedRuntimeSubstrate, runtimeArtifactActivePath } from "../runtime-artifact";
 import { CURSOR_RULES_PATH } from "./cursor";
 import { hasProvenanceHeader } from "./shared/provenance";
 import type { ShippedSubstrate } from "../../policy/types";
@@ -186,8 +186,10 @@ export async function diagnoseContentCompareDrift(options: ContentCompareDoctorO
   // Guarded hook configs intentionally point at their stable substrate-scoped
   // runtime pointer. Rebuild with the same target when it exists, otherwise retain the
   // source path so an uninstalled home remains diagnosable in the usual way.
-  const activeRuntime = runtimeArtifactActivePath(options.somaHome, options.substrate as GuardedRuntimeSubstrate);
-  const somaRepoPath = ["claude-code", "codex", "grok"].includes(options.substrate) && await pathExists(activeRuntime)
+  const activeRuntime = isGuardedRuntimeSubstrate(options.substrate)
+    ? runtimeArtifactActivePath(options.somaHome, options.substrate)
+    : undefined;
+  const somaRepoPath = activeRuntime !== undefined && await pathExists(activeRuntime)
     ? activeRuntime
     : sourceRepoPath;
   let input: Awaited<ReturnType<typeof loadProjectionInputForDoctor>>;

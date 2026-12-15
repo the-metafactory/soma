@@ -386,10 +386,11 @@ progressive-disclosure skills (`skills/<name>/SKILL.md`), directory rules
 (`rules/AGENTS.md`, capped at 24 KB per file and a 20,000-token rules budget),
 lifecycle hooks (`hooks.json`), and MCP (`mcp_config.json`).
 
-Slice 1 (home and workspace projection into `plugins/soma/`, `skills/` loader
-symlinks, uninstall, and `agy plugin validate` doctor checks) is implemented in
-`src/substrates/adapters/antigravity/`. Fail-closed hooks (Slice 2) and optional
-executor / inference backend (Slice 3) remain proposed in
+Slices 1–2 (home and workspace projection into `plugins/soma/`, `skills/` loader
+symlinks, uninstall, `agy plugin validate` doctor checks, and frozen-runtime
+fail-closed hooks + lifecycle + nudge bridge) are implemented in
+`src/substrates/adapters/antigravity/`. Optional executor / inference backend
+(Slice 3) remains proposed in
 [antigravity-substrate.md](./antigravity-substrate.md).
 
 ## Grok
