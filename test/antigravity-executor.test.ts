@@ -33,7 +33,8 @@ function runner(
     run: async (args: string[], options?: { cwd?: string; input?: string; signal?: AbortSignal }) => {
       if (args.includes("--version")) return result(0, "agy 1.5.31");
       if (args.includes("--help")) {
-        return result(0, "Usage: agy [options]\n  -p, --print <prompt>  --output-format <format> (text, json, stream-json)  --sandbox  --print-timeout <duration>");
+        // agy 1.5.31 prints its help to stderr.
+        return result(0, "", "Usage: agy [options]\n  -p, --print <prompt>  --output-format <format> (text, json, stream-json)  --sandbox  --print-timeout <duration>");
       }
       return run(args, options);
     },
