@@ -20,20 +20,25 @@ import type { SubstrateId } from "../../../core/types";
 const PROMPT_LINE_MAX_CHARS = 120;
 const TOUCHED_MAX_ITEMS = 10;
 
+const WRAPPER_TAGS = [
+  "command-name",
+  "command-message",
+  "system-reminder",
+  "task-notification",
+  "bash-input",
+  "bash-stdout",
+  "bash-stderr",
+  "tool-result",
+  "tool_result",
+  "user-prompt-submit-hook",
+];
+const WRAPPER_BLOCKS = new RegExp(`<(${WRAPPER_TAGS.join("|")})\\b[^>]*>[\\s\\S]*?<\\/\\1\\s*>`, "gi");
+
 /** Wrapper/noise prefixes that mark a "user" line as NOT a genuine principal prompt. */
 const PROMPT_NOISE_PREFIXES = [
-  "<command-name>",
-  "<command-message>",
+  ...WRAPPER_TAGS.map((tag) => `<${tag}>`),
   "<local-command-",
-  "<system-reminder>",
-  "<task-notification>",
-  "<bash-input>",
-  "<bash-stdout>",
-  "<bash-stderr>",
-  "<tool-result>",
-  "<tool_result>",
   "caveat:",
-  "<user-prompt-submit-hook>",
 ];
 
 /** Collapse control chars + whitespace and truncate — one clean digest pointer line. */
@@ -67,7 +72,7 @@ function principalText(content: unknown): string {
   return cleanLine(parts.map((part) => {
     // Runtime wrappers can share a text block with the actual prompt. Remove their
     // enclosed text before filtering whole wrapper/command blocks.
-    const text = cleanLine(part.replace(/<(task-notification|bash-input|system-reminder)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " "));
+    const text = cleanLine(part.replace(WRAPPER_BLOCKS, " "));
     const lowerText = text.toLowerCase();
     return PROMPT_NOISE_PREFIXES.some((prefix) => lowerText.startsWith(prefix)) ? "" : text;
   }).join(" "));
@@ -99,11 +104,16 @@ function inputRefs(input: unknown): string[] {
 }
 
 function toolTouches(tool: TranscriptTool, cwd: string | undefined): string[] {
-  const touched = inputRefs(tool.input);
-  if (tool.input === null || typeof tool.input !== "object") return touched;
+  if (tool.input === null || typeof tool.input !== "object") return inputRefs(tool.input);
   const input = tool.input as Record<string, unknown>;
-  if ((tool.name === "Edit" || tool.name === "Write") && typeof input.file_path === "string") {
-    let path = input.file_path;
+  const editsFile = tool.name === "Edit" || tool.name === "Write" || tool.name === "NotebookEdit";
+  const refInput = editsFile
+    ? Object.fromEntries(Object.entries(input).filter(([key]) => !["content", "old_string", "new_string", "new_source"].includes(key)))
+    : input;
+  const touched = inputRefs(refInput);
+  const filePath = tool.name === "NotebookEdit" ? input.notebook_path : input.file_path;
+  if (editsFile && typeof filePath === "string") {
+    let path = filePath;
     if (cwd !== undefined && isAbsolute(cwd)) {
       const absolute = resolve(cwd, path);
       const rel = relative(cwd, absolute);
@@ -212,6 +222,7 @@ export function extractDigestBodyFromTranscript(transcript: string): string | un
     if (entry.kind === "prompt") {
       firstPrompt ??= entry.text;
       lastPrompt = entry.text;
+      lastAssistant = "(no assistant text)";
     } else {
       if (entry.text.length > 0) lastAssistant = entry.text;
       for (const tool of entry.tools) {
@@ -230,12 +241,13 @@ export function extractDigestBodyFromTranscript(transcript: string): string | un
 
   // Quote excerpts as data, with room for both parts of the final state. These are
   // lossy pointers, not a claim that the last assistant text proves success.
+  const intentPrefix = "- intent: ";
   const finalPrefix = "- final: prompt=";
   const assistantLabel = "; assistant=";
   const budget = PROMPT_LINE_MAX_CHARS - finalPrefix.length - assistantLabel.length;
   const prompt = quotedExcerpt(lastPrompt, Math.floor(budget / 2));
   const lines = [
-    `- intent: ${quotedExcerpt(firstPrompt, PROMPT_LINE_MAX_CHARS - 10)}`,
+    `${intentPrefix}${quotedExcerpt(firstPrompt, PROMPT_LINE_MAX_CHARS - intentPrefix.length)}`,
     touchedLine([...touched]),
     `${finalPrefix}${prompt}${assistantLabel}${quotedExcerpt(lastAssistant, budget - prompt.length)}`,
     cleanLine(`- tools: ${topTools || "none"}`),
