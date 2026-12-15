@@ -39,6 +39,18 @@ export interface HomeProjectionBuildContext<S extends InstallSubstrate = Install
   somaRepoPath: string;
 }
 
+/**
+ * The overlay a `--workspace` install writes instead of the home projection.
+ * A workspace is usually a repository, so `build` must leave out private
+ * principal data; the installer also skips the VSA skill, the skill registry
+ * links, the lifecycle files and the post-projection steps.
+ */
+export interface WorkspaceProjectionSpec {
+  /** Paths relative to the workspace substrate home, same as `homeFiles`. */
+  files: readonly string[];
+  build(input: ProjectionInput): Projection;
+}
+
 /** Adapter-owned native projection facts; the installer retains orchestration. */
 export interface HomeProjectionSpec<S extends InstallSubstrate = InstallSubstrate> {
   build(input: ProjectionInput, context: HomeProjectionBuildContext<S>): Projection;
@@ -135,6 +147,8 @@ export interface SubstrateInstallSpec<S extends InstallSubstrate = InstallSubstr
   defaultHome: string;
   homeFiles: readonly string[];
   homeProjection: HomeProjectionSpec<S>;
+  /** Absent → a `--workspace` install writes the home projection into the workspace. */
+  workspaceProjection?: WorkspaceProjectionSpec;
   /**
    * Files this substrate used to manage but no longer writes (e.g. a renamed
    * projection). Removed under the substrate home on every install/reproject/

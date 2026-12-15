@@ -96,7 +96,7 @@ function renderAntigravityEntrySkill(
     "",
     "## Current Projection",
     "",
-    renderAssistantCore(input),
+    isWorkspace ? renderWorkspaceCore() : renderAssistantCore(input),
   );
 
   return lines.join("\n");
@@ -150,6 +150,23 @@ function renderCompactSummaryCore(input: ProjectionInput): string {
   return lines.join("\n");
 }
 
+function renderWorkspaceCore(): string {
+  return [
+    "## Assistant Context",
+    "",
+    "This workspace overlay carries no principal profile, purpose, memory or active VSA, because it can be committed. The Soma home projection (`~/.gemini/config/plugins/soma/`) supplies them.",
+  ].join("\n");
+}
+
+/** The default layout: the profile's roots are absolute paths on the principal's machine. */
+function renderWorkspaceMemoryLayout(): string {
+  return [
+    "# Soma Memory Layout",
+    "",
+    "Memory lives under `~/.soma/memory` by default and is never copied into a workspace.",
+  ].join("\n");
+}
+
 function renderSkillPointersSection(workspace: boolean): string {
   const lines = [
     "## Soma Reference Files (Read On Demand)",
@@ -194,19 +211,22 @@ function renderAntigravityRulesBody(
   const communication = input.profile.communication?.content;
   const hasCommunication = communication !== undefined && communication.trim().length > 0;
 
-  const sections: string[] = [
-    "# Soma Antigravity Rules",
-    "",
-    "Portable personal assistant context projected for Antigravity.",
-    `Source of truth: ${options.somaHome}`,
-    "",
-    options.compactCore ? renderCompactSummaryCore(input) : renderAssistantCore(input),
+  const homeCore = options.compactCore ? renderCompactSummaryCore(input) : renderAssistantCore(input);
+  const activeVsaPointer = [
     "",
     "## Active VSA Pointer",
     "",
     input.activeVsa
       ? "Active VSA bundle: `plugins/soma/skills/soma/active-vsa.md`."
       : "No active VSA is currently set; when activated, it projects to `plugins/soma/skills/soma/active-vsa.md`.",
+  ];
+  const sections: string[] = [
+    "# Soma Antigravity Rules",
+    "",
+    "Portable personal assistant context projected for Antigravity.",
+    `Source of truth: ${options.somaHome}`,
+    "",
+    ...(options.workspace ? [renderWorkspaceCore()] : [homeCore, ...activeVsaPointer]),
     "",
     "## Working Method",
     "",
@@ -304,7 +324,7 @@ export function projectAntigravity(input: ProjectionInput): Projection {
       },
       {
         path: ".agents/plugins/soma/skills/soma/memory-layout.md",
-        content: renderMemoryLayout(input),
+        content: renderWorkspaceMemoryLayout(),
       },
       {
         path: ".agents/plugins/soma/skills/soma/policy.md",

@@ -87,7 +87,7 @@ Antigravity truncates any rule file exceeding **24,000 bytes** on line boundarie
 
 ### Workspace Projection (`<cwd>/.agents/`)
 
-Workspace mode (`soma install antigravity --workspace --apply` / `projectAntigravity(input)`) projects a public-safe, project-scoped overlay into `<cwd>/.agents/plugins/soma/` (`plugin.json`, `rules/AGENTS.md`, `skills/soma/*`), leveraging Antigravity's native CWD-to-repo-root discovery precedence to overlay the global home projection. Private principal data is never written into workspace projections.
+Workspace mode (`soma install antigravity --workspace --apply` / `projectAntigravity(input)`) projects a public-safe, project-scoped overlay into `<cwd>/.agents/plugins/soma/` (`plugin.json`, `rules/AGENTS.md`, `skills/soma/*`), leveraging Antigravity's native CWD-to-repo-root discovery precedence to overlay the global home projection. The overlay leaves out the assistant and principal profile, purpose, memory index, memory paths, active VSA, lifecycle files and skill registry links; only skills named with `--skills` are linked. It does copy the communication contract, the behavioral policy and the working-method index, so review those before committing `.agents/`.
 
 ### Communication Contract, Working Method, & Behavioral Policy
 
