@@ -31,7 +31,7 @@
   },
   "src/substrates/adapters/claude-code/session-digest.ts": {
     "soma/no-discarded-error": {
-      "count": 2
+      "count": 1
     }
   },
   "src/substrates/adapters/codex/config.ts": {

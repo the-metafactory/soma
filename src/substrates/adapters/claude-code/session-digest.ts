@@ -1,7 +1,7 @@
 import { constants as fsConstants } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { hasSessionDigest, writeSessionDigest } from "../../../memory/index";
 import { registerSessionEndTranscriptHandler } from "../../../home/lifecycle-registry";
 import type { SomaMemoryDigestResult } from "../../../memory/index";
@@ -17,29 +17,39 @@ import type { SubstrateId } from "../../../core/types";
  * body deterministically (no LLM) and writes it via core.
  */
 
-// A deterministic fallback needs enough genuine prompts to make a useful 8–15-line
-// digest — below this it returns undefined and the session is simply DROPPED (no
-// fallback digest). A small session is only captured if the assistant self-authored
-// one; the fallback neither checks nor guarantees that.
-const FALLBACK_MIN_PROMPTS = 6;
-const FALLBACK_MAX_PROMPT_LINES = 13; // + 2 structural (header + tools) = 15 max
 const PROMPT_LINE_MAX_CHARS = 120;
+const TOUCHED_MAX_ITEMS = 10;
+const TOUCHED_PREFIX = "- touched: ";
+const TOUCHED_TAIL_RESERVE_CHARS = `, +${Number.MAX_SAFE_INTEGER} more`.length;
+const TOUCHED_ITEM_MAX_CHARS = PROMPT_LINE_MAX_CHARS - TOUCHED_PREFIX.length - TOUCHED_TAIL_RESERVE_CHARS;
+
+const WRAPPER_TAGS = [
+  "command-name",
+  "command-message",
+  "command-args",
+  "system-reminder",
+  "task-notification",
+  "bash-input",
+  "bash-stdout",
+  "bash-stderr",
+  "tool-result",
+  "tool_result",
+  "user-prompt-submit-hook",
+];
+const WRAPPER_BLOCKS = new RegExp(`<(${WRAPPER_TAGS.join("|")})\\b[^>]*>[\\s\\S]*?<\\/\\1\\s*>`, "gi");
 
 /** Wrapper/noise prefixes that mark a "user" line as NOT a genuine principal prompt. */
 const PROMPT_NOISE_PREFIXES = [
-  "<command-name>",
-  "<command-message>",
+  ...WRAPPER_TAGS.map((tag) => `<${tag}>`),
   "<local-command-",
-  "<system-reminder>",
   "caveat:",
-  "<user-prompt-submit-hook>",
 ];
 
 /** Collapse control chars + whitespace and truncate — one clean digest pointer line. */
-function cleanLine(text: string): string {
+function cleanLine(text: string, maxChars = PROMPT_LINE_MAX_CHARS): string {
   // eslint-disable-next-line no-control-regex -- matching control characters is the point of this regex
   const collapsed = text.replace(/[\u0000-\u001F\u007F-\u009F]+/g, " ").replace(/\s+/g, " ").trim();
-  return collapsed.length > PROMPT_LINE_MAX_CHARS ? `${collapsed.slice(0, PROMPT_LINE_MAX_CHARS - 1)}…` : collapsed;
+  return collapsed.length > maxChars ? `${collapsed.slice(0, maxChars - 1)}…` : collapsed;
 }
 
 /** The text of a transcript message's `content` (string, or joined `text` parts). */
@@ -50,7 +60,7 @@ function messageText(content: unknown): string {
       .filter((part): part is { type?: unknown; text?: unknown } => part !== null && typeof part === "object")
       .filter((part) => part.type === "text" && typeof part.text === "string")
       .map((part) => part.text as string)
-      .join(" ");
+      .join("\n");
   }
   return "";
 }
@@ -61,17 +71,85 @@ function isTextOnlyContent(content: unknown): boolean {
   return content.every((part) => part !== null && typeof part === "object" && (part as { type?: unknown }).type === "text");
 }
 
-/** Head+tail sample to `max` lines, inserting an elision marker when trimmed. */
-function samplePrompts(prompts: string[], max: number): string[] {
-  if (prompts.length <= max) return prompts;
-  const head = Math.ceil((max - 1) / 2);
-  const tail = max - 1 - head;
-  return [...prompts.slice(0, head), `… (${prompts.length - head - tail} more prompts) …`, ...prompts.slice(prompts.length - tail)];
+function principalText(content: unknown): string {
+  const parts = typeof content === "string" ? [content] : Array.isArray(content) ? content.map((part) => messageText([part])) : [];
+  return cleanLine(parts.map((part) => {
+    // Runtime wrappers can share a text block with the actual prompt. Remove their
+    // enclosed text before filtering whole wrapper/command blocks.
+    const text = cleanLine(part.replace(WRAPPER_BLOCKS, " "));
+    const lowerText = text.toLowerCase();
+    return PROMPT_NOISE_PREFIXES.some((prefix) => lowerText.startsWith(prefix)) ? "" : text;
+  }).join(" "));
 }
 
-/** A classified transcript line: a genuine principal prompt, an assistant turn (with
- *  the tools it used), or nothing worth counting. */
-type ClassifiedEntry = { kind: "prompt"; text: string } | { kind: "assistant"; tools: string[] };
+/** Bound the serialized excerpt too, so quotes and escapes fit the line budget. */
+function quotedExcerpt(text: string, maxChars: number): string {
+  let excerpt = cleanLine(text, maxChars - 2);
+  while (JSON.stringify(excerpt).length > maxChars) excerpt = `${excerpt.slice(0, -2)}…`;
+  return JSON.stringify(excerpt);
+}
+
+interface TranscriptTool {
+  name: string;
+  input?: unknown;
+}
+
+type ClassifiedEntry =
+  | { kind: "prompt"; text: string; cwd?: string }
+  | { kind: "assistant"; text: string; tools: TranscriptTool[]; cwd?: string };
+
+/** Refs are pointers from assistant-authored inputs, never from tool results. */
+function inputRefs(input: unknown): string[] {
+  if (typeof input === "string") {
+    return [...input.matchAll(/(?<![\w/#])(?:[\w.-]+\/[\w.-]+)?#\d+\b/g)].map((match) => match[0]);
+  }
+  if (input === null || typeof input !== "object") return [];
+  return Object.values(input).flatMap(inputRefs);
+}
+
+function toolTouches(tool: TranscriptTool, cwd: string | undefined): string[] {
+  if (tool.input === null || typeof tool.input !== "object") return inputRefs(tool.input);
+  const input = tool.input as Record<string, unknown>;
+  const editsFile = tool.name === "Edit" || tool.name === "Write" || tool.name === "NotebookEdit";
+  const refInput = editsFile
+    ? Object.fromEntries(Object.entries(input).filter(([key]) => !["content", "old_string", "new_string", "new_source"].includes(key)))
+    : input;
+  const touched = inputRefs(refInput);
+  const filePath = tool.name === "NotebookEdit" ? input.notebook_path : input.file_path;
+  if (editsFile && typeof filePath === "string") {
+    let path = filePath;
+    if (cwd !== undefined && isAbsolute(cwd)) {
+      const absolute = resolve(cwd, path);
+      const rel = relative(cwd, absolute);
+      path = rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel) ? rel : absolute;
+    }
+    if (path.length > 0) touched.unshift(path);
+  }
+  // A create/commit input may carry no resulting number or hash. Record the action
+  // itself as a pointer; do not claim it succeeded by reading an external result.
+  if (tool.name === "Bash" && typeof input.command === "string") {
+    for (const match of input.command.matchAll(/\b(?:gh\s+pr\s+create|git\s+commit)\b/g)) {
+      touched.push(match[0].replace(/\s+/g, " "));
+    }
+  }
+  return touched;
+}
+
+function touchedLine(items: string[]): string | undefined {
+  if (items.length === 0) return undefined;
+  const shown = items.slice(0, TOUCHED_MAX_ITEMS).map((item) => quotedExcerpt(item, TOUCHED_ITEM_MAX_CHARS));
+  const renderLine = () => {
+    const remaining = items.length - shown.length;
+    const tail = remaining > 0 ? `, +${remaining} more` : "";
+    return `${TOUCHED_PREFIX}${shown.join(", ")}${tail}`;
+  };
+  let line = renderLine();
+  while (shown.length > 1 && line.length > PROMPT_LINE_MAX_CHARS) {
+    shown.pop();
+    line = renderLine();
+  }
+  return line;
+}
 
 /**
  * Classify ONE raw JSONL line. Returns `undefined` for a blank/non-JSON line, a
@@ -85,7 +163,8 @@ function parseTranscriptLine(raw: string): ClassifiedEntry | undefined {
   let parsed: unknown;
   try {
     parsed = JSON.parse(line);
-  } catch {
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
     // Best-effort: a malformed line is SKIPPED so one bad line can't fail the whole
     // extraction. A corrupt transcript therefore yields a digest from its readable
     // subset with no error — acceptable for a best-effort fallback record (the M7 audit,
@@ -97,19 +176,18 @@ function parseTranscriptLine(raw: string): ClassifiedEntry | undefined {
   const entry = parsed as Record<string, unknown>;
   if (entry.isSidechain === true || entry.isMeta === true) return undefined; // sub-agent / meta noise
   const message = entry.message as { role?: unknown; content?: unknown } | undefined;
+  const cwd = typeof entry.cwd === "string" ? entry.cwd : undefined;
 
   if (entry.type === "user" && message?.role === "user") {
     // A real prompt is string content; a tool_result array is not principal text.
     if (typeof message.content !== "string" && !isTextOnlyContent(message.content)) return undefined;
-    const text = cleanLine(messageText(message.content));
+    const text = principalText(message.content);
     if (text.length === 0) return undefined;
-    const lowerText = text.toLowerCase(); // lowercase ONCE, not per prefix
-    if (PROMPT_NOISE_PREFIXES.some((p) => lowerText.startsWith(p))) return undefined;
-    return { kind: "prompt", text };
+    return { kind: "prompt", text, cwd };
   }
 
   if (entry.type === "assistant" && message?.role === "assistant") {
-    const tools: string[] = [];
+    const tools: TranscriptTool[] = [];
     if (Array.isArray(message.content)) {
       for (const part of message.content) {
         if (part && typeof part === "object" && (part as { type?: unknown }).type === "tool_use") {
@@ -121,63 +199,68 @@ function parseTranscriptLine(raw: string): ClassifiedEntry | undefined {
           // read as prose; real tool names are short identifiers, so it is left readable.
           if (typeof name === "string") {
             const clean = cleanLine(name);
-            if (clean.length > 0) tools.push(clean);
+            if (clean.length > 0) tools.push({ name: clean, input: (part as { input?: unknown }).input });
           }
         }
       }
     }
-    return { kind: "assistant", tools };
+    return { kind: "assistant", text: messageText(message.content).trim().split(/\r?\n/, 1)[0] ?? "", tools, cwd };
   }
   return undefined;
 }
 
 /**
- * Deterministically extract an 8–15-line digest body from a Claude Code transcript
- * (JSONL). No LLM: it lists the genuine principal prompts — command/system/tool-RESULT
- * lines and sidechain/sub-agent lines are excluded — while assistant `tool_use`
- * activity is SUMMARIZED into a rollup line (counts by tool), not listed as prompts.
- * Returns `undefined` when the session has too few real prompts to summarize.
- * DETERMINISTIC but best-effort: malformed/non-JSON lines are silently skipped, so a
- * corrupt transcript yields a digest of its readable subset (not a complete record).
+ * Extract a bounded outcome record from Claude Code JSONL without a model.
+ * Intent/final quote the first/last genuine prompt and last assistant text; touched
+ * pointers come only from tool inputs. Wrapper-only sessions return undefined.
+ * Malformed JSON, sidechains, metadata and tool results are excluded.
  */
 export function extractDigestBodyFromTranscript(transcript: string): string | undefined {
-  const prompts: string[] = [];
+  let firstPrompt: string | undefined;
+  let lastPrompt = "";
+  let lastAssistant: string | undefined;
+  let cwd: string | undefined;
+  const touched = new Set<string>();
   const toolCounts = new Map<string, number>();
-  let assistantTurns = 0;
 
   for (const raw of transcript.split("\n")) {
     const entry = parseTranscriptLine(raw);
-    if (entry === undefined) continue; // blank / non-JSON / sidechain / meta
-    if (entry.kind === "prompt") prompts.push(entry.text);
-    else {
-      assistantTurns += 1;
-      for (const name of entry.tools) toolCounts.set(name, (toolCounts.get(name) ?? 0) + 1);
+    if (entry === undefined) continue;
+    cwd = entry.cwd ?? cwd;
+    if (entry.kind === "prompt") {
+      firstPrompt ??= entry.text;
+      lastPrompt = entry.text;
+      lastAssistant = undefined;
+    } else {
+      if (entry.text.length > 0) lastAssistant = entry.text;
+      for (const tool of entry.tools) {
+        toolCounts.set(tool.name, (toolCounts.get(tool.name) ?? 0) + 1);
+        for (const item of toolTouches(tool, cwd)) touched.add(item);
+      }
     }
   }
 
-  if (prompts.length < FALLBACK_MIN_PROMPTS) return undefined;
-
-  // Sample head + tail when there are many prompts, so the digest captures the arc.
-  const shown = samplePrompts(prompts, FALLBACK_MAX_PROMPT_LINES);
-  const totalTools = [...toolCounts.values()].reduce((sum, n) => sum + n, 0);
+  if (firstPrompt === undefined) return undefined;
   const topTools = [...toolCounts.entries()]
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, 5)
     .map(([name, n]) => `${name}×${n}`)
     .join(", ");
 
-  // Prompt lines are principal input, control-collapsed + truncated by cleanLine (a
-  // lossy pointer, NOT an exact excerpt). Quote + label them (JSON.stringify escapes
-  // quotes/controls) so they read as DATA — what was asked — rather than as assistant
-  // instructions. This REDUCES the prompt-injection risk (paired with the tool:<name>
-  // provenance below); it does not PROVE every downstream recall consumer treats
-  // embedded instructions as inert.
+  // Quote excerpts as data, with room for both parts of the final state. These are
+  // lossy pointers, not a claim that the last assistant text proves success.
+  const intentPrefix = "- intent: ";
+  const finalPrefix = "- final: prompt=";
+  const assistantLabel = "; assistant=";
+  const budget = PROMPT_LINE_MAX_CHARS - finalPrefix.length - assistantLabel.length;
+  const prompt = quotedExcerpt(lastPrompt, Math.floor(budget / 2));
   const lines = [
-    `- session: ${prompts.length} principal prompts, ${assistantTurns} assistant turns, ${totalTools} tool calls`,
-    ...shown.map((p) => `- principal prompt: ${JSON.stringify(p)}`),
-    `- tools: ${topTools.length > 0 ? topTools : "none"}`,
+    `${intentPrefix}${quotedExcerpt(firstPrompt, PROMPT_LINE_MAX_CHARS - intentPrefix.length)}`,
+    touchedLine([...touched]),
+    `${finalPrefix}${prompt}${assistantLabel}${quotedExcerpt(lastAssistant ?? "(no assistant text)", budget - prompt.length)}`,
+    cleanLine(`- tools: ${topTools || "none"}`),
   ];
-  return lines.join("\n");
+  return lines.filter((line) => line !== undefined).join("\n");
 }
 
 /** Options for the Claude Code SessionEnd digest fallback. */
@@ -228,8 +311,8 @@ function hasSubagentMarker(options: ClaudeSessionDigestOptions): boolean {
  * Suppresses MARKED sub-agent sessions (ADR 0014 — via subagentId/subagentType in the hook
  * payload; an unmarked sub-agent is not detected); no-ops when a digest already exists (the
  * one-per-session gate — checked BEFORE reading the transcript, so the common primary
- * path does no wasted work); skips a too-thin session; reports an unreadable transcript
- * distinctly. NEVER throws for an absent/unreadable transcript — a hook must not block
+ * path does no wasted work); skips a session with no genuine prompt; reports an
+ * unreadable transcript distinctly. NEVER throws for an absent/unreadable transcript — a hook must not block
  * a session. Best-effort, not a guarantee.
  */
 export async function writeSessionDigestFromTranscript(options: ClaudeSessionDigestOptions): Promise<ClaudeSessionDigestResult> {
@@ -265,7 +348,7 @@ export async function writeSessionDigestFromTranscript(options: ClaudeSessionDig
   }
   const body = extractDigestBodyFromTranscript(transcript);
   if (body === undefined) {
-    return { outcome: "skipped", reason: "transcript has too few principal prompts for a fallback digest" };
+    return { outcome: "skipped", reason: "transcript has no genuine principal prompt for a fallback digest" };
   }
 
   // Governance: this is the GOVERNED M5 memory-write path — schema validation, the
