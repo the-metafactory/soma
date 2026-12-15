@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootstrapSomaHome } from "../src/flows/index";
 import { loadSomaHome, type ProjectionInput } from "../src/home/index";
-import { projectClaudeCode, projectClaudeCodeHome, projectCodex, projectCodexHome, projectCursor, projectDsh, projectDshHome, projectGrok, projectGrokHome, projectPiDev, projectPiDevHome } from "../src/substrates/index";
+import { projectAntigravity, projectAntigravityHome, projectClaudeCode, projectClaudeCodeHome, projectCodex, projectCodexHome, projectCursor, projectDsh, projectDshHome, projectGrok, projectGrokHome, projectPiDev, projectPiDevHome } from "../src/substrates/index";
 import type { Projection } from "../src/substrates/types";
 import { projectAnthropicCoworkHome } from "../src/substrates/adapters/anthropic-cowork";
 import { behaviorPolicyAdvisory, parseBehaviorPolicy } from "../src/policy/behavior-policy";
@@ -49,6 +49,8 @@ function allPolicies(input: ProjectionInput): { name: string; content: string }[
     { name: "grok (home)", content: policyContent(projectGrokHome(input, "/tmp/soma-home")) },
     { name: "dsh (workspace)", content: policyContent(projectDsh(input)) },
     { name: "dsh (home)", content: policyContent(projectDshHome(input, "/tmp/soma-home")) },
+    { name: "antigravity (workspace)", content: policyContent(projectAntigravity(input)) },
+    { name: "antigravity (home)", content: policyContent(projectAntigravityHome(input, "/tmp/soma-home")) },
   ];
 }
 

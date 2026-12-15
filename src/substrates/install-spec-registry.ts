@@ -1,4 +1,5 @@
 import { anthropicCoworkInstallSpec } from "./adapters/anthropic-cowork/install";
+import { antigravityInstallSpec } from "./adapters/antigravity/install";
 import { codexInstallSpec } from "./adapters/codex/install";
 import { claudeCodeInstallSpec } from "./adapters/claude-code/install";
 import { cursorInstallSpec } from "./adapters/cursor/install";
@@ -17,6 +18,7 @@ const INSTALL_SPECS = {
   cursor: cursorInstallSpec,
   grok: grokInstallSpec,
   dsh: dshInstallSpec,
+  antigravity: antigravityInstallSpec,
   "anthropic-cowork": anthropicCoworkInstallSpec,
 } satisfies InstallSpecRegistry;
 

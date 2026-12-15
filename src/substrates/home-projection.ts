@@ -52,10 +52,13 @@ function buildHomeProjectionFor<S extends InstallSubstrate>(
     somaRepoPath: resolve(options.somaRepoPath ?? defaultSomaRepoPath()),
   };
   const spec = installSpecFor(substrate);
+  const projection = options.workspace === true && spec.workspaceProjection
+    ? spec.workspaceProjection.build(input)
+    : spec.homeProjection.build(input, context);
 
   return {
     ...paths,
-    bundle: maybeCodeOnlyProjection(spec.homeProjection.build(input, context), options, spec.homeProjection.isSkillProjectionPath),
+    bundle: maybeCodeOnlyProjection(projection, options, spec.homeProjection.isSkillProjectionPath),
   };
 }
 
@@ -116,6 +119,14 @@ export function buildDshHomeProjection(input: ProjectionInput, options: SomaHome
 
 export async function installDshHomeProjection(input: ProjectionInput, options: SomaHomeProjectionOptions = {}): Promise<WrittenProjection> {
   return installHomeProjectionFor("dsh", input, options);
+}
+
+export function buildAntigravityHomeProjection(input: ProjectionInput, options: SomaHomeProjectionOptions = {}): SomaHomeProjection {
+  return buildHomeProjectionFor("antigravity", input, options);
+}
+
+export async function installAntigravityHomeProjection(input: ProjectionInput, options: SomaHomeProjectionOptions = {}): Promise<WrittenProjection> {
+  return installHomeProjectionFor("antigravity", input, options);
 }
 
 export function buildAnthropicCoworkHomeProjection(input: ProjectionInput, options: SomaHomeProjectionOptions = {}): SomaHomeProjection {

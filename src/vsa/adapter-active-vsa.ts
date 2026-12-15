@@ -58,9 +58,10 @@ export function renderActiveVsaFile(isa: VerificationStateArtifact): string {
  * | pi-dev       | agent/soma/active-vsa.md          |
  * | claude-code  | rules/soma/ACTIVE_VSA.md          |
  * | cursor       | .cursor/rules/soma/ACTIVE_VSA.md  |
- * | grok         | skills/soma/active-vsa.md         |
- * | dsh          | skills/soma/active-vsa.md         |
- * | anthropic-cowork | soma/active-vsa.md             |
+ * | grok         | skills/soma/active-vsa.md                |
+ * | dsh          | skills/soma/active-vsa.md                |
+ * | antigravity  | plugins/soma/skills/soma/active-vsa.md   |
+ * | anthropic-cowork | soma/active-vsa.md                   |
  *
  * The Claude Code path moved from `PAI/ACTIVE_VSA.md` (the original
  * #37 spec) to `rules/soma/ACTIVE_VSA.md` per the soma#64 pivot (#29).
@@ -82,6 +83,8 @@ export function activeVsaProjectionPath(substrate: ProjectionSubstrate): string 
       return "skills/soma/active-vsa.md";
     case "dsh":
       return "skills/soma/active-vsa.md";
+    case "antigravity":
+      return "plugins/soma/skills/soma/active-vsa.md";
     case "anthropic-cowork":
       return "soma/active-vsa.md";
     case "cortex":

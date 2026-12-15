@@ -138,6 +138,7 @@ const SUBSTRATE_LABELS: Record<ContentCompareSubstrate, string> = {
   grok: "Grok",
   "pi-dev": "Pi.dev",
   dsh: "DSH",
+  antigravity: "Antigravity",
 };
 
 function buildFindings(substrate: ContentCompareSubstrate, totalFiles: number, buckets: DriftBuckets): SomaDoctorFinding[] {

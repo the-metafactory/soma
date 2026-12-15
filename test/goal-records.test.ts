@@ -5,6 +5,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { bootstrapSomaHome } from "../src/flows/index";
 import { loadSomaHome } from "../src/home/index";
 import { projectAnthropicCoworkHome } from "../src/substrates/adapters/anthropic-cowork";
+import { projectAntigravity } from "../src/substrates/adapters/antigravity/adapter";
 import { projectClaudeCode } from "../src/substrates/adapters/claude-code";
 import { projectCodex } from "../src/substrates/adapters/codex/adapter";
 import { projectCursor } from "../src/substrates/adapters/cursor";
@@ -209,6 +210,7 @@ test("every adapter carries the active goals through the shared core", () => {
     "anthropic-cowork": projectAnthropicCoworkHome(input),
     codex: projectCodex(input),
     dsh: projectDsh(input),
+    antigravity: projectAntigravity(input),
     grok: projectGrok(input),
     "pi-dev": projectPiDev(input),
   };

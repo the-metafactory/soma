@@ -3,6 +3,7 @@ import { basename, join as pathJoin, relative as pathRelative, resolve as pathRe
 import {
   cursorWorkspaceSubstrateHome,
   buildAnthropicCoworkHomeProjection,
+  buildAntigravityHomeProjection,
   buildClaudeCodeHomeProjection,
   buildCodexHomeProjection,
   buildCursorHomeProjection,
@@ -21,6 +22,7 @@ import {
 } from "../substrates/index";
 import {
   installSomaForAnthropicCowork,
+  installSomaForAntigravity,
   installSomaForClaudeCode,
   installSomaForCodex,
   installSomaForCursor,
@@ -28,6 +30,7 @@ import {
   installSomaForGrok,
   installSomaForPiDev,
   planSomaForAnthropicCoworkInstall,
+  planSomaForAntigravityInstall,
   planSomaForClaudeCodeInstall,
   planSomaForCodexInstall,
   planSomaForCursorInstall,
@@ -35,10 +38,12 @@ import {
   planSomaForGrokInstall,
   planSomaForPiDevInstall,
   uninstallSomaForAnthropicCowork,
+  uninstallSomaForAntigravity,
   uninstallSomaForClaudeCode,
   uninstallSomaForCursor,
   uninstallSomaForGrok,
   type UninstallAnthropicCoworkResult,
+  type UninstallAntigravityResult,
   type UninstallClaudeCodeOptions,
   type UninstallClaudeCodeResult,
   type UninstallCursorResult,
@@ -140,6 +145,7 @@ const installPlanners: Record<InstallSubstrate, (options: SomaInstallOptions) =>
   cursor: planSomaForCursorInstall,
   grok: planSomaForGrokInstall,
   dsh: planSomaForDshInstall,
+  antigravity: planSomaForAntigravityInstall,
   "anthropic-cowork": planSomaForAnthropicCoworkInstall,
 };
 
@@ -150,6 +156,7 @@ const installers: Record<InstallSubstrate, (options: SomaInstallOptions) => Prom
   cursor: installSomaForCursor,
   grok: installSomaForGrok,
   dsh: installSomaForDsh,
+  antigravity: installSomaForAntigravity,
   "anthropic-cowork": installSomaForAnthropicCowork,
 };
 
@@ -163,6 +170,7 @@ const projectionBuilders: Record<
   cursor: (input, options) => buildCursorHomeProjection(input, options).bundle.files,
   grok: (input, options) => buildGrokHomeProjection(input, options).bundle.files,
   dsh: (input, options) => buildDshHomeProjection(input, options).bundle.files,
+  antigravity: (input, options) => buildAntigravityHomeProjection(input, options).bundle.files,
   "anthropic-cowork": (input, options) => buildAnthropicCoworkHomeProjection(input, options).bundle.files,
 };
 
@@ -202,7 +210,8 @@ function isShippedSubstrate(value: string | undefined): value is ShippedSubstrat
 
 export function parseOnboardingSubstrate(value: string): InstallSubstrate {
   if (isInstallSubstrate(value)) return value;
-  throw new Error("--substrate must be one of codex, pi-dev, claude-code, cursor, grok, dsh, or anthropic-cowork.");
+  const names = `${INSTALL_SUBSTRATES.slice(0, -1).join(", ")}, or ${INSTALL_SUBSTRATES[INSTALL_SUBSTRATES.length - 1]}`;
+  throw new Error(`--substrate must be one of ${names}.`);
 }
 
 function commandUsage(command: keyof typeof SUBSTRATE_LIFECYCLE_COMMAND_HELP): string {
@@ -226,6 +235,7 @@ function workspaceSubstrateHome(substrate: InstallSubstrate): string {
   // as the home projection, discovered by the same loader.
   if (substrate === "cursor") return cursorWorkspaceSubstrateHome();
   if (substrate === "dsh") return resolveJoin(invocationCwd(), defaultSubstrateHome("dsh"));
+  if (substrate === "antigravity") return resolveJoin(invocationCwd(), ".agents");
   return resolveJoin(invocationCwd(), defaultSubstrateHome(substrate), "soma");
 }
 
@@ -276,6 +286,9 @@ function parseSubstrateLifecycleOptions<TOptions extends SomaInstallOptions = So
 
   if (workspace && !substrateHomeExplicit) {
     options.substrateHome = workspaceSubstrateHome(substrate);
+  }
+  if (workspace && installSpecFor(substrate).workspaceProjection !== undefined) {
+    options.workspace = true;
   }
 
   return { workspace, options };
@@ -548,6 +561,7 @@ async function plannedSkills(
   options: SomaInstallOptions,
 ): Promise<{ names: string[]; unprojectable: UnprojectableRegistrySkill[] }> {
   if (selected.length > 0) return { names: selected, unprojectable: [] };
+  if (options.workspace === true) return { names: [], unprojectable: [] };
   if (installSpecFor(substrate).skillsDiscovery !== "loader") return { names: [], unprojectable: [] };
   const scan = await scanRegistrySkills(options.somaHome ?? defaultSomaHomePath(options.homeDir));
   return { names: scan.skills.map((skill) => skill.name), unprojectable: scan.unprojectable };
@@ -583,6 +597,9 @@ async function runUninstall(parsed: ParsedUninstallArgs): Promise<string> {
   }
   if (parsed.substrate === "grok") {
     return formatGrokUninstallResult(await uninstallSomaForGrok(parsed.options));
+  }
+  if (parsed.substrate === "antigravity") {
+    return formatAntigravityUninstallResult(await uninstallSomaForAntigravity(parsed.options));
   }
   if (parsed.substrate === "anthropic-cowork") {
     return formatAnthropicCoworkUninstallResult(await uninstallSomaForAnthropicCowork(parsed.options));
@@ -786,6 +803,10 @@ function formatCursorUninstallResult(result: UninstallCursorResult): string {
 
 function formatGrokUninstallResult(result: UninstallGrokResult): string {
   return formatUninstallResult("soma uninstall grok", result);
+}
+
+function formatAntigravityUninstallResult(result: UninstallAntigravityResult): string {
+  return formatUninstallResult("soma uninstall antigravity", result);
 }
 
 function formatAnthropicCoworkUninstallResult(result: UninstallAnthropicCoworkResult): string {

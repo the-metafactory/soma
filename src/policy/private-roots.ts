@@ -32,6 +32,7 @@ export const GROK_DEFAULT_HOME = ".grok";
 export const PI_DEV_DEFAULT_HOME = ".pi";
 export const ANTHROPIC_COWORK_DEFAULT_HOME = ".anthropic-cowork";
 export const DSH_DEFAULT_HOME = ".dsh";
+export const ANTIGRAVITY_DEFAULT_HOME = ".gemini/config";
 
 /**
  * The shared shape: a private root is `<homeDir>/<defaultHome>/<segments...>`,
@@ -69,6 +70,10 @@ export function dshProjectionPrivateRoots(options: PrivateRootOptions = {}): str
   // auto-discovered `soma` skill dir. Soma never writes into a DSH memory
   // root, so there is no separate memory private root.
   return substrateRoots(options, "dsh", DSH_DEFAULT_HOME, [["skills", "soma"]]);
+}
+
+export function antigravityProjectionPrivateRoots(options: PrivateRootOptions = {}): string[] {
+  return substrateRoots(options, "antigravity", ANTIGRAVITY_DEFAULT_HOME, [["plugins", "soma"]]);
 }
 
 export function piDevProjectionPrivateRoots(options: PrivateRootOptions = {}): string[] {

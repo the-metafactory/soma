@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import {
   anthropicCoworkProjectionPrivateRoots,
+  antigravityProjectionPrivateRoots,
   codexMemoryPrivateRoots,
   codexProjectionPrivateRoots,
   dshProjectionPrivateRoots,
@@ -38,6 +39,7 @@ const PRIVATE_ROOT_BUILDERS: Record<
   cursor: {},
   grok: { projection: grokProjectionPrivateRoots },
   dsh: { projection: dshProjectionPrivateRoots },
+  antigravity: { projection: antigravityProjectionPrivateRoots },
   "anthropic-cowork": { projection: anthropicCoworkProjectionPrivateRoots },
 };
 

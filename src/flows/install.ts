@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import { installClaudeCodeHomeProjection, installAnthropicCoworkHomeProjection, installCodexHomeProjection, installCursorHomeProjection, installDshHomeProjection, installGrokHomeProjection, installPiDevHomeProjection, type ClaudeCodeInstallOptions, pruneLegacyVsaSkill, installBundledSkillsIntoHome, installVsaSkillProjection, isUnderOrEqual, reconcileOwnedDir, isGuardedRuntimeSubstrate, prepareRuntimeSource, type RuntimeArtifactTarget, stageRuntimeArtifacts, SomaInstallExecution, type ImplementedUninstallSpec, type LifecycleProjectionSpec, type SubstrateInstallSpec, type UninstallContext, allInstallSpecs, defaultSubstrateHome, installSpecFor, projectSkills, scanRegistrySkills, type InstalledSkill, type SomaInstallOptions, type SomaInstallResult, type UninstallableSkillReport } from "../substrates/index";
+import { installAntigravityHomeProjection, installClaudeCodeHomeProjection, installAnthropicCoworkHomeProjection, installCodexHomeProjection, installCursorHomeProjection, installDshHomeProjection, installGrokHomeProjection, installPiDevHomeProjection, type ClaudeCodeInstallOptions, pruneLegacyVsaSkill, installBundledSkillsIntoHome, installVsaSkillProjection, isUnderOrEqual, reconcileOwnedDir, isGuardedRuntimeSubstrate, prepareRuntimeSource, type RuntimeArtifactTarget, stageRuntimeArtifacts, SomaInstallExecution, type ImplementedUninstallSpec, type LifecycleProjectionSpec, type SubstrateInstallSpec, type UninstallContext, allInstallSpecs, defaultSubstrateHome, installSpecFor, projectSkills, scanRegistrySkills, type InstalledSkill, type SomaInstallOptions, type SomaInstallResult, type UninstallableSkillReport } from "../substrates/index";
 import { type InstallSubstrate } from "../policy/types";
 import { buildSomaStartupContext, runSomaLifecycleAlgorithmUpdated } from "./lifecycle";
 import { SOMA_MEMORY_CATEGORIES } from "../memory/index";
@@ -69,7 +69,8 @@ function planSomaInstallBase(
 ): SomaInstallPlan {
   const spec = installSpecFor(substrate);
   const homes = resolveInstallHomes(substrate, options);
-  const optionalSubstrateFiles = spec.optionalHomeFiles?.(options) ?? [];
+  const workspaceFiles = options.workspace === true ? spec.workspaceProjection?.files : undefined;
+  const substrateFiles = workspaceFiles ?? [...spec.homeFiles, ...(spec.optionalHomeFiles?.(options) ?? [])];
 
   return {
     substrate,
@@ -78,7 +79,7 @@ function planSomaInstallBase(
     substrateHome: homes.substrateHome,
     somaDirectories: SOMA_BOOTSTRAP_DIRECTORIES.map((path) => `${homes.somaHome}/${path}`),
     somaFiles: SOMA_BOOTSTRAP_FILES.map((path) => `${homes.somaHome}/${path}`),
-    substrateFiles: [...spec.homeFiles, ...optionalSubstrateFiles].map((path) => `${homes.substrateHome}/${path}`),
+    substrateFiles: substrateFiles.map((path) => `${homes.substrateHome}/${path}`),
   };
 }
 
@@ -108,6 +109,10 @@ export function planSomaForAnthropicCoworkInstall(options: SomaInstallOptions = 
 
 export function planSomaForDshInstall(options: SomaInstallOptions = {}): SomaInstallPlan {
   return planSomaInstall("dsh", options);
+}
+
+export function planSomaForAntigravityInstall(options: SomaInstallOptions = {}): SomaInstallPlan {
+  return planSomaInstall("antigravity", options);
 }
 
 /** @internal Prepare the bundled skill inventory and refresh the install context. */
@@ -178,6 +183,7 @@ async function installSomaForSubstrate(
     requireBunInPath();
   });
   const codeOnly = options.codeOnly === true;
+  const workspaceOverlay = options.workspace === true && spec.workspaceProjection !== undefined;
   const somaHome = await execution.run("bootstrap-soma-home", () => bootstrapSomaHome({
     homeDir: options.homeDir,
     somaHome: options.somaHome,
@@ -211,6 +217,7 @@ async function installSomaForSubstrate(
     substrateHome: options.substrateHome,
     somaRepoPath: runtimeRepoPath,
     codeOnly,
+    workspace: workspaceOverlay,
   };
   // Per-substrate skill projection (#37 AC-3). Each substrate gets the
   // versioned VSA skill under its native skills dir, with independent
@@ -219,7 +226,7 @@ async function installSomaForSubstrate(
   const resolvedHomeDir = resolve(options.homeDir ?? homedir());
   const substrateRoot = resolve(options.substrateHome ?? join(resolvedHomeDir, spec.defaultHome));
   await execution.run("validate-substrate", () => spec.validator?.(substrateRoot));
-  if (!codeOnly) {
+  if (!codeOnly && !workspaceOverlay) {
     await execution.run("prepare-substrate-vsa-skill", () => spec.vsaSkillProjection.prepare?.(substrateRoot));
     await execution.run("install-substrate-vsa-skill", () => installVsaSkillProjection({
       homeDir: options.homeDir,
@@ -252,16 +259,18 @@ async function installSomaForSubstrate(
   let substrateHome = await execution.run("write-home-projection", () => installHomeProjectionFor(substrate, contextWithActiveVsa, projectionOptions));
   execution.record({ substrateHome });
   await execution.run("remove-obsolete-home-files", () => removeObsoleteHomeFiles(spec, substrateHome.rootDir));
-  const postProjectionFiles = await execution.run("run-post-projection", () => runPostProjectionSteps(spec, {
-    homeDir: options.homeDir,
-    somaHome: somaHome.somaHome,
-    somaRepoPath: projectionOptions.somaRepoPath,
-    substrateHome: substrateHome.rootDir,
-    options,
-  }));
+  const postProjectionFiles = workspaceOverlay
+    ? []
+    : await execution.run("run-post-projection", () => runPostProjectionSteps(spec, {
+        homeDir: options.homeDir,
+        somaHome: somaHome.somaHome,
+        somaRepoPath: projectionOptions.somaRepoPath,
+        substrateHome: substrateHome.rootDir,
+        options,
+      }));
   substrateHome = { ...substrateHome, files: [...substrateHome.files, ...postProjectionFiles] };
   execution.record({ substrateHome });
-  const lifecycleSpec = spec.lifecycleProjection;
+  const lifecycleSpec = workspaceOverlay ? undefined : spec.lifecycleProjection;
   const lifecycleFiles = lifecycleSpec
     ? await execution.run("install-lifecycle-projection", () => installLifecycleProjection(lifecycleSpec, substrateHome.rootDir, {
         homeDir: options.homeDir,
@@ -274,7 +283,7 @@ async function installSomaForSubstrate(
   const allProjectedFiles = [...substrateHome.files, ...lifecycleFiles];
   substrateHome = { ...substrateHome, files: allProjectedFiles };
   execution.record({ substrateHome });
-  await execution.run("reconcile-owned-subtrees", () => reconcileOwnedSubtrees(spec, substrateHome.rootDir, allProjectedFiles));
+  await execution.run("reconcile-owned-subtrees", () => reconcileOwnedSubtrees(spec, substrateHome.rootDir, allProjectedFiles, codeOnly));
 
   // soma#638: link the curated registry into the substrate's loader. This lives
   // in the install layer, not the CLI, because for a `loader` substrate the
@@ -286,14 +295,17 @@ async function installSomaForSubstrate(
   // linking first would have the reconcile delete what install just created.
   // (Only relevant if a `loader` substrate ever has its loader inside an owned
   // subtree — ordering keeps that from being a silent trap.)
-  const { projectedSkills, unprojectableSkills } = codeOnly
+  // A workspace overlay links only skills the principal named: the registry links
+  // carry private skill names and an absolute home path into the repository.
+  const selectedSkills = options.skills ?? [];
+  const { projectedSkills, unprojectableSkills } = codeOnly || (workspaceOverlay && selectedSkills.length === 0)
     ? { projectedSkills: [], unprojectableSkills: [] }
     : await execution.run("project-registry-skills", () => projectRegistrySkills(spec, {
         substrate,
         substrateRoot,
         somaHome: somaHome.somaHome,
         homeDir: options.homeDir,
-        selected: options.skills ?? [],
+        selected: selectedSkills,
       }));
   execution.record({ projectedSkills, unprojectableSkills });
 
@@ -381,6 +393,7 @@ async function reconcileOwnedSubtrees(
   spec: SubstrateInstallSpec,
   substrateRoot: string,
   projectedFiles: readonly string[],
+  codeOnly = false,
 ): Promise<void> {
   // Resolve against substrateRoot (not cwd) so a relative projected path can't
   // silently fall outside an owned subtree and empty its desired set.
@@ -403,7 +416,12 @@ async function reconcileOwnedSubtrees(
       // An "" prefix (protected dir == root) would exclude every file and prune
       // nothing — drop it so reconcile never silently no-ops the whole subtree.
       .filter((prefix) => prefix !== "");
-    await reconcileOwnedDir(root, desiredRel, { excludeRelPrefixes });
+    await reconcileOwnedDir(root, desiredRel, {
+      excludeRelPrefixes,
+      isExcluded: codeOnly
+        ? (_rel, abs) => spec.homeProjection.isSkillProjectionPath(relative(substrateRoot, abs).replaceAll("\\", "/"))
+        : undefined,
+    });
   }
 }
 
@@ -421,7 +439,7 @@ async function runPostProjectionSteps(
 async function installHomeProjectionFor(
   substrate: InstallSubstrate,
   context: ProjectionInput,
-  options: { homeDir?: string; somaHome?: string; substrateHome?: string; somaRepoPath: string; codeOnly?: boolean },
+  options: { homeDir?: string; somaHome?: string; substrateHome?: string; somaRepoPath: string; codeOnly?: boolean; workspace?: boolean },
 ) {
   switch (substrate) {
     case "codex":
@@ -436,6 +454,8 @@ async function installHomeProjectionFor(
       return installGrokHomeProjection(context, options);
     case "dsh":
       return installDshHomeProjection(context, options);
+    case "antigravity":
+      return installAntigravityHomeProjection(context, options);
     case "anthropic-cowork":
       return installAnthropicCoworkHomeProjection(context, options);
   }
@@ -514,6 +534,10 @@ export async function installSomaForDsh(options: SomaInstallOptions = {}): Promi
   return installSomaForSubstrate("dsh", options);
 }
 
+export async function installSomaForAntigravity(options: SomaInstallOptions = {}): Promise<SomaInstallResult> {
+  return installSomaForSubstrate("antigravity", options);
+}
+
 /**
  * Uninstall Soma's projection from a Claude Code home (#29). Removes
  * `<substrateHome>/rules/soma/` and `<substrateHome>/skills/VSA/`
@@ -522,7 +546,7 @@ export async function installSomaForDsh(options: SomaInstallOptions = {}): Promi
  * directories — by construction, those are the only paths the
  * installer writes.
  */
-type ImplementedUninstallSubstrate = "claude-code" | "cursor" | "grok" | "anthropic-cowork";
+type ImplementedUninstallSubstrate = "claude-code" | "cursor" | "grok" | "antigravity" | "anthropic-cowork";
 export interface ImplementedUninstallOptions { homeDir?: string; somaHome?: string; substrateHome?: string }
 export interface ImplementedUninstallResult<S extends ImplementedUninstallSubstrate> {
   substrate: S;
@@ -536,6 +560,8 @@ export type UninstallCursorOptions = ImplementedUninstallOptions;
 export type UninstallCursorResult = ImplementedUninstallResult<"cursor">;
 export type UninstallGrokOptions = ImplementedUninstallOptions;
 export type UninstallGrokResult = ImplementedUninstallResult<"grok">;
+export type UninstallAntigravityOptions = ImplementedUninstallOptions;
+export type UninstallAntigravityResult = ImplementedUninstallResult<"antigravity">;
 export type UninstallAnthropicCoworkOptions = ImplementedUninstallOptions;
 export type UninstallAnthropicCoworkResult = ImplementedUninstallResult<"anthropic-cowork">;
 
@@ -602,6 +628,12 @@ export async function uninstallSomaForGrok(
   options: UninstallGrokOptions = {},
 ): Promise<UninstallGrokResult> {
   return uninstallSomaForSubstrate("grok", options);
+}
+
+export async function uninstallSomaForAntigravity(
+  options: UninstallAntigravityOptions = {},
+): Promise<UninstallAntigravityResult> {
+  return uninstallSomaForSubstrate("antigravity", options);
 }
 
 export async function uninstallSomaForAnthropicCowork(

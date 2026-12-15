@@ -9,8 +9,9 @@
  * one of its `files` rules and none of its `exclude` rules; every `src` file
  * must belong to exactly one component.
  *
- * This module imports nothing: it belongs to `core`.
+ * This module belongs to `core`.
  */
+import { SUBSTRATE_IDS } from "./core/types";
 
 export interface ComponentUnit {
   files: readonly string[];
@@ -52,7 +53,7 @@ export const componentNames = [
 
 export type ComponentName = (typeof componentNames)[number];
 
-const substrateUnitNames = ["anthropic-cowork", "claude-code", "codex", "cursor", "dsh", "grok", "pi-dev"] as const;
+const substrateUnitNames = SUBSTRATE_IDS.filter((id) => id !== "cortex" && id !== "custom");
 
 function substrateUnit(name: string): ComponentUnit {
   return { files: [`src/substrates/adapters/${name}/**`, `src/substrates/adapters/${name}`] };
