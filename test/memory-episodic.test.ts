@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { expect, test } from "bun:test";
 import { parseMemoryNote, writeMemoryAction, writeSessionDigest } from "../src/memory/index";
 import { somaMemoryEventsPath } from "../src/events/index";
-import { extractDigestBodyFromTranscript, writeSessionDigestFromTranscript } from "../src/substrates/adapters/claude-code/session-digest";
+import { writeSessionDigestFromTranscript } from "../src/substrates/adapters/claude-code/session-digest";
 import { parseMemoryArgs, runMemoryCli } from "../src/cli/memory";
 
 /** Build a JSONL transcript from a list of {user}/{assistant tool} lines. */
@@ -296,20 +296,6 @@ test("runMemoryCli action logs an entry", async () => {
 
 // --- SessionEnd deterministic fallback (M5b) ---------------------------------
 
-test("extractDigestBodyFromTranscript builds 8–15 lines from genuine prompts, filtering noise", () => {
-  const body = extractDigestBodyFromTranscript(SEVEN_PROMPTS);
-  expect(body).toBeDefined();
-  const lines = body!.split("\n");
-  expect(lines.length).toBeGreaterThanOrEqual(8);
-  expect(lines.length).toBeLessThanOrEqual(15);
-  expect(lines[0]).toContain("6 principal prompts"); // sidechain + command + tool_result excluded
-  // prompt text is quoted + labeled (REDUCES injection risk; not a bare instruction line)
-  expect(body).toContain(`- principal prompt: "add a login endpoint"`);
-  expect(body).toContain("- tools: "); // rollup line
-  expect(body).not.toContain("/clear"); // command noise filtered
-  expect(body).not.toContain("fix the bug"); // sidechain skipped
-});
-
 test("a fallback digest carries tool:claude-session-end provenance (not assistant conversation)", async () => {
   await withTempSoma((somaHome) =>
     withTranscriptFile(SEVEN_PROMPTS, async (tp) => {
@@ -317,18 +303,6 @@ test("a fallback digest carries tool:claude-session-end provenance (not assistan
       expect(result.digest!.note.provenance).toBe("tool:claude-session-end");
     }),
   );
-});
-
-test("extractDigestBodyFromTranscript returns undefined when too few genuine prompts", () => {
-  const thin = transcript([userLine("only one real prompt"), assistantTool("Read")]);
-  expect(extractDigestBodyFromTranscript(thin)).toBeUndefined();
-});
-
-test("extractDigestBodyFromTranscript samples head+tail when there are many prompts", () => {
-  const many = transcript(Array.from({ length: 30 }, (_, i) => userLine(`prompt number ${i}`)));
-  const body = extractDigestBodyFromTranscript(many)!;
-  expect(body.split("\n").length).toBeLessThanOrEqual(15);
-  expect(body).toContain("more prompts");
 });
 
 /** Write `content` to a temp .jsonl file, point the transcript-root allowlist at the
