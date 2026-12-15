@@ -154,7 +154,7 @@ function renderWorkspaceCore(): string {
   return [
     "## Assistant Context",
     "",
-    "This workspace overlay carries no principal profile, purpose, memory or active VSA, because it can be committed. The Soma home projection (`~/.gemini/config/plugins/soma/`) supplies them.",
+    "This workspace overlay carries no principal profile, purpose, memory or active VSA, because it can be committed. They live in the Soma home projection (`~/.gemini/config/plugins/soma/`), when one is installed; do not assume it is loaded.",
   ].join("\n");
 }
 
