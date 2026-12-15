@@ -19,6 +19,9 @@ import type { SubstrateId } from "../../../core/types";
 
 const PROMPT_LINE_MAX_CHARS = 120;
 const TOUCHED_MAX_ITEMS = 10;
+const TOUCHED_PREFIX = "- touched: ";
+const TOUCHED_TAIL_RESERVE_CHARS = `, +${Number.MAX_SAFE_INTEGER} more`.length;
+const TOUCHED_ITEM_MAX_CHARS = PROMPT_LINE_MAX_CHARS - TOUCHED_PREFIX.length - TOUCHED_TAIL_RESERVE_CHARS;
 
 const WRAPPER_TAGS = [
   "command-name",
@@ -134,14 +137,18 @@ function toolTouches(tool: TranscriptTool, cwd: string | undefined): string[] {
 
 function touchedLine(items: string[]): string | undefined {
   if (items.length === 0) return undefined;
-  const shown = items.slice(0, TOUCHED_MAX_ITEMS).map((item) => quotedExcerpt(item, 90));
-  for (;;) {
+  const shown = items.slice(0, TOUCHED_MAX_ITEMS).map((item) => quotedExcerpt(item, TOUCHED_ITEM_MAX_CHARS));
+  const renderLine = () => {
     const remaining = items.length - shown.length;
     const tail = remaining > 0 ? `, +${remaining} more` : "";
-    const line = `- touched: ${shown.join(", ")}${tail}`;
-    if (line.length <= PROMPT_LINE_MAX_CHARS) return line;
+    return `${TOUCHED_PREFIX}${shown.join(", ")}${tail}`;
+  };
+  let line = renderLine();
+  while (shown.length > 1 && line.length > PROMPT_LINE_MAX_CHARS) {
     shown.pop();
+    line = renderLine();
   }
+  return line;
 }
 
 /**
