@@ -19,6 +19,10 @@ function result(exitCode: number, stdout: string, stderr = ""): AntigravityComma
   return { exitCode, stdout: outputFromText(stdout), stderr };
 }
 
+function finalResult(fields: Record<string, unknown> = {}): string {
+  return `${JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "OK", ...fields } })}\n`;
+}
+
 function runner(
   run: (
     args: string[],
@@ -46,7 +50,7 @@ test("Antigravity executor probes capabilities, enforces flag ordering before -p
   const executor = new AntigravityExecutor({
     runner: runner(async (args, options) => {
       capturedCalls.push({ args, cwd: options?.cwd });
-      return result(0, Array.from({ length: 80 }, (_, i) => JSON.stringify({ event: "step_update", seq: i })).join("\n"));
+      return result(0, Array.from({ length: 80 }, (_, i) => JSON.stringify({ event: "step_update", seq: i })).join("\n") + `\n${finalResult()}`);
     }),
   });
 
@@ -126,6 +130,15 @@ test("Antigravity executor probe handles runner failure, missing flags, and prep
       },
     },
   });
+  for (const help of [
+    "-p, --print --output-format stream-json --sandbox",
+    "--print --print-timeout --output-format stream-json --sandbox",
+  ]) {
+    const missingFlag = new AntigravityExecutor({
+      runner: { run: async (args) => result(0, args.includes("--version") ? "1.5.31" : help) },
+    });
+    expect(await missingFlag.probe()).toMatchObject({ available: false });
+  }
   expect(await missingSandbox.probe()).toMatchObject({ available: false });
   await expect(missingSandbox.prepare({
     taskId: "unavail",
@@ -145,7 +158,7 @@ test("Antigravity executor maps --print-timeout, handles non-zero exit, and neve
       if (promptArgFrom(args) === "fail") {
         return result(2, '{"event":"result","status":"ERROR"}\nnot-json\n');
       }
-      return result(0, `${"x".repeat(17_000)}\n`);
+      return result(0, `${"x".repeat(17_000)}\n${finalResult()}`);
     }),
   });
 
@@ -187,6 +200,45 @@ test("Antigravity executor maps --print-timeout, handles non-zero exit, and neve
   ]);
   expect(failEvents.some((e) => e.kind === "execution.progress" && e.summary.includes("non-JSON"))).toBe(true);
   expect(failEvents.at(-1)).toMatchObject({ kind: "execution.failed", code: "substrate-exit" });
+});
+
+test("Antigravity executor completes only on a successful final result, not on exit 0", async () => {
+  const cases: { stdout: string; expected: Record<string, unknown> }[] = [
+    { stdout: finalResult(), expected: { kind: "execution.completed" } },
+    { stdout: finalResult({ denied_actions: [] }), expected: { kind: "execution.completed" } },
+    { stdout: finalResult({ response: "y".repeat(40_000) }), expected: { kind: "execution.completed" } },
+    { stdout: finalResult({ denied_actions: [{ tool_name: "write_to_file" }] }), expected: { kind: "execution.failed", code: "policy-denied" } },
+    { stdout: finalResult({ status: "ERROR", error: "quota" }), expected: { kind: "execution.failed", code: "substrate-exit" } },
+    { stdout: finalResult({ finished_reason: "print_timeout" }), expected: { kind: "execution.failed", code: "timeout" } },
+    { stdout: finalResult({ finished_reason: "interrupted" }), expected: { kind: "execution.failed", code: "substrate-exit" } },
+    { stdout: '{"event":"step_update"}\n', expected: { kind: "execution.failed", code: "malformed-output" } },
+    { stdout: '{"event":"result"}\n', expected: { kind: "execution.failed", code: "malformed-output" } },
+    { stdout: "", expected: { kind: "execution.failed", code: "malformed-output" } },
+  ];
+  for (const { stdout, expected } of cases) {
+    const executor = new AntigravityExecutor({
+      // Split mid-record: a real runner does not align chunks with lines.
+      runner: runner(async () => ({
+        exitCode: 0,
+        stderr: "",
+        stdout: (async function* () {
+          yield stdout.slice(0, 25);
+          yield stdout.slice(25);
+        })(),
+      })),
+    });
+    const prepared = await executor.prepare({
+      taskId: "final",
+      substrate: "antigravity",
+      prompt: "x",
+      cwd: "/tmp",
+      projectionFingerprint: "p",
+      requiredCapabilities: [],
+    });
+    const events = [];
+    for await (const event of executor.execute(prepared)) events.push(event);
+    expect(events.at(-1), stdout.slice(0, 120)).toMatchObject(expected);
+  }
 });
 
 test("Antigravity cancellation and timeout abort injected runners and clean temporary state", async () => {
@@ -261,7 +313,7 @@ test("Antigravity registers and passes shared runner-backed conformance fixtures
           onAbort: () => { runnerAborted = true; },
         });
       }
-      return prompt === "deny" ? result(7, '{"event":"policy_denied"}\n') : result(0, '{"event":"result"}\n');
+      return prompt === "deny" ? result(0, finalResult({ denied_actions: [{ tool_name: "run_command" }] })) : result(0, finalResult());
     }),
   });
   const registry = new ExecutorRegistry();

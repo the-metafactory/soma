@@ -92,6 +92,7 @@ test("Antigravity backend places flags before -p <prompt>, enforces env allowlis
     "--disable-slash-commands",
     "--effort",
     "low",
+    "--sandbox",
     "-p",
     "--effort looks-like-flag",
   ]);
@@ -120,6 +121,7 @@ test("Antigravity backend places flags before -p <prompt>, enforces env allowlis
     "medium",
     "--model",
     "gemini-2.5-pro",
+    "--sandbox",
     "-p",
     "summarize",
   ]);
