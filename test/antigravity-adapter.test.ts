@@ -10,7 +10,6 @@ import {
   parseUninstallArgs,
 } from "../src/cli/substrate-lifecycle";
 import {
-  installSomaForAntigravity,
   planSomaForAntigravityInstall,
   uninstallSomaForAntigravity,
 } from "../src/flows/index";
@@ -36,7 +35,7 @@ import {
   projectAntigravityHome,
 } from "../src/substrates/index";
 import { expectPlanCoversApplyModuloBundledSkills, portableProjectionInput } from "./fixtures";
-import { STUB_RUNTIME_SOURCE } from "./fixtures/stub-runtime";
+import { installSomaForAntigravity } from "./fixtures/shared-runtime";
 
 const ANTIGRAVITY_MEMORY_INDEX = "plugins/soma/skills/soma/memory-index.md";
 
@@ -60,6 +59,10 @@ test("antigravity home projection emits plugin.json v1.0.0, rules/AGENTS.md, ent
     "plugins/soma/skills/soma/communication.md",
     "plugins/soma/skills/soma/principles.md",
     "plugins/soma/skills/soma/active-vsa.md",
+    "plugins/soma/hooks.json",
+    "plugins/soma/hooks/soma-hook-entry.mjs",
+    "plugins/soma/hooks/soma-policy-normalize.mjs",
+    "plugins/soma/hooks/soma-lifecycle.config.json",
   ]);
 
   const pluginJson = JSON.parse(
@@ -199,7 +202,7 @@ test("antigravity install + uninstall round-trip removes Soma artifacts while pr
     expect(plan.substrateHome).toBe(join(homeDir, ANTIGRAVITY_DEFAULT_HOME));
     expect(plan.substrateFiles).toEqual(ANTIGRAVITY_HOME_FILES.map((file) => join(homeDir, ANTIGRAVITY_DEFAULT_HOME, file)));
 
-    const result = await installSomaForAntigravity({ runtimeSourceRoot: STUB_RUNTIME_SOURCE, homeDir });
+    const result = await installSomaForAntigravity({ homeDir });
     await expectPlanCoversApplyModuloBundledSkills(plan.substrateFiles, result.substrateHome.files);
 
     const substrateHome = join(homeDir, ANTIGRAVITY_DEFAULT_HOME);
@@ -260,7 +263,7 @@ test("antigravity uninstall refuses to remove foreign plugins/soma or skills/VSA
   }
 });
 
-test("antigravity codeOnly projection omits plugins/soma/skills/* while keeping plugin.json and rules/AGENTS.md", () => {
+test("antigravity codeOnly projection omits plugins/soma/skills/* while keeping plugin.json, rules/AGENTS.md, and hooks", () => {
   const codeOnly = buildAntigravityHomeProjection(portableProjectionInput, {
     homeDir: "/tmp/soma-agy-code-only",
     codeOnly: true,
@@ -269,6 +272,10 @@ test("antigravity codeOnly projection omits plugins/soma/skills/* while keeping 
   expect(codeOnly.bundle.files.map((file) => file.path)).toEqual([
     "plugins/soma/plugin.json",
     "plugins/soma/rules/AGENTS.md",
+    "plugins/soma/hooks.json",
+    "plugins/soma/hooks/soma-hook-entry.mjs",
+    "plugins/soma/hooks/soma-policy-normalize.mjs",
+    "plugins/soma/hooks/soma-lifecycle.config.json",
   ]);
   expect(antigravityInstallSpec.homeProjection.isSkillProjectionPath("plugins/soma/skills/soma/SKILL.md")).toBe(true);
   expect(antigravityInstallSpec.homeProjection.isSkillProjectionPath("skills/VSA/SKILL.md")).toBe(true);

@@ -11,7 +11,7 @@ export interface RuntimeArtifactState {
   previous?: string;
 }
 
-export const GUARDED_RUNTIME_SUBSTRATES = ["claude-code", "codex", "grok"] as const;
+export const GUARDED_RUNTIME_SUBSTRATES = ["claude-code", "codex", "grok", "antigravity"] as const;
 export type GuardedRuntimeSubstrate = (typeof GUARDED_RUNTIME_SUBSTRATES)[number];
 export const RUNTIME_ARTIFACT_TARGETS = ["cli", ...GUARDED_RUNTIME_SUBSTRATES] as const;
 export type RuntimeArtifactTarget = (typeof RUNTIME_ARTIFACT_TARGETS)[number];

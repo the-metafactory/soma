@@ -18,6 +18,17 @@ export interface ProjectedArtifact {
   expected?: string;
 }
 
+export const SESSION_END_DIGEST_OUTCOMES = [
+  "written",
+  "duplicate",
+  "suppressed",
+  "skipped",
+  "unreadable",
+  "refused",
+] as const;
+
+export type SessionEndDigestOutcome = (typeof SESSION_END_DIGEST_OUTCOMES)[number];
+
 /**
  * A substrate-registered SessionEnd transcript-digest handler. Dependency INVERSION:
  * the home registry owns this neutral hook point; a substrate adapter (e.g. claude-code)

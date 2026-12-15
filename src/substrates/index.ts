@@ -3,7 +3,7 @@ import "./adapters/claude-code/projection-self-repair";
 // Registers the SessionEnd transcript-digest handlers; it used to load through a re-export.
 import "./adapters/lifecycle";
 export { allInstallSpecs, defaultSubstrateHome, installSpecFor, isRegisteredInstallSubstrate } from "./install-spec-registry";
-export { assertActiveCliRuntime, inspectRuntimeArtifact, isGuardedRuntimeSubstrate, isRuntimeArtifactTarget, locateRuntimeArtifact, prepareRuntimeSource, readRuntimeArtifactState, rollbackRuntimeArtifact, stageRuntimeArtifacts } from "./runtime-artifact";
+export { assertActiveCliRuntime, inspectRuntimeArtifact, isGuardedRuntimeSubstrate, isRuntimeArtifactTarget, locateRuntimeArtifact, prepareRuntimeSource, readRuntimeArtifactState, rollbackRuntimeArtifact, RUNTIME_ARTIFACT_TARGETS, stageRuntimeArtifacts } from "./runtime-artifact";
 export { buildAnthropicCoworkHomeProjection, buildAntigravityHomeProjection, buildClaudeCodeHomeProjection, buildCodexHomeProjection, buildCursorHomeProjection, buildDshHomeProjection, buildGrokHomeProjection, buildPiDevHomeProjection, buildSubstrateHomeProjection, installAnthropicCoworkHomeProjection, installAntigravityHomeProjection, installClaudeCodeHomeProjection, installCodexHomeProjection, installCursorHomeProjection, installDshHomeProjection, installGrokHomeProjection, installPiDevHomeProjection, resolveHomeProjectionPaths } from "./home-projection";
 export { buildPiDevPortableSkillFiles } from "./adapters/pi-dev/skill-projection";
 export { antigravityAdapter, projectAntigravity, projectAntigravityHome } from "./adapters/antigravity/adapter";

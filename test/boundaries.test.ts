@@ -343,6 +343,7 @@ describe("component boundaries on the repository", () => {
 
   test.each([
     "src/algorithm/algorithm.ts",
+    "src/substrates/adapters/antigravity/session-digest.ts",
     "src/substrates/adapters/claude-code/session-digest.ts",
     "src/substrates/adapters/codex/session-digest.ts",
   ])("%s reaches only home's dependency-light entries", (entry) => {

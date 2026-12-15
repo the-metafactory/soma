@@ -1,13 +1,13 @@
 # Antigravity Substrate
 
-**Status:** Slice 1 implemented (`#1392`); Slices 2–3 proposed (`#1393`, `#1394`)
+**Status:** Slices 1–2 implemented (`#1392`, `#1393`); Slice 3 proposed (`#1394`)
 **Target substrate id:** `antigravity`
 **Primary mode:** `home`
 **Secondary modes:** `workspace`, `export`
 **Last reviewed against Antigravity CLI:** `1.5.31`
 **Tracking issues:** Slice 1 (`#1392`), Slice 2 (`#1393`), Slice 3 (`#1394`)
 
-**Verification state:** Empirical probes 1, 2, 3a, 3b, and 3c executed on 2026-12-15 against `agy` `1.5.31` in an isolated `/tmp` workspace (see [Empirical Probes](#empirical-probes)). Slice 1 implemented in `src/substrates/adapters/antigravity/` (`adapter.ts`, `install.ts`, `doctor.ts`); Slices 2–3 pending.
+**Verification state:** Empirical probes 1, 2, 3a, 3b, and 3c executed on 2026-12-15 against `agy` `1.5.31` in an isolated `/tmp` workspace (see [Empirical Probes](#empirical-probes)). Slices 1–2 implemented in `src/substrates/adapters/antigravity/` (`adapter.ts`, `install.ts`, `doctor.ts`, `hooks/`, `hook-smoke.ts`, `session-digest.ts`); Slice 3 pending.
 
 This document specifies how Soma projects into **Antigravity** (`agy` CLI, Antigravity Desktop App, and Antigravity IDE) as a first-class substrate, how Antigravity lifecycle hooks enforce Soma runtime policy and mode classification, and how optional `SubstrateExecutor` and `InferenceBackend` contracts integrate with `agy`.
 

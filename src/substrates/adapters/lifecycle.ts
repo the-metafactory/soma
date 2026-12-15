@@ -5,5 +5,6 @@
 // transcript-digest handlers with core lifecycle (dependency inversion — core
 // never imports the adapters). It is deliberately NOT re-exported from the
 // `./adapters` barrel: registration happens only where this module is imported.
+import "./antigravity/session-digest";
 import "./claude-code/session-digest";
 import "./codex/session-digest";

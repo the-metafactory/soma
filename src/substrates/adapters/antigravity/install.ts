@@ -5,7 +5,17 @@ import { isFsUtilsEnoent as isEnoent } from "../../../core/index";
 import { ANTIGRAVITY_DEFAULT_HOME, antigravityProjectionPrivateRoots } from "../../../policy/private-roots";
 import { skillsLoaderUnder, vsaSkillUnder, type SubstrateInstallSpec } from "../../install-spec";
 import { removeProjectedSkillLinks } from "../../projected-skill-links";
+import { installToolNudges } from "../shared/tool-nudges";
 import { isAntigravitySkillProjectionPath, projectAntigravityHome } from "./adapter";
+import { smokeTestInstalledAntigravityHookCommand } from "./hook-smoke";
+import {
+  ANTIGRAVITY_HOOK_ENTRY_PATH,
+  ANTIGRAVITY_HOOKS_JSON_PATH,
+  ANTIGRAVITY_LIFECYCLE_CONFIG_PATH,
+  ANTIGRAVITY_POLICY_NORMALIZE_PATH,
+  ANTIGRAVITY_SOMA_REPO_POINTER_PATH,
+  ANTIGRAVITY_STARTUP_CONTEXT_PATH,
+} from "./projection-constants";
 
 export const ANTIGRAVITY_STATIC_PROJECTION_FILES = [
   "plugins/soma/plugin.json",
@@ -16,11 +26,15 @@ export const ANTIGRAVITY_STATIC_PROJECTION_FILES = [
   "plugins/soma/skills/soma/lifecycle.md",
   "plugins/soma/skills/soma/communication.md",
   "plugins/soma/skills/soma/principles.md",
+  ANTIGRAVITY_HOOKS_JSON_PATH,
+  ANTIGRAVITY_HOOK_ENTRY_PATH,
+  ANTIGRAVITY_POLICY_NORMALIZE_PATH,
+  ANTIGRAVITY_LIFECYCLE_CONFIG_PATH,
 ] as const;
 
 export const ANTIGRAVITY_LIFECYCLE_FILES = [
-  "plugins/soma/skills/soma/startup-context.md",
-  "plugins/soma/skills/soma/soma-repo.txt",
+  ANTIGRAVITY_STARTUP_CONTEXT_PATH,
+  ANTIGRAVITY_SOMA_REPO_POINTER_PATH,
 ] as const;
 
 export const ANTIGRAVITY_HOME_FILES = [
@@ -72,9 +86,19 @@ export const antigravityInstallSpec: SubstrateInstallSpec<"antigravity"> = {
     destinationDir: vsaSkillUnder(),
   },
   lifecycleProjection: {
-    startupContextPath: "plugins/soma/skills/soma/startup-context.md",
-    somaRepoPathPath: "plugins/soma/skills/soma/soma-repo.txt",
+    startupContextPath: ANTIGRAVITY_STARTUP_CONTEXT_PATH,
+    somaRepoPathPath: ANTIGRAVITY_SOMA_REPO_POINTER_PATH,
   },
+  postProjection: [
+    { name: "tool-nudges", run: installToolNudges },
+    {
+      name: "antigravity-hook-smoke",
+      run: async ({ substrateHome }) => {
+        await smokeTestInstalledAntigravityHookCommand(substrateHome);
+        return [];
+      },
+    },
+  ],
   privateRoots: {
     projection: antigravityProjectionPrivateRoots,
   },

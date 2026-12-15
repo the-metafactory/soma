@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { hasSessionDigest, writeSessionDigest } from "../../../memory/index";
-import { registerSessionEndTranscriptHandler } from "../../../home/lifecycle-registry";
+import { registerSessionEndTranscriptHandler, type SessionEndDigestOutcome } from "../../../home/lifecycle-registry";
 import type { SomaMemoryDigestResult } from "../../../memory/index";
 import type { SubstrateId } from "../../../core/types";
 
@@ -208,7 +208,7 @@ export interface ClaudeSessionDigestOptions {
 
 /** Outcome of the transcript-fallback digest. Each cause is distinguished. */
 export interface ClaudeSessionDigestResult {
-  outcome: "written" | "duplicate" | "suppressed" | "skipped" | "unreadable" | "refused";
+  outcome: SessionEndDigestOutcome;
   /** The core digest result when a write/dedup happened; absent otherwise. */
   digest?: SomaMemoryDigestResult;
   /** Human-readable reason (always set). */
