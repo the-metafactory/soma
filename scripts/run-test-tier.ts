@@ -1,11 +1,14 @@
 /**
- * Runs one tier of the suite: `unit` for the fast inner loop, or `integration`
- * for the files that install substrates, drive hooks and spawn subprocesses.
- * The two tiers partition every `test/**\/*.test.ts` file, and
+ * Runs one tier of the suite: `unit` for the files that do not drive a real
+ * substrate install or hook runtime, or `integration` for the files that do.
+ * The two tiers partition every test file `bun test` runs under `test/`, and
  * test/test-tier-runner.test.ts proves the partition drops none of them.
  *
  * The tier runs through `bun run test`, so the timeout and worker count keep
  * one owner in package.json instead of a second copy here.
+ *
+ * A tier is a working aid, not the verification gate: the full `bun run test`
+ * stays the command that says the change is done.
  */
 import { basename, join, resolve, sep } from "node:path";
 
@@ -13,6 +16,14 @@ import { basename, join, resolve, sep } from "node:path";
 export const TEST_TIERS = ["unit", "integration"] as const;
 
 export type TestTier = (typeof TEST_TIERS)[number];
+
+/**
+ * Every file name `bun test` treats as a test file: `<name>{.test,_test,.spec,_spec}`
+ * with a JavaScript or TypeScript extension. Measured against bun 1.4.4, which
+ * discovers all thirteen shapes below. Discovery uses this glob, so a file bun
+ * runs is a file some tier also runs.
+ */
+const TEST_FILE_GLOB = "**/*{.test,_test,.spec,_spec}.{ts,tsx,js,jsx,mjs,cjs,mts,cts}";
 
 /**
  * A file is integration when its path matches any pattern below. A pattern
@@ -23,6 +34,8 @@ const INTEGRATION_PATTERNS = [
   "*install*.test.ts",
   "*doctor*.test.ts",
   "*hook*.test.ts",
+  "*policy-guard*.test.ts",
+  "*worker*.test.ts",
   "*runtime-artifact*.test.ts",
   "*statusline*.test.ts",
   "*knowledge-eval*.test.ts",
@@ -57,7 +70,7 @@ export function isIntegrationTest(relativePath: string): boolean {
 /** Every test file under `test/`, as sorted repository-relative POSIX paths. */
 export function discoverTestFiles(root: string): string[] {
   const found: string[] = [];
-  for (const path of new Bun.Glob("**/*.test.ts").scanSync({ cwd: join(root, "test") })) {
+  for (const path of new Bun.Glob(TEST_FILE_GLOB).scanSync({ cwd: join(root, "test") })) {
     found.push(`test/${path.split(sep).join("/")}`);
   }
   return found.sort(comparePaths);

@@ -43,24 +43,28 @@ remaining laptop acceptance probe.
 
 ## Run one tier
 
-`bun run test` runs the whole suite. For the inner loop, `scripts/run-test-tier.ts`
-splits the suite and runs one half:
+`bun run test` runs the whole suite. To iterate on a change,
+`scripts/run-test-tier.ts` splits the suite and runs one half:
 
 ```sh
 bun run test:unit
 bun run test:integration
 ```
 
-The integration tier holds the files that install substrates, drive hooks,
-spawn subprocesses or otherwise touch the filesystem heavily: base names
-matching `*install*`, `*doctor*`, `*hook*`, `*runtime-artifact*`,
-`*statusline*`, `*knowledge-eval*` or `*harness-gate*`, plus `test/cli.test.ts`,
-`test/boundaries.test.ts`, `test/substrates/skill-projection.test.ts` and
-`test/substrates/tool-nudges.test.ts`. The unit tier holds every other
-`test/**/*.test.ts` file. The two tiers partition the suite, so neither drops a
-file; `test/test-tier-runner.test.ts` proves that and fails if a new file falls
-outside both lists.
+The integration tier holds the files that install a substrate, drive a hook or
+worker runtime, or spawn subprocesses. `INTEGRATION_PATTERNS` in
+`scripts/run-test-tier.ts` is the one owner of that list; every other test file
+under `test/` is unit tier.
+
+Discovery uses the file-name shapes `bun test` treats as tests, and
+`test/test-tier-runner.test.ts` compares it against a walk of the tree that
+shares no discovery code, so a file the runner would skip fails that test.
 
 Both tiers run through `bun run test`, so the 60-second timeout and the six
-workers stay defined once in `package.json`. A tier is not a replacement for
-the full command before claiming done.
+workers stay defined once in `package.json`.
+
+Measured on the author host (Bun 1.4.4, 18 logical processors, loaded): unit
+tier 228 files and 3,899 tests in 39 s wall; integration tier 34 files and 781
+tests in 123 s wall. The full `bun run test` takes about two minutes on the same
+host, so the unit tier is roughly a third of it. Neither tier replaces the full
+command before claiming a change is done.

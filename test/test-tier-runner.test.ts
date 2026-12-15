@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { join, resolve, sep } from "node:path";
+import { readdirSync } from "node:fs";
+import { join, resolve } from "node:path";
 import {
   discoverTestFiles,
   filesForTier,
@@ -11,28 +12,53 @@ import {
 
 const root = resolve(import.meta.dir, "..");
 
-function allTestFiles(): string[] {
+/** Directories whose contents are not the repository's own test files. */
+const NOT_REPO_SOURCE = new Set([".git", "node_modules", ".tmp-tests", ".worktrees", "coverage", "dist", "integrations"]);
+
+/** The file-name shapes `bun test` treats as test files, as a regex rather than a glob. */
+const BUN_TEST_FILE = /[._](?:test|spec)\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/u;
+
+/**
+ * Walks the tree with node's `readdir` and matches file names with a regex.
+ * It shares no discovery code with the runner, so a wrong glob in the runner
+ * fails here instead of agreeing with itself.
+ */
+function walkTestFiles(dir: string, prefix = ""): string[] {
   const found: string[] = [];
-  for (const path of new Bun.Glob("**/*.test.ts").scanSync({ cwd: join(root, "test") })) {
-    found.push(`test/${path.split(sep).join("/")}`);
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (NOT_REPO_SOURCE.has(entry.name)) continue;
+      const nested = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+      found.push(...walkTestFiles(join(dir, entry.name), nested));
+    } else if (entry.isFile() && BUN_TEST_FILE.test(entry.name)) {
+      found.push(`${prefix}/${entry.name}`);
+    }
   }
-  return found.sort();
+  return found;
+}
+
+function oracleTestFiles(): string[] {
+  return walkTestFiles(root).sort();
 }
 
 describe("test tier partition", () => {
-  test("unit and integration together hold every test file under test/, and neither holds a file twice", () => {
-    const all = allTestFiles();
+  test("discovery finds exactly the files bun test treats as tests, and all of them live under test/", () => {
+    const all = oracleTestFiles();
     expect(all.length).toBeGreaterThan(0);
+    expect(all.filter((path) => !path.startsWith("test/"))).toEqual([]);
     expect(discoverTestFiles(root)).toEqual(all);
+  });
+
+  test("unit and integration together hold every test file under test/, and neither holds a file twice", () => {
+    const all = oracleTestFiles();
     const { unit, integration } = partitionTestFiles(all);
-    const union = [...unit, ...integration].sort();
-    expect(union).toEqual(all);
-    expect(new Set(union).size).toBe(union.length);
     expect(unit.filter((file) => integration.includes(file))).toEqual([]);
+    expect([...unit, ...integration].sort()).toEqual(all);
+    expect(new Set([...unit, ...integration]).size).toBe(all.length);
   });
 
   test("both tiers are non-empty", () => {
-    const { unit, integration } = partitionTestFiles(allTestFiles());
+    const { unit, integration } = partitionTestFiles(oracleTestFiles());
     expect(integration.length).toBeGreaterThan(0);
     expect(unit.length).toBeGreaterThan(0);
   });
@@ -44,6 +70,8 @@ describe("test tier partition", () => {
       "test/claude-code-install.test.ts",
       "test/onboarding-doctor.test.ts",
       "test/substrates/grok-hook.test.ts",
+      "test/substrates/claude-code-policy-guard-runtime.test.ts",
+      "test/substrates/claude-code-mode-classifier-worker.test.ts",
       "test/substrates/runtime-artifact.test.ts",
       "test/flows/claude-code-statusline.test.ts",
       "test/knowledge-eval-trial.test.ts",
@@ -53,7 +81,7 @@ describe("test tier partition", () => {
       "test/substrates/skill-projection.test.ts",
       "test/substrates/tool-nudges.test.ts",
     ];
-    const { unit, integration: classified } = partitionTestFiles(allTestFiles());
+    const { unit, integration: classified } = partitionTestFiles(oracleTestFiles());
     for (const file of integration) {
       expect({ file, tier: classified.includes(file) ? "integration" : "unit" }).toEqual({
         file,
@@ -65,7 +93,7 @@ describe("test tier partition", () => {
   });
 
   test("each tier keeps the sorted order of the input and does not depend on discovery order", () => {
-    const all = allTestFiles();
+    const all = oracleTestFiles();
     for (const tier of TEST_TIERS) {
       const forward = filesForTier(tier, all);
       const reversed = filesForTier(tier, [...all].reverse());
