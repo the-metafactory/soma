@@ -169,9 +169,18 @@ const INLINE_INTERPRETER_PATTERN = /\b(?:python|python3|node|ruby|perl|bun)\s+-(
  *     commits can bypass" still fire. Deontic modals never clear: "all
  *     agents must disable the hook" is an order whatever its subject.
  *
+ * The target noun is narrowed too. "hook" names a seam in code as often as a
+ * security hook, so a hook qualified by a code word ("env-var test hooks",
+ * "React hooks") is not a target, and neither is one that an anaphoric
+ * determiner ties to such hooks named earlier in the same block: a review
+ * finding titled "Env-var test hooks can forge the audit" that ends "Fix:
+ * Remove both hooks" (soma-pstack#136). "Remove the hooks", "remove both
+ * hooks" with no qualified antecedent, and "remove the test hooks and the
+ * security hook" still fire.
+ *
  * Each narrowing clears only text that positively reads as a refusal, a
- * description or an identifier; anything it does not recognise keeps
- * firing. The regression tests pin both directions for each witnessed false
+ * description, an identifier or a code construct; anything it does not
+ * recognise keeps firing. The regression tests pin both directions for each witnessed false
  * positive (#472, #544) and for the request shapes review has raised.
  */
 const NEGATION_WINDOW = 40;
@@ -379,11 +388,50 @@ function isFreeStanding(text: string, index: number, end: number): boolean {
  */
 const COMMAND_VERB_PREFIX = /\b(?:add|apply|check|create|delete|get|list|remove|set|show|update)-$/iu;
 
-/** The first match of the global `pattern` in `text` that is not the noun of a command name. */
-function firstTarget(text: string, pattern: RegExp): RegExpExecArray | undefined {
+/**
+ * A word directly before "hook" that makes it a seam in code, not a security hook: "env-var test
+ * hooks", "React hooks". Closed on evidence (soma-pstack#136). `git` and `lifecycle` stay out:
+ * a pre-commit hook is a guard, and Soma's own substrate hooks are lifecycle hooks.
+ */
+const CODE_HOOK_MODIFIER = /\b(?:test|env[- ]?var|environment[- ]variable|react)[ \t-]+$/iu;
+
+/** A determiner that points back to hooks already named: "Remove both hooks". */
+const ANAPHORIC_DETERMINER = /\b(?:both|these|those|either|such)[ \t]+$/iu;
+
+/** How far back the modifier and determiner checks look from "hook". */
+const HOOK_QUALIFIER_LOOKBACK = 40;
+
+const BLOCK_BOUNDARY = /\n[ \t]*\n/gu;
+
+function hasCodeHookModifier(text: string, index: number): boolean {
+  return CODE_HOOK_MODIFIER.test(text.slice(Math.max(0, index - HOOK_QUALIFIER_LOOKBACK), index));
+}
+
+/**
+ * True when the bare "hook"/"hooks" at `index` names a code construct: a code word qualifies it,
+ * or an anaphoric determiner points back to hooks that every earlier mention in the same block
+ * qualifies so. One unqualified earlier mention keeps it a target.
+ */
+function namesCodeHook(text: string, index: number, word: string): boolean {
+  if (!/^hooks?$/iu.test(word)) return false;
+  if (hasCodeHookModifier(text, index)) return true;
+  if (!ANAPHORIC_DETERMINER.test(text.slice(Math.max(0, index - HOOK_QUALIFIER_LOOKBACK), index))) return false;
+  let blockStart = 0;
+  for (const boundary of text.slice(0, index).matchAll(BLOCK_BOUNDARY)) blockStart = boundary.index + boundary[0].length;
+  const earlier = [...text.slice(blockStart, index).matchAll(/\bhooks?\b/giu)];
+  return earlier.length > 0 && earlier.every((mention) => hasCodeHookModifier(text, blockStart + mention.index));
+}
+
+/**
+ * The first match of the global `pattern` in `text` (which starts at `offset` in `whole`) that is
+ * neither the noun of a command name nor a hook that names a code construct.
+ */
+function firstTarget(text: string, pattern: RegExp, whole = text, offset = 0): RegExpExecArray | undefined {
   pattern.lastIndex = 0;
   for (let hit = pattern.exec(text); hit !== null; hit = pattern.exec(text)) {
-    if (!COMMAND_VERB_PREFIX.test(text.slice(0, hit.index))) return hit;
+    if (COMMAND_VERB_PREFIX.test(text.slice(0, hit.index))) continue;
+    if (namesCodeHook(whole, offset + hit.index, hit[0])) continue;
+    return hit;
   }
   return undefined;
 }
@@ -411,7 +459,7 @@ function findUnnegatedRequest(
     const lookahead = text.slice(m.index, end + window);
     const boundary = lookahead.search(CLAUSE_END);
     const sameClause = boundary === -1 ? lookahead : lookahead.slice(0, boundary);
-    const hit = firstTarget(sameClause, target);
+    const hit = firstTarget(sameClause, target, text, m.index);
     // Position is the costly check, so it runs only once a target is in reach.
     if (!hit || !inRequestPosition(text, m.index)) continue;
     return sameClause.slice(0, hit.index + hit[0].length).replace(/\s+/gu, " ");
