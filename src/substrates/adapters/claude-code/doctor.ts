@@ -5,6 +5,8 @@ import type { SomaDoctorFinding } from "../../types";
 import {
   SOMA_CLAUDE_HOOK_CONFIG_RELATIVE_PATH,
   SOMA_CLAUDE_HOOK_RELATIVE_PATH,
+  SOMA_CLAUDE_INTENTION_CONFIG_RELATIVE_PATH,
+  SOMA_CLAUDE_INTENTION_RELATIVE_PATH,
 } from "./hooks";
 
 // The hook file's basename (e.g. `soma-claude-code-hook.mjs`) appears in the
@@ -61,6 +63,18 @@ export async function diagnoseClaudeCodeInstallArtifactDrift(options: {
       message: settingsRaw === null
         ? "Claude Code settings.json is missing — Soma hooks are not wired in."
         : "Claude Code settings.json does not register the Soma hook.",
+      action: "soma install claude-code --apply",
+    });
+  }
+
+  const intentionPresent =
+    (await pathExists(join(substrateHome, SOMA_CLAUDE_INTENTION_RELATIVE_PATH))) &&
+    (await pathExists(join(substrateHome, SOMA_CLAUDE_INTENTION_CONFIG_RELATIVE_PATH)));
+  if (intentionPresent && settingsRaw?.includes(SOMA_HOOK_MARKER) && !settingsRaw.includes(basename(SOMA_CLAUDE_INTENTION_RELATIVE_PATH))) {
+    findings.push({
+      id: "claude-code-intention-hook-unregistered",
+      severity: "warning",
+      message: "Claude Code settings.json does not register the Soma intention hook, so memory intentions never fire.",
       action: "soma install claude-code --apply",
     });
   }

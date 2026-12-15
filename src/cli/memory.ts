@@ -1,4 +1,4 @@
-import { cancelMemoryIntention, listMemoryIntentions, writeMemoryIntention, type CancelMemoryIntentionOptions, type ListMemoryIntentionsOptions, type WriteMemoryIntentionOptions } from "../memory/index";
+import { cancelMemoryIntention, fireMemoryIntentions, listMemoryIntentions, resolveIntentionProject, writeMemoryIntention, type CancelMemoryIntentionOptions, type ListMemoryIntentionsOptions, type WriteMemoryIntentionOptions } from "../memory/index";
 import { auditMemory, consolidateMemory, rebuildMemoryIndex, recallMemory, resurfaceMemoryNote, runMemoryBackfill, searchSomaMemory, verifyMemoryNote, writeMemoryAction, writeMemoryNote, writeMemoryReport, writeSessionDigest } from "../memory/index";
 import { promoteAlgorithmRunMemory, reprojectSubstrateMemoryProjection, type ReprojectSubstrateMemoryProjectionResult } from "../flows/index";
 import { WRITABLE_NOTE_TYPES, isWritableNoteType, sanitizeNoteText, SOMA_MEMORY_ACTION_APPROVALS } from "../memory/index";
@@ -133,12 +133,18 @@ export interface ParsedMemoryBackfillArgs {
   options: SomaMemoryBackfillOptions;
 }
 
+interface FireIntentionsCliOptions extends MemoryReindexOptions {
+  sessionId?: string;
+  cwd?: string;
+}
+
 type MemoryIntendCliOptions = Omit<WriteMemoryIntentionOptions, "actor">;
 
 export type ParsedMemoryArgs =
   | { command: "memory"; action: "intend"; options: MemoryIntendCliOptions }
   | { command: "memory"; action: "intentions"; options: ListMemoryIntentionsOptions }
   | { command: "memory"; action: "cancel-intention"; options: CancelMemoryIntentionOptions }
+  | { command: "memory"; action: "fire-intentions"; options: FireIntentionsCliOptions }
   | ParsedMemorySearchArgs
   | ParsedMemoryRecallArgs
   | ParsedMemoryPromoteArgs
@@ -154,15 +160,16 @@ export type ParsedMemoryArgs =
   | { command: "memory"; action: "report"; options: MemoryReportCliOptions }
   | ParsedMemoryBackfillArgs;
 
-const MEMORY_ACTIONS = ["intend", "intentions", "cancel-intention", "search", "recall", "promote", "write", "verify", "used", "reindex", "reproject", "digest", "action", "consolidate", "audit", "report", "backfill"] as const;
+const MEMORY_ACTIONS = ["intend", "intentions", "cancel-intention", "fire-intentions", "search", "recall", "promote", "write", "verify", "used", "reindex", "reproject", "digest", "action", "consolidate", "audit", "report", "backfill"] as const;
 type MemoryAction = (typeof MEMORY_ACTIONS)[number];
 
 export const MEMORY_COMMAND_HELP: { usage: string; subcommands: Record<MemoryAction, string> } = {
-  usage: "Usage: soma memory <intend|intentions|cancel-intention|search|recall|promote|write|verify|used|reindex|reproject|digest|action|consolidate|audit|report|backfill> ...",
+  usage: "Usage: soma memory <intend|intentions|cancel-intention|fire-intentions|search|recall|promote|write|verify|used|reindex|reproject|digest|action|consolidate|audit|report|backfill> ...",
   subcommands: {
     intend: "Usage: soma memory intend --trigger <phrase> [--trigger <phrase> ...] --body <text> --origin <principal|assistant> (--project <key> | --global) [--expires <YYYY-MM-DD>] [--home-dir <dir>] [--soma-home <dir>]. Interactive sessions only; assistant intentions expire within 30 days and have a cap of 10 live entries.",
     intentions: "Usage: soma memory intentions [--all] [--home-dir <dir>] [--soma-home <dir>]. Lists live intentions, or every intention with its state.",
     "cancel-intention": "Usage: soma memory cancel-intention <id> [--session <id>] [--home-dir <dir>] [--soma-home <dir>]. Appends cancellation without editing the intention file.",
+    "fire-intentions": "Usage: soma memory fire-intentions [--session <id>] [--cwd <dir>] [--home-dir <dir>] [--soma-home <dir>] < prompt. Reads the prompt on stdin and prints the live intentions it matches, each fired once. Interactive sessions only.",
     search: "Usage: soma memory search [query] [--query <text>] [--limit <n>] [--home-dir <dir>] [--soma-home <dir>]",
     recall:
       "Usage: soma memory recall <query> [--query <text>] [--limit <n>] [--home-dir <dir>] [--soma-home <dir>]. " +
@@ -263,6 +270,8 @@ export function parseMemoryArgs(args: string[]): ParsedMemoryArgs {
       return { command, action, options: parseMemoryIntentionsArgs(rest) };
     case "cancel-intention":
       return { command, action, options: parseMemoryCancelIntentionArgs(rest) };
+    case "fire-intentions":
+      return { command, action, options: parseMemoryFireIntentionsArgs(rest) };
     case "search":
       return { command, action, options: parseMemorySearchArgs(rest) };
     case "recall":
@@ -333,6 +342,18 @@ function parseMemoryIntentionsArgs(args: string[]): ListMemoryIntentionsOptions 
     if (consumeIntentionHomeOption(args, index, options)) { index += 1; continue; }
     if (args[index] === "--all") options.all = true;
     else throw new Error(MEMORY_COMMAND_HELP.subcommands.intentions);
+  }
+  return options;
+}
+
+function parseMemoryFireIntentionsArgs(args: string[]): FireIntentionsCliOptions {
+  const options: FireIntentionsCliOptions = {};
+  for (let index = 0; index < args.length; index += 1) {
+    if (consumeIntentionHomeOption(args, index, options)) { index += 1; continue; }
+    const arg = args[index];
+    if (arg === "--session") options.sessionId = readOption(args, index++, arg);
+    else if (arg === "--cwd") options.cwd = readOption(args, index++, arg);
+    else throw new Error(MEMORY_COMMAND_HELP.subcommands["fire-intentions"]);
   }
   return options;
 }
@@ -1036,6 +1057,11 @@ export async function runMemoryCli(parsed: ParsedMemoryArgs): Promise<string> {
       return intentions.length === 0 ? (parsed.options.all ? "No intentions." : "No live intentions.") : intentions.map((entry) =>
         `${entry.id} [${entry.state}] (${entry.origin}, ${entry.global ? "global" : entry.project}, expires ${entry.expires}) ${entry.triggers.map((phrase) => JSON.stringify(phrase)).join(", ")}: ${JSON.stringify(entry.body)}`,
       ).join("\n");
+    }
+    case "fire-intentions": {
+      const { cwd, ...options } = parsed.options;
+      const project = cwd === undefined ? undefined : await resolveIntentionProject(cwd);
+      return await fireMemoryIntentions({ ...options, prompt: await Bun.stdin.text(), project, actor: memoryIntentionActor() }) ?? "";
     }
     case "cancel-intention": {
       const result = await cancelMemoryIntention(parsed.options);

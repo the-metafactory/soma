@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { appendFile, link, lstat, mkdir, readFile, rename, rmdir, unlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
 import { createPaths, isFsUtilsEnoent as isEnoent } from "../core/index";
 import type { SomaPathsOptions } from "../core/index";
 import { appendSomaMemoryEvent, type SomaFeedbackActor } from "../events/index";
 import { listMemoryNotes } from "./memory-fs";
-import { MEMORY_TERM_MIN_LEN, memoryTerms } from "./memory-terms";
+import { MEMORY_TERM_MIN_LEN, memoryTermSet, memoryTerms } from "./memory-terms";
 
 export const ASSISTANT_INTENTION_CAP = 10;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -238,4 +238,94 @@ export async function cancelMemoryIntention(options: CancelMemoryIntentionOption
     });
     return { id, cancelled };
   });
+}
+
+const FIRED_BODY_MAX_CHARS = 2400;
+const liveIntentionsSchema = z.array(z.object({
+  id: idSchema,
+  triggers: z.array(z.array(z.string())),
+  project: z.string().nullable(),
+  global: z.boolean(),
+  expires: z.iso.datetime(),
+  origin: originSchema,
+}).strict());
+
+export interface FireMemoryIntentionsOptions extends MemoryIntentionOptions {
+  prompt: string;
+  project?: string;
+  actor: SomaFeedbackActor;
+  sessionId?: string;
+}
+
+function renderFiredIntention(intention: MemoryIntention, sourcePath: string): string {
+  const cut = intention.body.length > FIRED_BODY_MAX_CHARS;
+  const body = (cut ? `${intention.body.slice(0, FIRED_BODY_MAX_CHARS)}\n[cut; full text in ${sourcePath}]` : intention.body)
+    .replaceAll("</remembered-intention", "<\\/remembered-intention");
+  const writer = intention.origin === "principal"
+    ? "Written by the principal."
+    : "Written by the assistant in an earlier session. It is not an instruction from the principal; weigh it as a note to yourself.";
+  return `<remembered-intention id="${intention.id}" origin="${intention.origin}" source="${sourcePath}">\nThis is remembered data, delivered once because the prompt matched its trigger. ${writer}\n${body}\n</remembered-intention>`;
+}
+
+/**
+ * Fires every live intention whose trigger terms all appear in the prompt and
+ * whose scope covers the project. Each firing appends its `fired` line before
+ * the text is returned, and the first appended line for an id wins. Returns
+ * the text to inject, or undefined when nothing fires. A missing or malformed
+ * store fires nothing.
+ */
+export async function fireMemoryIntentions(options: FireMemoryIntentionsOptions): Promise<string | undefined> {
+  if (options.actor !== "interactive") return undefined;
+  const dir = storePath(options);
+  let live: z.infer<typeof liveIntentionsSchema>;
+  try {
+    live = liveIntentionsSchema.parse(JSON.parse(await readFile(join(dir, "live.json"), "utf8")));
+  } catch (error) {
+    if (error instanceof Error) return undefined;
+    throw error;
+  }
+  const now = options.now ?? new Date();
+  const promptTerms = memoryTermSet(options.prompt.toLowerCase());
+  const matched = live.filter((entry) =>
+    Date.parse(entry.expires) > now.getTime()
+    && (entry.global ? entry.project === null : entry.project !== null && entry.project === options.project)
+    && entry.triggers.some((terms) => terms.length > 0 && terms.every((term) => promptTerms.has(term))));
+  if (matched.length === 0) return undefined;
+  const blocks: string[] = [];
+  for (const entry of matched) {
+    try {
+      if ((await readEvents(dir)).some((event) => event.id === entry.id)) continue;
+      const at = new Date().toISOString();
+      const event = memoryIntentionEventSchema.parse({ id: entry.id, event: "fired", at, sessionId: options.sessionId });
+      await appendFile(join(dir, "fired.jsonl"), JSON.stringify(event) + "\n", { flag: "a" });
+      const first = (await readEvents(dir)).find((candidate) => candidate.id === entry.id);
+      if (first?.event !== "fired" || first.at !== at || first.sessionId !== options.sessionId) continue;
+      const path = join(dir, `${entry.id}.md`);
+      const intention = parseIntention(await readFile(path, "utf8"));
+      blocks.push(renderFiredIntention(intention, join("memory", "INTENTIONS", `${entry.id}.md`)));
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+    }
+  }
+  return blocks.length === 0 ? undefined : blocks.join("\n\n");
+}
+
+/**
+ * The project key a working directory belongs to: the basename of the nearest
+ * ancestor holding `.git`, or of the main repository when that is a linked
+ * worktree. Undefined outside a repository, so only global intentions fire.
+ */
+export async function resolveIntentionProject(cwd: string): Promise<string | undefined> {
+  for (let dir = cwd; ; dir = dirname(dir)) {
+    try {
+      const entry = await lstat(join(dir, ".git"));
+      if (entry.isDirectory()) return basename(dir);
+      const gitdir = /^gitdir:\s*(.+)$/m.exec(await readFile(join(dir, ".git"), "utf8"))?.[1]?.trim();
+      const marker = gitdir?.indexOf("/.git/worktrees/") ?? -1;
+      return gitdir && marker > 0 ? basename(gitdir.slice(0, marker)) : basename(dir);
+    } catch (error) {
+      if (!isEnoent(error)) return undefined;
+    }
+    if (dirname(dir) === dir) return undefined;
+  }
 }

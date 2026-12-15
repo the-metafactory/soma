@@ -20,6 +20,8 @@ import modeClassifierSource from "./mode-classifier-hook.mjs" with { type: "text
 // @ts-expect-error text import: inlined by bun, unknown to tsc
 import policyGuardSource from "./policy-guard-hook.mjs" with { type: "text" };
 // @ts-expect-error text import: inlined by bun, unknown to tsc
+import intentionSource from "./intention-hook.mjs" with { type: "text" };
+// @ts-expect-error text import: inlined by bun, unknown to tsc
 import preCompactSource from "./precompact-hook.mjs" with { type: "text" };
 // @ts-expect-error text import: inlined by bun, unknown to tsc
 import statusLineSource from "./statusline.sh" with { type: "text" };
@@ -33,7 +35,7 @@ import statusLineSource from "./statusline.sh" with { type: "text" };
  */
 export function claudeCodeHookEnabled(
   options: unknown,
-  hook: "modeClassifier" | "policyGuard" | "preCompact" | "statusLine" | "feedbackCapture",
+  hook: "modeClassifier" | "policyGuard" | "preCompact" | "statusLine" | "feedbackCapture" | "intention",
 ): boolean {
   if (!isClaudeCodeInstallOptions(options)) return true;
   return options[hook] !== false;
@@ -47,6 +49,8 @@ export const SOMA_CLAUDE_POLICY_GUARD_RELATIVE_PATH = "hooks/soma/soma-policy-gu
 export const SOMA_CLAUDE_POLICY_GUARD_CONFIG_RELATIVE_PATH = "hooks/soma/soma-policy-guard.config.json";
 export const SOMA_CLAUDE_PRECOMPACT_RELATIVE_PATH = "hooks/soma/soma-precompact.mjs";
 export const SOMA_CLAUDE_PRECOMPACT_CONFIG_RELATIVE_PATH = "hooks/soma/soma-precompact.config.json";
+export const SOMA_CLAUDE_INTENTION_RELATIVE_PATH = "hooks/soma/soma-intention.mjs";
+export const SOMA_CLAUDE_INTENTION_CONFIG_RELATIVE_PATH = "hooks/soma/soma-intention.config.json";
 // 2026-07-10 proxy-drift audit: claude-code — the substrate JC actually types
 // into — had NO feedback capture at all while the codex-only pipeline counted
 // content-free events. This hook closes that gap on UserPromptSubmit.
@@ -355,6 +359,32 @@ function removeSomaPreCompactFromSettings(settings: JsonObject, substrateHome: s
   const preCompact = removeCommandsFromSettingsEvent(settings, "PreCompact", commands);
   const prompt = removeCommandsFromSettingsEvent(settings, "UserPromptSubmit", commands);
   return preCompact || prompt;
+}
+
+function somaIntentionCommand(substrateHome: string, bunPath: string): string {
+  return `${shellQuote(bunPath)} ${shellQuote(resolve(substrateHome, SOMA_CLAUDE_INTENTION_RELATIVE_PATH))}`;
+}
+
+function somaIntentionCommands(substrateHome: string, bunPath: string): Set<string> {
+  return new Set([somaIntentionCommand(substrateHome, bunPath)]);
+}
+
+function appendSomaIntentionHookGroup(settings: JsonObject, substrateHome: string, bunPath: string): boolean {
+  return appendCommandHookGroup(settings, {
+    event: "UserPromptSubmit",
+    description: "Soma: Fire a matching one-shot memory intention",
+    entry: { type: "command", command: somaIntentionCommand(substrateHome, bunPath), timeout: 15 },
+    knownCommands: somaIntentionCommands(substrateHome, bunPath),
+    scriptPath: resolve(substrateHome, SOMA_CLAUDE_INTENTION_RELATIVE_PATH),
+  });
+}
+
+function removeSomaIntentionFromSettings(settings: JsonObject, substrateHome: string, bunPath: string): boolean {
+  const commands = new Set([
+    ...somaIntentionCommands(substrateHome, bunPath),
+    ...installedCommandsReferencingScript(settings, ["UserPromptSubmit"], resolve(substrateHome, SOMA_CLAUDE_INTENTION_RELATIVE_PATH)),
+  ]);
+  return removeCommandsFromSettingsEvent(settings, "UserPromptSubmit", commands);
 }
 
 function somaFeedbackCaptureCommand(substrateHome: string, bunPath: string): string {
@@ -745,6 +775,14 @@ export function unpatchClaudeCodePreCompactSettings(substrateHome: string, bunPa
   return unpatchClaudeCodeHookSettings(substrateHome, (settings) => removeSomaPreCompactFromSettings(settings, substrateHome, bunPath));
 }
 
+export function patchClaudeCodeIntentionSettings(substrateHome: string, bunPath = resolveBunExecutable()): Promise<string[]> {
+  return patchClaudeCodeHookSettings(substrateHome, (settings) => appendSomaIntentionHookGroup(settings, substrateHome, bunPath));
+}
+
+export function unpatchClaudeCodeIntentionSettings(substrateHome: string, bunPath = resolveBunExecutable()): Promise<string[]> {
+  return unpatchClaudeCodeHookSettings(substrateHome, (settings) => removeSomaIntentionFromSettings(settings, substrateHome, bunPath));
+}
+
 export function patchClaudeCodeFeedbackCaptureSettings(substrateHome: string, bunPath = resolveBunExecutable()): Promise<string[]> {
   return patchClaudeCodeHookSettings(substrateHome, (settings) => appendSomaFeedbackCaptureHookGroup(settings, substrateHome, bunPath));
 }
@@ -831,6 +869,9 @@ export async function installClaudeCodeSomaHooks(context: {
   const preCompactFiles = claudeCodeHookEnabled(context.options, "preCompact")
     ? await installClaudeCodePreCompactHook(context, config, bunPath)
     : [];
+  const intentionFiles = claudeCodeHookEnabled(context.options, "intention")
+    ? await installClaudeCodeIntentionHook(context, config, bunPath)
+    : await unpatchClaudeCodeIntentionSettings(context.substrateHome, bunPath);
   const feedbackCaptureFiles = claudeCodeHookEnabled(context.options, "feedbackCapture")
     ? await installClaudeCodeFeedbackCaptureHook(context, config, bunPath)
     : await unpatchClaudeCodeFeedbackCaptureSettings(context.substrateHome, bunPath);
@@ -846,6 +887,7 @@ export async function installClaudeCodeSomaHooks(context: {
       ...modeClassifierFiles,
       ...policyGuardFiles,
       ...preCompactFiles,
+      ...intentionFiles,
       ...feedbackCaptureFiles,
       ...statusLineFiles,
     ]),
@@ -898,6 +940,19 @@ async function installClaudeCodePreCompactHook(
     config,
   });
   const settingsFiles = await patchClaudeCodePreCompactSettings(context.substrateHome, bunPath);
+  return [hookPath, configPath, ...settingsFiles];
+}
+
+async function installClaudeCodeIntentionHook(
+  context: { somaHome: string; somaRepoPath: string; substrateHome: string },
+  config: { somaHome: string; trustedSomaRepo: string; bunPath: string },
+  bunPath: string,
+): Promise<string[]> {
+  const hookPath = resolve(context.substrateHome, SOMA_CLAUDE_INTENTION_RELATIVE_PATH);
+  const configPath = resolve(context.substrateHome, SOMA_CLAUDE_INTENTION_CONFIG_RELATIVE_PATH);
+
+  await installClaudeCodeHookAsset({ hookPath, configPath, source: intentionSource as string, config });
+  const settingsFiles = await patchClaudeCodeIntentionSettings(context.substrateHome, bunPath);
   return [hookPath, configPath, ...settingsFiles];
 }
 
@@ -956,6 +1011,7 @@ export async function removeClaudeCodeSomaHookFiles(substrateHome: string): Prom
   const installedPolicyGuardBunPath = await readInstalledClaudeCodePolicyGuardBunPath(substrateHome);
   const installedPreCompactBunPath = await readInstalledClaudeCodePreCompactBunPath(substrateHome);
   const installedFeedbackCaptureBunPath = await readInstalledClaudeCodeFeedbackCaptureBunPath(substrateHome);
+  const installedIntentionBunPath = await readInstalledClaudeCodeHookConfigBunPath(substrateHome, SOMA_CLAUDE_INTENTION_CONFIG_RELATIVE_PATH);
   for (const relativePath of [
     SOMA_CLAUDE_HOOK_RELATIVE_PATH,
     SOMA_CLAUDE_HOOK_CONFIG_RELATIVE_PATH,
@@ -965,6 +1021,8 @@ export async function removeClaudeCodeSomaHookFiles(substrateHome: string): Prom
     SOMA_CLAUDE_POLICY_GUARD_CONFIG_RELATIVE_PATH,
     SOMA_CLAUDE_PRECOMPACT_RELATIVE_PATH,
     SOMA_CLAUDE_PRECOMPACT_CONFIG_RELATIVE_PATH,
+    SOMA_CLAUDE_INTENTION_RELATIVE_PATH,
+    SOMA_CLAUDE_INTENTION_CONFIG_RELATIVE_PATH,
     SOMA_CLAUDE_FEEDBACK_RELATIVE_PATH,
     SOMA_CLAUDE_FEEDBACK_CONFIG_RELATIVE_PATH,
     SOMA_CLAUDE_STATUSLINE_RELATIVE_PATH,
@@ -989,6 +1047,7 @@ export async function removeClaudeCodeSomaHookFiles(substrateHome: string): Prom
   removed.push(...(await unpatchClaudeCodeModeClassifierSettings(substrateHome, installedModeClassifierBunPath ?? installedBunPath)));
   removed.push(...(await unpatchClaudeCodePolicyGuardSettings(substrateHome, installedPolicyGuardBunPath ?? installedBunPath)));
   removed.push(...(await unpatchClaudeCodePreCompactSettings(substrateHome, installedPreCompactBunPath ?? installedBunPath)));
+  removed.push(...(await unpatchClaudeCodeIntentionSettings(substrateHome, installedIntentionBunPath ?? installedBunPath)));
   removed.push(
     ...(await unpatchClaudeCodeFeedbackCaptureSettings(substrateHome, installedFeedbackCaptureBunPath ?? installedBunPath)),
   );

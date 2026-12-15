@@ -205,6 +205,7 @@ export type SomaDoctorFindingId =
   | "skill-stub-unreadable"
   | "claude-code-hook-missing"
   | "claude-code-settings-missing"
+  | "claude-code-intention-hook-unregistered"
   | "grok-hook-missing"
   | "grok-hook-files-incomplete"
   | "grok-hook-interpreter-missing"
