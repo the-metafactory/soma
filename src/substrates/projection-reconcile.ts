@@ -134,7 +134,7 @@ async function caseNormalizeRename(abs: string, canonicalAbs: string): Promise<v
 export async function reconcileOwnedDir(
   root: string,
   desiredRelPaths: readonly string[],
-  options: { excludeRelPrefixes?: readonly string[] } = {},
+  options: { excludeRelPrefixes?: readonly string[]; isExcluded?: (rel: string, abs: string) => boolean } = {},
 ): Promise<ReconcileResult> {
   const desired = new Set(desiredRelPaths);
   const desiredByLower = new Map<string, string>();
@@ -147,8 +147,10 @@ export async function reconcileOwnedDir(
     const rel = relative(root, abs);
     if (desired.has(rel)) continue;
     // Subtrees managed by another installer (e.g. the edit-preserving VSA skill
-    // projection nested under cursor's rules/soma) are left untouched.
+    // projection nested under cursor's rules/soma) or intentionally skipped by
+    // `--code-only` are left untouched.
     if (excluded.some((prefix) => isUnderOrEqual(rel, prefix))) continue;
+    if (options.isExcluded?.(rel, abs) === true) continue;
 
     // Same file as a desired path under a different case (case-insensitive FS) →
     // normalize. Everything else — no canonical match, or a distinct wrong-case

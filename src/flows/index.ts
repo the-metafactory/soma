@@ -38,6 +38,7 @@ export type { GoalSweepDeps } from "./goal-sweep";
 export { bootstrapSomaHome } from "./home-bootstrap";
 export {
   installSomaForAnthropicCowork,
+  installSomaForAntigravity,
   installSomaForClaudeCode,
   installSomaForCodex,
   installSomaForCursor,
@@ -45,6 +46,7 @@ export {
   installSomaForGrok,
   installSomaForPiDev,
   planSomaForAnthropicCoworkInstall,
+  planSomaForAntigravityInstall,
   planSomaForClaudeCodeInstall,
   planSomaForCodexInstall,
   planSomaForCursorInstall,
@@ -52,6 +54,7 @@ export {
   planSomaForGrokInstall,
   planSomaForPiDevInstall,
   uninstallSomaForAnthropicCowork,
+  uninstallSomaForAntigravity,
   uninstallSomaForClaudeCode,
   uninstallSomaForCursor,
   uninstallSomaForGrok,
@@ -59,6 +62,8 @@ export {
 export type {
   UninstallAnthropicCoworkOptions,
   UninstallAnthropicCoworkResult,
+  UninstallAntigravityOptions,
+  UninstallAntigravityResult,
   UninstallClaudeCodeOptions,
   UninstallClaudeCodeResult,
   UninstallCursorOptions,

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { projectAntigravity, projectAntigravityHome } from "../../src/substrates/adapters/antigravity/adapter";
 import { projectClaudeCode, projectClaudeCodeHome } from "../../src/substrates/adapters/claude-code";
 import { projectCodex } from "../../src/substrates/adapters/codex/adapter";
 import { projectCursor } from "../../src/substrates/adapters/cursor";
@@ -36,6 +37,8 @@ const SUBSTRATE_POLICIES: readonly { name: string; content: string }[] = [
   { name: "grok", content: policyContent(projectGrok(portableProjectionInput)) },
   { name: "dsh (workspace)", content: policyContent(projectDsh(portableProjectionInput)) },
   { name: "dsh (home)", content: policyContent(projectDshHome(portableProjectionInput, "/tmp/soma-home")) },
+  { name: "antigravity (workspace)", content: policyContent(projectAntigravity(portableProjectionInput)) },
+  { name: "antigravity (home)", content: policyContent(projectAntigravityHome(portableProjectionInput, "/tmp/soma-home")) },
 ];
 
 test("SelfHealing doctrine projects into every wired substrate's policy", () => {

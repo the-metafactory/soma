@@ -11,6 +11,7 @@ import {
 } from "../../src/vsa/index";
 import { bootstrapSomaHome } from "../../src/flows/home-bootstrap";
 import {
+  projectAntigravityHome,
   projectClaudeCode,
   projectClaudeCodeHome,
   projectCodexHome,
@@ -41,6 +42,7 @@ test("activeVsaProjectionPath: per-substrate paths match the #37 spec", () => {
   expect(activeVsaProjectionPath("claude-code")).toBe("rules/soma/ACTIVE_VSA.md");
   expect(activeVsaProjectionPath("cursor")).toBe(".cursor/rules/soma/ACTIVE_VSA.md");
   expect(activeVsaProjectionPath("grok")).toBe("skills/soma/active-vsa.md");
+  expect(activeVsaProjectionPath("antigravity")).toBe("plugins/soma/skills/soma/active-vsa.md");
   expect(() => activeVsaProjectionPath("custom")).toThrow();
   expect(() => activeVsaProjectionPath("cortex")).toThrow();
 });
@@ -51,16 +53,19 @@ test("AC-1: codex/pi-dev/claude/cursor/grok home builders all include active-vsa
   const claude = projectClaudeCodeHome(portableProjectionInput);
   const cursor = projectCursorHome(portableProjectionInput);
   const grok = projectGrokHome(portableProjectionInput, "/tmp/soma");
+  const antigravity = projectAntigravityHome(portableProjectionInput, "/tmp/soma");
   const codexPaths = codex.files.map((f) => f.path);
   const piPaths = piDev.files.map((f) => f.path);
   const claudePaths = claude.files.map((f) => f.path);
   const cursorPaths = cursor.files.map((f) => f.path);
   const grokPaths = grok.files.map((f) => f.path);
+  const antigravityPaths = antigravity.files.map((f) => f.path);
   expect(codexPaths).toContain("memories/soma/active-vsa.md");
   expect(piPaths).toContain("agent/soma/active-vsa.md");
   expect(claudePaths).toContain("rules/soma/ACTIVE_VSA.md");
   expect(cursorPaths).toContain(".cursor/rules/soma/ACTIVE_VSA.md");
   expect(grokPaths).toContain("skills/soma/active-vsa.md");
+  expect(antigravityPaths).toContain("plugins/soma/skills/soma/active-vsa.md");
 });
 
 test("AC-1: project bundles for claude-code and cursor include active-vsa when set", () => {
@@ -79,6 +84,7 @@ test("AC-2: omits active-vsa when no active VSA — no empty file, no stale cont
   const cursor = projectCursorHome(inputWithoutVsa);
   const cursorProject = projectCursor(inputWithoutVsa);
   const grok = projectGrokHome(inputWithoutVsa, "/tmp/soma");
+  const antigravity = projectAntigravityHome(inputWithoutVsa, "/tmp/soma");
   expect(codex.files.map((f) => f.path)).not.toContain("memories/soma/active-vsa.md");
   expect(piDev.files.map((f) => f.path)).not.toContain("agent/soma/active-vsa.md");
   // Per #29 the claude home bundle now always contains the rules/soma/*
@@ -90,6 +96,7 @@ test("AC-2: omits active-vsa when no active VSA — no empty file, no stale cont
   expect(cursor.files.map((f) => f.path)).not.toContain(".cursor/rules/soma/ACTIVE_VSA.md");
   expect(cursorProject.files.map((f) => f.path)).not.toContain(".cursor/rules/soma/ACTIVE_VSA.md");
   expect(grok.files.map((f) => f.path)).not.toContain("skills/soma/active-vsa.md");
+  expect(antigravity.files.map((f) => f.path)).not.toContain("plugins/soma/skills/soma/active-vsa.md");
 });
 
 test("AC-3: installSomaForCodex projects VSA skill source into ~/.codex/skills/VSA/", async () => {

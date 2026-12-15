@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { projectAntigravity, projectAntigravityHome } from "../../src/substrates/adapters/antigravity/adapter";
 import { projectClaudeCode, projectClaudeCodeHome } from "../../src/substrates/adapters/claude-code";
 import { projectCodex, projectCodexHome } from "../../src/substrates/adapters/codex/adapter";
 import { projectCursor } from "../../src/substrates/adapters/cursor";
@@ -45,6 +46,8 @@ function methodFiles(input: ProjectionInput): { name: string; file?: { path: str
     pick("grok (home)", projectGrokHome(input, "/tmp/soma-home"), "skills/soma/principles.md"),
     pick("dsh (workspace)", projectDsh(input), ".dsh/soma/principles.md"),
     pick("dsh (home)", projectDshHome(input, "/tmp/soma-home"), "skills/soma/principles.md"),
+    pick("antigravity (workspace)", projectAntigravity(input), ".agents/plugins/soma/skills/soma/principles.md"),
+    pick("antigravity (home)", projectAntigravityHome(input, "/tmp/soma-home"), "plugins/soma/skills/soma/principles.md"),
   ];
 }
 
@@ -99,6 +102,8 @@ test("every substrate is told to read the working method, not just handed the fi
     { name: "grok (workspace context)", text: text(projectGrok(withMethod), ".grok/rules/soma/context.md") },
     { name: "dsh (home SKILL.md)", text: text(projectDshHome(withMethod, "/tmp/soma-home"), "skills/soma/SKILL.md") },
     { name: "dsh (workspace context)", text: text(projectDsh(withMethod), ".dsh/soma/context.md") },
+    { name: "antigravity (home AGENTS.md)", text: text(projectAntigravityHome(withMethod, "/tmp/soma-home"), "plugins/soma/rules/AGENTS.md") },
+    { name: "antigravity (workspace AGENTS.md)", text: text(projectAntigravity(withMethod), ".agents/plugins/soma/rules/AGENTS.md") },
   ];
 
   const projecting = methodFiles(withMethod)

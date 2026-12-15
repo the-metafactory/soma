@@ -98,7 +98,8 @@ export type SomaInitStepId =
   | "install-claude-code"
   | "install-cursor"
   | "install-grok"
-  | "install-dsh";
+  | "install-dsh"
+  | "install-antigravity";
 
 export type SomaOnboardingSubstrate = Exclude<InstallSubstrate, "anthropic-cowork">;
 

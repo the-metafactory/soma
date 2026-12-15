@@ -49,6 +49,7 @@ async function collectFileBytes(roots: string[]): Promise<Record<string, string>
 // AND the sibling `.cursorrules` file).
 function substrateRoots(homeDir: string, substrate: InstallSubstrate): string[] {
   if (substrate === "cursor") return [join(homeDir, ".cursor"), join(homeDir, ".cursorrules")];
+  if (substrate === "antigravity") return [join(homeDir, ".gemini/config")];
   const dirName = substrate === "pi-dev" ? ".pi" : substrate === "claude-code" ? ".claude" : `.${substrate}`;
   return [join(homeDir, dirName)];
 }

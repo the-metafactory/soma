@@ -445,6 +445,7 @@ const SUBSTRATE_SECURITY_CONFIG_KEYS = {
   // cordis patch layers that can insert/disable rows, and the client-plugin
   // service injection. This is data, not an enforcement claim.
   dsh: ["bundles", "cordis.patch", "plugins", "inject", "permissions"],
+  antigravity: ["hooks", "mcpServers", "plugins", "permissions"],
   "anthropic-cowork": [],
   cortex: ["dispatcher", "artifactIngress", "taskRouting", "capabilities"],
   custom: [],

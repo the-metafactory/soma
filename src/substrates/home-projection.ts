@@ -118,6 +118,14 @@ export async function installDshHomeProjection(input: ProjectionInput, options: 
   return installHomeProjectionFor("dsh", input, options);
 }
 
+export function buildAntigravityHomeProjection(input: ProjectionInput, options: SomaHomeProjectionOptions = {}): SomaHomeProjection {
+  return buildHomeProjectionFor("antigravity", input, options);
+}
+
+export async function installAntigravityHomeProjection(input: ProjectionInput, options: SomaHomeProjectionOptions = {}): Promise<WrittenProjection> {
+  return installHomeProjectionFor("antigravity", input, options);
+}
+
 export function buildAnthropicCoworkHomeProjection(input: ProjectionInput, options: SomaHomeProjectionOptions = {}): SomaHomeProjection {
   return buildHomeProjectionFor("anthropic-cowork", input, options);
 }

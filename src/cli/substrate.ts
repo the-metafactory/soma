@@ -11,6 +11,7 @@ const SUBSTRATE_IDS = {
   cursor: true,
   grok: true,
   dsh: true,
+  antigravity: true,
   cortex: true,
   custom: true,
   "anthropic-cowork": true,

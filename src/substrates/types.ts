@@ -210,6 +210,8 @@ export type SomaDoctorFindingId =
   | "grok-hook-files-incomplete"
   | "grok-hook-interpreter-missing"
   | "grok-inspect-unavailable"
+  | "antigravity-plugin-invalid"
+  | "antigravity-validate-unavailable"
   | "runtime-artifact-missing"
   | "runtime-artifact-unloadable";
 

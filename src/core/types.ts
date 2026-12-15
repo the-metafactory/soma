@@ -50,7 +50,7 @@ export const PROPOSAL_KINDS = [
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
 
 /** Every substrate id Soma knows. `SubstrateId` and `KNOWN_SUBSTRATES` derive from this list. */
-export const SUBSTRATE_IDS = ["codex", "pi-dev", "claude-code", "cursor", "grok", "dsh", "cortex", "custom", "anthropic-cowork"] as const;
+export const SUBSTRATE_IDS = ["codex", "pi-dev", "claude-code", "cursor", "grok", "dsh", "antigravity", "cortex", "custom", "anthropic-cowork"] as const;
 export type SubstrateId = (typeof SUBSTRATE_IDS)[number];
 
 export type ExperimentalScaffoldSubstrate = "anthropic-cowork";

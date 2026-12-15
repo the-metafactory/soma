@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import { installClaudeCodeHomeProjection, installAnthropicCoworkHomeProjection, installCodexHomeProjection, installCursorHomeProjection, installDshHomeProjection, installGrokHomeProjection, installPiDevHomeProjection, type ClaudeCodeInstallOptions, pruneLegacyVsaSkill, installBundledSkillsIntoHome, installVsaSkillProjection, isUnderOrEqual, reconcileOwnedDir, isGuardedRuntimeSubstrate, prepareRuntimeSource, type RuntimeArtifactTarget, stageRuntimeArtifacts, SomaInstallExecution, type ImplementedUninstallSpec, type LifecycleProjectionSpec, type SubstrateInstallSpec, type UninstallContext, allInstallSpecs, defaultSubstrateHome, installSpecFor, projectSkills, scanRegistrySkills, type InstalledSkill, type SomaInstallOptions, type SomaInstallResult, type UninstallableSkillReport } from "../substrates/index";
+import { installAntigravityHomeProjection, installClaudeCodeHomeProjection, installAnthropicCoworkHomeProjection, installCodexHomeProjection, installCursorHomeProjection, installDshHomeProjection, installGrokHomeProjection, installPiDevHomeProjection, type ClaudeCodeInstallOptions, pruneLegacyVsaSkill, installBundledSkillsIntoHome, installVsaSkillProjection, isUnderOrEqual, reconcileOwnedDir, isGuardedRuntimeSubstrate, prepareRuntimeSource, type RuntimeArtifactTarget, stageRuntimeArtifacts, SomaInstallExecution, type ImplementedUninstallSpec, type LifecycleProjectionSpec, type SubstrateInstallSpec, type UninstallContext, allInstallSpecs, defaultSubstrateHome, installSpecFor, projectSkills, scanRegistrySkills, type InstalledSkill, type SomaInstallOptions, type SomaInstallResult, type UninstallableSkillReport } from "../substrates/index";
 import { type InstallSubstrate } from "../policy/types";
 import { buildSomaStartupContext, runSomaLifecycleAlgorithmUpdated } from "./lifecycle";
 import { SOMA_MEMORY_CATEGORIES } from "../memory/index";
@@ -108,6 +108,10 @@ export function planSomaForAnthropicCoworkInstall(options: SomaInstallOptions = 
 
 export function planSomaForDshInstall(options: SomaInstallOptions = {}): SomaInstallPlan {
   return planSomaInstall("dsh", options);
+}
+
+export function planSomaForAntigravityInstall(options: SomaInstallOptions = {}): SomaInstallPlan {
+  return planSomaInstall("antigravity", options);
 }
 
 /** @internal Prepare the bundled skill inventory and refresh the install context. */
@@ -274,7 +278,7 @@ async function installSomaForSubstrate(
   const allProjectedFiles = [...substrateHome.files, ...lifecycleFiles];
   substrateHome = { ...substrateHome, files: allProjectedFiles };
   execution.record({ substrateHome });
-  await execution.run("reconcile-owned-subtrees", () => reconcileOwnedSubtrees(spec, substrateHome.rootDir, allProjectedFiles));
+  await execution.run("reconcile-owned-subtrees", () => reconcileOwnedSubtrees(spec, substrateHome.rootDir, allProjectedFiles, codeOnly));
 
   // soma#638: link the curated registry into the substrate's loader. This lives
   // in the install layer, not the CLI, because for a `loader` substrate the
@@ -381,6 +385,7 @@ async function reconcileOwnedSubtrees(
   spec: SubstrateInstallSpec,
   substrateRoot: string,
   projectedFiles: readonly string[],
+  codeOnly = false,
 ): Promise<void> {
   // Resolve against substrateRoot (not cwd) so a relative projected path can't
   // silently fall outside an owned subtree and empty its desired set.
@@ -403,7 +408,12 @@ async function reconcileOwnedSubtrees(
       // An "" prefix (protected dir == root) would exclude every file and prune
       // nothing — drop it so reconcile never silently no-ops the whole subtree.
       .filter((prefix) => prefix !== "");
-    await reconcileOwnedDir(root, desiredRel, { excludeRelPrefixes });
+    await reconcileOwnedDir(root, desiredRel, {
+      excludeRelPrefixes,
+      isExcluded: codeOnly
+        ? (_rel, abs) => spec.homeProjection.isSkillProjectionPath(relative(substrateRoot, abs).replaceAll("\\", "/"))
+        : undefined,
+    });
   }
 }
 
@@ -436,6 +446,8 @@ async function installHomeProjectionFor(
       return installGrokHomeProjection(context, options);
     case "dsh":
       return installDshHomeProjection(context, options);
+    case "antigravity":
+      return installAntigravityHomeProjection(context, options);
     case "anthropic-cowork":
       return installAnthropicCoworkHomeProjection(context, options);
   }
@@ -514,6 +526,10 @@ export async function installSomaForDsh(options: SomaInstallOptions = {}): Promi
   return installSomaForSubstrate("dsh", options);
 }
 
+export async function installSomaForAntigravity(options: SomaInstallOptions = {}): Promise<SomaInstallResult> {
+  return installSomaForSubstrate("antigravity", options);
+}
+
 /**
  * Uninstall Soma's projection from a Claude Code home (#29). Removes
  * `<substrateHome>/rules/soma/` and `<substrateHome>/skills/VSA/`
@@ -522,7 +538,7 @@ export async function installSomaForDsh(options: SomaInstallOptions = {}): Promi
  * directories — by construction, those are the only paths the
  * installer writes.
  */
-type ImplementedUninstallSubstrate = "claude-code" | "cursor" | "grok" | "anthropic-cowork";
+type ImplementedUninstallSubstrate = "claude-code" | "cursor" | "grok" | "antigravity" | "anthropic-cowork";
 export interface ImplementedUninstallOptions { homeDir?: string; somaHome?: string; substrateHome?: string }
 export interface ImplementedUninstallResult<S extends ImplementedUninstallSubstrate> {
   substrate: S;
@@ -536,6 +552,8 @@ export type UninstallCursorOptions = ImplementedUninstallOptions;
 export type UninstallCursorResult = ImplementedUninstallResult<"cursor">;
 export type UninstallGrokOptions = ImplementedUninstallOptions;
 export type UninstallGrokResult = ImplementedUninstallResult<"grok">;
+export type UninstallAntigravityOptions = ImplementedUninstallOptions;
+export type UninstallAntigravityResult = ImplementedUninstallResult<"antigravity">;
 export type UninstallAnthropicCoworkOptions = ImplementedUninstallOptions;
 export type UninstallAnthropicCoworkResult = ImplementedUninstallResult<"anthropic-cowork">;
 
@@ -602,6 +620,12 @@ export async function uninstallSomaForGrok(
   options: UninstallGrokOptions = {},
 ): Promise<UninstallGrokResult> {
   return uninstallSomaForSubstrate("grok", options);
+}
+
+export async function uninstallSomaForAntigravity(
+  options: UninstallAntigravityOptions = {},
+): Promise<UninstallAntigravityResult> {
+  return uninstallSomaForSubstrate("antigravity", options);
 }
 
 export async function uninstallSomaForAnthropicCowork(

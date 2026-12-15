@@ -1,3 +1,4 @@
+import { diagnoseAntigravityPluginValidation } from "./antigravity/doctor";
 import { diagnoseClaudeCodeInstallArtifactDrift } from "./claude-code/doctor";
 import { diagnoseContentCompareDrift } from "./content-compare-doctor";
 import { diagnoseGrokProjectionDrift } from "./grok/doctor";
@@ -116,6 +117,13 @@ export async function diagnoseProjectionDrift(options: {
       diagnoseGrokProjectionDrift({ homeDir: options.homeDir }),
     ]);
     return [...contentFindings, ...grokFindings, ...stubFindings];
+  }
+  if (options.substrate === "antigravity") {
+    const [contentFindings, antigravityFindings] = await Promise.all([
+      diagnoseContentCompareDrift(options),
+      diagnoseAntigravityPluginValidation({ homeDir: options.homeDir }),
+    ]);
+    return [...contentFindings, ...antigravityFindings, ...stubFindings];
   }
   return [...(await diagnoseContentCompareDrift(options)), ...stubFindings];
 }

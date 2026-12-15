@@ -434,7 +434,7 @@ test("soma#1243: cursor reinstall removes README, PROFILE and PURPOSE and writes
 });
 
 test("install spec registry has adapter-owned facts for every install substrate", () => {
-  const substrates = ["codex", "pi-dev", "claude-code", "cursor", "grok", "dsh", "anthropic-cowork"] as const;
+  const substrates = ["codex", "pi-dev", "claude-code", "cursor", "grok", "dsh", "antigravity", "anthropic-cowork"] as const;
 
   expect(allInstallSpecs().map((spec) => spec.substrate).sort()).toEqual([...substrates].sort());
   expect(allInstallSpecs().flatMap((spec) => spec.homeProjection.write ? [spec.substrate] : []).sort()).toEqual([
@@ -487,6 +487,7 @@ test("projection private roots aggregate adapter specs", () => {
     join(homeDir, ".pi/agent/skills/soma"),
     join(homeDir, ".grok/skills/soma"),
     join(homeDir, ".dsh/skills/soma"),
+    join(homeDir, ".gemini/config/plugins/soma"),
     join(homeDir, ".anthropic-cowork/soma"),
     join(homeDir, ".anthropic-cowork/capture"),
     join(homeDir, ".anthropic-cowork/skills/VSA"),

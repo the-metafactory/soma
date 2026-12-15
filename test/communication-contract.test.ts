@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootstrapSomaHome } from "../src/flows/index";
 import { loadSomaHome, type ProjectionInput } from "../src/home/index";
-import { projectClaudeCode, projectClaudeCodeHome, projectCodex, projectCodexHome, projectCursor, projectDsh, projectDshHome, projectGrok, projectGrokHome, projectPiDev, projectPiDevHome } from "../src/substrates/index";
+import { projectAntigravity, projectAntigravityHome, projectClaudeCode, projectClaudeCodeHome, projectCodex, projectCodexHome, projectCursor, projectDsh, projectDshHome, projectGrok, projectGrokHome, projectPiDev, projectPiDevHome } from "../src/substrates/index";
 import type { Projection } from "../src/substrates/types";
 import { projectAnthropicCoworkHome } from "../src/substrates/adapters/anthropic-cowork";
 import {
@@ -62,6 +62,8 @@ function contractFiles(input: ProjectionInput): { name: string; file?: { path: s
     pick("grok (home)", projectGrokHome(input, "/tmp/soma-home"), "skills/soma/communication.md"),
     pick("dsh (workspace)", projectDsh(input), ".dsh/soma/communication.md"),
     pick("dsh (home)", projectDshHome(input, "/tmp/soma-home"), "skills/soma/communication.md"),
+    pick("antigravity (workspace)", projectAntigravity(input), ".agents/plugins/soma/skills/soma/communication.md"),
+    pick("antigravity (home)", projectAntigravityHome(input, "/tmp/soma-home"), "plugins/soma/skills/soma/communication.md"),
   ];
 }
 
@@ -234,6 +236,8 @@ test("every substrate is told to read the contract, not just handed the file", (
     { name: "grok (workspace context)", text: text(projectGrok(withContract), ".grok/rules/soma/context.md") },
     { name: "dsh (home SKILL.md)", text: text(projectDshHome(withContract, "/tmp/soma-home"), "skills/soma/SKILL.md") },
     { name: "dsh (workspace context)", text: text(projectDsh(withContract), ".dsh/soma/context.md") },
+    { name: "antigravity (home AGENTS.md)", text: text(projectAntigravityHome(withContract, "/tmp/soma-home"), "plugins/soma/rules/AGENTS.md") },
+    { name: "antigravity (workspace AGENTS.md)", text: text(projectAntigravity(withContract), ".agents/plugins/soma/rules/AGENTS.md") },
   ];
 
   // Every surface that PROJECTS the contract must appear above. Enumerating the
