@@ -42,6 +42,8 @@ test("fallback extracts intent, unique file paths, final state and tool rollup w
 const NOISE = [
   user("<command-name>/clear</command-name>"),
   user("<command-message>memory</command-message>"),
+  user("<command-name>/clear</command-name><command-message>clear</command-message><command-args></command-args>"),
+  user("<command-name>/memory</command-name><command-message>memory</command-message><command-args>show notes</command-args>"),
   user("<local-command-caveat>Do not use this</local-command-caveat>"),
   user("<system-reminder>runtime context</system-reminder>"),
   user("<task-notification>background task finished #900</task-notification>"),
@@ -55,6 +57,12 @@ const NOISE = [
   user("sidechain prompt", { isSidechain: true }),
   user("metadata prompt", { isMeta: true }),
 ];
+
+test.each(["", "show notes"])("full slash-command records yield no prompt (args: %s)", (args) => {
+  expect(extractDigestBodyFromTranscript(jsonl(user(
+    `<command-name>/memory</command-name><command-message>memory</command-message><command-args>${args}</command-args>`,
+  )))).toBeUndefined();
+});
 
 test("command, notification and Bash wrappers never become intent or final text", () => {
   const body = extractDigestBodyFromTranscript(jsonl(...NOISE, user("Compare the approaches"), ...NOISE))!;
@@ -89,7 +97,7 @@ test("runtime wrappers sharing a string with genuine text are removed without dr
   expect(body).not.toContain("runtime context");
 });
 
-test.each(["bash-stdout", "bash-stderr", "tool-result", "tool_result", "command-name", "command-message", "user-prompt-submit-hook"])(
+test.each(["bash-stdout", "bash-stderr", "tool-result", "tool_result", "command-name", "command-message", "command-args", "user-prompt-submit-hook"])(
   "enclosed %s wrappers are removed from mixed prompt text",
   (tag) => {
     const body = extractDigestBodyFromTranscript(jsonl(user(`Explain the design <${tag}>runtime noise #900</${tag}>`)))!;
