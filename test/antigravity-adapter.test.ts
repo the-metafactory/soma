@@ -1,4 +1,4 @@
-import { lstat, mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "bun:test";
@@ -25,6 +25,7 @@ import {
 import { diagnoseAntigravityPluginValidation } from "../src/substrates/adapters/antigravity/doctor";
 import {
   ANTIGRAVITY_HOME_FILES,
+  ANTIGRAVITY_WORKSPACE_FILES,
   antigravityInstallSpec,
 } from "../src/substrates/adapters/antigravity/install";
 import { hasProvenanceHeader } from "../src/substrates/adapters/shared/provenance";
@@ -173,6 +174,46 @@ test("antigravity workspace projection emits .agents/plugins/soma and --workspac
   const parsed = parseInstallArgs(["install", "antigravity", "--workspace"]);
   expect(parsed.workspace).toBe(true);
   expect(parsed.options.substrateHome).toBe(join(process.cwd(), ".agents"));
+});
+
+test("antigravity --workspace --apply writes the public-safe overlay and no private principal data", async () => {
+  const root = await mkdtemp(join(tmpdir(), "soma-agy-workspace-"));
+  try {
+    const homeDir = join(root, "home");
+    const workspaceHome = join(root, "repo", ".agents");
+    await installSomaForAntigravity({ homeDir });
+    const somaHome = join(homeDir, ".soma");
+    const privateMarker = "PRIVATE-PRINCIPAL-MARKER";
+    await writeFile(join(somaHome, "profile/principal.md"), `# Principal\n\nName: ${privateMarker}\n`, "utf8");
+    await writeFile(join(somaHome, "profile/purpose.md"), `# Purpose\n\nMission: ${privateMarker}\n`, "utf8");
+    // A workspace written before the overlay existed holds these private files.
+    const leaked = join(workspaceHome, "plugins/soma/skills/soma/memory-index.md");
+    await mkdir(join(workspaceHome, "plugins/soma/skills/soma"), { recursive: true });
+    await writeFile(leaked, privateMarker, "utf8");
+
+    const args = ["install", "antigravity", "--workspace", "--home-dir", homeDir, "--substrate-home", workspaceHome];
+    const plan = await runSomaCli(args);
+    expect(plan).not.toContain("startup-context.md");
+    expect(plan).not.toContain("Skills to project");
+    await runSomaCli([...args, "--apply"]);
+
+    expect(ANTIGRAVITY_WORKSPACE_FILES.map((path) => `.agents/${path}`)).toEqual(
+      projectAntigravity(portableProjectionInput).files.map((file) => file.path),
+    );
+    const written = (await readdir(workspaceHome, { recursive: true, withFileTypes: true }))
+      .filter((entry) => !entry.isDirectory())
+      .map((entry) => join(entry.parentPath, entry.name));
+    const overlay = projectAntigravity(portableProjectionInput).files.map((file) => join(workspaceHome, "..", file.path));
+    expect(written.filter((path) => !overlay.includes(path))).toEqual([]);
+    expect(written).toContain(join(workspaceHome, "plugins/soma/rules/AGENTS.md"));
+    for (const path of written) {
+      const content = await readFile(path, "utf8");
+      expect(content).not.toContain(privateMarker);
+      expect(content).not.toContain(join(somaHome, "memory"));
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("antigravity detect() checks ~/.gemini/config and ~/.gemini/antigravity-cli", async () => {

@@ -31,6 +31,8 @@ export interface SomaHomeProjectionOptions {
   substrateHome?: string;
   somaRepoPath?: string;
   codeOnly?: boolean;
+  /** Build the adapter's `workspaceProjection`, when it has one. */
+  workspace?: boolean;
 }
 
 export interface SomaHomeProjection {
@@ -60,6 +62,8 @@ export interface SomaInstallOptions {
    */
   runtimeSourceRoot?: string;
   codeOnly?: boolean;
+  /** Write the adapter's `workspaceProjection`, when it has one, instead of the home projection. */
+  workspace?: boolean;
   /**
    * Narrow the registry→loader projection to these skill names (soma#638).
    * Omitted → a `loader` substrate takes the whole curated registry. Lives on

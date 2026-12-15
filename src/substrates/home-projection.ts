@@ -52,10 +52,13 @@ function buildHomeProjectionFor<S extends InstallSubstrate>(
     somaRepoPath: resolve(options.somaRepoPath ?? defaultSomaRepoPath()),
   };
   const spec = installSpecFor(substrate);
+  const projection = options.workspace === true && spec.workspaceProjection
+    ? spec.workspaceProjection.build(input)
+    : spec.homeProjection.build(input, context);
 
   return {
     ...paths,
-    bundle: maybeCodeOnlyProjection(spec.homeProjection.build(input, context), options, spec.homeProjection.isSkillProjectionPath),
+    bundle: maybeCodeOnlyProjection(projection, options, spec.homeProjection.isSkillProjectionPath),
   };
 }
 

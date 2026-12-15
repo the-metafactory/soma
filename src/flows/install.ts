@@ -69,7 +69,8 @@ function planSomaInstallBase(
 ): SomaInstallPlan {
   const spec = installSpecFor(substrate);
   const homes = resolveInstallHomes(substrate, options);
-  const optionalSubstrateFiles = spec.optionalHomeFiles?.(options) ?? [];
+  const workspaceFiles = options.workspace === true ? spec.workspaceProjection?.files : undefined;
+  const substrateFiles = workspaceFiles ?? [...spec.homeFiles, ...(spec.optionalHomeFiles?.(options) ?? [])];
 
   return {
     substrate,
@@ -78,7 +79,7 @@ function planSomaInstallBase(
     substrateHome: homes.substrateHome,
     somaDirectories: SOMA_BOOTSTRAP_DIRECTORIES.map((path) => `${homes.somaHome}/${path}`),
     somaFiles: SOMA_BOOTSTRAP_FILES.map((path) => `${homes.somaHome}/${path}`),
-    substrateFiles: [...spec.homeFiles, ...optionalSubstrateFiles].map((path) => `${homes.substrateHome}/${path}`),
+    substrateFiles: substrateFiles.map((path) => `${homes.substrateHome}/${path}`),
   };
 }
 
@@ -182,6 +183,7 @@ async function installSomaForSubstrate(
     requireBunInPath();
   });
   const codeOnly = options.codeOnly === true;
+  const workspaceOverlay = options.workspace === true && spec.workspaceProjection !== undefined;
   const somaHome = await execution.run("bootstrap-soma-home", () => bootstrapSomaHome({
     homeDir: options.homeDir,
     somaHome: options.somaHome,
@@ -215,6 +217,7 @@ async function installSomaForSubstrate(
     substrateHome: options.substrateHome,
     somaRepoPath: runtimeRepoPath,
     codeOnly,
+    workspace: workspaceOverlay,
   };
   // Per-substrate skill projection (#37 AC-3). Each substrate gets the
   // versioned VSA skill under its native skills dir, with independent
@@ -223,7 +226,7 @@ async function installSomaForSubstrate(
   const resolvedHomeDir = resolve(options.homeDir ?? homedir());
   const substrateRoot = resolve(options.substrateHome ?? join(resolvedHomeDir, spec.defaultHome));
   await execution.run("validate-substrate", () => spec.validator?.(substrateRoot));
-  if (!codeOnly) {
+  if (!codeOnly && !workspaceOverlay) {
     await execution.run("prepare-substrate-vsa-skill", () => spec.vsaSkillProjection.prepare?.(substrateRoot));
     await execution.run("install-substrate-vsa-skill", () => installVsaSkillProjection({
       homeDir: options.homeDir,
@@ -256,16 +259,18 @@ async function installSomaForSubstrate(
   let substrateHome = await execution.run("write-home-projection", () => installHomeProjectionFor(substrate, contextWithActiveVsa, projectionOptions));
   execution.record({ substrateHome });
   await execution.run("remove-obsolete-home-files", () => removeObsoleteHomeFiles(spec, substrateHome.rootDir));
-  const postProjectionFiles = await execution.run("run-post-projection", () => runPostProjectionSteps(spec, {
-    homeDir: options.homeDir,
-    somaHome: somaHome.somaHome,
-    somaRepoPath: projectionOptions.somaRepoPath,
-    substrateHome: substrateHome.rootDir,
-    options,
-  }));
+  const postProjectionFiles = workspaceOverlay
+    ? []
+    : await execution.run("run-post-projection", () => runPostProjectionSteps(spec, {
+        homeDir: options.homeDir,
+        somaHome: somaHome.somaHome,
+        somaRepoPath: projectionOptions.somaRepoPath,
+        substrateHome: substrateHome.rootDir,
+        options,
+      }));
   substrateHome = { ...substrateHome, files: [...substrateHome.files, ...postProjectionFiles] };
   execution.record({ substrateHome });
-  const lifecycleSpec = spec.lifecycleProjection;
+  const lifecycleSpec = workspaceOverlay ? undefined : spec.lifecycleProjection;
   const lifecycleFiles = lifecycleSpec
     ? await execution.run("install-lifecycle-projection", () => installLifecycleProjection(lifecycleSpec, substrateHome.rootDir, {
         homeDir: options.homeDir,
@@ -290,14 +295,17 @@ async function installSomaForSubstrate(
   // linking first would have the reconcile delete what install just created.
   // (Only relevant if a `loader` substrate ever has its loader inside an owned
   // subtree — ordering keeps that from being a silent trap.)
-  const { projectedSkills, unprojectableSkills } = codeOnly
+  // A workspace overlay links only skills the principal named: the registry links
+  // carry private skill names and an absolute home path into the repository.
+  const selectedSkills = options.skills ?? [];
+  const { projectedSkills, unprojectableSkills } = codeOnly || (workspaceOverlay && selectedSkills.length === 0)
     ? { projectedSkills: [], unprojectableSkills: [] }
     : await execution.run("project-registry-skills", () => projectRegistrySkills(spec, {
         substrate,
         substrateRoot,
         somaHome: somaHome.somaHome,
         homeDir: options.homeDir,
-        selected: options.skills ?? [],
+        selected: selectedSkills,
       }));
   execution.record({ projectedSkills, unprojectableSkills });
 
@@ -431,7 +439,7 @@ async function runPostProjectionSteps(
 async function installHomeProjectionFor(
   substrate: InstallSubstrate,
   context: ProjectionInput,
-  options: { homeDir?: string; somaHome?: string; substrateHome?: string; somaRepoPath: string; codeOnly?: boolean },
+  options: { homeDir?: string; somaHome?: string; substrateHome?: string; somaRepoPath: string; codeOnly?: boolean; workspace?: boolean },
 ) {
   switch (substrate) {
     case "codex":

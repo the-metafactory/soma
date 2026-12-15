@@ -6,15 +6,43 @@ function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function firstString(...values) {
-  let fallback;
-  for (const value of values) {
-    if (typeof value === "string") {
-      if (value.length > 0) return value;
-      if (fallback === undefined) fallback = value;
-    }
+const PATH_KEYS = ["Path", "AbsolutePath", "TargetFile", "NotebookPath", "file_path", "notebook_path"];
+const COMMAND_KEYS = ["CommandLine", "command"];
+const CONTENT_KEYS = ["Content", "CodeContent", "content"];
+const OLD_TEXT_KEYS = ["Target", "TargetContent", "old_string"];
+const NEW_TEXT_KEYS = ["Replacement", "ReplacementContent", "new_string"];
+const CHUNK_KEYS = ["Edits", "ReplacementChunks", "edits"];
+
+function presentKeys(record, keys) {
+  return keys.filter((key) => record[key] !== undefined && record[key] !== null);
+}
+
+// The guard inspects one value per field, while Antigravity picks the key it
+// executes. Aliases that disagree would let a decoy be inspected in place of
+// the real value, so they throw, and PreToolUse turns a throw into a deny.
+function optionalString(record, keys) {
+  const present = presentKeys(record, keys);
+  for (const key of present) {
+    if (typeof record[key] !== "string") throw new Error(`toolCall argument ${key} must be a string`);
   }
-  return fallback ?? "";
+  const values = new Set(present.map((key) => record[key]));
+  if (values.size > 1) throw new Error(`toolCall arguments ${present.join(", ")} conflict`);
+  return present.length === 0 ? "" : record[present[0]];
+}
+
+function requiredString(record, keys) {
+  const value = optionalString(record, keys);
+  if (value.trim().length === 0) throw new Error(`toolCall is missing a value for ${keys.join(" or ")}`);
+  return value;
+}
+
+function optionalChunks(args) {
+  const present = presentKeys(args, CHUNK_KEYS);
+  if (present.length === 0) return undefined;
+  if (present.length > 1) throw new Error(`toolCall arguments ${present.join(", ")} conflict`);
+  const chunks = args[present[0]];
+  if (!Array.isArray(chunks)) throw new Error(`toolCall argument ${present[0]} must be an array`);
+  return chunks.map(normalizeEditChunk);
 }
 
 function parseToolArgs(rawArgs) {
@@ -32,10 +60,10 @@ function parseToolArgs(rawArgs) {
 }
 
 function normalizeEditChunk(entry) {
-  if (!isRecord(entry)) return { old_string: "", new_string: "" };
+  if (!isRecord(entry)) throw new Error("toolCall edit must be an object");
   return {
-    old_string: firstString(entry.Target, entry.TargetContent, entry.old_string),
-    new_string: firstString(entry.Replacement, entry.ReplacementContent, entry.new_string),
+    old_string: optionalString(entry, OLD_TEXT_KEYS),
+    new_string: optionalString(entry, NEW_TEXT_KEYS),
   };
 }
 
@@ -53,7 +81,7 @@ export function normalizeAntigravityToolCall(toolCall) {
   if (!isRecord(toolCall)) {
     throw new Error("hook payload is missing a toolCall object");
   }
-  const rawName = firstString(toolCall.name, toolCall.toolName, toolCall.tool_name).trim();
+  const rawName = optionalString(toolCall, ["name", "toolName", "tool_name"]).trim();
   if (rawName.length === 0) {
     throw new Error("toolCall is missing a tool name");
   }
@@ -64,7 +92,7 @@ export function normalizeAntigravityToolCall(toolCall) {
       return {
         toolName: "Bash",
         toolInput: {
-          command: firstString(args.CommandLine, args.command),
+          command: requiredString(args, COMMAND_KEYS),
         },
       };
     case "read_file":
@@ -72,7 +100,7 @@ export function normalizeAntigravityToolCall(toolCall) {
       return {
         toolName: "Read",
         toolInput: {
-          file_path: firstString(args.Path, args.AbsolutePath, args.TargetFile, args.file_path),
+          file_path: requiredString(args, PATH_KEYS),
         },
       };
     case "write_file":
@@ -80,55 +108,33 @@ export function normalizeAntigravityToolCall(toolCall) {
       return {
         toolName: "Write",
         toolInput: {
-          file_path: firstString(args.Path, args.TargetFile, args.file_path),
-          content: firstString(args.Content, args.CodeContent, args.content),
+          file_path: requiredString(args, PATH_KEYS),
+          content: optionalString(args, CONTENT_KEYS),
         },
       };
     case "edit_file":
-    case "replace_file_content": {
-      const chunks = Array.isArray(args.Edits)
-        ? args.Edits
-        : Array.isArray(args.ReplacementChunks)
-          ? args.ReplacementChunks
-          : undefined;
-      if (chunks !== undefined) {
-        return {
-          toolName: "MultiEdit",
-          toolInput: {
-            file_path: firstString(args.Path, args.TargetFile, args.file_path),
-            edits: chunks.map(normalizeEditChunk),
-          },
-        };
-      }
-      return {
-        toolName: "Edit",
-        toolInput: {
-          file_path: firstString(args.Path, args.TargetFile, args.file_path),
-          old_string: firstString(args.Target, args.TargetContent, args.old_string),
-          new_string: firstString(args.Replacement, args.ReplacementContent, args.new_string),
-        },
-      };
-    }
+    case "replace_file_content":
     case "multi_replace_file_content": {
-      const chunks = Array.isArray(args.ReplacementChunks)
-        ? args.ReplacementChunks
-        : Array.isArray(args.edits)
-          ? args.edits
-          : [];
-      return {
-        toolName: "MultiEdit",
-        toolInput: {
-          file_path: firstString(args.TargetFile, args.Path, args.file_path),
-          edits: chunks.map(normalizeEditChunk),
-        },
-      };
+      const filePath = requiredString(args, PATH_KEYS);
+      const edits = optionalChunks(args);
+      const edit = normalizeEditChunk(args);
+      if (edits !== undefined) {
+        if (edit.old_string !== "" || edit.new_string !== "") {
+          throw new Error("toolCall carries both an edit list and a single edit");
+        }
+        return { toolName: "MultiEdit", toolInput: { file_path: filePath, edits } };
+      }
+      return { toolName: "Edit", toolInput: { file_path: filePath, ...edit } };
     }
     case "grep_search":
+      if (presentKeys(args, ["Includes", "glob"]).length > 1) {
+        throw new Error("toolCall arguments Includes, glob conflict");
+      }
       return {
         toolName: "Grep",
         toolInput: {
-          pattern: firstString(args.Query, args.pattern),
-          path: firstString(args.SearchPath, args.path),
+          pattern: optionalString(args, ["Query", "pattern"]),
+          path: optionalString(args, ["SearchPath", "path"]),
           glob: normalizeGlob(args.Includes ?? args.glob),
           output_mode: typeof args.output_mode === "string" && args.output_mode.length > 0 ? args.output_mode : "content",
         },
@@ -138,15 +144,17 @@ export function normalizeAntigravityToolCall(toolCall) {
         toolName: "Agent",
         toolInput: { ...args },
       };
-    case "notebook_edit":
+    case "notebook_edit": {
+      const notebookPath = requiredString(args, PATH_KEYS);
       return {
         toolName: "NotebookEdit",
         toolInput: {
-          file_path: firstString(args.Path, args.NotebookPath, args.TargetFile, args.notebook_path, args.file_path),
-          notebook_path: firstString(args.NotebookPath, args.Path, args.TargetFile, args.notebook_path, args.file_path),
-          new_source: firstString(args.NewSource, args.new_source, args.Content, args.content),
+          file_path: notebookPath,
+          notebook_path: notebookPath,
+          new_source: optionalString(args, ["NewSource", "new_source", ...CONTENT_KEYS]),
         },
       };
+    }
     default:
       return {
         toolName: rawName,

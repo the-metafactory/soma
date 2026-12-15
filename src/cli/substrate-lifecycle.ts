@@ -287,6 +287,9 @@ function parseSubstrateLifecycleOptions<TOptions extends SomaInstallOptions = So
   if (workspace && !substrateHomeExplicit) {
     options.substrateHome = workspaceSubstrateHome(substrate);
   }
+  if (workspace && installSpecFor(substrate).workspaceProjection !== undefined) {
+    options.workspace = true;
+  }
 
   return { workspace, options };
 }
@@ -558,6 +561,7 @@ async function plannedSkills(
   options: SomaInstallOptions,
 ): Promise<{ names: string[]; unprojectable: UnprojectableRegistrySkill[] }> {
   if (selected.length > 0) return { names: selected, unprojectable: [] };
+  if (options.workspace === true) return { names: [], unprojectable: [] };
   if (installSpecFor(substrate).skillsDiscovery !== "loader") return { names: [], unprojectable: [] };
   const scan = await scanRegistrySkills(options.somaHome ?? defaultSomaHomePath(options.homeDir));
   return { names: scan.skills.map((skill) => skill.name), unprojectable: scan.unprojectable };

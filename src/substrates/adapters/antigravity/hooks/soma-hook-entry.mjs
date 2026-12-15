@@ -82,15 +82,17 @@ function runWorker(workerPath, message, trustedSomaRepo, timeoutMs) {
     let worker;
     let timer;
     let settled = false;
-    const settle = (result) => {
+    const settle = (outcome) => {
       if (settled) return;
+      let result = outcome;
       settled = true;
       clearTimeout(timer);
       if (worker !== undefined) worker.terminate();
       try {
         if (hookCwd !== undefined) process.chdir(hookCwd);
       } catch (error) {
-        if (!isAbsentError(error)) throw error;
+        // A throw here would escape the awaiting handler and exit without a deny.
+        if (!isAbsentError(error)) result = { error: `failed to restore the working directory: ${errorMessage(error)}` };
       }
       resolve(result);
     };
@@ -241,7 +243,19 @@ function appendBufferedNudges(artifactDirectoryPath, conversationId, lines) {
   writeNudgeStoreAtomic(path, store);
 }
 
-function drainBufferedNudges(artifactDirectoryPath, conversationId) {
+/** Every line an installed nudge rule can produce. */
+function knownNudgeLines(somaHome) {
+  const rules = JSON.parse(readFileSync(join(somaHome, "runtime", "tool-nudges.json"), "utf8"));
+  if (!Array.isArray(rules)) throw new Error("Soma tool nudge rules must be an array");
+  return new Set(
+    rules
+      .filter((rule) => isPlainObject(rule) && typeof rule.text === "string" && typeof rule.file === "string")
+      .map((rule) => rule.text.replaceAll("{path}", join(somaHome, rule.file))),
+  );
+}
+
+/** The store sits where the model can write, so only lines an installed rule produces are returned. */
+function drainBufferedNudges(somaHome, artifactDirectoryPath, conversationId) {
   if (!isUsablePath(artifactDirectoryPath) || !isUsablePath(conversationId)) return "";
   const path = nudgeStorePath(artifactDirectoryPath);
   const store = readNudgeStore(path);
@@ -259,7 +273,9 @@ function drainBufferedNudges(artifactDirectoryPath, conversationId) {
   } else {
     writeNudgeStoreAtomic(path, remaining);
   }
-  return pending.join("\n");
+  if (pending.length === 0) return "";
+  const known = knownNudgeLines(somaHome);
+  return pending.filter((line) => known.has(line)).join("\n");
 }
 
 async function handlePreToolUse(config, input) {
@@ -333,13 +349,22 @@ async function handlePreInvocation(config, input) {
     return;
   }
 
+  if (!Number.isInteger(input.invocationNum) || input.invocationNum < 0) {
+    terminateWithError(unavailable("missing or invalid invocationNum."));
+    return;
+  }
+
   if (input.invocationNum === 0) {
     try {
       if (!isValidConfig(config)) {
         terminateWithError(unavailable(`invalid config (${config.error || "missing or empty fields"}).`));
         return;
       }
-      const prompt = typeof input.lastUserInput === "string" ? input.lastUserInput : "";
+      if (typeof input.lastUserInput !== "string") {
+        terminateWithError(unavailable("missing or invalid lastUserInput."));
+        return;
+      }
+      const prompt = input.lastUserInput;
       const guardResult = await runWorker(
         join(config.trustedSomaRepo, "src", "cli", "policy-worker.ts"),
         {
@@ -422,9 +447,9 @@ async function handlePreInvocation(config, input) {
     }
   }
 
-  if (typeof input.invocationNum === "number" && input.invocationNum > 0) {
+  if (isValidConfig(config)) {
     try {
-      const nudgesText = drainBufferedNudges(input.artifactDirectoryPath, input.conversationId);
+      const nudgesText = drainBufferedNudges(config.somaHome, input.artifactDirectoryPath, input.conversationId);
       if (nudgesText.length > 0) {
         emitAndExit({ injectSteps: [{ systemMessage: { systemMessage: nudgesText } }] });
         return;
