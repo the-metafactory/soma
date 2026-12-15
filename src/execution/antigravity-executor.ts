@@ -160,7 +160,8 @@ export class AntigravityExecutor implements SubstrateExecutor {
       collectProbeOutput(version.stdout),
       collectProbeOutput(help.stdout),
     ]);
-    const helpTerms = new Set(helpOutput.split(/[\s,()]+/));
+    // agy 1.5.31 prints --help to stderr.
+    const helpTerms = new Set(`${helpOutput} ${help.stderr}`.split(/[\s,()]+/));
     const available =
       version.exitCode === 0
       && help.exitCode === 0
