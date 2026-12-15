@@ -23,6 +23,7 @@ const TOUCHED_MAX_ITEMS = 10;
 const WRAPPER_TAGS = [
   "command-name",
   "command-message",
+  "command-args",
   "system-reminder",
   "task-notification",
   "bash-input",
@@ -210,7 +211,7 @@ function parseTranscriptLine(raw: string): ClassifiedEntry | undefined {
 export function extractDigestBodyFromTranscript(transcript: string): string | undefined {
   let firstPrompt: string | undefined;
   let lastPrompt = "";
-  let lastAssistant = "(no assistant text)";
+  let lastAssistant: string | undefined;
   let cwd: string | undefined;
   const touched = new Set<string>();
   const toolCounts = new Map<string, number>();
@@ -222,7 +223,7 @@ export function extractDigestBodyFromTranscript(transcript: string): string | un
     if (entry.kind === "prompt") {
       firstPrompt ??= entry.text;
       lastPrompt = entry.text;
-      lastAssistant = "(no assistant text)";
+      lastAssistant = undefined;
     } else {
       if (entry.text.length > 0) lastAssistant = entry.text;
       for (const tool of entry.tools) {
@@ -249,7 +250,7 @@ export function extractDigestBodyFromTranscript(transcript: string): string | un
   const lines = [
     `${intentPrefix}${quotedExcerpt(firstPrompt, PROMPT_LINE_MAX_CHARS - intentPrefix.length)}`,
     touchedLine([...touched]),
-    `${finalPrefix}${prompt}${assistantLabel}${quotedExcerpt(lastAssistant, budget - prompt.length)}`,
+    `${finalPrefix}${prompt}${assistantLabel}${quotedExcerpt(lastAssistant ?? "(no assistant text)", budget - prompt.length)}`,
     cleanLine(`- tools: ${topTools || "none"}`),
   ];
   return lines.filter((line) => line !== undefined).join("\n");
