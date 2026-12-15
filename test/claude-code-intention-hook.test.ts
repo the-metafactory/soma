@@ -32,6 +32,7 @@ test("install registers the hook, doctor accepts it, uninstall removes it", asyn
   expect(await diagnoseClaudeCodeInstallArtifactDrift({ homeDir: home })).toEqual([]);
   writeFileSync(join(substrateHome, "settings.json"), settings.replaceAll("soma-intention.mjs", "gone.mjs"));
   expect((await diagnoseClaudeCodeInstallArtifactDrift({ homeDir: home })).map((finding) => finding.id)).toContain("claude-code-intention-hook-unregistered");
+  writeFileSync(join(substrateHome, "settings.json"), settings);
   await removeClaudeCodeSomaHookFiles(substrateHome);
   expect(readFileSync(join(substrateHome, "settings.json"), "utf8")).not.toContain("soma-intention");
 });

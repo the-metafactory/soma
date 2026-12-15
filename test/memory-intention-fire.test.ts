@@ -95,6 +95,8 @@ test("project key comes from the repository, including a linked worktree", async
   await mkdir(join(root, "wt", "sub"), { recursive: true });
   await writeFile(join(root, "wt", ".git"), `gitdir: ${join(root, "soma", ".git", "worktrees", "n1")}\n`);
   expect(await resolveIntentionProject(join(root, "soma", "src"))).toBe("soma");
+  expect(await resolveIntentionProject(join(root, "wt", "sub"))).toBe("wt");
+  await writeFile(join(root, "soma", ".git", "worktrees", "n1", "gitdir"), `${join(root, "wt", ".git")}\n`);
   expect(await resolveIntentionProject(join(root, "wt", "sub"))).toBe("soma");
   await rm(root, { recursive: true, force: true });
 });

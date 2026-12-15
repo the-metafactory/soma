@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { appendFile, link, lstat, mkdir, readFile, rename, rmdir, unlink, writeFile } from "node:fs/promises";
+import { appendFile, link, lstat, mkdir, readFile, realpath, rename, rmdir, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
@@ -291,23 +291,31 @@ export async function fireMemoryIntentions(options: FireMemoryIntentionsOptions)
     && (entry.global ? entry.project === null : entry.project !== null && entry.project === options.project)
     && entry.triggers.some((terms) => terms.length > 0 && terms.every((term) => promptTerms.has(term))));
   if (matched.length === 0) return undefined;
-  const blocks: string[] = [];
-  for (const entry of matched) {
-    try {
-      if ((await readEvents(dir)).some((event) => event.id === entry.id)) continue;
-      const at = new Date().toISOString();
-      const event = memoryIntentionEventSchema.parse({ id: entry.id, event: "fired", at, sessionId: options.sessionId });
-      await appendFile(join(dir, "fired.jsonl"), JSON.stringify(event) + "\n", { flag: "a" });
-      const first = (await readEvents(dir)).find((candidate) => candidate.id === entry.id);
-      if (first?.event !== "fired" || first.at !== at || first.sessionId !== options.sessionId) continue;
-      const path = join(dir, `${entry.id}.md`);
-      const intention = parseIntention(await readFile(path, "utf8"));
-      blocks.push(renderFiredIntention(intention, join("memory", "INTENTIONS", `${entry.id}.md`)));
-    } catch (error) {
-      if (!(error instanceof Error)) throw error;
-    }
+  try {
+    return await mutateStore({ ...options, now }, async () => {
+      const fired = new Set((await readEvents(dir)).map((event) => event.id));
+      const blocks: string[] = [];
+      for (const entry of matched) {
+        if (fired.has(entry.id)) continue;
+        const intention = parseIntention(await readFile(join(dir, `${entry.id}.md`), "utf8"));
+        const block = renderFiredIntention(intention, join("memory", "INTENTIONS", `${entry.id}.md`));
+        const event = memoryIntentionEventSchema.parse({ id: entry.id, event: "fired", at: new Date().toISOString(), sessionId: options.sessionId });
+        await appendFile(join(dir, "fired.jsonl"), JSON.stringify(event) + "\n", { flag: "a" });
+        await appendSomaMemoryEvent(createPaths(options).root(), {
+          timestamp: event.at, substrate: "custom", kind: "memory.intention.fire",
+          summary: `Fired intention ${entry.id}.`,
+          artifactPaths: [join(dir, "fired.jsonl")],
+          metadata: { intentionId: entry.id, sessionId: options.sessionId },
+        });
+        blocks.push(block);
+      }
+      if (blocks.length > 0) await refreshLive(options, await listMemoryIntentions({ ...options, now }));
+      return blocks.length === 0 ? undefined : blocks.join("\n\n");
+    });
+  } catch (error) {
+    if (error instanceof Error) return undefined;
+    throw error;
   }
-  return blocks.length === 0 ? undefined : blocks.join("\n\n");
 }
 
 /**
@@ -322,7 +330,12 @@ export async function resolveIntentionProject(cwd: string): Promise<string | und
       if (entry.isDirectory()) return basename(dir);
       const gitdir = /^gitdir:\s*(.+)$/m.exec(await readFile(join(dir, ".git"), "utf8"))?.[1]?.trim();
       const marker = gitdir?.indexOf("/.git/worktrees/") ?? -1;
-      return gitdir && marker > 0 ? basename(gitdir.slice(0, marker)) : basename(dir);
+      if (!gitdir || marker <= 0) return basename(dir);
+      const back = await readFile(join(gitdir, "gitdir"), "utf8").then((text) => text.trim(), (error: unknown) => {
+        if (isEnoent(error)) return undefined;
+        throw error;
+      });
+      return back !== undefined && await realpath(back) === await realpath(join(dir, ".git")) ? basename(gitdir.slice(0, marker)) : basename(dir);
     } catch (error) {
       if (!isEnoent(error)) return undefined;
     }

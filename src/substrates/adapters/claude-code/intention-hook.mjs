@@ -29,8 +29,8 @@ function main() {
     const prompt = nonEmptyString(input?.prompt);
     if (!prompt) emit({ continue: true });
     // Hot path: this runs on every prompt. Pay the CLI start only when a live intention exists.
-    const live = readFileSync(join(config.somaHome, "memory/INTENTIONS/live.json"), "utf8").trim();
-    if (live === "" || live === "[]") emit({ continue: true });
+    const live = JSON.parse(readFileSync(join(config.somaHome, "memory/INTENTIONS/live.json"), "utf8"));
+    if (!Array.isArray(live) || !live.some((entry) => Date.parse(entry?.expires) > Date.now())) emit({ continue: true });
     const args = ["src/cli.ts", "memory", "fire-intentions", "--soma-home", config.somaHome];
     const sessionId = nonEmptyString(input.session_id);
     if (sessionId) args.push("--session", sessionId);
