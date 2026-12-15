@@ -78,6 +78,67 @@ test("a digest body outside 8–15 non-empty lines is rejected", async () => {
   });
 });
 
+test.each([2, 7, 15])("a session-end fallback accepts %i non-empty lines", async (lineCount) => {
+  await withTempSoma(async (somaHome) => {
+    const body = Array.from({ length: lineCount }, (_, i) => `- outcome line ${i + 1}`).join("\n\n \t\n");
+    const result = await writeSessionDigest({
+      somaHome, now: NOW, sessionId: SESSION, body,
+      lifecycleEvent: "session-end", provenance: "tool:claude-session-end",
+    });
+
+    expect(result.created).toBe(true);
+    const onDisk = parseMemoryNote(await readFile(result.path, "utf8"));
+    expect(onDisk.body).toBe(body);
+    expect(onDisk.hook).toBe("session-end");
+    expect(onDisk.provenance).toBe("tool:claude-session-end");
+    expect(onDisk.trust).toBe("assistant");
+    expect(result.event.metadata?.lines).toBe(lineCount);
+    expect(await countEvents(somaHome)).toBe(1);
+  });
+});
+
+test.each([1, 16])("a session-end fallback rejects %i non-empty lines", async (lineCount) => {
+  await withTempSoma(async (somaHome) => {
+    const body = Array.from({ length: lineCount }, (_, i) => `line ${i}`).join("\n \t\n");
+    await expect(writeSessionDigest({
+      somaHome, now: NOW, sessionId: SESSION, body,
+      lifecycleEvent: "session-end", provenance: "tool:claude-session-end",
+    })).rejects.toThrow(/2–15/);
+    expect(await countEvents(somaHome)).toBe(0);
+  });
+});
+
+test.each([
+  { lifecycleEvent: undefined, provenance: undefined },
+  { lifecycleEvent: "session-end", provenance: undefined },
+  { lifecycleEvent: "session-end", provenance: "conversation" },
+  { lifecycleEvent: "session-end", provenance: "consolidation" },
+  { lifecycleEvent: "session-end", provenance: "import" },
+  { lifecycleEvent: undefined, provenance: "tool:claude-session-end" },
+  { lifecycleEvent: "session-start", provenance: "tool:claude-session-end" },
+  { lifecycleEvent: "session-end", provenance: "tool:" },
+  { lifecycleEvent: "session-end", provenance: "tool:invalid name" },
+])("short digests require both session-end and valid tool provenance: %j", async (markers) => {
+  await withTempSoma(async (somaHome) => {
+    for (const lineCount of [2, 7]) {
+      const body = Array.from({ length: lineCount }, (_, i) => `line ${i}`).join("\n");
+      await expect(writeSessionDigest({
+        somaHome, now: NOW, sessionId: SESSION, body, ...markers,
+      })).rejects.toThrow(/8–15/);
+    }
+    expect(await countEvents(somaHome)).toBe(0);
+  });
+});
+
+test.each([8, 15])("a conversation digest still accepts %i non-empty lines", async (lineCount) => {
+  await withTempSoma(async (somaHome) => {
+    const body = Array.from({ length: lineCount }, (_, i) => `line ${i}`).join("\n");
+    const result = await writeSessionDigest({ somaHome, now: NOW, sessionId: SESSION, body });
+    expect(result.created).toBe(true);
+    expect(result.note.provenance).toBe("conversation");
+  });
+});
+
 test("a second digest for the same session no-ops with an event (exactly-one gate)", async () => {
   await withTempSoma(async (somaHome) => {
     const first = await writeSessionDigest({ somaHome, now: NOW, sessionId: SESSION, body: DIGEST_BODY });
