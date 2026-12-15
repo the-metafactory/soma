@@ -21,7 +21,8 @@ import type { SubstrateId } from "../core/types";
  * (dates from an injected `now`, no LLM). Two capture paths:
  *
  * - **digest** — one 8–15-line "what happened / what changed / open loops" per
- *   session. The write is gated to one-per-session: a cross-date scan finds any
+ *   session (2–15 for session-end fallbacks with tool provenance).
+ *   The write is gated to one-per-session: a cross-date scan finds any
  *   existing digest for the session, and the actual write uses an O_EXCL create so
  *   two same-date writers can't both win — the loser observes EEXIST and records a
  *   `memory.digest.duplicate` event instead of erroring. HONEST LIMIT: soma has no
@@ -46,8 +47,8 @@ import type { SubstrateId } from "../core/types";
  * reconciled by the M7 audit.
  */
 
-// Digest body bounds (plan §M5): a digest is 8–15 non-empty lines.
 const DIGEST_MIN_LINES = 8;
+const FALLBACK_DIGEST_MIN_LINES = 2;
 const DIGEST_MAX_LINES = 15;
 
 function assertNonEmpty(value: string | undefined, field: string): asserts value is string {
@@ -282,7 +283,8 @@ async function recordDuplicateDigest(
  * Write the one session digest (M5). One-per-session: a cross-date scan short-
  * circuits to a duplicate no-op, and the O_EXCL write makes the same-date path
  * atomic — a concurrent same-date writer that loses observes EEXIST and records a
- * duplicate event too. The body must be 8–15 non-empty lines.
+ * duplicate event too. The body must be 8–15 non-empty lines, or 2–15 for a
+ * session-end fallback with tool provenance.
  */
 export async function writeSessionDigest(options: SomaMemoryDigestOptions): Promise<SomaMemoryDigestResult> {
   const somaHome = createPaths(options).root();
@@ -291,9 +293,11 @@ export async function writeSessionDigest(options: SomaMemoryDigestOptions): Prom
   assertNonEmpty(options.body, "body");
 
   const lines = options.body.trim().split("\n").filter((line) => line.trim().length > 0);
-  if (lines.length < DIGEST_MIN_LINES || lines.length > DIGEST_MAX_LINES) {
+  const isFallback = options.lifecycleEvent === "session-end" && TOOL_PROVENANCE.test(options.provenance ?? "");
+  const minLines = isFallback ? FALLBACK_DIGEST_MIN_LINES : DIGEST_MIN_LINES;
+  if (lines.length < minLines || lines.length > DIGEST_MAX_LINES) {
     throw new MemoryNoteError(
-      `a session digest must be ${DIGEST_MIN_LINES}–${DIGEST_MAX_LINES} non-empty lines (got ${lines.length}).`,
+      `a session digest must be ${minLines}–${DIGEST_MAX_LINES} non-empty lines (got ${lines.length}).`,
       "body",
     );
   }
