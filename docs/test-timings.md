@@ -40,3 +40,27 @@ or the sum of file times does not establish that result.
 The [node #1065 timing evidence](verification/node-1065-test-timings.md)
 records the initial full-suite measurement, its slowest 20 files, and the
 remaining laptop acceptance probe.
+
+## Run one tier
+
+`bun run test` runs the whole suite. For the inner loop, `scripts/run-test-tier.ts`
+splits the suite and runs one half:
+
+```sh
+bun run test:unit
+bun run test:integration
+```
+
+The integration tier holds the files that install substrates, drive hooks,
+spawn subprocesses or otherwise touch the filesystem heavily: base names
+matching `*install*`, `*doctor*`, `*hook*`, `*runtime-artifact*`,
+`*statusline*`, `*knowledge-eval*` or `*harness-gate*`, plus `test/cli.test.ts`,
+`test/boundaries.test.ts`, `test/substrates/skill-projection.test.ts` and
+`test/substrates/tool-nudges.test.ts`. The unit tier holds every other
+`test/**/*.test.ts` file. The two tiers partition the suite, so neither drops a
+file; `test/test-tier-runner.test.ts` proves that and fails if a new file falls
+outside both lists.
+
+Both tiers run through `bun run test`, so the 60-second timeout and the six
+workers stay defined once in `package.json`. A tier is not a replacement for
+the full command before claiming done.

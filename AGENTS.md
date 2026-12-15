@@ -27,7 +27,7 @@ learning, and adapter contracts.
   large: `src/flows/index.ts` pulls in about 3 MB. Move an import that only
   some actions use inside those actions, as `src/cli/algorithm.ts` does for
   `../flows/index`.
-- Verify changes with `bun run test` and `bun run typecheck` (`bun run test` passes `--timeout=60000`, since bun's default 5 s per test is too short for the install tests on a loaded host, and `--parallel=6`, which runs the files across six workers; one worker per core timed out install tests on a loaded laptop).
+- Verify changes with `bun run test` and `bun run typecheck` (`bun run test` passes `--timeout=60000`, since bun's default 5 s per test is too short for the install tests on a loaded host, and `--parallel=6`, which runs the files across six workers; one worker per core timed out install tests on a loaded laptop). Use `bun run test:unit` while iterating: it runs every test file outside the install, doctor, hook, CLI and other heavy filesystem families, and `bun run test:integration` runs those. Both tiers together hold every `test/**/*.test.ts` file, which `test/test-tier-runner.test.ts` proves.
 
 ## Enforced rules
 
@@ -56,21 +56,6 @@ primitives (see `docs/substrate-adapters.md`):
   subagent surfaces, and fail-closed `PreToolUse` hooks (Windows-verified)
 - **dsh** — `~/.dsh/` auto-discovered skills + `AGENTS.md` pointer (DeepSeek
   Harness; loader-mode registry symlinks)
-
-## Codex Bootstrap
-
-Codex currently consumes Soma through this repo-level `AGENTS.md`. That makes
-the repository inhabitable by Codex before a dedicated plugin or daemon exists.
-
-The first Codex implementation target is:
-
-```text
-src/adapters/codex.ts
-```
-
-That adapter should implement the `SomaAdapter` interface from `src/substrates/types.ts`
-and produce a `Projection` that Codex can use as a local instruction
-package.
 
 ## Design Boundaries
 
@@ -104,14 +89,4 @@ Five canonical roles (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-fo
 ### Design Decisions
 
 Single-context repo. Design Decisions follow the **metafactory DD format** (numbered DD-N) at `design/design-decisions.md`. `VSA.md` is the live source of truth; DDs are the durable rule-record. See `docs/agents/domain.md`.
-
-## Next Step
-
-When asked to continue the Codex bootstrap, implement the smallest useful Codex
-adapter:
-
-1. Add `src/adapters/codex.ts`.
-2. Export it from `src/substrates/index.ts`.
-3. Add tests proving it builds a projection from a minimal `SomaProfile`.
-4. Document the adapter behavior in `docs/substrate-adapters.md`.
 
