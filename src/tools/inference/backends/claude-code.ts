@@ -1,29 +1,17 @@
 import type { InferenceBackend, InferenceLevel, InferenceMode, InferenceRequest } from "../types";
 import { devNull } from "node:os";
+import {
+  allowedSubprocessEnv,
+  MAX_INFERENCE_STDERR_BYTES,
+  MAX_INFERENCE_STDOUT_BYTES,
+  readStreamWithLimit,
+} from "./subprocess";
 
 const CLAUDE_MODEL_BY_LEVEL: Record<InferenceLevel, string> = {
   fast: "haiku",
   standard: "sonnet",
   smart: "opus",
 };
-
-const MAX_STDOUT_BYTES = 2 * 1024 * 1024;
-const MAX_STDERR_BYTES = 128 * 1024;
-
-const ALLOWED_ENV = new Set([
-  "PATH",
-  "HOME",
-  "SHELL",
-  "USER",
-  "LOGNAME",
-  "TMPDIR",
-  "TEMP",
-  "TMP",
-  "XDG_CONFIG_HOME",
-  "XDG_CACHE_HOME",
-  "XDG_STATE_HOME",
-  "CLAUDE_CONFIG_DIR",
-]);
 
 export interface ClaudeCodeBackendOptions {
   binary?: string;
@@ -33,12 +21,6 @@ export interface ClaudeCodeBackendOptions {
   privateCall?: boolean;
 }
 
-function allowedSubprocessEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return Object.fromEntries(
-    Object.entries(env).filter(([key]) => ALLOWED_ENV.has(key)),
-  );
-}
-
 function promptStream(prompt: string): ReadableStream<Uint8Array> {
   return new ReadableStream({
     start(controller) {
@@ -46,28 +28,6 @@ function promptStream(prompt: string): ReadableStream<Uint8Array> {
       controller.close();
     },
   });
-}
-
-async function readStreamWithLimit(stream: ReadableStream<Uint8Array>, limit: number, label: string): Promise<string> {
-  const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > limit) {
-        throw new Error(`claude inference ${label} exceeded ${limit} bytes.`);
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  return Buffer.concat(chunks).toString("utf8");
 }
 
 export class ClaudeCodeBackend implements InferenceBackend {
@@ -80,7 +40,7 @@ export class ClaudeCodeBackend implements InferenceBackend {
   constructor(options: ClaudeCodeBackendOptions = {}) {
     this.binary = options.binary ?? "claude";
     this.spawn = options.spawn ?? Bun.spawn;
-    this.env = allowedSubprocessEnv(options.env);
+    this.env = allowedSubprocessEnv(options.env, ["CLAUDE_CONFIG_DIR"]);
     this.privateCall = options.privateCall ?? false;
   }
 
@@ -119,11 +79,11 @@ export class ClaudeCodeBackend implements InferenceBackend {
     }, request.timeoutMs);
 
     try {
-      const stdoutText = readStreamWithLimit(proc.stdout, MAX_STDOUT_BYTES, "stdout").catch((error: unknown) => {
+      const stdoutText = readStreamWithLimit(proc.stdout, MAX_INFERENCE_STDOUT_BYTES, "stdout", "claude").catch((error: unknown) => {
         proc.kill();
         throw error;
       });
-      const stderrText = readStreamWithLimit(proc.stderr, MAX_STDERR_BYTES, "stderr").catch((error: unknown) => {
+      const stderrText = readStreamWithLimit(proc.stderr, MAX_INFERENCE_STDERR_BYTES, "stderr", "claude").catch((error: unknown) => {
         proc.kill();
         throw error;
       });

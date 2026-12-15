@@ -1,6 +1,6 @@
 export type InferenceLevel = "fast" | "standard" | "smart";
 export type InferenceMode = "inference" | "advisor";
-export type InferenceBackendKind = "claude-code" | "anthropic-api";
+export type InferenceBackendKind = "claude-code" | "anthropic-api" | "antigravity";
 
 export interface InferenceOptions {
   level?: InferenceLevel;
