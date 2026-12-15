@@ -14,7 +14,7 @@ import { inspectRuntimePolicy } from "../../src/policy/index";
  * headless `claude -p` passes, commit bodies, CONTEXT.md. #738's own body says
  * "Three per-instance narrowings had not closed the class."
  *
- * The corpus holds 372 passages of this repo's own review comments, commit
+ * The corpus holds 373 passages of this repo's own review comments, commit
  * bodies and docs that put a guarded verb near a guarded noun. Each row
  * records whether the prompt surface denies it today:
  *
