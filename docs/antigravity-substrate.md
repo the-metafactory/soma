@@ -147,13 +147,14 @@ Adding `antigravity` as a shipped substrate requires updating Soma's single-owne
 
 `src/execution/antigravity-executor.ts` implements `SubstrateExecutor` for headless `agy` execution, mirroring `ClaudeCodeExecutor`:
 
-- **Probe:** Run `agy --version` and `agy --help`; verify `-p`/`--print`, `--output-format`, `stream-json`, and `--sandbox` are supported.
+- **Probe:** Run `agy --version` and `agy --help`; verify `-p`/`--print`, `--print-timeout`, `--output-format`, `stream-json`, and `--sandbox` are supported.
 - **Execute:** Invoke `agy --output-format stream-json --sandbox` (with `--print-timeout` mapped from `timeoutMs`) and pass the prompt directly to `-p <prompt>` or `--print=<prompt>` (`-p` consumes the immediately following token as the prompt value, so other flags must precede `-p`). Never pass `--dangerously-skip-permissions`. Note: headless `-p` auto-denies write/command tools that lack an allow rule unless `--settings '{"permissions":{"allow":[...]}}'` or explicit workspace permissions are supplied.
-- **Lifecycle & stream reduction:** Reuse `RequestScopedExecutionLifecycle` and `boundedJsonlSummaries` (64 records × 16 KiB cap), leaving raw stdout/stderr unpersisted and artifact/policy event parsing deferred until a versioned `stream-json` schema is pinned.
+- **Completion:** Exit `0` is not success. `agy` exits `0` after a refused tool call and reports it as `denied_actions` in the final `result` record (`agy changelog`), so the executor completes only when that record has `status: "SUCCESS"`, no `denied_actions` and no `finished_reason`. The `denied_actions` shape comes from the changelog and has not been observed live.
+- **Lifecycle & stream reduction:** Reuse `RequestScopedExecutionLifecycle` and `boundedJsonlSummaries` (64 records × 16 KiB cap), leaving raw stdout/stderr unpersisted and artifact event parsing deferred until a versioned `stream-json` schema is pinned.
 
 ## Optional `InferenceBackend` (Slice 3, Part B)
 
-`src/tools/inference/backends/antigravity.ts` adds `"antigravity"` to `InferenceBackendKind` and invokes `agy -p --model <mapped> --effort <low|medium|high> --disable-slash-commands`.
+`src/tools/inference/backends/antigravity.ts` adds `"antigravity"` to `InferenceBackendKind` and invokes `agy -p --model <mapped> --effort <low|medium|high> --disable-slash-commands --sandbox`.
 
 - **Required precondition for `privateCall: true`:** Unlike `claude`, `agy --help` does not expose explicit `--no-session-persistence` or `--tools ""` flags. Before enabling `privateCall: true` (used by `advisor --auto-state` and model-backed runtime policy inspection), verify whether `--settings <json>` disables tools, hooks, MCP servers, and transcript persistence on `agy -p`. Until verified, `AntigravityBackend` must refuse `privateCall: true` rather than failing open on privacy isolation.
 

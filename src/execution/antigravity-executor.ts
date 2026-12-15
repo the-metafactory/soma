@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import {
   boundedJsonlSummaries,
   collectProbeOutput,
@@ -43,7 +44,77 @@ export interface AntigravityExecutorOptions {
 const MAX_STREAM_RECORDS = MAX_EXECUTION_OUTPUT_RECORDS;
 const MAX_STREAM_RECORD_LENGTH = MAX_EXECUTION_OUTPUT_RECORD_LENGTH;
 const EXECUTOR_VERSION = "soma-antigravity-e1";
-const REQUIRED_HELP_TERMS = ["-p", "--print", "--output-format", "stream-json", "--sandbox"];
+const REQUIRED_HELP_TERMS = ["-p", "--print", "--print-timeout", "--output-format", "stream-json", "--sandbox"];
+/** The final record carries the whole response, so its cap is larger than a progress record's. */
+const MAX_FINAL_RECORD_LENGTH = 1024 * 1024;
+
+type RunFailure = Pick<Extract<SomaExecutionEvent, { kind: "execution.failed" }>, "code" | "summary" | "retryable">;
+
+const finalRecord = z.object({
+  event: z.literal("result"),
+  result: z.object({
+    status: z.string(),
+    finished_reason: z.string().optional(),
+    denied_actions: z.array(z.unknown()).nullish(),
+  }),
+});
+type FinalResult = z.infer<typeof finalRecord>["result"];
+
+/** Passes `agy` stdout through unchanged and keeps the last `result` record it carried. */
+class FinalResultTap {
+  result: FinalResult | undefined;
+
+  async *read(output: CommandOutput): CommandOutput {
+    let line = "";
+    for await (const chunk of output) {
+      const parts = chunk.split("\n");
+      for (const [index, part] of parts.entries()) {
+        if (index > 0) {
+          this.inspect(line);
+          line = "";
+        }
+        // One character past the cap marks the record as oversized.
+        line += part.slice(0, MAX_FINAL_RECORD_LENGTH + 1 - line.length);
+      }
+      yield chunk;
+    }
+    this.inspect(line);
+  }
+
+  private inspect(line: string): void {
+    if (line.length > MAX_FINAL_RECORD_LENGTH || !line.includes('"result"')) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch (error) {
+      if (error instanceof SyntaxError) return;
+      throw error;
+    }
+    const record = finalRecord.safeParse(parsed);
+    if (record.success) this.result = record.data.result;
+  }
+}
+
+/**
+ * Why a run that exited 0 did not complete. `agy` treats a refused tool call
+ * and an expired `--print-timeout` as a normal exit and reports them only in
+ * the final record (`denied_actions`, `finished_reason`).
+ */
+function runFailure(result: FinalResult | undefined): RunFailure | undefined {
+  if (result === undefined) {
+    return { code: "malformed-output", summary: "Antigravity exited without a readable final result.", retryable: false };
+  }
+  if ((result.denied_actions ?? []).length > 0) {
+    return { code: "policy-denied", summary: "Antigravity refused one or more tool actions.", retryable: false };
+  }
+  if (result.finished_reason === "print_timeout") {
+    return { code: "timeout", summary: "Antigravity reached its print timeout.", retryable: true };
+  }
+  if (result.status !== "SUCCESS" || result.finished_reason !== undefined) {
+    return { code: "substrate-exit", summary: "Antigravity did not finish successfully.", retryable: false };
+  }
+  return undefined;
+}
 
 function printTimeoutSeconds(timeoutMs: number | undefined): number | undefined {
   if (timeoutMs === undefined || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
@@ -89,10 +160,11 @@ export class AntigravityExecutor implements SubstrateExecutor {
       collectProbeOutput(version.stdout),
       collectProbeOutput(help.stdout),
     ]);
+    const helpTerms = new Set(helpOutput.split(/[\s,()]+/));
     const available =
       version.exitCode === 0
       && help.exitCode === 0
-      && REQUIRED_HELP_TERMS.every((term) => helpOutput.includes(term));
+      && REQUIRED_HELP_TERMS.every((term) => helpTerms.has(term));
 
     return {
       substrate: "antigravity",
@@ -108,7 +180,7 @@ export class AntigravityExecutor implements SubstrateExecutor {
       artifactReporting: false,
       limitations: available
         ? [
-            "Stream JSON is reduced from a bounded chunked stream (64 records x 16 KiB); artifact and policy parsing are deferred until a versioned stream-json contract is pinned.",
+            "Stream JSON is reduced from a bounded chunked stream (64 records x 16 KiB); artifact parsing is deferred until a versioned stream-json contract is pinned.",
             "Headless agy -p auto-denies write and command tools without explicit allow rules.",
           ]
         : ["Antigravity noninteractive stream-json flags are unavailable."],
@@ -172,18 +244,15 @@ export class AntigravityExecutor implements SubstrateExecutor {
       yield cancelled(prepared.executionId);
       return;
     }
-    for await (const summary of streamProgressSummaries(result.stdout)) {
+    const tap = new FinalResultTap();
+    for await (const summary of streamProgressSummaries(tap.read(result.stdout))) {
       yield { kind: "execution.progress", executionId: prepared.executionId, timestamp: new Date().toISOString(), summary };
     }
-    if (result.exitCode !== 0) {
-      yield {
-        kind: "execution.failed",
-        executionId: prepared.executionId,
-        timestamp: new Date().toISOString(),
-        code: "substrate-exit",
-        summary: "Antigravity exited unsuccessfully.",
-        retryable: false,
-      };
+    const failure: RunFailure | undefined = result.exitCode !== 0
+      ? { code: "substrate-exit", summary: "Antigravity exited unsuccessfully.", retryable: false }
+      : runFailure(tap.result);
+    if (failure !== undefined) {
+      yield { kind: "execution.failed", executionId: prepared.executionId, timestamp: new Date().toISOString(), ...failure };
     } else {
       yield {
         kind: "execution.completed",

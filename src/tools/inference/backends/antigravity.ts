@@ -30,7 +30,11 @@ export interface AntigravityBackendOptions {
   privateCall?: boolean;
 }
 
-/** Antigravity CLI (`agy -p`) backend for one-shot inference. */
+/**
+ * Antigravity CLI (`agy -p`) backend for one-shot inference. `agy` takes the
+ * prompt as an argument, so other local users can read it with `ps` while the
+ * call runs; do not send sensitive context through this backend.
+ */
 export class AntigravityBackend implements InferenceBackend {
   readonly kind = "antigravity" as const;
   private readonly binary: string;
@@ -84,6 +88,7 @@ export class AntigravityBackend implements InferenceBackend {
       "--effort",
       effort,
       ...(model ? ["--model", model] : []),
+      "--sandbox",
       "-p",
       prompt,
     ], {
