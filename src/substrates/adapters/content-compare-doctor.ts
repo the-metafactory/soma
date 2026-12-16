@@ -236,12 +236,15 @@ export async function diagnoseContentCompareDrift(options: ContentCompareDoctorO
     }];
   }
 
+  // An explicit path or an active runtime decides; otherwise use what the install recorded.
+  const recordedRepoPath = activeRuntime === undefined && options.somaRepoPath === undefined
+    ? await installedSomaRepoPath(options)
+    : undefined;
+  const projectionRepoPath = recordedRepoPath ?? somaRepoPath;
   const projection = buildSubstrateHomeProjection(options.substrate, input, {
     homeDir: options.homeDir,
     somaHome: options.somaHome,
-    somaRepoPath: activeRuntime === undefined && options.somaRepoPath === undefined
-      ? await installedSomaRepoPath(options) ?? somaRepoPath
-      : somaRepoPath,
+    somaRepoPath: projectionRepoPath,
   });
 
   // `writeProjection` writes `bundle.files` sequentially onto the SAME
