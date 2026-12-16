@@ -40,3 +40,37 @@ or the sum of file times does not establish that result.
 The [node #1065 timing evidence](verification/node-1065-test-timings.md)
 records the initial full-suite measurement, its slowest 20 files, and the
 remaining laptop acceptance probe.
+
+## Run one tier
+
+`bun run test` runs the whole suite. To iterate on a change,
+`scripts/run-test-tier.ts` splits the suite and runs one half:
+
+```sh
+bun run test:unit
+bun run test:integration
+```
+
+The split is by file name, not by what a file does. `INTEGRATION_PATTERNS` in
+`scripts/run-test-tier.ts` is the one owner of the list; it matches the
+families that install a substrate or drive a hook or worker runtime. Every
+other test file under `test/` is unit tier, so a file that spawns a subprocess
+under some other name stays in unit.
+
+Discovery uses the file-name shapes `bun test` treats as tests, and it scans
+`test/` only. `test/test-tier-runner.test.ts` checks that discovery agrees with
+the file list `bun test` reports from a fixture tree holding one file per
+shape, that no test file of the repository sits outside `test/` (a `node:fs`
+walk that skips only `node_modules` and dot-directories, which a fixture test
+shows `bun test` ignores too), and that the two tiers partition every one of
+them.
+
+Both tiers run through `bun run test`, so the 60-second timeout and the six
+workers stay defined once in `package.json`.
+
+Measured on the author host (Bun 1.4.4, 18 logical processors, loaded): the
+unit tier holds 228 files and runs in about 40 s wall; the integration tier
+holds 34 files and runs in about two minutes. The full `bun run test` takes
+about the same two minutes there, so the unit tier is roughly a third of it.
+Counts drift as tests are added; the wall times are the useful part. Neither
+tier replaces the full command before claiming a change is done.
