@@ -202,6 +202,8 @@ const DEFAULT_WORK_REGISTRY_LOCK_TIMEOUT_MS = 30_000;
 const STALE_WORK_REGISTRY_LOCK_MS = 30_000;
 const WORK_REGISTRY_LOCK_OWNER_FILE = "owner.json";
 const WORK_REGISTRY_LOCK_RECLAIM_SUFFIX = ".reclaim";
+/** Also matches the fixed `owner.json` that guards from Soma 0.35.0 and earlier contain. */
+const RECLAIM_OWNER_PREFIX = "owner";
 
 function resolveWorkRegistryLockTimeout(timeoutMs: number | undefined): number {
   if (timeoutMs === undefined) return DEFAULT_WORK_REGISTRY_LOCK_TIMEOUT_MS;
@@ -253,61 +255,73 @@ function hasErrorCode(error: unknown, ...codes: string[]): boolean {
   return error instanceof Error && "code" in error && typeof error.code === "string" && codes.includes(error.code);
 }
 
-/** Move a lock directory aside before deleting it, so the path is free in one step. */
-async function retireLockDirectory(path: string): Promise<void> {
+/**
+ * Move a lock directory aside before deleting it, so the path is free in one
+ * step. Returns false when the directory is already gone.
+ */
+async function retireLockDirectory(path: string): Promise<boolean> {
   const retiredPath = `${path}.stale-${process.pid}-${randomUUID()}`;
-  await rename(path, retiredPath);
+  try {
+    await rename(path, retiredPath);
+  } catch (error: unknown) {
+    if (hasErrorCode(error, "ENOENT")) return false;
+    throw error;
+  }
   await rm(retiredPath, { recursive: true, force: true });
+  return true;
 }
 
 /**
- * Remove a reclaim guard whose holder died. Returns false when the guard is
- * live or another reclaimer got there first.
+ * Clear a reclaim guard that nobody holds. Returns false when the guard is live
+ * or another reclaimer got there first.
  *
- * Each holder's owner file has its own name, so renaming the stale one away
- * succeeds for exactly one reclaimer and can never hit a newer holder's file.
- * `unlink` would not do: on macOS several concurrent callers see it succeed.
- * A guard with no owner file is removed with `rmdir`, which fails once a holder
- * has written its file.
+ * A held guard always contains its owner file, so an empty directory is free to
+ * remove, and `rmdir` cannot remove a held one. Each owner file has its own
+ * name, so moving a dead one away can never hit a newer holder's file. The
+ * emptied directory stays: the next holder replaces it.
  */
-async function removeStaleReclaimGuard(reclaimPath: string): Promise<boolean> {
+async function clearDeadReclaimGuard(reclaimPath: string): Promise<boolean> {
   try {
-    const ownerFile = (await readdir(reclaimPath)).find((name) => name.startsWith("owner"));
-    if (!(await isReclaimableWorkRegistryLock(reclaimPath, STALE_WORK_REGISTRY_LOCK_MS, ownerFile))) return false;
+    const ownerFile = (await readdir(reclaimPath)).find((name) => name.startsWith(RECLAIM_OWNER_PREFIX));
     if (ownerFile === undefined) {
       await rmdir(reclaimPath);
-    } else {
-      const claimedOwner = `${reclaimPath}.stale-${process.pid}-${randomUUID()}.json`;
-      await rename(join(reclaimPath, ownerFile), claimedOwner);
-      await retireLockDirectory(reclaimPath);
-      await rm(claimedOwner, { force: true });
+      return true;
     }
+    if (!(await isReclaimableWorkRegistryLock(reclaimPath, STALE_WORK_REGISTRY_LOCK_MS, ownerFile))) return false;
+    const claimedOwner = `${reclaimPath}.stale-${process.pid}-${randomUUID()}.json`;
+    await rename(join(reclaimPath, ownerFile), claimedOwner);
+    await rm(claimedOwner, { force: true });
     return true;
   } catch (error: unknown) {
-    // macOS reports EINVAL, not ENOENT, when the winner moves the directory during this rename.
+    // macOS reports EINVAL, not ENOENT, when the directory is moved during this rename.
     if (hasErrorCode(error, "ENOENT", "ENOTEMPTY", "EEXIST", "EINVAL")) return false;
     throw error;
   }
 }
 
-/** The guard is held once its owner file exists; a bare directory can still be removed by a reclaimer. */
+/**
+ * Take the guard by renaming a directory that already contains the owner file
+ * into place. The rename replaces a missing or empty directory and fails on a
+ * held one, so there is no moment when the guard is held but looks ownerless.
+ */
 async function acquireReclaimGuard(reclaimPath: string): Promise<boolean> {
-  for (;;) {
-    try {
-      await mkdir(reclaimPath);
-    } catch (error: unknown) {
-      if (!hasErrorCode(error, "EEXIST")) throw error;
-      if (!(await removeStaleReclaimGuard(reclaimPath))) return false;
-      continue;
+  const id = randomUUID();
+  const stagedPath = `${reclaimPath}.new-${process.pid}-${id}`;
+  try {
+    await mkdir(stagedPath);
+    await writeFile(join(stagedPath, `${RECLAIM_OWNER_PREFIX}-${id}.json`), `${JSON.stringify({ pid: process.pid, hostname: hostname() })}\n`, "utf8");
+    for (;;) {
+      try {
+        await rename(stagedPath, reclaimPath);
+        return true;
+      } catch (error: unknown) {
+        // Windows reports EPERM for any existing directory, including an empty one.
+        if (!hasErrorCode(error, "ENOTEMPTY", "EEXIST", "EPERM")) throw error;
+        if (!(await clearDeadReclaimGuard(reclaimPath))) return false;
+      }
     }
-    try {
-      await writeFile(join(reclaimPath, `owner-${randomUUID()}.json`), `${JSON.stringify({ pid: process.pid, hostname: hostname() })}\n`, "utf8");
-      return true;
-    } catch (error: unknown) {
-      if (hasErrorCode(error, "ENOENT")) return false;
-      await rm(reclaimPath, { recursive: true, force: true });
-      throw error;
-    }
+  } finally {
+    await rm(stagedPath, { recursive: true, force: true });
   }
 }
 
@@ -321,15 +335,10 @@ async function reclaimStaleWorkRegistryLock(lockPath: string, ownerlessTimeoutMs
     // The reclaim guard serializes stale-lock inspection and rename. Once moved,
     // later writers may acquire a fresh lock at `lockPath`; only this retired
     // directory is removed, so a fresh owner cannot be deleted by a reclaimer.
-    try {
-      await retireLockDirectory(lockPath);
-    } catch (error: unknown) {
-      if (hasErrorCode(error, "ENOENT")) return false;
-      throw error;
-    }
-    return true;
+    return await retireLockDirectory(lockPath);
   } finally {
-    await rm(reclaimPath, { recursive: true, force: true });
+    // Deleting in place would empty the guard first, and a new holder could take it mid-delete.
+    await retireLockDirectory(reclaimPath);
   }
 }
 

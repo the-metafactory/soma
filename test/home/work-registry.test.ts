@@ -218,14 +218,17 @@ test("work registry reclaims one stale lock before concurrent upserts", async ()
   });
 });
 
-test("work registry reclaims a stale reclaim guard exactly once under contention", async () => {
+test.each([{ guardHasOwner: true }, { guardHasOwner: false }])("work registry keeps every write when reclaimers contend for a stale guard (%o)", async ({ guardHasOwner }) => {
   for (let round = 0; round < 20; round += 1) {
     await withTempHome(async (homeDir) => {
       const lockPath = `${somaWorkRegistryPaths({ homeDir }).work}.lock`;
+      const reclaimPath = `${lockPath}.reclaim`;
       const stale = new Date(Date.now() - 60_000);
-      for (const path of [lockPath, `${lockPath}.reclaim`]) {
+      for (const path of [lockPath, reclaimPath]) {
         await mkdir(path, { recursive: true });
-        await writeFile(join(path, "owner.json"), `${JSON.stringify({ pid: 999_999, hostname: hostname() })}\n`);
+        if (path === lockPath || guardHasOwner) {
+          await writeFile(join(path, "owner.json"), `${JSON.stringify({ pid: 999_999, hostname: hostname() })}\n`);
+        }
         await utimes(path, stale, stale);
       }
       const sessionIds = Array.from({ length: 8 }, (_, index) => `session-${index}`);
