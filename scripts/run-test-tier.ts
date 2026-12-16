@@ -28,18 +28,20 @@ const TEST_FILE_GLOB = "**/*{.test,_test,.spec,_spec}.{ts,tsx,js,jsx,mjs,cjs,mts
 /**
  * A file is integration when its path matches any pattern below. A pattern
  * without a slash matches the file's base name anywhere under test/; a pattern
- * with a slash matches the repository-relative POSIX path exactly.
+ * with a slash matches the repository-relative POSIX path exactly. Discovery
+ * already restricts the input to test files, so a family pattern carries no
+ * file suffix and matches whichever test-file shape the file uses.
  */
 const INTEGRATION_PATTERNS = [
-  "*install*.test.ts",
-  "*doctor*.test.ts",
-  "*hook*.test.ts",
-  "*policy-guard*.test.ts",
-  "*worker*.test.ts",
-  "*runtime-artifact*.test.ts",
-  "*statusline*.test.ts",
-  "*knowledge-eval*.test.ts",
-  "*harness-gate*.test.ts",
+  "*install*",
+  "*doctor*",
+  "*hook*",
+  "*policy-guard*",
+  "*worker*",
+  "*runtime-artifact*",
+  "*statusline*",
+  "*knowledge-eval*",
+  "*harness-gate*",
   "test/cli.test.ts",
   "test/boundaries.test.ts",
   "test/substrates/skill-projection.test.ts",
@@ -55,12 +57,6 @@ export function isTestTier(value: string): value is TestTier {
   return TEST_TIERS.some((tier) => tier === value);
 }
 
-/** Code-unit order on repository-relative POSIX paths, so the list is the same on every host. */
-function comparePaths(left: string, right: string): number {
-  if (left === right) return 0;
-  return left < right ? -1 : 1;
-}
-
 export function isIntegrationTest(relativePath: string): boolean {
   return integrationPatterns.some(({ matchesPath, glob }) =>
     glob.match(matchesPath ? relativePath : basename(relativePath)),
@@ -73,7 +69,7 @@ export function discoverTestFiles(root: string): string[] {
   for (const path of new Bun.Glob(TEST_FILE_GLOB).scanSync({ cwd: join(root, "test") })) {
     found.push(`test/${path.split(sep).join("/")}`);
   }
-  return found.sort(comparePaths);
+  return found.sort();
 }
 
 export interface TierPartition {
@@ -88,7 +84,7 @@ export function partitionTestFiles(files: readonly string[]): TierPartition {
     if (isIntegrationTest(file)) integration.push(file);
     else unit.push(file);
   }
-  return { unit: unit.sort(comparePaths), integration: integration.sort(comparePaths) };
+  return { unit: unit.sort(), integration: integration.sort() };
 }
 
 export function filesForTier(tier: TestTier, files: readonly string[]): string[] {

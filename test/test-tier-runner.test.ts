@@ -12,8 +12,8 @@ import {
 
 const root = resolve(import.meta.dir, "..");
 
-/** Directories whose contents are not the repository's own test files. */
-const NOT_REPO_SOURCE = new Set([".git", "node_modules", ".tmp-tests", ".worktrees", "coverage", "dist", "integrations"]);
+/** Directories whose contents are not the repository's own test files. Every dot-directory is skipped too. */
+const NOT_REPO_SOURCE = new Set(["node_modules", ".tmp-tests", ".worktrees", "coverage", "dist", "integrations"]);
 
 /** The file-name shapes `bun test` treats as test files, as a regex rather than a glob. */
 const BUN_TEST_FILE = /[._](?:test|spec)\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/u;
@@ -27,7 +27,7 @@ function walkTestFiles(dir: string, prefix = ""): string[] {
   const found: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (entry.isDirectory()) {
-      if (NOT_REPO_SOURCE.has(entry.name)) continue;
+      if (entry.name.startsWith(".") || NOT_REPO_SOURCE.has(entry.name)) continue;
       const nested = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
       found.push(...walkTestFiles(join(dir, entry.name), nested));
     } else if (entry.isFile() && BUN_TEST_FILE.test(entry.name)) {
@@ -107,6 +107,12 @@ describe("test tier partition", () => {
     expect(isIntegrationTest("test/substrates/cli.test.ts")).toBe(false);
     expect(isIntegrationTest("test/substrates/anything-hook.test.ts")).toBe(true);
     expect(isIntegrationTest("test/core/paths.test.ts")).toBe(false);
+  });
+
+  test("a family pattern matches every test-file shape discovery accepts, not only .test.ts", () => {
+    expect(isIntegrationTest("test/substrates/anything-hook.spec.ts")).toBe(true);
+    expect(isIntegrationTest("test/substrates/foo-install.test.tsx")).toBe(true);
+    expect(isIntegrationTest("test/substrates/a-worker_test.mjs")).toBe(true);
   });
 });
 

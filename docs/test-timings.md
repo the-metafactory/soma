@@ -63,8 +63,9 @@ shares no discovery code, so a file the runner would skip fails that test.
 Both tiers run through `bun run test`, so the 60-second timeout and the six
 workers stay defined once in `package.json`.
 
-Measured on the author host (Bun 1.4.4, 18 logical processors, loaded): unit
-tier 228 files and 3,899 tests in 39 s wall; integration tier 34 files and 781
-tests in 123 s wall. The full `bun run test` takes about two minutes on the same
-host, so the unit tier is roughly a third of it. Neither tier replaces the full
-command before claiming a change is done.
+Measured on the author host (Bun 1.4.4, 18 logical processors, loaded): the
+unit tier holds 228 files and runs in about 40 s wall; the integration tier
+holds 34 files and runs in about two minutes. The full `bun run test` takes
+about the same two minutes there, so the unit tier is roughly a third of it.
+Counts drift as tests are added; the wall times are the useful part. Neither
+tier replaces the full command before claiming a change is done.
