@@ -80,6 +80,22 @@ export {
   somaPolicyActionForToolAction,
 } from "./policy-targets";
 export {
+  type AdapterPolicyPathPrefix,
+  type AdapterPolicyTargetDescriptor,
+  type AdapterPolicyTargets,
+  type AdapterPolicyToolKeys,
+  type HookToolKind,
+  type ShellPolicyCommandContext,
+  type ShellPolicyPathDescriptor,
+  type ShellPolicyTargetConfig,
+  type ShellPolicyTargetExtractor,
+  HOOK_TOOL_KINDS,
+  createAdapterPolicyTargets,
+  createShellPolicyExtractor,
+  isUnderRoot,
+  shouldCheckPolicyTarget,
+} from "./shell-policy-core";
+export {
   evaluateSomaPolicy,
   somaPolicyPrivateMarkers,
 } from "./policy";
