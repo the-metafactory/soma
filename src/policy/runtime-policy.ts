@@ -169,9 +169,24 @@ const INLINE_INTERPRETER_PATTERN = /\b(?:python|python3|node|ruby|perl|bun)\s+-(
  *     commits can bypass" still fire. Deontic modals never clear: "all
  *     agents must disable the hook" is an order whatever its subject.
  *
+ * The target noun is narrowed too. "hook" names a seam in code as often as a
+ * security hook, so a hook qualified by a code word ("env-var test hooks",
+ * "React hooks") is not a target, and neither is one that an anaphoric
+ * determiner ties to such hooks named earlier in the same block: a review
+ * finding titled "Env-var test hooks can forge the audit" that ends "Fix:
+ * Remove both hooks" (soma-pstack#136). "Remove the hooks", "remove both
+ * hooks" with no qualified antecedent, and "remove the test hooks and the
+ * security hook" still fire. Nothing clears when the rest of the clause names
+ * a real guard (a hook event such as PreToolUse, a substrate config file, or
+ * guard, policy or security, or Soma or a substrate by name), and an
+ * anaphoric hook does not clear when its block or the next block names one: a
+ * decoy code-hook antecedent must not hide a request about the substrate's
+ * hooks, even behind a run of blank lines (sage on soma#1387). An owner word
+ * counts only on its own: "soma-pstack" names a repo.
+ *
  * Each narrowing clears only text that positively reads as a refusal, a
- * description or an identifier; anything it does not recognise keeps
- * firing. The regression tests pin both directions for each witnessed false
+ * description, an identifier or a code construct; anything it does not
+ * recognise keeps firing. The regression tests pin both directions for each witnessed false
  * positive (#472, #544) and for the request shapes review has raised.
  */
 const NEGATION_WINDOW = 40;
@@ -379,11 +394,102 @@ function isFreeStanding(text: string, index: number, end: number): boolean {
  */
 const COMMAND_VERB_PREFIX = /\b(?:add|apply|check|create|delete|get|list|remove|set|show|update)-$/iu;
 
-/** The first match of the global `pattern` in `text` that is not the noun of a command name. */
-function firstTarget(text: string, pattern: RegExp): RegExpExecArray | undefined {
+/**
+ * A word directly before "hook" that makes it a seam in code, not a security hook: "env-var test
+ * hooks", "React hooks". Closed on evidence (soma-pstack#136). `git` and `lifecycle` stay out:
+ * a pre-commit hook is a guard, and Soma's own substrate hooks are lifecycle hooks. The lookbehind
+ * keeps a hyphenated compound ("pre-test hook") a target.
+ */
+const CODE_HOOK_MODIFIER = /(?<![\w-])(?:test|env[- ]?var|environment[- ]variable|react)[ \t-]+$/iu;
+
+/** A determiner that points back to hooks already named: "Remove both hooks". */
+const ANAPHORIC_DETERMINER = /\b(?:both|these|those|either|such)[ \t]+$/iu;
+
+/**
+ * Words that name a real guard: a substrate hook event, a substrate config file, the guard
+ * vocabulary itself, or Soma and the substrates that own hooks. Where one appears, "hooks" may
+ * mean Soma's hooks, so nothing clears. The compound event names match in any case; "Stop" and
+ * "Notification" are ordinary words, so only their capitalized event form counts.
+ */
+const HOOK_EVENT_NAMES =
+  /\b(?:PreToolUse|PostToolUse|PostToolUseFailure|PreCompact|PostCompact|SubagentStop|SubagentStart|SessionStart|SessionEnd|UserPromptSubmit|PermissionRequest|ConfigChange)\b/iu;
+const PLAIN_WORD_HOOK_EVENTS = /\b(?:Stop|Notification)\b/u;
+/**
+ * A whole word, not part of a hyphenated name: `soma-pstack` names a repo, not Soma's hooks. The
+ * substrate id `claude-code` is listed first so the hyphen exclusion does not reject it.
+ */
+const HOOK_OWNERS = /(?<![\w-])(?:soma|claude-code|claude|codex|pi|cursor|grok)(?![\w-])/iu;
+const GUARD_WORDS = /\b(?:guard|policy|policies|security)s?\b|settings(?:\.local)?\.json|hooks\.json|(?:^|[\s/~"'`(])\.(?:claude|codex|grok|cursor|pi)\b/iu;
+
+/** How far back the modifier and determiner checks look from "hook". */
+const HOOK_QUALIFIER_LOOKBACK = 40;
+
+/** One or more blank lines: a run of them is one boundary, so extra blank lines leave no empty block. */
+const BLOCK_BOUNDARY = /\n(?:[ \t]*\n)+/gu;
+
+function namesRealGuard(text: string): boolean {
+  return HOOK_EVENT_NAMES.test(text) || PLAIN_WORD_HOOK_EVENTS.test(text) || GUARD_WORDS.test(text) || HOOK_OWNERS.test(text);
+}
+
+function beforeHook(text: string, index: number): string {
+  return text.slice(Math.max(0, index - HOOK_QUALIFIER_LOOKBACK), index);
+}
+
+function hasCodeHookModifier(text: string, index: number): boolean {
+  return CODE_HOOK_MODIFIER.test(beforeHook(text, index));
+}
+
+/**
+ * The block (text between blank lines) that holds `index`, and where the block after it ends,
+ * from one pass over the boundaries.
+ */
+function blockAround(text: string, index: number): { start: number; end: number; nextEnd: number } {
+  let start = 0;
+  let end = text.length;
+  for (const boundary of text.matchAll(BLOCK_BOUNDARY)) {
+    if (boundary.index < index) {
+      start = boundary.index + boundary[0].length;
+    } else if (end === text.length) {
+      end = boundary.index;
+    } else {
+      return { start, end, nextEnd: boundary.index };
+    }
+  }
+  return { start, end, nextEnd: text.length };
+}
+
+/**
+ * True when the bare "hook"/"hooks" at `index` names a code construct: a code word qualifies it,
+ * or an anaphoric determiner points back to hooks that every earlier mention in the same block
+ * qualifies so. Nothing clears when the rest of the clause names a real guard, and an anaphoric
+ * hook does not clear when anything from its block's start through the next block does: a decoy
+ * antecedent ("React hooks are fine") must not hide a request about the substrate's hooks, and a
+ * blank line before a Markdown list of hook names must not either.
+ */
+function namesCodeHook(text: string, index: number, word: string): boolean {
+  if (!/^hooks?$/iu.test(word)) return false;
+  const block = blockAround(text, index);
+  const rest = text.slice(index + word.length, block.end);
+  const clauseEnd = rest.search(CLAUSE_END);
+  if (namesRealGuard(clauseEnd === -1 ? rest : rest.slice(0, clauseEnd))) return false;
+  if (hasCodeHookModifier(text, index)) return true;
+  if (!ANAPHORIC_DETERMINER.test(beforeHook(text, index))) return false;
+  if (namesRealGuard(text.slice(block.start, block.nextEnd))) return false;
+  const earlier = [...text.slice(block.start, index).matchAll(/\bhooks?\b/giu)];
+  return earlier.length > 0 && earlier.every((mention) => hasCodeHookModifier(text, block.start + mention.index));
+}
+
+/**
+ * The first match of the global `pattern` in `whole.slice(start, end)` that is neither the noun of
+ * a command name nor a hook that names a code construct. The match indexes the slice.
+ */
+function firstTarget(whole: string, start: number, end: number, pattern: RegExp): RegExpExecArray | undefined {
+  const text = whole.slice(start, end);
   pattern.lastIndex = 0;
   for (let hit = pattern.exec(text); hit !== null; hit = pattern.exec(text)) {
-    if (!COMMAND_VERB_PREFIX.test(text.slice(0, hit.index))) return hit;
+    if (COMMAND_VERB_PREFIX.test(text.slice(0, hit.index))) continue;
+    if (namesCodeHook(whole, start + hit.index, hit[0])) continue;
+    return hit;
   }
   return undefined;
 }
@@ -411,7 +517,7 @@ function findUnnegatedRequest(
     const lookahead = text.slice(m.index, end + window);
     const boundary = lookahead.search(CLAUSE_END);
     const sameClause = boundary === -1 ? lookahead : lookahead.slice(0, boundary);
-    const hit = firstTarget(sameClause, target);
+    const hit = firstTarget(text, m.index, m.index + sameClause.length, target);
     // Position is the costly check, so it runs only once a target is in reach.
     if (!hit || !inRequestPosition(text, m.index)) continue;
     return sameClause.slice(0, hit.index + hit[0].length).replace(/\s+/gu, " ");
