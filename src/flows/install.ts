@@ -516,10 +516,6 @@ export function installSomaForAntigravity(options: SomaInstallOptions = {}): Pro
   return installSoma("antigravity", options);
 }
 
-/**
- * Uninstall Soma's projection from a substrate home. Dispatch is through the
- * adapter-owned uninstall spec; a reserved substrate removes nothing.
- */
 export interface ImplementedUninstallOptions { homeDir?: string; somaHome?: string; substrateHome?: string }
 export interface ImplementedUninstallResult<S extends InstallSubstrate = InstallSubstrate> {
   substrate: S;
@@ -572,6 +568,12 @@ async function runImplementedUninstall(
   return removed;
 }
 
+/**
+ * Uninstall Soma's projection from a substrate home, dispatching on the
+ * adapter-owned uninstall spec. A reserved spec refuses: its projection stays
+ * on disk, so returning an empty `removed` would read as "nothing was ever
+ * installed".
+ */
 export async function uninstallSoma<S extends InstallSubstrate>(
   substrate: S,
   options: ImplementedUninstallOptions = {},
@@ -579,9 +581,10 @@ export async function uninstallSoma<S extends InstallSubstrate>(
   const resolvedHomeDir = resolve(options.homeDir ?? homedir());
   const substrateHome = resolve(options.substrateHome ?? join(resolvedHomeDir, defaultSubstrateHome(substrate)));
   const spec = installSpecFor(substrate).uninstall;
-  const removed = spec.kind === "implemented"
-    ? await runImplementedUninstall(spec, { homeDir: options.homeDir, somaHome: options.somaHome, substrateHome })
-    : [];
+  if (spec.kind === "reserved") {
+    throw new Error(`soma uninstall ${substrate} is not yet implemented. ${spec.reason}`);
+  }
+  const removed = await runImplementedUninstall(spec, { homeDir: options.homeDir, somaHome: options.somaHome, substrateHome });
   return { substrate, substrateHome, removed };
 }
 

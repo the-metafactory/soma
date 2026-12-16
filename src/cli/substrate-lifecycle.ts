@@ -445,7 +445,7 @@ export async function runSubstrateLifecycleCli(parsed: ParsedSubstrateLifecycleA
   }
 
   if (!parsed.apply) {
-    const plan = formatPlan(planInstall(parsed.substrate, parsed.options));
+    const plan = formatPlan(planSomaInstall(parsed.substrate, parsed.options));
     // Name the skills the apply will link. The plan is a promise about what lands
     // (the greenfield install test enforces exactly that), and since soma#638 the
     // skill projection is the largest thing --apply does — reporting it only when
@@ -515,22 +515,14 @@ function formatUnprojectable(rows: UnprojectableRegistrySkill[]): string {
 }
 
 
-function planInstall(substrate: InstallSubstrate, options: SomaInstallOptions): SomaInstallPlan {
-  return planSomaInstall(substrate, options);
-}
-
 async function runInstall(substrate: InstallSubstrate, options: SomaInstallOptions, internals: SubstrateLifecycleCliInternals): Promise<SomaInstallResult> {
   return installSoma(substrate, internals.runtimeSourceRoot === undefined ? options : { ...options, runtimeSourceRoot: internals.runtimeSourceRoot });
 }
 
 async function runUninstall(parsed: ParsedUninstallArgs): Promise<string> {
-  // Dispatch is data-driven: the adapter-owned uninstall spec says whether this
-  // substrate has an uninstaller or only a reserved stub, so the CLI needs no
-  // per-substrate branch as substrates land real uninstallers.
-  const uninstallSpec = installSpecFor(parsed.substrate).uninstall;
-  if (uninstallSpec.kind === "reserved") {
-    throw new SomaCliError(`soma uninstall ${parsed.substrate} is not yet implemented. ${uninstallSpec.reason}`, 1);
-  }
+  // Dispatch is data-driven: uninstallSoma reads the adapter-owned uninstall
+  // spec and refuses a reserved one, so the CLI needs no per-substrate branch as
+  // substrates land real uninstallers.
   return formatUninstallResult(`soma uninstall ${parsed.substrate}`, await uninstallSoma(parsed.substrate, parsed.options));
 }
 

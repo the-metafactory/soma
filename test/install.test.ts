@@ -1981,9 +1981,17 @@ test("every registered substrate resolves through the generic installSoma/planSo
       expect(result.substrate).toBe(substrate);
       expect(result.substrateHome.rootDir).toBe(plan.substrateHome);
 
-      const uninstalled = await uninstallSoma(substrate, { homeDir });
-      expect(uninstalled.substrate).toBe(substrate);
-      expect(uninstalled.substrateHome).toBe(plan.substrateHome);
+      // The dispatch must reach the adapter's uninstall spec: a reserved spec
+      // refuses rather than reporting an empty `removed` that reads as "never
+      // installed", and an implemented one really deletes projected paths.
+      if (spec.uninstall.kind === "reserved") {
+        await expect(uninstallSoma(substrate, { homeDir })).rejects.toThrow("not yet implemented");
+      } else {
+        const uninstalled = await uninstallSoma(substrate, { homeDir });
+        expect(uninstalled.substrate).toBe(substrate);
+        expect(uninstalled.substrateHome).toBe(plan.substrateHome);
+        expect(uninstalled.removed.length).toBeGreaterThan(0);
+      }
     });
   }
 });
