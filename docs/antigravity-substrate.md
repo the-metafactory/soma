@@ -139,7 +139,7 @@ Adding `antigravity` as a shipped substrate requires updating Soma's single-owne
 7. `src/substrates/adapters/antigravity/` — new adapter package (`adapter.ts`, `install.ts`, `doctor.ts`, and in Slice 2 `hooks/*` + `normalize.ts` + `transcript.ts`).
 8. `src/substrates/install-spec-registry.ts` — register `antigravityInstallSpec` in `INSTALL_SPECS`.
 9. `src/substrates/home-projection.ts` & `src/substrates/index.ts` — export `antigravityAdapter`, `projectAntigravity`, `projectAntigravityHome`, `buildAntigravityHomeProjection`, `installAntigravityHomeProjection`.
-10. `src/flows/install.ts` — add `planSomaForAntigravityInstall` / `installSomaForAntigravity` / `uninstallSomaForAntigravity`.
+10. `src/flows/onboarding/install.ts` — add `planSomaForAntigravityInstall` / `installSomaForAntigravity` / `uninstallSomaForAntigravity`.
 11. `src/cli/substrate.ts`, `src/cli/substrate-lifecycle.ts`, `src/cli/onboarding.ts`, `src/cli/runtime.ts` — wire CLI planners, installers, uninstallers, workspace target resolution (`.agents`), help strings, and runtime status/rollback targets.
 12. `src/substrates/adapters/doctor.ts` — integrate `agy plugin validate --strict --json` alongside `diagnoseContentCompareDrift` and `diagnoseSkillStubDrift`.
 

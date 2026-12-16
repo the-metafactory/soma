@@ -1,4 +1,4 @@
-import { harvestSessions } from "../../flows/index";
+import { harvestSessions } from "../../flows/lifecycle/index";
 import { addOpinion, addOpinionEvidence, captureFailure, completeSessionProgress, createSessionProgress, formatCountsShell, getSomaCounts, listOpinions, listSessionProgress, recordSessionBlocker, recordSessionDecision, recordSessionHandoff, recordSessionNextStep, recordSessionWork, resumeSessionProgress, showOpinion, synthesizeLearningPatterns } from "../../tools/learning/index";
 import type { EvidenceType, LearningToolOptions, OpinionCategory } from "../../tools/learning/index";
 

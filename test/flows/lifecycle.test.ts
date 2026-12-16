@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { expect, test } from "bun:test";
-import { buildSessionEndRegistryArtifacts } from "../../src/flows/lifecycle";
+import { buildSessionEndRegistryArtifacts } from "../../src/flows/lifecycle/lifecycle";
 import {
   addAlgorithmCapabilities,
   advanceAlgorithmRun,
@@ -18,7 +18,7 @@ import {
   verifyAlgorithmCriterion,
   writeAlgorithmRun,
 } from "../../src/algorithm/index";
-import { bootstrapSomaHome } from "../../src/flows/home-bootstrap";
+import { bootstrapSomaHome } from "../../src/flows/onboarding/home-bootstrap";
 import {
   buildSomaStartupContext,
   captureCompletedAlgorithmLearnings,
@@ -26,7 +26,7 @@ import {
   runSomaLifecycleAlgorithmUpdated,
   runSomaLifecycleSessionEnd,
   runSomaLifecycleSessionStart,
-} from "../../src/flows/lifecycle";
+} from "../../src/flows/lifecycle/lifecycle";
 import { somaWorkRegistryPaths } from "../../src/home/index";
 
 async function withTempHome<T>(fn: (homeDir: string) => Promise<T>): Promise<T> {

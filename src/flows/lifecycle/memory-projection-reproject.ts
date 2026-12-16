@@ -1,12 +1,13 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { createPaths } from "../core/index";
-import { buildSubstrateHomeProjection, isRegisteredInstallSubstrate } from "../substrates/index";
-import { loadMemoryIndexForProjection, reindexMemoryIfStale } from "../memory/index";
-import { appendSomaMemoryEvent } from "../events/index";
-import { loadSomaHome } from "../home/index";
-import type { SubstrateId } from "../core/types";
-import type { ProjectionInput } from "../home/types";
+import { createPaths } from "../../core/index";
+import { buildSubstrateHomeProjection } from "../../substrates/home-projection";
+import { isRegisteredInstallSubstrate } from "../../substrates/install-spec-registry";
+import { loadMemoryIndexForProjection, reindexMemoryIfStale } from "../../memory/index";
+import { appendSomaMemoryEvent } from "../../events/index";
+import { loadSomaHome } from "../../home/index";
+import type { SubstrateId } from "../../core/types";
+import type { ProjectionInput } from "../../home/types";
 
 /**
  * Note-pointer count for the `memory.projection` event: the rendered index lists

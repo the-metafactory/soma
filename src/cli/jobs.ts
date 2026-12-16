@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { defaultSomaHome } from "../core/index";
 import { readJobsInventory, type JobsInventory, type JobRow } from "../jobs/index";
-import type { RunLedgerDeps } from "../flows/index";
+import type { RunLedgerDeps } from "../flows/goals/index";
 
 export const JOBS_COMMAND_HELP = {
   usage: "Usage: soma jobs [--json] [--emit] (read-only inventory; --emit reports assessed jobs to the run ledger; SOMA_PRINCIPAL required)",
@@ -30,7 +30,7 @@ export async function runJobsCli(args: string[], deps: JobsCliDeps = {}): Promis
     const env = deps.env ?? process.env;
     if (!env.SOMA_PRINCIPAL) stderr("soma jobs: SOMA_PRINCIPAL unset; nothing published");
     else {
-      const { publishRunFinished } = await import("../flows/index");
+      const { publishRunFinished } = await import("../flows/goals/index");
       const seen = new Set<string>();
       for (const row of inventory.rows) {
         if (row.status === "unknown" || seen.has(row.label)) continue;

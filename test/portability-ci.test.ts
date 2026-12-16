@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { verifySubstrateProjection } from "../src/migrate/claude-skills-substrate-verify";
-import { bootstrapSomaHome } from "../src/flows/index";
+import { bootstrapSomaHome } from "../src/flows/onboarding/index";
 import { buildClaudeCodeHomeProjection, buildCodexHomeProjection, buildCursorHomeProjection, buildGrokHomeProjection, buildPiDevHomeProjection, projectClaudeCode, projectCodex, projectCursor, projectGrok, projectPiDev } from "../src/substrates/index";
 import { loadActiveVsaForBundle, recordVsaDecision, scaffoldVsa, setActiveVsa } from "../src/vsa/index";
 import { loadSomaHome } from "../src/home/index";

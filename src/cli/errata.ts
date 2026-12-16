@@ -1,5 +1,5 @@
 import { defaultSomaHome } from "../core/index";
-import { dropErrata, readErrata, readErrataLanded, runErrataTriage, type ErrataLandedResult, type ErrataTriageDeps } from "../flows/index";
+import { dropErrata, readErrata, readErrataLanded, runErrataTriage, type ErrataLandedResult, type ErrataTriageDeps } from "../flows/errata/index";
 import { readOption } from "./parse-utils";
 
 export interface ParsedErrataArgs {

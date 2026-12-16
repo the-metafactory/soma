@@ -29,7 +29,7 @@ import {
   RUN_LEDGER_TIMEOUT_MS,
   runLedgerSpoolPath,
   type RunLedgerEnv,
-} from "../src/flows/run-ledger";
+} from "../src/flows/goals/run-ledger";
 import type { AlgorithmPhase } from "../src/core/types";
 import type { AlgorithmRun } from "../src/algorithm/types";
 

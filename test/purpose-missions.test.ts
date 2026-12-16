@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, spyOn, test } from "bun:test";
-import { bootstrapSomaHome } from "../src/flows/index";
+import { bootstrapSomaHome } from "../src/flows/onboarding/index";
 import { loadSomaHome } from "../src/home/index";
 import { projectClaudeCode } from "../src/substrates/adapters/claude-code";
 import { projectCursor } from "../src/substrates/adapters/cursor";

@@ -13,10 +13,10 @@
  */
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { appendSomaMemoryEvent } from "../events/index";
-import { getActiveVsa, getCriteria, readVsa, writeVsa, type VerificationStateArtifact } from "../vsa/index";
+import { appendSomaMemoryEvent } from "../../events/index";
+import { getActiveVsa, getCriteria, readVsa, writeVsa, type VerificationStateArtifact } from "../../vsa/index";
 import { runSomaLifecycleVsaUpdated } from "./lifecycle";
-import type { AlgorithmEffortTier, AlgorithmPhase, SubstrateId } from "../core/types";
+import type { AlgorithmEffortTier, AlgorithmPhase, SubstrateId } from "../../core/types";
 
 export interface AlgorithmVsaOptions {
   homeDir?: string;

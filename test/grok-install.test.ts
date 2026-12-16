@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { bootstrapSomaHome, planSomaForGrokInstall } from "../src/flows/index";
+import { bootstrapSomaHome, planSomaForGrokInstall } from "../src/flows/onboarding/index";
 import { projectGrokHome, SomaInstallError } from "../src/substrates/index";
 import { activeVsaProjectionPath } from "../src/vsa/index";
 import { smokeTestInstalledGrokHookCommand } from "../src/substrates/adapters/grok/hook-smoke";

@@ -1,10 +1,10 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { allInstallSpecs, type SomaHomeBootstrapResult } from "../substrates/index";
+import { allInstallSpecs, type SomaHomeBootstrapResult } from "../../substrates/index";
 import { migrateVsaStorageDir } from "./home-migration";
-import { SOMA_MEMORY_CATEGORIES, SOMA_MEMORY_CATEGORY_READMES } from "../memory/index";
-import { createPaths } from "../core/index";
-import { loadSomaHome } from "../home/index";
+import { SOMA_MEMORY_CATEGORIES, SOMA_MEMORY_CATEGORY_READMES } from "../../memory/index";
+import { createPaths } from "../../core/index";
+import { loadSomaHome } from "../../home/index";
 import type { SomaHomeBootstrapOptions } from "./types";
 
 // #88 / DD-2: canonical PAI v5.0.0 memory taxonomy (17 substrate-neutral +

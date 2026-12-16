@@ -6,9 +6,9 @@ import { promisify } from "node:util";
 import { expect, test } from "bun:test";
 
 const run = promisify(execFile);
-import { deriveSessionName } from "../../src/flows/lifecycle";
-import { bootstrapSomaHome } from "../../src/flows/home-bootstrap";
-import { runSomaLifecycleSessionEnd, runSomaLifecycleSessionStart } from "../../src/flows/lifecycle";
+import { deriveSessionName } from "../../src/flows/lifecycle/lifecycle";
+import { bootstrapSomaHome } from "../../src/flows/onboarding/home-bootstrap";
+import { runSomaLifecycleSessionEnd, runSomaLifecycleSessionStart } from "../../src/flows/lifecycle/lifecycle";
 import { scaffoldVsa, setActiveVsa } from "../../src/vsa/index";
 
 async function withTempHome<T>(fn: (homeDir: string) => Promise<T>): Promise<T> {

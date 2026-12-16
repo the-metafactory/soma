@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { runSomaCli } from "../src/cli";
-import { bootstrapSomaHome } from "../src/flows/index";
+import { bootstrapSomaHome } from "../src/flows/onboarding/index";
 import { createSomaSnapshot, listSomaSnapshots, rollbackSomaSnapshot } from "../src/home/index";
 
 // The snapshot home lives under the OS temp dir, never inside the checkout

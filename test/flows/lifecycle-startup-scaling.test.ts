@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as fs from "node:fs/promises";
 import { expect, spyOn, test } from "bun:test";
-import { bootstrapSomaHome } from "../../src/flows/home-bootstrap";
-import { buildSomaStartupContext, writeAlgorithmWorkIndex } from "../../src/flows/lifecycle";
+import { bootstrapSomaHome } from "../../src/flows/onboarding/home-bootstrap";
+import { buildSomaStartupContext, writeAlgorithmWorkIndex } from "../../src/flows/lifecycle/lifecycle";
 import { createAlgorithmRun, listAlgorithmRunSummaries, writeAlgorithmRun } from "../../src/algorithm/index";
 import { listIndexedAlgorithmRunSummaries } from "../../src/algorithm/algorithm-store";
 

@@ -9,7 +9,7 @@ import {
   scaffoldVsa,
   setActiveVsa,
 } from "../../src/vsa/index";
-import { bootstrapSomaHome } from "../../src/flows/home-bootstrap";
+import { bootstrapSomaHome } from "../../src/flows/onboarding/home-bootstrap";
 import {
   projectAntigravityHome,
   projectClaudeCode,

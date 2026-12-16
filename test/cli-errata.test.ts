@@ -2,10 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFile, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { appendErrata, errataLedgerPath } from "../src/flows/errata";
+import { appendErrata, errataLedgerPath } from "../src/flows/errata/errata";
 import { parseErrataArgs } from "../src/cli/errata";
 import { stageRuntimeArtifact } from "../src/substrates/runtime-artifact";
-import type { ErrataEvent, ErrataInput } from "../src/flows/types";
+import type { ErrataEvent, ErrataInput } from "../src/flows/errata/types";
 import { appendEventBatch, somaMemoryEventsPath } from "../src/events/index";
 
 const homes: string[] = [];

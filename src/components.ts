@@ -44,7 +44,10 @@ export const componentNames = [
   "execution",
   "substrates",
   "migrate",
-  "flows",
+  "flows-goals",
+  "flows-errata",
+  "flows-lifecycle",
+  "flows-onboarding",
   "jobs",
   "skill-check",
   "ship",
@@ -171,6 +174,9 @@ export const components: ComponentManifest<ComponentName> = {
       "src/substrates/index.ts",
       "src/substrates/types.ts",
       "src/substrates/runtime-artifact.ts",
+      "src/substrates/projection-self-repair.ts",
+      "src/substrates/home-projection.ts",
+      "src/substrates/install-spec-registry.ts",
       "src/substrates/adapters/session-env.ts",
       "src/substrates/skill-content-slug.ts",
       "src/substrates/skill-content-normalizer.ts",
@@ -188,24 +194,49 @@ export const components: ComponentManifest<ComponentName> = {
     publicEntries: ["src/migrate/index.ts", "src/migrate/types.ts"],
     mayImport: ["core", "home", "substrates"],
   },
-  flows: {
-    files: ["src/flows/**"],
-    publicEntries: ["src/flows/index.ts", "src/flows/types.ts"],
+  // Flow orchestrators, split by domain (soma#1406 follow-up): each domain is
+  // its own component, so a CLI command's import closure follows only the
+  // domains whose entries it reaches; a cross-domain helper is a leaf entry
+  // rather than the other domain's barrel.
+  "flows-goals": {
+    files: ["src/flows/goals/**"],
+    publicEntries: [
+      "src/flows/goals/index.ts",
+      "src/flows/goals/run-ledger.ts",
+      "src/flows/goals/workdays.ts",
+    ],
+    mayImport: ["core", "events", "vsa", "purpose", "graph", "tools", "home", "substrates"],
+  },
+  "flows-errata": {
+    files: ["src/flows/errata/**"],
+    publicEntries: ["src/flows/errata/index.ts", "src/flows/errata/types.ts"],
+    mayImport: ["core", "events", "memory", "graph", "home", "algorithm", "flows-goals", "flows-lifecycle"],
+  },
+  "flows-lifecycle": {
+    files: ["src/flows/lifecycle/**"],
+    publicEntries: [
+      "src/flows/lifecycle/index.ts",
+      "src/flows/lifecycle/types.ts",
+      "src/flows/lifecycle/feedback.ts",
+      "src/flows/lifecycle/lifecycle.ts",
+    ],
     mayImport: [
       "core",
       "events",
       "memory",
       "vsa",
-      "purpose",
-      "graph",
       "tools",
       "policy",
       "home",
       "algorithm",
       "execution",
       "substrates",
-      "migrate",
     ],
+  },
+  "flows-onboarding": {
+    files: ["src/flows/onboarding/**"],
+    publicEntries: ["src/flows/onboarding/index.ts", "src/flows/onboarding/types.ts"],
+    mayImport: ["core", "memory", "vsa", "home", "migrate", "policy", "substrates", "flows-lifecycle"],
   },
   jobs: {
     files: ["src/jobs/**"],

@@ -1,9 +1,9 @@
 import { cancelMemoryIntention, fireMemoryIntentions, listMemoryIntentions, resolveIntentionProject, writeMemoryIntention, type CancelMemoryIntentionOptions, type ListMemoryIntentionsOptions, type WriteMemoryIntentionOptions } from "../memory/index";
 import { auditMemory, consolidateMemory, rebuildMemoryIndex, recallMemory, resurfaceMemoryNote, runMemoryBackfill, searchSomaMemory, verifyMemoryNote, writeMemoryAction, writeMemoryNote, writeMemoryReport, writeSessionDigest } from "../memory/index";
-import { promoteAlgorithmRunMemory, reprojectSubstrateMemoryProjection, type ReprojectSubstrateMemoryProjectionResult } from "../flows/index";
+import { promoteAlgorithmRunMemory, reprojectSubstrateMemoryProjection, type ReprojectSubstrateMemoryProjectionResult } from "../flows/lifecycle/index";
 import { WRITABLE_NOTE_TYPES, isWritableNoteType, sanitizeNoteText, SOMA_MEMORY_ACTION_APPROVALS } from "../memory/index";
 import { SOMA_MEMORY_PROMOTION_STORES } from "../core/index";
-import type { SomaMemoryPromotionOptions, SomaMemoryPromotionResult } from "../flows/types";
+import type { SomaMemoryPromotionOptions, SomaMemoryPromotionResult } from "../flows/lifecycle/types";
 import type { SubstrateId } from "../core/types";
 import type { SomaFeedbackActor } from "../events/index";
 import type {

@@ -2,14 +2,14 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runErrataTriage, readErrata, readErrataClusters, type ErrataTriageDeps } from "../../src/flows/errata";
+import { runErrataTriage, readErrata, readErrataClusters, type ErrataTriageDeps } from "../../src/flows/errata/errata";
 import { JUDGE_REGISTRY } from "../../src/router/index";
 import { hashJudgmentInput, judgeLedgerPath, readJudgments, recordJudgment } from "../../src/core/index";
 import { appendEventBatch, appendSomaMemoryEvent, somaMemoryEventsPath } from "../../src/events/index";
 import { createAlgorithmRun, verifyAlgorithmCriterion } from "../../src/algorithm/algorithm";
 import { writeAlgorithmRun } from "../../src/algorithm/algorithm-store";
 import type { ExecutionRunFinishedEvent } from "@the-metafactory/myelin";
-import type { RunFinishedInput } from "../../src/flows/run-ledger";
+import type { RunFinishedInput } from "../../src/flows/goals/run-ledger";
 import type { SomaMemoryEvent } from "../../src/events/index";
 
 const homes: string[] = [];

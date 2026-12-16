@@ -3,13 +3,13 @@ import { open, readFile, stat, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { stringify } from "yaml";
 import { z } from "zod";
-import { isEnoent } from "../core";
-import { LockBusyError, withExclusiveLock } from "../core/dir-lock";
+import { isEnoent } from "../../core/index";
+import { LockBusyError, withExclusiveLock } from "../../core/dir-lock";
 import { goalKinds } from "./goal-kinds/registry";
 import { goalBaselineSchema } from "./goal-kinds/types";
 import type { GoalKind } from "./goal-kinds/types";
-import { addGoalRecord, removeGoalRecord, serializeStagedActivations } from "../goal-records";
-import { loadGoalResources, parseGoalResources, resolveGoalResource, type GoalResource } from "../home/index";
+import { addGoalRecord, removeGoalRecord, serializeStagedActivations } from "../../goal-records";
+import { loadGoalResources, parseGoalResources, resolveGoalResource, type GoalResource } from "../../home/index";
 
 const DAY_MS = 86_400_000;
 const PROPOSAL_HASH = /^[a-f0-9]{64}$/;

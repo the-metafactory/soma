@@ -3,14 +3,14 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, test } from "bun:test";
 import { appendSomaMemoryEvent, somaMemoryEventsPath, type SomaMemoryEvent } from "../../src/events/index";
-import { bootstrapSomaHome } from "../../src/flows/home-bootstrap";
-import { captureSomaFeedback, classifySomaFeedback } from "../../src/flows/feedback";
-import { captureSomaResult, searchSomaResults } from "../../src/flows/result-capture";
+import { bootstrapSomaHome } from "../../src/flows/onboarding/home-bootstrap";
+import { captureSomaFeedback, classifySomaFeedback } from "../../src/flows/lifecycle/feedback";
+import { captureSomaResult, searchSomaResults } from "../../src/flows/lifecycle/result-capture";
 import { createAlgorithmRun, readAlgorithmRunById, writeAlgorithmRun } from "../../src/algorithm/index";
-import { promoteAlgorithmRunMemory } from "../../src/flows/memory-promotion";
+import { promoteAlgorithmRunMemory } from "../../src/flows/lifecycle/memory-promotion";
 import { rebuildMemoryIndex, searchSomaMemory } from "../../src/memory/index";
-import { SOMA_RESULT_EVENT_KINDS, type SomaMemoryPromotionOptions } from "../../src/flows/types";
-import { _promoteAlgorithmRunMemoryWithCallback, promotionNoteId } from "../../src/flows/memory-promotion";
+import { SOMA_RESULT_EVENT_KINDS, type SomaMemoryPromotionOptions } from "../../src/flows/lifecycle/types";
+import { _promoteAlgorithmRunMemoryWithCallback, promotionNoteId } from "../../src/flows/lifecycle/memory-promotion";
 
 async function withTempHome<T>(fn: (homeDir: string) => Promise<T>): Promise<T> {
   const homeDir = await mkdtemp(join(tmpdir(), "soma-memory-"));

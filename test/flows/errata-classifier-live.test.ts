@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { classifyErrataWithClaude } from "../../src/flows/errata-classifier";
+import { classifyErrataWithClaude } from "../../src/flows/errata/errata-classifier";
 
 const live = process.env.SOMA_TEST_CLAUDE_LIVE === "1" ? test : test.skip;
 

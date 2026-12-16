@@ -1,8 +1,8 @@
 import { cp, mkdir, readdir, rename, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { describe, expect, test } from "bun:test";
-import { components, type ComponentManifest } from "../src/components";
+import { components, type ComponentManifest, type ComponentName } from "../src/components";
 import {
   type BoundaryReport,
   BASELINE_PATH,
@@ -63,6 +63,9 @@ describe("component boundaries on the repository", () => {
       "src/substrates/index.ts",
       "src/substrates/types.ts",
       "src/substrates/runtime-artifact.ts",
+      "src/substrates/projection-self-repair.ts",
+      "src/substrates/home-projection.ts",
+      "src/substrates/install-spec-registry.ts",
       "src/substrates/adapters/session-env.ts",
       "src/substrates/skill-content-slug.ts",
       "src/substrates/skill-content-normalizer.ts",
@@ -223,29 +226,63 @@ describe("component boundaries on the repository", () => {
     });
   }, { timeout: 30_000 });
 
-  test("flows public entries reject every internal and have no outward violations", async () => {
-    expect(components.flows.files).toEqual(["src/flows/**"]);
-    expect(components.flows.publicEntries).toEqual(["src/flows/index.ts", "src/flows/types.ts"]);
-    await withRepoFixture("soma-boundaries-flows-entry-", async (root) => {
+  const flowComponents: { component: ComponentName; domain: string; publicEntries: string[]; nested: string }[] = [
+    {
+      component: "flows-goals",
+      domain: "goals",
+      publicEntries: ["src/flows/goals/index.ts", "src/flows/goals/run-ledger.ts", "src/flows/goals/workdays.ts"],
+      nested: "src/flows/goals/goal-kinds/registry.ts",
+    },
+    {
+      component: "flows-errata",
+      domain: "errata",
+      publicEntries: ["src/flows/errata/index.ts", "src/flows/errata/types.ts"],
+      nested: "src/flows/errata/errata-classifier.ts",
+    },
+    {
+      component: "flows-lifecycle",
+      domain: "lifecycle",
+      publicEntries: [
+        "src/flows/lifecycle/index.ts",
+        "src/flows/lifecycle/types.ts",
+        "src/flows/lifecycle/feedback.ts",
+        "src/flows/lifecycle/lifecycle.ts",
+      ],
+      nested: "src/flows/lifecycle/writeback.ts",
+    },
+    {
+      component: "flows-onboarding",
+      domain: "onboarding",
+      publicEntries: ["src/flows/onboarding/index.ts", "src/flows/onboarding/types.ts"],
+      nested: "src/flows/onboarding/install.ts",
+    },
+  ];
+  test.each(flowComponents)("$component public entries reject every internal and have no outward violations", async ({ component, domain, publicEntries, nested }) => {
+    const spec = components[component];
+    expect(spec.files).toEqual([`src/flows/${domain}/**`]);
+    expect(spec.publicEntries).toEqual([...publicEntries]);
+    await withRepoFixture(`soma-boundaries-flows-${domain}-`, async (root) => {
       const importer = join(root, "src/cli/flows-entry-fixture.ts");
-      const internals = (await readdir(join(root, "src/flows"), { recursive: true }))
-        .filter((name) => name.endsWith(".ts") && name !== "index.ts" && name !== "types.ts" && name !== "vsa-project.ts");
-      expect(internals).toContain("goal-kinds/registry.ts");
-      await writeFile(importer, internals.map((name) => `import "../flows/${name.slice(0, -3)}";\n`).join(""));
+      const walked = await readdir(join(root, "src/flows", domain), { recursive: true });
+      const internals = walked
+        .map((entry) => `src/flows/${domain}/${entry.split(sep).join("/")}`)
+        .filter((file) => file.endsWith(".ts") && !publicEntries.includes(file));
+      expect(internals).toContain(nested);
+      await writeFile(importer, internals.map((file) => `import "../${file.slice(4, -3)}";\n`).join(""));
       const internal = checkBoundaries({ root, updateBaseline: true });
       expect(internal.ok).toBe(false);
-      for (const name of internals) {
+      for (const file of internals) {
         expect(internal.newViolations).toContainEqual(expect.objectContaining({
           from: "src/cli/flows-entry-fixture.ts",
-          to: `src/flows/${name}`,
-          toComponent: "flows",
+          to: file,
+          toComponent: component,
           rule: "public-entry",
         }));
       }
-      await writeFile(importer, 'import "../flows/index";\nimport "../flows/types";\n');
+      await writeFile(importer, publicEntries.map((entry) => `import "../${entry.slice(4, -3)}";\n`).join(""));
       const publicEntry = checkBoundaries({ root, updateBaseline: true });
       if (!publicEntry.ok) throw new Error(formatReport(publicEntry));
-      expect(publicEntry.violations.filter((v) => v.fromComponent === "flows")).toEqual([]);
+      expect(publicEntry.violations.filter((v) => v.fromComponent === component)).toEqual([]);
     });
   }, { timeout: 30_000 });
 
@@ -325,13 +362,13 @@ describe("component boundaries on the repository", () => {
         const target = resolve(repoRoot, dirname(edge.from), entry.specifier);
         return [target, `${target}.ts`, `${target}.mjs`, `${target}/index.ts`].includes(join(repoRoot, edge.to));
       }));
-    for (const consumer of ["src/flows/run-ledger.ts", "src/flows/algorithm-vsa-sync.ts", "src/cli/algorithm.ts"]) {
+    for (const consumer of ["src/flows/goals/run-ledger.ts", "src/flows/lifecycle/algorithm-vsa-sync.ts", "src/cli/algorithm.ts"]) {
       expect(report.edges.filter((edge) => edge.from === consumer && edge.to.startsWith("src/substrates/"))
         .map((edge) => edge.to)).toEqual(["src/substrates/adapters/session-env.ts"]);
     }
     // cli/algorithm also reaches installation through lifecycle; only its
     // session lookup dependency is expected to have a leaf runtime closure.
-    for (const seed of ["src/cli-launcher.ts", "src/substrates/adapters/session-env.ts", "src/flows/run-ledger.ts", "src/flows/algorithm-vsa-sync.ts"]) {
+    for (const seed of ["src/cli-launcher.ts", "src/substrates/adapters/session-env.ts", "src/flows/goals/run-ledger.ts", "src/flows/lifecycle/algorithm-vsa-sync.ts"]) {
       const reachable = reachableFrom({ ...report, edges: runtimeEdges }, seed);
       expect(reachable.size).toBeGreaterThan(1);
       expect(reachable.has("src/substrates/index.ts")).toBe(false);

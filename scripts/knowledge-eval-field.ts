@@ -28,7 +28,7 @@ import { basename, join, resolve } from "node:path";
 import { z } from "zod";
 import { streamEventLines } from "../src/events/index";
 import { isSomaFeedbackMachinePrompt, somaMemoryEventsPath } from "../src/events/index";
-import { harvestSessionFile } from "../src/flows/session-harvester";
+import { harvestSessionFile } from "../src/flows/lifecycle/session-harvester";
 import { isoTimestamp, transcriptContentToText } from "../src/tools/index";
 
 export const DEFAULT_WINDOW_DAYS = 60;

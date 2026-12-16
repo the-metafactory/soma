@@ -9,10 +9,7 @@ import {
   parseInstallArgs,
   parseUninstallArgs,
 } from "../src/cli/substrate-lifecycle";
-import {
-  planSomaForAntigravityInstall,
-  uninstallSomaForAntigravity,
-} from "../src/flows/index";
+import { planSomaForAntigravityInstall, uninstallSomaForAntigravity } from "../src/flows/onboarding/index";
 import type { ProjectionInput } from "../src/home/index";
 import { behaviorPolicyAdvisory, parseBehaviorPolicy } from "../src/policy/behavior-policy";
 import { ANTIGRAVITY_DEFAULT_HOME } from "../src/policy/private-roots";

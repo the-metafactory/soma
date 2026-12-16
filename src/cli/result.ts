@@ -1,7 +1,5 @@
-import { captureSomaResult, searchSomaResults } from "../flows/index";
-import { isSomaResultEventKind } from "../flows/index";
-import { SOMA_RESULT_EVENT_KINDS } from "../flows/types";
-import type { SomaResultCaptureOptions, SomaResultCaptureResult, SomaResultEventKind, SomaResultSearchOptions, SomaResultSearchResult } from "../flows/types";
+import { captureSomaResult, isSomaResultEventKind, searchSomaResults } from "../flows/lifecycle/index";
+import { SOMA_RESULT_EVENT_KINDS, type SomaResultCaptureOptions, type SomaResultCaptureResult, type SomaResultEventKind, type SomaResultSearchOptions, type SomaResultSearchResult } from "../flows/lifecycle/types";
 import { readOption } from "./parse-utils";
 import { parseSubstrate } from "./substrate";
 

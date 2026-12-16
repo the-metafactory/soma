@@ -7,10 +7,10 @@ import { validateExecutionRunFinished, type ExecutionRunFinishedEvent } from "@t
 import { parseGoalArgs, runGoalCli } from "../src/cli/goal";
 import { runSomaCli } from "../src/cli";
 import { SomaCliError } from "../src/cli/errors";
-import { runRateSensor, type RateSensorDeps } from "../src/flows/goal-sense-rate";
-import { rateKind, rateParams } from "../src/flows/goal-kinds/rate";
-import { goalKinds } from "../src/flows/goal-kinds/registry";
-import { buildRunFinishedEnvelope } from "../src/flows/run-ledger";
+import { runRateSensor, type RateSensorDeps } from "../src/flows/goals/goal-sense-rate";
+import { rateKind, rateParams } from "../src/flows/goals/goal-kinds/rate";
+import { goalKinds } from "../src/flows/goals/goal-kinds/registry";
+import { buildRunFinishedEnvelope } from "../src/flows/goals/run-ledger";
 
 const roots: string[] = [];
 afterEach(async () => {

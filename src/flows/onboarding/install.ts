@@ -1,22 +1,22 @@
 import { homedir } from "node:os";
 import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import { installSubstrateHomeProjection, type ClaudeCodeInstallOptions, pruneLegacyVsaSkill, installBundledSkillsIntoHome, installVsaSkillProjection, isUnderOrEqual, reconcileOwnedDir, isGuardedRuntimeSubstrate, prepareRuntimeSource, type RuntimeArtifactTarget, stageRuntimeArtifacts, SomaInstallExecution, type ImplementedUninstallSpec, type LifecycleProjectionSpec, type SubstrateInstallSpec, type UninstallContext, allInstallSpecs, defaultSubstrateHome, installSpecFor, projectSkills, scanRegistrySkills, type InstalledSkill, type SomaInstallOptions, type SomaInstallResult, type UninstallableSkillReport } from "../substrates/index";
-import { type InstallSubstrate } from "../policy/types";
-import { buildSomaStartupContext, runSomaLifecycleAlgorithmUpdated } from "./lifecycle";
-import { SOMA_MEMORY_CATEGORIES } from "../memory/index";
-import { defaultSomaRepoPath } from "../core/index";
+import { installSubstrateHomeProjection, type ClaudeCodeInstallOptions, pruneLegacyVsaSkill, installBundledSkillsIntoHome, installVsaSkillProjection, isUnderOrEqual, reconcileOwnedDir, isGuardedRuntimeSubstrate, prepareRuntimeSource, type RuntimeArtifactTarget, stageRuntimeArtifacts, SomaInstallExecution, type ImplementedUninstallSpec, type LifecycleProjectionSpec, type SubstrateInstallSpec, type UninstallContext, allInstallSpecs, defaultSubstrateHome, installSpecFor, projectSkills, scanRegistrySkills, type InstalledSkill, type SomaInstallOptions, type SomaInstallResult, type UninstallableSkillReport } from "../../substrates/index";
+import { type InstallSubstrate } from "../../policy/types";
+import { buildSomaStartupContext, runSomaLifecycleAlgorithmUpdated } from "../lifecycle/lifecycle";
+import { SOMA_MEMORY_CATEGORIES } from "../../memory/index";
+import { defaultSomaRepoPath } from "../../core/index";
 import { bootstrapSomaHome } from "./home-bootstrap";
-import { loadSomaHome } from "../home/index";
-import { createPaths } from "../core/index";
-import { loadActiveVsaForBundle } from "../vsa/index";
-import { loadMemoryIndexForProjection } from "../memory/index";
-import { isEnoent } from "../core/index";
-import type { SubstrateId } from "../core/types";
+import { loadSomaHome } from "../../home/index";
+import { createPaths } from "../../core/index";
+import { loadActiveVsaForBundle } from "../../vsa/index";
+import { loadMemoryIndexForProjection } from "../../memory/index";
+import { isEnoent } from "../../core/index";
+import type { SubstrateId } from "../../core/types";
 import type { SomaInstallPlan } from "./types";
 import type {
   ProjectionInput,
-} from "../home/types";
+} from "../../home/types";
 
 const SOMA_BOOTSTRAP_FILES = [
   "profile/assistant.md",
@@ -54,7 +54,7 @@ function resolveInstallHomes(substrate: InstallSubstrate, options: SomaInstallOp
 
 // soma#73 pre-flight is shared with the codex adapter — see
 // `src/core/bun-probe.ts` for the discovery + remediation logic.
-import { requireBunInPath } from "../core/index";
+import { requireBunInPath } from "../../core/index";
 
 export function planSomaInstall(
   substrate: InstallSubstrate,

@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import { validateExecutionRunFinished, type ExecutionRunFinishedEvent } from "@the-metafactory/myelin";
 import { runSomaCli } from "../src/cli";
 import { runJobsCli } from "../src/cli/jobs";
-import { buildRunFinishedEnvelope } from "../src/flows/run-ledger";
+import { buildRunFinishedEnvelope } from "../src/flows/goals/run-ledger";
 import { machineJobsReader, readJobsInventory, type JobRow, type JobsReader } from "../src/jobs/index";
 
 const NOW = new Date("2026-10-28T12:00:00Z");

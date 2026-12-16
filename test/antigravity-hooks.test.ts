@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, symlink, unlink, writeFile } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";
-import { planSomaForAntigravityInstall } from "../src/flows/index";
+import { planSomaForAntigravityInstall } from "../src/flows/onboarding/index";
 import { parseMemoryNote, type SomaMemoryNote } from "../src/memory/index";
 import { ANTIGRAVITY_DEFAULT_HOME } from "../src/policy/private-roots";
 import { smokeTestInstalledAntigravityHookCommand } from "../src/substrates/adapters/antigravity/hook-smoke";
@@ -644,7 +644,7 @@ test("post-install hook-smoke runs on install, respects runtimeSourceRoot, fails
 
   // Passing an explicit runtimeSourceRoot (repo checkout) is honored by the staged runtime and passes smoke
   const customHomeDir = await makeTempDir("soma-agy-seam-");
-  const { installSomaForAntigravity: installUnshared } = await import("../src/flows/index");
+  const { installSomaForAntigravity: installUnshared } = await import("../src/flows/onboarding/index");
   await installUnshared({ homeDir: customHomeDir, runtimeSourceRoot: process.cwd() });
   const customConfig = JSON.parse(
     await readFile(join(customHomeDir, ANTIGRAVITY_DEFAULT_HOME, ANTIGRAVITY_LIFECYCLE_CONFIG_PATH), "utf8"),

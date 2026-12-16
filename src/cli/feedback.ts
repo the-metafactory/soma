@@ -1,8 +1,8 @@
 import { readSync } from "node:fs";
-import { captureSomaFeedback } from "../flows/index";
+import { captureSomaFeedback } from "../flows/lifecycle/index";
 import { SOMA_FEEDBACK_ACTORS, SOMA_FEEDBACK_STDIN_MAX_BYTES } from "../events/index";
 import type { SomaFeedbackActor } from "../events/index";
-import type { SomaFeedbackCaptureOptions, SomaFeedbackCaptureResult } from "../flows/types";
+import type { SomaFeedbackCaptureOptions, SomaFeedbackCaptureResult } from "../flows/lifecycle/types";
 import { readOption } from "./parse-utils";
 import { parseSubstrate } from "./substrate";
 

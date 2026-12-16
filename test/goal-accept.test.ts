@@ -5,11 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stringify } from "yaml";
 import { withExclusiveLock } from "../src/core/dir-lock";
-import { acceptGoalProposal } from "../src/flows/goal-accept";
+import { acceptGoalProposal } from "../src/flows/goals/goal-accept";
 import { parseGoalArgs, runGoalCli } from "../src/cli/goal";
-import { goalKinds } from "../src/flows/goal-kinds/registry";
+import { goalKinds } from "../src/flows/goals/goal-kinds/registry";
 import { loadGoalRecords } from "../src/goal-records";
-import { proposeGoal } from "../src/flows/goal-propose";
+import { proposeGoal } from "../src/flows/goals/goal-propose";
 import type { GoalResource } from "../src/home/index";
 import type { InferenceBackend } from "../src/tools/inference";
 
