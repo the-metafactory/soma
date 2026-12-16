@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { defaultSomaRepoPath } from "../../../core/index";
 
 /**
  * Render a pi.dev extension that enforces the Soma runtime policy on tool
@@ -26,9 +27,10 @@ import { pathToFileURL } from "node:url";
  */
 export function renderPathGuardExtension(
   somaHome: string,
-  runtimeModuleSpecifier = defaultRuntimeModuleSpecifier(),
-  runtimePolicyModuleSpecifier = defaultRuntimePolicyModuleSpecifier(),
+  somaRepoPath = defaultSomaRepoPath(),
 ): string {
+  const runtimeModuleSpecifier = pathToFileURL(join(somaRepoPath, "src/policy/policy-path-guard.ts")).href;
+  const runtimePolicyModuleSpecifier = pathToFileURL(join(somaRepoPath, "src/policy/runtime-policy.ts")).href;
   return `import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
 import { resolve } from "node:path";
 import {
@@ -173,12 +175,4 @@ export default function (pi: ExtensionAPI) {
   });
 }
 `;
-}
-
-function defaultRuntimeModuleSpecifier(): string {
-  return pathToFileURL(join(import.meta.dir, "../../../policy/policy-path-guard.ts")).href;
-}
-
-function defaultRuntimePolicyModuleSpecifier(): string {
-  return pathToFileURL(join(import.meta.dir, "../../../policy/runtime-policy.ts")).href;
 }

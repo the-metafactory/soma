@@ -28,6 +28,7 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { defaultSomaRepoPath } from "../../../../core/index";
 
 export interface RenderSomaAlgorithmExtensionOptions {
   /**
@@ -39,10 +40,12 @@ export interface RenderSomaAlgorithmExtensionOptions {
   readonly runtimeModuleDir?: string;
   readonly somaHome?: string;
   readonly homeDir?: string;
+  /** Checkout the extension imports from. Defaults to the one this code runs in. */
+  readonly somaRepoPath?: string;
 }
 
-function defaultRuntimeModuleDir(): string {
-  return pathToFileURL(join(import.meta.dir, "/")).href;
+function extensionSourceDir(somaRepoPath: string): string {
+  return pathToFileURL(join(somaRepoPath, "src/substrates/adapters/pi-dev/extensions/")).href;
 }
 
 /**
@@ -52,8 +55,8 @@ function defaultRuntimeModuleDir(): string {
  * `~/.pi/agent/extensions/soma-algorithm.ts`.
  */
 export function renderSomaAlgorithmExtension(options: RenderSomaAlgorithmExtensionOptions = {}): string {
-  const runtimeDir = options.runtimeModuleDir ?? defaultRuntimeModuleDir();
-  const sourceDir = defaultRuntimeModuleDir();
+  const sourceDir = extensionSourceDir(options.somaRepoPath ?? defaultSomaRepoPath());
+  const runtimeDir = options.runtimeModuleDir ?? sourceDir;
   // Trailing slash is preserved by pathToFileURL when the input is a dir.
   // Helper module specifiers — each helper lives in its own file in
   // src/substrates/adapters/pi-dev/extensions/.

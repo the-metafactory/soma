@@ -11,7 +11,7 @@
 // cross-substrate byte-idempotency sweep and an explicit 0/1/2 exit-code
 // mapping.
 
-import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { runSomaCli } from "../src/cli";
@@ -270,6 +270,27 @@ test("soma#370: pi-dev content-compare is clean right after install, and flags a
     expect(finding).toBeDefined();
     expect(finding?.message).toContain("agent/soma/tools.md");
     expect(drifted.find((f) => f.id === "pi-dev-projection-stale")).toBeUndefined();
+  });
+});
+
+test("pi-dev content-compare rebuilds with the checkout the install recorded, until that checkout is gone", async () => {
+  await withTempHome(async (homeDir) => {
+    // The installer's checkout is at another path than the code running doctor.
+    const checkout = join(homeDir, "checkout");
+    await symlink(defaultSomaRepoPath(), checkout);
+    await installSomaForPiDev({ runtimeSourceRoot: STUB_RUNTIME_SOURCE, homeDir, somaRepoPath: checkout });
+    const extensions = ["agent/extensions/soma-path-guard.ts", "agent/extensions/soma-algorithm.ts"];
+    for (const path of extensions) {
+      expect(await readFile(join(homeDir, ".pi", path), "utf8")).toContain(`file://${checkout}/src/`);
+    }
+    const diagnose = () => diagnoseContentCompareDrift({ substrate: "pi-dev", homeDir, somaHome: join(homeDir, ".soma") });
+
+    expect(await diagnose()).toEqual([]);
+
+    await rm(checkout);
+    const findings = await diagnose();
+    expect(findings.map((finding) => finding.id)).toEqual(["pi-dev-projection-stale"]);
+    for (const path of extensions) expect(findings[0].message).toContain(path);
   });
 });
 
