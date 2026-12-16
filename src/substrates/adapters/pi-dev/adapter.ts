@@ -13,7 +13,7 @@ import { communicationContractFile, workingMethodFile, projectableSkills, render
 import { SELF_HEALING_DOCTRINE_ADVISORY } from "../../../policy/self-healing-doctrine";
 import { withProvenance } from "../shared/provenance";
 import { activeVsaBundleFile } from "../../../vsa/index";
-import { SOMA_VERSION } from "../../../core/index";
+import { defaultSomaRepoPath, SOMA_VERSION } from "../../../core/index";
 import { regexClassifierVersion } from "../../../router/index";
 import { behaviorPolicyAdvisory } from "../../../policy/behavior-policy";
 
@@ -648,7 +648,12 @@ export function projectPiDev(input: ProjectionInput): Projection {
   };
 }
 
-export function projectPiDevHome(input: ProjectionInput, somaHome: string, homeDir = homedir()): Projection {
+export function projectPiDevHome(
+  input: ProjectionInput,
+  somaHome: string,
+  homeDir = homedir(),
+  somaRepoPath = defaultSomaRepoPath(),
+): Projection {
   const substrateHomeDir = resolve(homeDir);
   const instructions = renderInstructions(input);
   const portableSkillFiles = buildPiDevPortableSkillFiles(projectableSkills(input.profile.skills, input.bundledSkillNames));
@@ -711,7 +716,7 @@ export function projectPiDevHome(input: ProjectionInput, somaHome: string, homeD
       ...workingMethodFile(input, "agent/soma/principles.md"),
       {
         path: "agent/extensions/soma-path-guard.ts",
-        content: renderPathGuardExtension(somaHome),
+        content: renderPathGuardExtension(somaHome, somaRepoPath),
       },
       // #43 minimal-correct slice — Algorithm phase renderer extension.
       // Ships TS verbatim (pi.dev hot-reloads .ts); imports pure-logic
@@ -719,7 +724,7 @@ export function projectPiDevHome(input: ProjectionInput, somaHome: string, homeD
       // stays locked to the parser/widget unit tests.
       {
         path: PI_DEV_ALGORITHM_EXTENSION_PATH,
-        content: renderSomaAlgorithmExtension({ somaHome, homeDir: substrateHomeDir }),
+        content: renderSomaAlgorithmExtension({ somaHome, homeDir: substrateHomeDir, somaRepoPath }),
       },
       {
         path: PI_DEV_ROUTING_EXTENSION_PATH,

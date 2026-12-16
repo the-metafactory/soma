@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `soma doctor` no longer reports two Pi extension files as out of date right
+  after an install.
+
 ## [0.35.1] - 2026-12-16
 
 ### Changed

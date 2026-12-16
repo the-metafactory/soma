@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { buildSubstrateHomeProjection } from "../home-projection";
+import { buildSubstrateHomeProjection, resolveHomeProjectionPaths } from "../home-projection";
+import { installSpecFor } from "../install-spec-registry";
 import { CURSOR_RULES_BLOCK_BEGIN } from "./cursor";
 import { mergeCursorRulesContent } from "./cursor/install";
 import { SomaHomeNotLoadableError, loadProjectionInputForDoctor } from "../doctor-projection-input";
@@ -181,6 +182,20 @@ function buildFindings(substrate: ContentCompareSubstrate, totalFiles: number, b
   return findings;
 }
 
+/**
+ * The checkout an install recorded in the substrate home. Some projected files
+ * import from it, and the `soma` launcher runs doctor from a frozen copy at
+ * another path. A recorded checkout that no longer exists is ignored, so files
+ * that import from it still read as stale.
+ */
+async function installedSomaRepoPath(options: ContentCompareDoctorOptions): Promise<string | undefined> {
+  const pointer = installSpecFor(options.substrate).lifecycleProjection?.somaRepoPathPath;
+  if (pointer === undefined) return undefined;
+  const { substrateHome } = resolveHomeProjectionPaths(options.substrate, options);
+  const recorded = (await readFileOrNull(join(substrateHome, pointer)))?.trim();
+  return recorded && await pathExists(recorded) ? recorded : undefined;
+}
+
 export async function diagnoseContentCompareDrift(options: ContentCompareDoctorOptions): Promise<SomaDoctorFinding[]> {
   const sourceRepoPath = options.somaRepoPath ?? defaultSomaRepoPath();
   // Guarded hook configs intentionally point at their stable substrate-scoped
@@ -221,10 +236,15 @@ export async function diagnoseContentCompareDrift(options: ContentCompareDoctorO
     }];
   }
 
+  // An explicit path or an active runtime decides; otherwise use what the install recorded.
+  const recordedRepoPath = activeRuntime === undefined && options.somaRepoPath === undefined
+    ? await installedSomaRepoPath(options)
+    : undefined;
+  const projectionRepoPath = recordedRepoPath ?? somaRepoPath;
   const projection = buildSubstrateHomeProjection(options.substrate, input, {
     homeDir: options.homeDir,
     somaHome: options.somaHome,
-    somaRepoPath,
+    somaRepoPath: projectionRepoPath,
   });
 
   // `writeProjection` writes `bundle.files` sequentially onto the SAME
