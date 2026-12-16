@@ -200,7 +200,7 @@ test("competing intention writers recover a dead writer's lock and preserve ever
   const lock = join(store(), ".mutation-lock");
   await mkdir(store(), { recursive: true });
   const child = Bun.spawn([process.execPath, "-e", `
-    import { withDirectoryLock } from "./src/core/directory-lock";
+    import { withDirectoryLock } from "./src/core/portable-directory-lock";
     await withDirectoryLock(process.argv[1], { timeout: 5000 }, async () => process.exit(17));
   `, lock], { stderr: "inherit" });
   expect(await child.exited).toBe(17);

@@ -68,7 +68,7 @@ export const components: ComponentManifest<ComponentName> = {
     mayImport: [],
     // dir-lock.ts is its own entry, outside index.ts: it imports bun:ffi, and pi loads extensions that import the barrel under Node.
     // Keep the portable directory lock out of the skill checker’s dependency closure.
-    publicEntries: ["src/core/index.ts", "src/core/types.ts", "src/core/dir-lock.ts", "src/core/directory-lock.ts"],
+    publicEntries: ["src/core/index.ts", "src/core/types.ts", "src/core/dir-lock.ts", "src/core/portable-directory-lock.ts"],
   },
   events: {
     files: ["src/events/**"],

@@ -3,7 +3,7 @@ import { appendFile, link, lstat, mkdir, readFile, realpath, rename, unlink, wri
 import { basename, dirname, join } from "node:path";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
-import { withDirectoryLock } from "../core/directory-lock";
+import { withDirectoryLock } from "../core/portable-directory-lock";
 import { createPaths, isFsUtilsEnoent as isEnoent } from "../core/index";
 import type { SomaPathsOptions } from "../core/index";
 import { appendSomaMemoryEvent, type SomaFeedbackActor } from "../events/index";

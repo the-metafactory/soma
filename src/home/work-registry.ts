@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { withDirectoryLock } from "../core/directory-lock";
+import { withDirectoryLock } from "../core/portable-directory-lock";
 import { createPaths, type SomaPathsOptions } from "../core/index";
 import type { AlgorithmMode } from "../core/types";
 

@@ -10,12 +10,21 @@ const LOCK_RECLAIM_SUFFIX = ".reclaim";
 /** Also matches the fixed `owner.json` that guards from Soma 0.35.0 and earlier contain. */
 const RECLAIM_OWNER_PREFIX = "owner";
 
+function hasErrorCode(error: unknown, ...codes: string[]): boolean {
+  return error instanceof Error && "code" in error && typeof error.code === "string" && codes.includes(error.code);
+}
+
+async function writeOwner(path: string, file: string): Promise<void> {
+  const owner = { pid: process.pid, hostname: hostname(), acquiredAt: new Date().toISOString() };
+  await writeFile(join(path, file), `${JSON.stringify(owner)}\n`, "utf8");
+}
+
 function isProcessAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
   } catch (error: unknown) {
-    return !(error instanceof Error && "code" in error && error.code === "ESRCH");
+    return !hasErrorCode(error, "ESRCH");
   }
 }
 
@@ -36,20 +45,16 @@ async function isReclaimableLock(
         Number.isSafeInteger(owner.pid) && owner.pid > 0 && !isProcessAlive(owner.pid);
     } catch (error: unknown) {
       // Only the registry has an age policy for legacy locks without owner metadata.
-      if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      if (hasErrorCode(error, "ENOENT")) {
         return Date.now() - lock.mtimeMs >= ownerlessTimeoutMs;
       }
       if (error instanceof SyntaxError) return false;
       throw error;
     }
   } catch (error: unknown) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
+    if (hasErrorCode(error, "ENOENT")) return false;
     throw error;
   }
-}
-
-function hasErrorCode(error: unknown, ...codes: string[]): boolean {
-  return error instanceof Error && "code" in error && typeof error.code === "string" && codes.includes(error.code);
 }
 
 /**
@@ -97,13 +102,12 @@ async function clearDeadReclaimGuard(reclaimPath: string): Promise<boolean> {
 }
 
 /** Publish a nonempty directory in one rename. Two contenders cannot replace each other's owner. */
-async function publishLock(path: string, ownerFile: string): Promise<boolean> {
+async function publishGuard(path: string, ownerFile: string): Promise<boolean> {
   const staged = `${path}.new-${process.pid}-${randomUUID()}`;
   await mkdir(staged);
   let published = false;
   try {
-    const owner = { pid: process.pid, hostname: hostname(), acquiredAt: new Date().toISOString() };
-    await writeFile(join(staged, ownerFile), `${JSON.stringify(owner)}\n`, "utf8");
+    await writeOwner(staged, ownerFile);
     try {
       await rename(staged, path);
       published = true;
@@ -120,23 +124,30 @@ async function publishLock(path: string, ownerFile: string): Promise<boolean> {
 
 async function acquireReclaimGuard(path: string): Promise<boolean> {
   const owner = `${RECLAIM_OWNER_PREFIX}-${randomUUID()}.json`;
-  if (await publishLock(path, owner)) return true;
-  return await clearDeadReclaimGuard(path) && await publishLock(path, owner);
+  if (await publishGuard(path, owner)) return true;
+  return await clearDeadReclaimGuard(path) && await publishGuard(path, owner);
 }
 
-async function reclaimStaleLock(lockPath: string, ownerlessTimeoutMs: number): Promise<boolean> {
+async function tryAcquire(lockPath: string, ownerlessTimeoutMs: number): Promise<boolean> {
   const reclaimPath = `${lockPath}${LOCK_RECLAIM_SUFFIX}`;
   if (!(await acquireReclaimGuard(reclaimPath))) return false;
-
   try {
-    if (!(await isReclaimableLock(lockPath, ownerlessTimeoutMs))) return false;
-
-    // The reclaim guard serializes stale-lock inspection and rename. Once moved,
-    // later writers may acquire a fresh lock at `lockPath`; only this retired
-    // directory is removed, so a fresh owner cannot be deleted by a reclaimer.
-    return await retireLockDirectory(lockPath);
+    if (await isReclaimableLock(lockPath, ownerlessTimeoutMs)) await retireLockDirectory(lockPath);
+    // POSIX rename can replace an empty directory held by a legacy writer. mkdir cannot.
+    try {
+      await mkdir(lockPath);
+    } catch (error) {
+      if (hasErrorCode(error, "EEXIST")) return false;
+      throw error;
+    }
+    try {
+      await writeOwner(lockPath, LOCK_OWNER_FILE);
+      return true;
+    } catch (error) {
+      await retireLockDirectory(lockPath);
+      throw error;
+    }
   } finally {
-    // Deleting in place would empty the guard first, and a new holder could take it mid-delete.
     await retireLockDirectory(reclaimPath);
   }
 }
@@ -151,18 +162,20 @@ export async function withDirectoryLock<T>(
   let nextReclaimAttemptAt = started;
 
   for (;;) {
-    // An empty pre-metadata directory can still belong to a running older writer.
+    let missing = false;
     try {
       await lstat(lockPath);
     } catch (error) {
       if (!hasErrorCode(error, "ENOENT")) throw error;
-      if (await publishLock(lockPath, LOCK_OWNER_FILE)) break;
+      missing = true;
     }
-    if (Date.now() >= nextReclaimAttemptAt) {
+    if (missing || Date.now() >= nextReclaimAttemptAt) {
       nextReclaimAttemptAt = Date.now() + 1_000;
-      if (await reclaimStaleLock(lockPath, reclaimOwnerlessAfter)) continue;
+      if (await tryAcquire(lockPath, reclaimOwnerlessAfter)) break;
     }
-    if (Date.now() - started >= timeout) throw new Error(`Timed out waiting for lock at ${lockPath}`);
+    if (Date.now() - started >= timeout) {
+      throw new Error(`Timed out waiting for lock at ${lockPath}. Remove an abandoned lock only after confirming its writer has stopped, then retry.`);
+    }
     await sleep(10);
   }
 
