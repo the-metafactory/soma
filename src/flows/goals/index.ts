@@ -30,4 +30,3 @@ export type {
   RunLedgerDeps,
   RunOutcome,
 } from "./run-ledger";
-export { localDate } from "./workdays";

@@ -242,7 +242,12 @@ describe("component boundaries on the repository", () => {
     {
       component: "flows-lifecycle",
       domain: "lifecycle",
-      publicEntries: ["src/flows/lifecycle/index.ts", "src/flows/lifecycle/types.ts", "src/flows/lifecycle/feedback.ts"],
+      publicEntries: [
+        "src/flows/lifecycle/index.ts",
+        "src/flows/lifecycle/types.ts",
+        "src/flows/lifecycle/feedback.ts",
+        "src/flows/lifecycle/lifecycle.ts",
+      ],
       nested: "src/flows/lifecycle/writeback.ts",
     },
     {

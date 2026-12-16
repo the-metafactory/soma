@@ -214,7 +214,12 @@ export const components: ComponentManifest<ComponentName> = {
   },
   "flows-lifecycle": {
     files: ["src/flows/lifecycle/**"],
-    publicEntries: ["src/flows/lifecycle/index.ts", "src/flows/lifecycle/types.ts", "src/flows/lifecycle/feedback.ts"],
+    publicEntries: [
+      "src/flows/lifecycle/index.ts",
+      "src/flows/lifecycle/types.ts",
+      "src/flows/lifecycle/feedback.ts",
+      "src/flows/lifecycle/lifecycle.ts",
+    ],
     mayImport: [
       "core",
       "events",

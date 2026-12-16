@@ -9,7 +9,7 @@ export {
 export type { AlgorithmVsaOptions, HintConfig, PromptShape, SuggestVsaResult } from "./algorithm-vsa-bridge";
 export { formatSyncResult, syncAlgorithmRunFromVsa } from "./algorithm-vsa-sync";
 export type { SyncAlgorithmRunFromVsaOptions, SyncAlgorithmRunFromVsaResult } from "./algorithm-vsa-sync";
-export { captureSomaFeedback, classifySomaFeedback, maybeSomaFeedbackPrompt, redactSomaFeedbackText } from "./feedback";
+export { captureSomaFeedback, classifySomaFeedback, maybeSomaFeedbackPrompt } from "./feedback";
 export { buildLearningReadback } from "./learning-readback";
 export type { LearningReadbackOptions } from "./learning-readback";
 export {
