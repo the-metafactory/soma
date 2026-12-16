@@ -5,6 +5,17 @@ lists every change. The
 [GitHub releases](https://github.com/the-metafactory/soma/releases) carry the
 tags.
 
+## 0.35.0
+
+[0.35.0](https://github.com/the-metafactory/soma/releases/tag/v0.35.0)
+adds Google Antigravity as a substrate. Run
+`soma install antigravity --apply` to project Soma into `~/.gemini/config/`
+with linked skills, a fail-closed policy guard and lifecycle hooks. Add
+`--workspace` for a project overlay in `.agents/`, and review it before you
+commit it. The [Antigravity guide](antigravity-substrate.md) lists the limits.
+`soma memory report` writes a private, read-only HTML page over the memory
+home. Keep that file out of shared locations.
+
 ## 0.34.0
 
 [0.34.0](https://github.com/the-metafactory/soma/releases/tag/v0.34.0)
