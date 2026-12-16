@@ -51,14 +51,17 @@ bun run test:unit
 bun run test:integration
 ```
 
-The integration tier holds the files that install a substrate, drive a hook or
-worker runtime, or spawn subprocesses. `INTEGRATION_PATTERNS` in
-`scripts/run-test-tier.ts` is the one owner of that list; every other test file
-under `test/` is unit tier.
+The split is by file name, not by what a file does. `INTEGRATION_PATTERNS` in
+`scripts/run-test-tier.ts` is the one owner of the list; it matches the
+families that install a substrate or drive a hook or worker runtime. Every
+other test file under `test/` is unit tier, so a file that spawns a subprocess
+under some other name stays in unit.
 
-Discovery uses the file-name shapes `bun test` treats as tests, and
-`test/test-tier-runner.test.ts` compares it against a walk of the tree that
-shares no discovery code, so a file the runner would skip fails that test.
+Discovery uses the file-name shapes `bun test` treats as tests.
+`test/test-tier-runner.test.ts` checks two things: that discovery agrees with a
+`node:fs` walk that shares no discovery code, and that discovery agrees with
+the file list `bun test` itself reports from a fixture tree holding one file per
+shape.
 
 Both tiers run through `bun run test`, so the 60-second timeout and the six
 workers stay defined once in `package.json`.

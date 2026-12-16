@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
   discoverTestFiles,
@@ -12,10 +13,14 @@ import {
 
 const root = resolve(import.meta.dir, "..");
 
-/** Directories whose contents are not the repository's own test files. Every dot-directory is skipped too. */
-const NOT_REPO_SOURCE = new Set(["node_modules", ".tmp-tests", ".worktrees", "coverage", "dist", "integrations"]);
+/** Non-hidden directories whose contents are not the repository's own test files. Dot-directories are skipped separately. */
+const NOT_REPO_SOURCE = new Set(["node_modules", "coverage", "dist", "integrations"]);
 
-/** The file-name shapes `bun test` treats as test files, as a regex rather than a glob. */
+/**
+ * The file-name shapes `bun test` treats as test files, as a regex rather than a
+ * glob. The fixture test below asks bun itself which of the shapes it runs, so
+ * this regex is checked against bun rather than trusted.
+ */
 const BUN_TEST_FILE = /[._](?:test|spec)\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/u;
 
 /**
@@ -113,6 +118,52 @@ describe("test tier partition", () => {
     expect(isIntegrationTest("test/substrates/anything-hook.spec.ts")).toBe(true);
     expect(isIntegrationTest("test/substrates/foo-install.test.tsx")).toBe(true);
     expect(isIntegrationTest("test/substrates/a-worker_test.mjs")).toBe(true);
+  });
+
+  test("discovery matches what bun test runs, asked of bun itself in a fixture tree", async () => {
+    await mkdir(join(root, ".tmp-tests"), { recursive: true });
+    const fixture = await mkdtemp(join(root, ".tmp-tests", "tier-discovery-"));
+    try {
+      const shapes = [
+        "a.test.ts",
+        "b.test.tsx",
+        "c.spec.ts",
+        "d.test.js",
+        "e.test.mjs",
+        "f.test.mts",
+        "g.test.cts",
+        "h.test.cjs",
+        "i_test.ts",
+        "j_spec.ts",
+        "k.spec.tsx",
+        "l.spec.js",
+        "m.test.jsx",
+        "n_test.jsx",
+        "nested/o.test.ts",
+      ];
+      await mkdir(join(fixture, "test", "nested"), { recursive: true });
+      for (const name of [...shapes, "plain.ts"]) {
+        await writeFile(
+          join(fixture, "test", name),
+          `import { test, expect } from "bun:test";\ntest(${JSON.stringify(name)}, () => { expect(1).toBe(1); });\n`,
+        );
+      }
+      const reportPath = join(fixture, "junit.xml");
+      const child = Bun.spawn(
+        [process.execPath, "test", "--reporter=junit", `--reporter-outfile=${reportPath}`],
+        { cwd: fixture, stdout: "ignore", stderr: "pipe" },
+      );
+      const [stderr, status] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+      expect(status, stderr).toBe(0);
+      const report = await Bun.file(reportPath).text();
+      const ranByBun = [...report.matchAll(/<testsuite name="([^"]+)"/gu)].map((match) => match[1]).sort();
+      expect(ranByBun.length).toBeGreaterThan(0);
+      expect(ranByBun).not.toContain("test/plain.ts");
+      expect(discoverTestFiles(fixture)).toEqual(shapes.map((shape) => `test/${shape}`).sort());
+      expect(ranByBun).toEqual(discoverTestFiles(fixture));
+    } finally {
+      await rm(fixture, { recursive: true, force: true });
+    }
   });
 });
 
