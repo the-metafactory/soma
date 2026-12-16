@@ -399,7 +399,7 @@ function withoutDiscardedOutput(tokens: readonly string[]): string[] {
   const kept: string[] = [];
   for (let i = 0; i < tokens.length; i += 1) {
     const target = tokens[i + 1] ?? "";
-    if ((tokens[i] === ">" || tokens[i] === ">>") && (target === "/dev/null" || /^&\d$/u.test(target))) {
+    if ((tokens[i] === ">" || tokens[i] === ">>") && (target === "/dev/null" || /^&[12]$/u.test(target))) {
       if (/^[12&]$/u.test(kept.at(-1) ?? "")) kept.pop();
       i += 1;
     } else {
@@ -818,6 +818,11 @@ interface ParsedShellSegment {
   readonly verb: string;
 }
 
+/** A transfer between resolved paths. Without a separate destination it is a change to the source, not a leak. */
+function resolvedTransferTarget(filePath: string, sourcePath: string): SomaPolicyBatchTarget {
+  return { ...(filePath === sourcePath ? { action: "modify" as const } : {}), filePath, sourcePath, content: "" };
+}
+
 function transferTarget(config: ShellPolicyTargetConfig, destination: string, source: string, cwd: string): SomaPolicyBatchTarget {
   return { filePath: resolveShellPath(config, destination, cwd), sourcePath: resolveShellPath(config, source, cwd), content: "" };
 }
@@ -1127,12 +1132,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
           const destination = lastPathToken(pathArgs);
           const resolvedSource = resolveShellPath(config, privateSource, cwd);
           const resolvedDest = destination ? resolveShellPath(config, destination, cwd) : resolvedSource;
-          targets.push({
-            ...(resolvedDest === resolvedSource ? { action: "modify" as const } : {}),
-            filePath: resolvedDest,
-            sourcePath: resolvedSource,
-            content: "",
-          });
+          targets.push(resolvedTransferTarget(resolvedDest, resolvedSource));
         }
         continue;
       }
@@ -1171,12 +1171,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
           pathArgs.find((arg) => !hasPrivatePathReference(config, arg, cwd) && !isUnderRoot(resolveShellPath(config, arg, cwd), config.somaHome)) ??
           pathArgs.find((arg) => resolveShellPath(config, arg, cwd) !== resolvedSource);
         const resolvedDest = destination ? resolveShellPath(config, destination, cwd) : resolvedSource;
-        targets.push({
-          ...(resolvedDest === resolvedSource ? { action: "modify" as const } : {}),
-          filePath: resolvedDest,
-          sourcePath: resolvedSource,
-          content: "",
-        });
+        targets.push(resolvedTransferTarget(resolvedDest, resolvedSource));
       }
     }
     return targets;
@@ -1204,10 +1199,23 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
     return runsSkillScript(config, segment[commandIndex] ?? "", args, cwd);
   }
 
-  /** Whether every command that receives piped input is itself a reader, so a pipe cannot carry private text out. */
-  function pipesOnlyIntoReaders(config: ShellPolicyTargetConfig, tokens: readonly string[], cwd: string): boolean {
+  /**
+   * Whether a literal command keeps what it reads on its own output: it
+   * redirects nothing to a file (an `exec >file` would catch later reads), and
+   * each pipe ends in a reader, or in a skill script with nothing private
+   * before it.
+   */
+  function keepsOutput(config: ShellPolicyTargetConfig, tokens: readonly string[], cwd: string): boolean {
+    if (redirectionTarget(tokens) !== undefined) return false;
     const segments = shellSegmentsWithOperators(tokens);
-    return segments.every((segment, index) => index === 0 || segments[index - 1].operatorAfter !== "|" || isReadingSegment(config, segment.tokens, cwd, true));
+    return segments.every(({ tokens: segment }, index) => {
+      if (index === 0 || segments[index - 1].operatorAfter !== "|") return true;
+      if (!isReadingSegment(config, segment, cwd, true)) return false;
+      const verb = dialectVerb(segment[skipShellPrefixes(segment)]);
+      if (READ_ONLY_VERBS.has(verb) || Object.hasOwn(CONDITIONAL_READERS, verb)) return true;
+      const upstream = segments.slice(0, index).flatMap((earlier) => earlier.tokens);
+      return matchedPrivateMarkerSource(config, upstream, cwd) === undefined;
+    });
   }
 
   /** The skill directory a `cd` segment enters, or undefined for any other segment. */
@@ -1219,9 +1227,9 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
   }
 
   /**
-   * Whether a command enters a skill directory and from there only reads or
+   * Whether a command enters one skill directory and from there only reads or
    * runs that skill's scripts. Relative paths after a `cd` are invisible to the
-   * other passes, so anything else keeps the `cd` itself denied.
+   * other passes, so anything else, a second `cd` included, keeps it denied.
    */
   function readsFromSkillDirectory(
     config: ShellPolicyTargetConfig,
@@ -1232,11 +1240,8 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
   ): boolean {
     const directory = enteredSkillDirectory(config, segment, cwd);
     if (!readersTrusted || directory === undefined) return false;
-    return shellSegments(tokens).every(
-      (other) =>
-        enteredSkillDirectory(config, other, directory) !== undefined ||
-        (redirectionTarget(other) === undefined && isReadingSegment(config, other, directory, readersTrusted)),
-    );
+    const others = shellSegments(tokens).filter((other) => other[0] !== "cd");
+    return others.length === shellSegments(tokens).length - 1 && others.every((other) => isReadingSegment(config, other, directory, readersTrusted));
   }
 
   /**
@@ -1245,14 +1250,13 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
    * the last argument is certainly the destination and nothing private remains
    * without it; any doubt leaves the segment to the fail-closed backstop.
    */
-  function writesIntoPrivateRoot(config: ShellPolicyTargetConfig, context: ShellPolicyCommandContext, segment: ParsedShellSegment): boolean {
-    const { tokens, commandIndex, verb } = segment;
-    if (!POSIX_DESTINATION_VERBS.has(verb) || !isLiteralShellCommand(context.command) || namesTargetDirectory(verb, tokens)) return false;
+  function writesIntoPrivateRoot(config: ShellPolicyTargetConfig, { tokens, commandIndex, verb }: ParsedShellSegment, cwd: string): boolean {
+    if (!POSIX_DESTINATION_VERBS.has(verb) || namesTargetDirectory(verb, tokens)) return false;
     const destination = lastPathToken(tokens.slice(commandIndex + 1));
     if (destination === undefined) return false;
     const destinationIndex = tokens.lastIndexOf(destination);
     const rest = tokens.filter((_token, index) => index !== destinationIndex);
-    return matchedPrivateMarkerSource(config, rest, context.cwd) === undefined;
+    return matchedPrivateMarkerSource(config, rest, cwd) === undefined;
   }
 
   /**
@@ -1262,9 +1266,12 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
    * inspection verbs and writing sinks are exempt, so legitimate inspection
    * and in-place writes stay allowed.
    */
-  function extractFailClosedBackstopTargets(config: ShellPolicyTargetConfig, context: ShellPolicyCommandContext, tokens: readonly string[], readersTrusted: boolean): SomaPolicyBatchTarget[] {
-    const { cwd } = context;
-    const fallbackDestination = cwd;
+  function extractFailClosedBackstopTargets(
+    config: ShellPolicyTargetConfig,
+    tokens: readonly string[],
+    cwd: string,
+    { literal, readersTrusted }: { literal: boolean; readersTrusted: boolean },
+  ): SomaPolicyBatchTarget[] {
     const targets: SomaPolicyBatchTarget[] = [];
     for (const segment of shellSegments(tokens)) {
       if (segment.length === 0) continue;
@@ -1273,17 +1280,12 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
       if (WRITE_SINK_VERBS.has(verb) || isReadingSegment(config, segment, cwd, readersTrusted)) continue;
       const sourcePath = matchedPrivateMarkerSource(config, segment, cwd);
       if (!sourcePath) continue;
-      if (writesIntoPrivateRoot(config, context, { tokens: segment, commandIndex, verb })) continue;
+      if (literal && writesIntoPrivateRoot(config, { tokens: segment, commandIndex, verb }, cwd)) continue;
       if (readsFromSkillDirectory(config, tokens, segment, cwd, readersTrusted)) continue;
       // sourcePath is a private root; the working dir is the best-effort public
       // destination. A distinct destination keeps no explicit action so the
       // engine runs the private-source -> public-dest leak check.
-      targets.push({
-        ...(fallbackDestination === sourcePath ? { action: "modify" as const } : {}),
-        filePath: fallbackDestination,
-        sourcePath,
-        content: "",
-      });
+      targets.push(resolvedTransferTarget(cwd, sourcePath));
     }
     return targets;
   }
@@ -1291,7 +1293,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
   return function extractShellTarget(config: ShellPolicyTargetConfig, context: ShellPolicyCommandContext): SomaPolicyBatchTarget[] {
     const literal = isLiteralShellCommand(context.command);
     const tokens = tokenizeShellCommand(context.command, literal);
-    const readersTrusted = literal && pipesOnlyIntoReaders(config, tokens, context.cwd);
+    const readersTrusted = literal && keepsOutput(config, tokens, context.cwd);
     const destructiveTargets = extractDestructiveShellTargets(config, tokens, context.cwd);
     const transferTargets = extractPrivateShellTransferTargets(config, tokens, context.cwd);
     const pipedTransferTargets = extractPipedPrivateShellTransferTargets(config, tokens, context.cwd);
@@ -1301,7 +1303,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
     if (structured.length > 0) return structured;
     // No structured pass produced a target — fail closed if a private marker is
     // nonetheless present in a non-read-only/non-sink segment.
-    return extractFailClosedBackstopTargets(config, context, tokens, readersTrusted);
+    return extractFailClosedBackstopTargets(config, tokens, context.cwd, { literal, readersTrusted });
   };
 }
 
