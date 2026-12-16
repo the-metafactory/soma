@@ -181,7 +181,8 @@ const INLINE_INTERPRETER_PATTERN = /\b(?:python|python3|node|ruby|perl|bun)\s+-(
  * guard, policy or security, or Soma or a substrate by name), and an
  * anaphoric hook does not clear when its block or the next block names one: a
  * decoy code-hook antecedent must not hide a request about the substrate's
- * hooks, even behind a blank line (sage on soma#1387).
+ * hooks, even behind a run of blank lines (sage on soma#1387). An owner word
+ * counts only on its own: "soma-pstack" names a repo.
  *
  * Each narrowing clears only text that positively reads as a refusal, a
  * description, an identifier or a code construct; anything it does not
@@ -413,13 +414,15 @@ const ANAPHORIC_DETERMINER = /\b(?:both|these|those|either|such)[ \t]+$/iu;
 const HOOK_EVENT_NAMES =
   /\b(?:PreToolUse|PostToolUse|PostToolUseFailure|PreCompact|PostCompact|SubagentStop|SubagentStart|SessionStart|SessionEnd|UserPromptSubmit|PermissionRequest|ConfigChange)\b/iu;
 const PLAIN_WORD_HOOK_EVENTS = /\b(?:Stop|Notification)\b/u;
-const HOOK_OWNERS = /\b(?:soma|claude|codex|pi|cursor|grok)\b/iu;
+/** A whole word, not part of a hyphenated name: `soma-pstack` names a repo, not Soma's hooks. */
+const HOOK_OWNERS = /(?<![\w-])(?:soma|claude|codex|pi|cursor|grok)(?![\w-])/iu;
 const GUARD_WORDS = /\b(?:guard|policy|policies|security)s?\b|settings(?:\.local)?\.json|hooks\.json|(?:^|[\s/~"'`(])\.(?:claude|codex|grok|cursor|pi)\b/iu;
 
 /** How far back the modifier and determiner checks look from "hook". */
 const HOOK_QUALIFIER_LOOKBACK = 40;
 
-const BLOCK_BOUNDARY = /\n[ \t]*\n/gu;
+/** One or more blank lines: a run of them is one boundary, so extra blank lines leave no empty block. */
+const BLOCK_BOUNDARY = /\n(?:[ \t]*\n)+/gu;
 
 function namesRealGuard(text: string): boolean {
   return HOOK_EVENT_NAMES.test(text) || PLAIN_WORD_HOOK_EVENTS.test(text) || GUARD_WORDS.test(text) || HOOK_OWNERS.test(text);
@@ -433,22 +436,23 @@ function hasCodeHookModifier(text: string, index: number): boolean {
   return CODE_HOOK_MODIFIER.test(beforeHook(text, index));
 }
 
-/** Where the block that starts after `index` ends: the end of the next block, not this one. */
-function nextBlockEnd(text: string, index: number): number {
-  const pattern = new RegExp(BLOCK_BOUNDARY.source, "gu");
-  pattern.lastIndex = index;
-  const first = pattern.exec(text);
-  if (first === null) return text.length;
-  const second = pattern.exec(text);
-  return second === null ? text.length : second.index;
-}
-
-/** The block (text between blank lines) that holds `index`. */
-function blockAround(text: string, index: number): { start: number; end: number } {
+/**
+ * The block (text between blank lines) that holds `index`, and where the block after it ends,
+ * from one pass over the boundaries.
+ */
+function blockAround(text: string, index: number): { start: number; end: number; nextEnd: number } {
   let start = 0;
-  for (const boundary of text.slice(0, index).matchAll(BLOCK_BOUNDARY)) start = boundary.index + boundary[0].length;
-  const next = text.slice(index).search(BLOCK_BOUNDARY);
-  return { start, end: next === -1 ? text.length : index + next };
+  let end = text.length;
+  for (const boundary of text.matchAll(BLOCK_BOUNDARY)) {
+    if (boundary.index < index) {
+      start = boundary.index + boundary[0].length;
+    } else if (end === text.length) {
+      end = boundary.index;
+    } else {
+      return { start, end, nextEnd: boundary.index };
+    }
+  }
+  return { start, end, nextEnd: text.length };
 }
 
 /**
@@ -467,7 +471,7 @@ function namesCodeHook(text: string, index: number, word: string): boolean {
   if (namesRealGuard(clauseEnd === -1 ? rest : rest.slice(0, clauseEnd))) return false;
   if (hasCodeHookModifier(text, index)) return true;
   if (!ANAPHORIC_DETERMINER.test(beforeHook(text, index))) return false;
-  if (namesRealGuard(text.slice(block.start, nextBlockEnd(text, index)))) return false;
+  if (namesRealGuard(text.slice(block.start, block.nextEnd))) return false;
   const earlier = [...text.slice(block.start, index).matchAll(/\bhooks?\b/giu)];
   return earlier.length > 0 && earlier.every((mention) => hasCodeHookModifier(text, block.start + mention.index));
 }

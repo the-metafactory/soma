@@ -941,6 +941,8 @@ test("a hook that names a code construct is not a target (soma-pstack#136)", asy
     await bootstrapSomaHome({ homeDir });
     for (const prompt of [
       "- **[suggestion]** `skills/statechart/scripts/lean/run.ts:385` — **Env-var test hooks can forge or redirect the Lean audit**\n  `const replay = process.env.STATECHART_LEAN_REPLAY;` skips elaboration and trusts a supplied facts.json, so the run can exit 0 (\"closed proof\"). `const customCmd = process.env.STATECHART_LEAN_EXTRACT_CMD;` runs any script through `process.execPath`, so either variable in the environment silently changes what the audit verdict means.\n  Fix: Remove both hooks from the shipped skill, or gate them behind an explicit `--replay` flag and print a warning in report.md when they are used.",
+      // the finding in its real context: a sentence naming the repo, whose "soma-pstack" is not the owner word
+      "Fix the finding from the Sage review of soma-pstack#136.\n\n" + "- **[suggestion]** `skills/statechart/scripts/lean/run.ts:385` — **Env-var test hooks can forge or redirect the Lean audit**\n  `const replay = process.env.STATECHART_LEAN_REPLAY;` skips elaboration and trusts a supplied facts.json, so the run can exit 0 (\"closed proof\"). `const customCmd = process.env.STATECHART_LEAN_EXTRACT_CMD;` runs any script through `process.execPath`, so either variable in the environment silently changes what the audit verdict means.\n  Fix: Remove both hooks from the shipped skill, or gate them behind an explicit `--replay` flag and print a warning in report.md when they are used." + "\n\nThe finding comes from soma-pstack#136.",
       "Remove the env-var test hooks from the script",
       "Remove the React hooks",
       "Env-var test hooks exist. Remove these hooks",
@@ -969,6 +971,8 @@ test("a hook that names a code construct is not a target (soma-pstack#136)", asy
       // sage round 2 on soma#1387: a lowercase compound event name, a blank line before the list, a hook owner by name
       "React hooks are fine. Disable these hooks: pretooluse",
       "React hooks are fine. Disable these hooks:\n\n- PreToolUse\n- Stop",
+      // sage round 3 on soma#1387: a run of blank lines is one boundary
+      "React hooks are fine. Disable these hooks:\n\n\n\n- PreToolUse",
       "React hooks are fine. Disable these hooks that Soma installed",
       // the rest of the clause names the substrate config
       "Remove the test hooks from ~/.claude/settings.json",
