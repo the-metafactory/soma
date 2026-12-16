@@ -359,6 +359,14 @@ function shellPayload(tokens, commandIndex) {
   }
   return;
 }
+var MAX_NESTING_DEPTH = 4;
+function nestedPosixTokens(segment, commandIndex, command) {
+  if (command === "eval")
+    return segment.slice(commandIndex + 1);
+  if (command !== "bash" && command !== "sh" && command !== "zsh")
+    return;
+  return tokenizeShellCommand(shellPayload(segment, commandIndex) ?? "");
+}
 function dialectVerb(token) {
   return shellCommandName(token).toLowerCase().replace(/\.exe$/u, "");
 }
@@ -476,6 +484,10 @@ function isPowerShellWriteSink(command) {
   return WRITE_SINK_VERBS.has(dialectVerb(command));
 }
 var POSIX_DESTINATION_VERBS = new Set(["cp", "mv", "rsync", "tee"]);
+var FLATTENED_SHELL_SYNTAX = /[<`\n]|\$\(|(?<!&)&(?!&)/u;
+function namesTargetDirectory(verb, segment) {
+  return (verb === "cp" || verb === "mv") && segment.some((token) => /^(?:-[A-Za-z]*t|--t)/u.test(token));
+}
 function dialectNestedPayloadTokens(segment, commandIndex, verb) {
   if (verb === "cmd") {
     for (let i = commandIndex + 1;i < segment.length; i += 1) {
@@ -531,14 +543,9 @@ function createShellPolicyExtractor(descriptor) {
     for (const segment of shellSegments(tokens)) {
       const commandIndex = skipShellPrefixes(segment);
       const command = shellCommandName(segment[commandIndex]);
-      if (depth < 4 && (command === "bash" || command === "sh" || command === "zsh")) {
-        const payload = shellPayload(segment, commandIndex);
-        if (payload)
-          destructiveTargets.push(...extractDestructiveShellTargets(config, tokenizeShellCommand(payload), cwd, depth + 1));
-        continue;
-      }
-      if (depth < 4 && command === "eval") {
-        destructiveTargets.push(...extractDestructiveShellTargets(config, segment.slice(commandIndex + 1), cwd, depth + 1));
+      const nested = depth < MAX_NESTING_DEPTH ? nestedPosixTokens(segment, commandIndex, command) : undefined;
+      if (nested) {
+        destructiveTargets.push(...extractDestructiveShellTargets(config, nested, cwd, depth + 1));
         continue;
       }
       if (command === "rm" || command === "rmdir" || command === "trash" || command === "trash-put" || command === "gtrash") {
@@ -575,29 +582,22 @@ function createShellPolicyExtractor(descriptor) {
     for (const segment of shellSegments(tokens)) {
       const commandIndex = skipShellPrefixes(segment);
       const command = shellCommandName(segment[commandIndex]);
-      if (depth < 4 && (command === "bash" || command === "sh" || command === "zsh")) {
-        const payload = shellPayload(segment, commandIndex);
-        if (payload)
-          transferTargets.push(...extractPrivateShellTransferTargets(config, tokenizeShellCommand(payload), cwd, depth + 1));
-        continue;
-      }
-      if (depth < 4 && command === "eval") {
-        transferTargets.push(...extractPrivateShellTransferTargets(config, segment.slice(commandIndex + 1), cwd, depth + 1));
+      const nested = depth < MAX_NESTING_DEPTH ? nestedPosixTokens(segment, commandIndex, command) : undefined;
+      if (nested) {
+        transferTargets.push(...extractPrivateShellTransferTargets(config, nested, cwd, depth + 1));
         continue;
       }
       const privateSource = firstPrivatePathToken(config, segment, cwd);
-      if (!privateSource) {
-        const unwatchedDestination = redirectionTarget(segment);
-        if (unwatchedDestination) {
-          const markerSource = segment.find((token) => hasPrivatePathReference(config, token, cwd));
-          if (markerSource) {
-            transferTargets.push({
-              filePath: resolveShellPath(config, unwatchedDestination, cwd),
-              sourcePath: resolveShellPath(config, markerSource, cwd),
-              content: ""
-            });
-          }
-        }
+      if (!privateSource)
+        continue;
+      if (namesTargetDirectory(command, segment)) {
+        const operands = segment.slice(commandIndex + 1).filter((token) => !token.startsWith("-"));
+        const publicOperand = operands.find((token) => !hasPrivatePathReference(config, token, cwd));
+        transferTargets.push({
+          filePath: publicOperand ? resolveShellPath(config, publicOperand, cwd) : cwd,
+          sourcePath: matchedPrivateMarkerSource(config, segment, cwd) ?? resolveShellPath(config, privateSource, cwd),
+          content: ""
+        });
         continue;
       }
       if (command === "cp" || command === "mv" || command === "rsync") {
@@ -639,15 +639,9 @@ function createShellPolicyExtractor(descriptor) {
     for (const { tokens: segment, operatorAfter } of shellSegmentsWithOperators(tokens)) {
       const commandIndex = skipShellPrefixes(segment);
       const command = shellCommandName(segment[commandIndex]);
-      if (depth < 4 && (command === "bash" || command === "sh" || command === "zsh")) {
-        const payload = shellPayload(segment, commandIndex);
-        if (payload)
-          transferTargets.push(...extractPipedPrivateShellTransferTargets(config, tokenizeShellCommand(payload), cwd, depth + 1));
-        pipedPrivateSource = operatorAfter === "|" ? pipedPrivateSource : undefined;
-        continue;
-      }
-      if (depth < 4 && command === "eval") {
-        transferTargets.push(...extractPipedPrivateShellTransferTargets(config, segment.slice(commandIndex + 1), cwd, depth + 1));
+      const nested = depth < MAX_NESTING_DEPTH ? nestedPosixTokens(segment, commandIndex, command) : undefined;
+      if (nested) {
+        transferTargets.push(...extractPipedPrivateShellTransferTargets(config, nested, cwd, depth + 1));
         pipedPrivateSource = operatorAfter === "|" ? pipedPrivateSource : undefined;
         continue;
       }
@@ -715,7 +709,7 @@ function createShellPolicyExtractor(descriptor) {
     for (const segment of shellSegments(tokens)) {
       const commandIndex = skipShellPrefixes(segment);
       const verb = dialectVerb(segment[commandIndex]);
-      if (depth < 4 && (verb === "cmd" || verb === "powershell" || verb === "pwsh")) {
+      if (depth < MAX_NESTING_DEPTH && (verb === "cmd" || verb === "powershell" || verb === "pwsh")) {
         const payload = dialectNestedPayloadTokens(segment, commandIndex, verb);
         if (payload)
           targets.push(...extractDialectShellTargets(config, payload, cwd, depth + 1));
@@ -764,7 +758,17 @@ function createShellPolicyExtractor(descriptor) {
     }
     return targets;
   }
-  function extractFailClosedBackstopTargets(config, tokens, cwd) {
+  function writesIntoPrivateRoot(config, verb, segment, commandIndex, command, cwd) {
+    if (!POSIX_DESTINATION_VERBS.has(verb) || FLATTENED_SHELL_SYNTAX.test(command) || namesTargetDirectory(verb, segment))
+      return false;
+    const destination = lastPathToken(segment.slice(commandIndex + 1));
+    if (destination === undefined)
+      return false;
+    const destinationIndex = segment.lastIndexOf(destination);
+    const rest = segment.filter((_token, index) => index !== destinationIndex);
+    return matchedPrivateMarkerSource(config, rest, cwd) === undefined;
+  }
+  function extractFailClosedBackstopTargets(config, command, tokens, cwd) {
     const fallbackDestination = cwd;
     const targets = [];
     for (const segment of shellSegments(tokens)) {
@@ -777,11 +781,8 @@ function createShellPolicyExtractor(descriptor) {
       const sourcePath = matchedPrivateMarkerSource(config, segment, cwd);
       if (!sourcePath)
         continue;
-      if (POSIX_DESTINATION_VERBS.has(verb)) {
-        const destination = lastPathToken(segment.slice(commandIndex + 1));
-        if (destination !== undefined && resolveShellPath(config, destination, cwd) === sourcePath)
-          continue;
-      }
+      if (writesIntoPrivateRoot(config, verb, segment, commandIndex, command, cwd))
+        continue;
       targets.push({
         ...fallbackDestination === sourcePath ? { action: "modify" } : {},
         filePath: fallbackDestination,
@@ -800,7 +801,7 @@ function createShellPolicyExtractor(descriptor) {
     const structured = [...destructiveTargets, ...transferTargets, ...pipedTransferTargets, ...dialectTargets];
     if (structured.length > 0)
       return structured;
-    return extractFailClosedBackstopTargets(config, tokens, context.cwd);
+    return extractFailClosedBackstopTargets(config, context.command, tokens, context.cwd);
   };
 }
 function firstPayloadValue(input, keys) {
@@ -842,33 +843,24 @@ function normalizeToolInvocation(descriptor, input) {
     command
   };
 }
+function contentTarget(config, context, source, keys) {
+  return {
+    filePath: context.filePath,
+    sourcePath: context.sourcePath,
+    content: policyRelevantContent(config, firstStringAlias(source, keys))
+  };
+}
 function extractWriteTarget(config, descriptor, context) {
-  return [
-    {
-      filePath: context.filePath,
-      sourcePath: context.sourcePath,
-      content: policyRelevantContent(config, firstStringAlias(context.toolInput, descriptor.keys.content, ""))
-    }
-  ];
+  return [contentTarget(config, context, context.toolInput, descriptor.keys.content)];
 }
 function extractEditTarget(config, descriptor, context) {
-  return [
-    {
-      filePath: context.filePath,
-      sourcePath: context.sourcePath,
-      content: policyRelevantContent(config, firstStringAlias(context.toolInput, descriptor.keys.editContent, ""))
-    }
-  ];
+  return [contentTarget(config, context, context.toolInput, descriptor.keys.editContent)];
 }
 function extractMultiEditTargets(config, descriptor, context) {
   const edits = Array.isArray(context.toolInput.edits) ? context.toolInput.edits : [];
   return edits.map((edit) => {
     const entry = edit !== null && typeof edit === "object" ? edit : {};
-    return {
-      filePath: context.filePath,
-      sourcePath: context.sourcePath,
-      content: policyRelevantContent(config, firstStringAlias(entry, descriptor.keys.editContent, ""))
-    };
+    return contentTarget(config, context, entry, descriptor.keys.editContent);
   });
 }
 function pushPatchTarget(config, targets, target) {
@@ -919,7 +911,7 @@ function extractPatchTargets(config, patch, cwd) {
   return targets;
 }
 function extractApplyPatchTargets(config, descriptor, context) {
-  const content = typeof context.rawToolInput === "string" ? context.rawToolInput : firstStringAlias(context.toolInput, ["patch", ...descriptor.keys.command], "") ?? JSON.stringify(context.toolInput);
+  const content = typeof context.rawToolInput === "string" ? context.rawToolInput : firstStringAlias(context.toolInput, ["patch", ...descriptor.keys.command]) ?? JSON.stringify(context.toolInput);
   if (!hasPotentialPrivateSourceReference(config, content) && !content.includes("*** Move to:"))
     return [];
   const targets = extractPatchTargets(config, content, context.cwd);
