@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   discoverTestFiles,
   filesForTier,
@@ -13,8 +13,12 @@ import {
 
 const root = resolve(import.meta.dir, "..");
 
-/** Non-hidden directories whose contents are not the repository's own test files. Dot-directories are skipped separately. */
-const NOT_REPO_SOURCE = new Set(["node_modules", "coverage", "dist", "integrations"]);
+/**
+ * The one non-hidden directory whose contents are not the repository's own test
+ * files. Dot-directories are skipped separately, and a fixture test below checks
+ * that `bun test` ignores both.
+ */
+const NOT_REPO_SOURCE = new Set(["node_modules"]);
 
 /**
  * The file-name shapes `bun test` treats as test files, as a regex rather than a
@@ -97,13 +101,13 @@ describe("test tier partition", () => {
     expect(unit).toContain("test/cli-goal.test.ts");
   });
 
-  test("each tier keeps the sorted order of the input and does not depend on discovery order", () => {
+  test("discovery sorts its result and each tier preserves the order it is given", () => {
+    const discovered = discoverTestFiles(root);
+    expect(discovered).toEqual([...discovered].sort());
     const all = oracleTestFiles();
     for (const tier of TEST_TIERS) {
       const forward = filesForTier(tier, all);
-      const reversed = filesForTier(tier, [...all].reverse());
-      expect(reversed).toEqual(forward);
-      expect(forward).toEqual([...forward].sort());
+      expect(filesForTier(tier, [...all].reverse())).toEqual([...forward].reverse());
     }
   });
 
@@ -161,6 +165,40 @@ describe("test tier partition", () => {
       expect(ranByBun).not.toContain("test/plain.ts");
       expect(discoverTestFiles(fixture)).toEqual(shapes.map((shape) => `test/${shape}`).sort());
       expect(ranByBun).toEqual(discoverTestFiles(fixture));
+    } finally {
+      await rm(fixture, { recursive: true, force: true });
+    }
+  });
+
+  test("bun test ignores node_modules and dot-directories, the two places the oracle does not walk", async () => {
+    await mkdir(join(root, ".tmp-tests"), { recursive: true });
+    const fixture = await mkdtemp(join(root, ".tmp-tests", "tier-ignored-"));
+    try {
+      const ignored = [
+        join("node_modules", "pkg", "a.test.ts"),
+        join(".hidden", "b.test.ts"),
+      ];
+      for (const name of ignored) {
+        await mkdir(dirname(join(fixture, name)), { recursive: true });
+        await writeFile(
+          join(fixture, name),
+          `import { test, expect } from "bun:test";\ntest(${JSON.stringify(name)}, () => { expect(1).toBe(1); });\n`,
+        );
+      }
+      const reportPath = join(fixture, "junit.xml");
+      const child = Bun.spawn(
+        [
+          process.execPath,
+          "test",
+          "--pass-with-no-tests",
+          "--reporter=junit",
+          `--reporter-outfile=${reportPath}`,
+        ],
+        { cwd: fixture, stdout: "ignore", stderr: "pipe" },
+      );
+      const [stderr, status] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+      expect(status, stderr).toBe(0);
+      expect(await Bun.file(reportPath).exists()).toBe(false);
     } finally {
       await rm(fixture, { recursive: true, force: true });
     }

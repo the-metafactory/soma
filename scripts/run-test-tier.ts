@@ -63,7 +63,11 @@ export function isIntegrationTest(relativePath: string): boolean {
   );
 }
 
-/** Every test file under `test/`, as sorted repository-relative POSIX paths. */
+/**
+ * Every test file under `test/`, as sorted repository-relative POSIX paths.
+ * Sorting happens here, the single owner of the ordering: a tier keeps the
+ * order of the files it is given, and the caller hands it this sorted list.
+ */
 export function discoverTestFiles(root: string): string[] {
   const found: string[] = [];
   for (const path of new Bun.Glob(TEST_FILE_GLOB).scanSync({ cwd: join(root, "test") })) {
@@ -84,7 +88,7 @@ export function partitionTestFiles(files: readonly string[]): TierPartition {
     if (isIntegrationTest(file)) integration.push(file);
     else unit.push(file);
   }
-  return { unit: unit.sort(), integration: integration.sort() };
+  return { unit, integration };
 }
 
 export function filesForTier(tier: TestTier, files: readonly string[]): string[] {
