@@ -228,6 +228,7 @@ test("Antigravity executor completes only on a successful final result, not on e
     { stdout: failedToolStep(hookDenial) + finalResult(), expected: { kind: "execution.failed", code: "policy-denied" } },
     { stdout: failedToolStep(hookDenial, "y".repeat(40_000)) + finalResult(), expected: { kind: "execution.failed", code: "policy-denied" } },
     { stdout: failedToolStep(hookDenial, "y".repeat(1024 * 1024)) + finalResult(), expected: { kind: "execution.failed", code: "malformed-output" } },
+    { stdout: failedToolStep("file not found", "y".repeat(1024 * 1024)) + finalResult({ finished_reason: "print_timeout" }), expected: { kind: "execution.failed", code: "timeout" } },
     { stdout: failedToolStep("file not found") + finalResult(), expected: { kind: "execution.completed" } },
     { stdout: quotedDenial + finalResult(), expected: { kind: "execution.completed" } },
     { stdout: finalResult({ status: "ERROR", error: "quota" }), expected: { kind: "execution.failed", code: "substrate-exit" } },

@@ -126,14 +126,14 @@ function runFailure({ result, hookDenied, skippedRecord }: RunOutcomeTap): RunFa
   if (hookDenied || (result.denied_actions ?? []).length > 0) {
     return { code: "policy-denied", summary: "Antigravity refused one or more tool actions.", retryable: false };
   }
-  if (skippedRecord) {
-    return { code: "malformed-output", summary: "Antigravity emitted a record too large to check for refused actions.", retryable: false };
-  }
   if (result.finished_reason === "print_timeout") {
     return { code: "timeout", summary: "Antigravity reached its print timeout.", retryable: true };
   }
   if (result.status !== "SUCCESS" || result.finished_reason !== undefined) {
     return { code: "substrate-exit", summary: "Antigravity did not finish successfully.", retryable: false };
+  }
+  if (skippedRecord) {
+    return { code: "malformed-output", summary: "Antigravity emitted a record too large to check for refused actions.", retryable: false };
   }
   return undefined;
 }

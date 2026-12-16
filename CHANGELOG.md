@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The Antigravity executor fails a run when the policy guard blocked one of its
   tool calls. `agy` reports such a run as successful.
+- Processes that clear the same stale work registry lock no longer delete each
+  other's reclaim guard, which made a registry write fail with `ENOENT`.
 
 ## [0.35.0] - 2026-12-16
 
