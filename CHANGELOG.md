@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Processes that clear the same stale work registry lock no longer delete each
+  other's reclaim guard, which made a registry write fail with `ENOENT`.
+
 ## [0.35.0] - 2026-12-16
 
 ### Added
