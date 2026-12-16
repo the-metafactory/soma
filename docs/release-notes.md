@@ -5,6 +5,15 @@ lists every change. The
 [GitHub releases](https://github.com/the-metafactory/soma/releases) carry the
 tags.
 
+## 0.35.2
+
+[0.35.2](https://github.com/the-metafactory/soma/releases/tag/v0.35.2)
+fixes two faults. On Linux, session start and session end could reread every
+Algorithm run, and could miss a run saved just as the scan started.
+`soma doctor` no longer reports two Pi extension files as out of date right
+after an install. The install code and the flows component were also
+restructured.
+
 ## 0.35.1
 
 [0.35.1](https://github.com/the-metafactory/soma/releases/tag/v0.35.1)

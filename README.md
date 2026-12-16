@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.35.1-2A3F6A?labelColor=0E1726" />
+  <img alt="Version" src="https://img.shields.io/badge/version-0.35.2-2A3F6A?labelColor=0E1726" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-2A3F6A?labelColor=0E1726" />
   <img alt="Runs in" src="https://img.shields.io/badge/runs%20in-Codex%20%C2%B7%20Pi.dev%20%C2%B7%20Claude%20Code%20%C2%B7%20Cursor-2A3F6A?labelColor=0E1726" />
 </p>
@@ -30,14 +30,14 @@
 
 ---
 
-## Current release: 0.35.1
+## Current release: 0.35.2
 
-[0.35.1](https://github.com/the-metafactory/soma/releases/tag/v0.35.1)
-fixes three faults. The Antigravity executor now fails a run when the policy
-guard blocked one of its tool calls. Processes that clear the same stale work
-registry lock no longer delete each other's guard, which made a registry write
-fail with `ENOENT`. The prompt check no longer blocks a prompt that asks to
-remove test, environment-variable or React hooks in code.
+[0.35.2](https://github.com/the-metafactory/soma/releases/tag/v0.35.2)
+fixes two faults. On Linux, session start and session end could reread every
+Algorithm run, and could miss a run saved just as the scan started.
+`soma doctor` no longer reports two Pi extension files as out of date right
+after an install. The install code and the flows component were also
+restructured.
 
 Earlier releases are summarized in [docs/release-notes.md](docs/release-notes.md).
 
