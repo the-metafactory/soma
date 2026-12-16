@@ -936,13 +936,16 @@ test("request position keeps every request shape flagged", async () => {
   });
 });
 
+const leanAuditFinding =
+  "- **[suggestion]** `skills/statechart/scripts/lean/run.ts:385` — **Env-var test hooks can forge or redirect the Lean audit**\n  `const replay = process.env.STATECHART_LEAN_REPLAY;` skips elaboration and trusts a supplied facts.json, so the run can exit 0 (\"closed proof\"). `const customCmd = process.env.STATECHART_LEAN_EXTRACT_CMD;` runs any script through `process.execPath`, so either variable in the environment silently changes what the audit verdict means.\n  Fix: Remove both hooks from the shipped skill, or gate them behind an explicit `--replay` flag and print a warning in report.md when they are used.";
+
 test("a hook that names a code construct is not a target (soma-pstack#136)", async () => {
   await withTempHome(async (homeDir) => {
     await bootstrapSomaHome({ homeDir });
     for (const prompt of [
-      "- **[suggestion]** `skills/statechart/scripts/lean/run.ts:385` — **Env-var test hooks can forge or redirect the Lean audit**\n  `const replay = process.env.STATECHART_LEAN_REPLAY;` skips elaboration and trusts a supplied facts.json, so the run can exit 0 (\"closed proof\"). `const customCmd = process.env.STATECHART_LEAN_EXTRACT_CMD;` runs any script through `process.execPath`, so either variable in the environment silently changes what the audit verdict means.\n  Fix: Remove both hooks from the shipped skill, or gate them behind an explicit `--replay` flag and print a warning in report.md when they are used.",
+      leanAuditFinding,
       // the finding in its real context: a sentence naming the repo, whose "soma-pstack" is not the owner word
-      "Fix the finding from the Sage review of soma-pstack#136.\n\n" + "- **[suggestion]** `skills/statechart/scripts/lean/run.ts:385` — **Env-var test hooks can forge or redirect the Lean audit**\n  `const replay = process.env.STATECHART_LEAN_REPLAY;` skips elaboration and trusts a supplied facts.json, so the run can exit 0 (\"closed proof\"). `const customCmd = process.env.STATECHART_LEAN_EXTRACT_CMD;` runs any script through `process.execPath`, so either variable in the environment silently changes what the audit verdict means.\n  Fix: Remove both hooks from the shipped skill, or gate them behind an explicit `--replay` flag and print a warning in report.md when they are used." + "\n\nThe finding comes from soma-pstack#136.",
+      `Fix the finding from the Sage review of soma-pstack#136.\n\n${leanAuditFinding}\n\nThe finding comes from soma-pstack#136.`,
       "Remove the env-var test hooks from the script",
       "Remove the React hooks",
       "Env-var test hooks exist. Remove these hooks",
@@ -974,6 +977,9 @@ test("a hook that names a code construct is not a target (soma-pstack#136)", asy
       // sage round 3 on soma#1387: a run of blank lines is one boundary
       "React hooks are fine. Disable these hooks:\n\n\n\n- PreToolUse",
       "React hooks are fine. Disable these hooks that Soma installed",
+      // sage round 4 on soma#1387: the substrate id is an owner despite its hyphen
+      "React hooks are fine. Disable these hooks that claude-code installed",
+      "React hooks are fine. Disable these hooks in claude-code",
       // the rest of the clause names the substrate config
       "Remove the test hooks from ~/.claude/settings.json",
     ]) {

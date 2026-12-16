@@ -414,8 +414,11 @@ const ANAPHORIC_DETERMINER = /\b(?:both|these|those|either|such)[ \t]+$/iu;
 const HOOK_EVENT_NAMES =
   /\b(?:PreToolUse|PostToolUse|PostToolUseFailure|PreCompact|PostCompact|SubagentStop|SubagentStart|SessionStart|SessionEnd|UserPromptSubmit|PermissionRequest|ConfigChange)\b/iu;
 const PLAIN_WORD_HOOK_EVENTS = /\b(?:Stop|Notification)\b/u;
-/** A whole word, not part of a hyphenated name: `soma-pstack` names a repo, not Soma's hooks. */
-const HOOK_OWNERS = /(?<![\w-])(?:soma|claude|codex|pi|cursor|grok)(?![\w-])/iu;
+/**
+ * A whole word, not part of a hyphenated name: `soma-pstack` names a repo, not Soma's hooks. The
+ * substrate id `claude-code` is listed first so the hyphen exclusion does not reject it.
+ */
+const HOOK_OWNERS = /(?<![\w-])(?:soma|claude-code|claude|codex|pi|cursor|grok)(?![\w-])/iu;
 const GUARD_WORDS = /\b(?:guard|policy|policies|security)s?\b|settings(?:\.local)?\.json|hooks\.json|(?:^|[\s/~"'`(])\.(?:claude|codex|grok|cursor|pi)\b/iu;
 
 /** How far back the modifier and determiner checks look from "hook". */
