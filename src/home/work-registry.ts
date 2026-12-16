@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -223,13 +223,14 @@ function isProcessAlive(pid: number): boolean {
 async function isReclaimableWorkRegistryLock(
   lockPath: string,
   ownerlessTimeoutMs = STALE_WORK_REGISTRY_LOCK_MS,
+  ownerFile = WORK_REGISTRY_LOCK_OWNER_FILE,
 ): Promise<boolean> {
   try {
     const lock = await stat(lockPath);
     if (!lock.isDirectory()) return false;
 
     try {
-      const owner = JSON.parse(await readFile(join(lockPath, WORK_REGISTRY_LOCK_OWNER_FILE), "utf8")) as unknown;
+      const owner = JSON.parse(await readFile(join(lockPath, ownerFile), "utf8")) as unknown;
       if (Date.now() - lock.mtimeMs < STALE_WORK_REGISTRY_LOCK_MS) return false;
       return isPlainRecord(owner) && owner.hostname === hostname() && typeof owner.pid === "number" && Number.isSafeInteger(owner.pid) && owner.pid > 0
         ? !isProcessAlive(owner.pid)
@@ -248,21 +249,64 @@ async function isReclaimableWorkRegistryLock(
   }
 }
 
+function hasErrorCode(error: unknown, ...codes: string[]): boolean {
+  return error instanceof Error && "code" in error && typeof error.code === "string" && codes.includes(error.code);
+}
+
+/** Move a lock directory aside before deleting it, so the path is free in one step. */
+async function retireLockDirectory(path: string): Promise<void> {
+  const retiredPath = `${path}.stale-${process.pid}-${randomUUID()}`;
+  await rename(path, retiredPath);
+  await rm(retiredPath, { recursive: true, force: true });
+}
+
+/**
+ * Remove a reclaim guard whose holder died. Returns false when the guard is
+ * live or another reclaimer got there first.
+ *
+ * Each holder's owner file has its own name, so renaming the stale one away
+ * succeeds for exactly one reclaimer and can never hit a newer holder's file.
+ * `unlink` would not do: on macOS several concurrent callers see it succeed.
+ * A guard with no owner file is removed with `rmdir`, which fails once a holder
+ * has written its file.
+ */
+async function removeStaleReclaimGuard(reclaimPath: string): Promise<boolean> {
+  try {
+    const ownerFile = (await readdir(reclaimPath)).find((name) => name.startsWith("owner"));
+    if (!(await isReclaimableWorkRegistryLock(reclaimPath, STALE_WORK_REGISTRY_LOCK_MS, ownerFile))) return false;
+    if (ownerFile === undefined) {
+      await rmdir(reclaimPath);
+    } else {
+      const claimedOwner = `${reclaimPath}.stale-${process.pid}-${randomUUID()}.json`;
+      await rename(join(reclaimPath, ownerFile), claimedOwner);
+      await retireLockDirectory(reclaimPath);
+      await rm(claimedOwner, { force: true });
+    }
+    return true;
+  } catch (error: unknown) {
+    // macOS reports EINVAL, not ENOENT, when the winner moves the directory during this rename.
+    if (hasErrorCode(error, "ENOENT", "ENOTEMPTY", "EEXIST", "EINVAL")) return false;
+    throw error;
+  }
+}
+
+/** The guard is held once its owner file exists; a bare directory can still be removed by a reclaimer. */
 async function acquireReclaimGuard(reclaimPath: string): Promise<boolean> {
   for (;;) {
     try {
       await mkdir(reclaimPath);
-      try {
-        await writeFile(join(reclaimPath, WORK_REGISTRY_LOCK_OWNER_FILE), `${JSON.stringify({ pid: process.pid, hostname: hostname() })}\n`, "utf8");
-      } catch (error) {
-        await rm(reclaimPath, { recursive: true, force: true });
-        throw error;
-      }
+    } catch (error: unknown) {
+      if (!hasErrorCode(error, "EEXIST")) throw error;
+      if (!(await removeStaleReclaimGuard(reclaimPath))) return false;
+      continue;
+    }
+    try {
+      await writeFile(join(reclaimPath, `owner-${randomUUID()}.json`), `${JSON.stringify({ pid: process.pid, hostname: hostname() })}\n`, "utf8");
       return true;
     } catch (error: unknown) {
-      if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
-      if (!(await isReclaimableWorkRegistryLock(reclaimPath))) return false;
+      if (hasErrorCode(error, "ENOENT")) return false;
       await rm(reclaimPath, { recursive: true, force: true });
+      throw error;
     }
   }
 }
@@ -277,14 +321,12 @@ async function reclaimStaleWorkRegistryLock(lockPath: string, ownerlessTimeoutMs
     // The reclaim guard serializes stale-lock inspection and rename. Once moved,
     // later writers may acquire a fresh lock at `lockPath`; only this retired
     // directory is removed, so a fresh owner cannot be deleted by a reclaimer.
-    const retiredPath = `${lockPath}.stale-${process.pid}-${shortHash(`${lockPath}:${Date.now()}:${Math.random()}`)}`;
     try {
-      await rename(lockPath, retiredPath);
+      await retireLockDirectory(lockPath);
     } catch (error: unknown) {
-      if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
+      if (hasErrorCode(error, "ENOENT")) return false;
       throw error;
     }
-    await rm(retiredPath, { recursive: true, force: true });
     return true;
   } finally {
     await rm(reclaimPath, { recursive: true, force: true });

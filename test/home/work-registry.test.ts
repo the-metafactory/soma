@@ -1,6 +1,6 @@
-import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { expect, test } from "bun:test";
 import {
   listSomaWorkRegistryEntries,
@@ -216,6 +216,31 @@ test("work registry reclaims one stale lock before concurrent upserts", async ()
       ]),
     );
   });
+});
+
+test("work registry reclaims a stale reclaim guard exactly once under contention", async () => {
+  for (let round = 0; round < 20; round += 1) {
+    await withTempHome(async (homeDir) => {
+      const lockPath = `${somaWorkRegistryPaths({ homeDir }).work}.lock`;
+      const stale = new Date(Date.now() - 60_000);
+      for (const path of [lockPath, `${lockPath}.reclaim`]) {
+        await mkdir(path, { recursive: true });
+        await writeFile(join(path, "owner.json"), `${JSON.stringify({ pid: 999_999, hostname: hostname() })}\n`);
+        await utimes(path, stale, stale);
+      }
+      const sessionIds = Array.from({ length: 8 }, (_, index) => `session-${index}`);
+
+      await Promise.all(
+        sessionIds.map((sessionId) =>
+          upsertSomaWorkRegistryEntry({ homeDir, sessionId, sessionName: sessionId, substrate: "codex", workRegistryLockTimeoutMs: 5_000 }),
+        ),
+      );
+
+      const entries = await listSomaWorkRegistryEntries({ homeDir });
+      expect(entries.map((entry) => entry.sessionUUID).sort()).toEqual(sessionIds);
+      expect((await readdir(dirname(lockPath))).filter((name) => name.includes(".lock"))).toEqual([]);
+    });
+  }
 });
 
 test("work registry current-work filenames resist sanitized session id collisions", async () => {
