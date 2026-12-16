@@ -148,7 +148,11 @@ test("extractCodexPolicyTargets flags protected mv sources", () => {
       filePath: "/repo/.codex/memories/soma/private.md",
     },
     {
-      action: "modify",
+      // The egress target is `write`, not `modify`: `modify` runs the
+      // destination path guard only, so a private source moved to a public
+      // destination under an allowed-modify subpath (`.soma/memory`) slipped
+      // through. The source-removal guard is the `modify` target above.
+      action: "write",
       filePath: "/repo/public.md",
       sourcePath: "/repo/.codex/memories/soma/private.md",
     },

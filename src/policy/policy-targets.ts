@@ -369,7 +369,11 @@ function extractPrivateShellTransferTargets(config: SomaPolicyTargetConfig, toke
     const privateSource = sources.find((token) => hasPrivatePathReference(config, token, cwd));
     if (privateSource && destination) {
       targets.push({
-        action: command === "mv" ? "modify" : "write",
+        // Always `write`: the egress check runs the private-source leak test
+        // (destination public + source private), which a `modify` action skips
+        // for the destination path guard alone. The `mv` source-removal guard
+        // is emitted separately by extractDestructiveShellTargets.
+        action: "write",
         filePath: resolveShellPath(config, destination, cwd),
         sourcePath: resolveShellPath(config, privateSource, cwd),
       });
