@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import { installAntigravityHomeProjection, installClaudeCodeHomeProjection, installAnthropicCoworkHomeProjection, installCodexHomeProjection, installCursorHomeProjection, installDshHomeProjection, installGrokHomeProjection, installPiDevHomeProjection, type ClaudeCodeInstallOptions, pruneLegacyVsaSkill, installBundledSkillsIntoHome, installVsaSkillProjection, isUnderOrEqual, reconcileOwnedDir, isGuardedRuntimeSubstrate, prepareRuntimeSource, type RuntimeArtifactTarget, stageRuntimeArtifacts, SomaInstallExecution, type ImplementedUninstallSpec, type LifecycleProjectionSpec, type SubstrateInstallSpec, type UninstallContext, allInstallSpecs, defaultSubstrateHome, installSpecFor, projectSkills, scanRegistrySkills, type InstalledSkill, type SomaInstallOptions, type SomaInstallResult, type UninstallableSkillReport } from "../substrates/index";
+import { installSubstrateHomeProjection, type ClaudeCodeInstallOptions, pruneLegacyVsaSkill, installBundledSkillsIntoHome, installVsaSkillProjection, isUnderOrEqual, reconcileOwnedDir, isGuardedRuntimeSubstrate, prepareRuntimeSource, type RuntimeArtifactTarget, stageRuntimeArtifacts, SomaInstallExecution, type ImplementedUninstallSpec, type LifecycleProjectionSpec, type SubstrateInstallSpec, type UninstallContext, allInstallSpecs, defaultSubstrateHome, installSpecFor, projectSkills, scanRegistrySkills, type InstalledSkill, type SomaInstallOptions, type SomaInstallResult, type UninstallableSkillReport } from "../substrates/index";
 import { type InstallSubstrate } from "../policy/types";
 import { buildSomaStartupContext, runSomaLifecycleAlgorithmUpdated } from "./lifecycle";
 import { SOMA_MEMORY_CATEGORIES } from "../memory/index";
@@ -60,13 +60,6 @@ export function planSomaInstall(
   substrate: InstallSubstrate,
   options: SomaInstallOptions = {},
 ): SomaInstallPlan {
-  return planSomaInstallBase(substrate, options);
-}
-
-function planSomaInstallBase(
-  substrate: InstallSubstrate,
-  options: SomaInstallOptions = {},
-): SomaInstallPlan {
   const spec = installSpecFor(substrate);
   const homes = resolveInstallHomes(substrate, options);
   const workspaceFiles = options.workspace === true ? spec.workspaceProjection?.files : undefined;
@@ -83,6 +76,9 @@ function planSomaInstallBase(
   };
 }
 
+// Deprecated per-substrate planners. Every substrate now dispatches through the
+// generic `planSomaInstall`, so a new adapter needs no entry here. Retained only
+// for existing callers; use `planSomaInstall(substrate, options)` instead.
 export function planSomaForCodexInstall(options: SomaInstallOptions = {}): SomaInstallPlan {
   return planSomaInstall("codex", options);
 }
@@ -92,7 +88,7 @@ export function planSomaForPiDevInstall(options: SomaInstallOptions = {}): SomaI
 }
 
 export function planSomaForClaudeCodeInstall(options: ClaudeCodeInstallOptions = {}): SomaInstallPlan {
-  return planSomaInstallBase("claude-code", options);
+  return planSomaInstall("claude-code", options);
 }
 
 export function planSomaForCursorInstall(options: SomaInstallOptions = {}): SomaInstallPlan {
@@ -167,7 +163,12 @@ export async function prepareSomaInstallSkillContext(
   return { projectionContext, bundledSkillNames };
 }
 
-async function installSomaForSubstrate(
+/**
+ * Install (or reproject) one substrate. Dispatch is through the adapter-owned
+ * install spec and its native projection, so a new substrate needs no entry in
+ * this module.
+ */
+export async function installSoma(
   substrate: InstallSubstrate,
   options: SomaInstallOptions = {},
 ): Promise<SomaInstallResult> {
@@ -256,7 +257,7 @@ async function installSomaForSubstrate(
       bundledSkillNames,
     };
   });
-  let substrateHome = await execution.run("write-home-projection", () => installHomeProjectionFor(substrate, contextWithActiveVsa, projectionOptions));
+  let substrateHome = await execution.run("write-home-projection", () => installSubstrateHomeProjection(substrate, contextWithActiveVsa, projectionOptions));
   execution.record({ substrateHome });
   await execution.run("remove-obsolete-home-files", () => removeObsoleteHomeFiles(spec, substrateHome.rootDir));
   const postProjectionFiles = workspaceOverlay
@@ -436,31 +437,6 @@ async function runPostProjectionSteps(
   return files;
 }
 
-async function installHomeProjectionFor(
-  substrate: InstallSubstrate,
-  context: ProjectionInput,
-  options: { homeDir?: string; somaHome?: string; substrateHome?: string; somaRepoPath: string; codeOnly?: boolean; workspace?: boolean },
-) {
-  switch (substrate) {
-    case "codex":
-      return installCodexHomeProjection(context, options);
-    case "pi-dev":
-      return installPiDevHomeProjection(context, options);
-    case "claude-code":
-      return installClaudeCodeHomeProjection(context, options);
-    case "cursor":
-      return installCursorHomeProjection(context, options);
-    case "grok":
-      return installGrokHomeProjection(context, options);
-    case "dsh":
-      return installDshHomeProjection(context, options);
-    case "antigravity":
-      return installAntigravityHomeProjection(context, options);
-    case "anthropic-cowork":
-      return installAnthropicCoworkHomeProjection(context, options);
-  }
-}
-
 async function writeProjectionFile(root: string, relativePath: string, content: string): Promise<string> {
   const path = join(root, relativePath);
 
@@ -486,12 +462,14 @@ async function installLifecycleProjection(
   return files;
 }
 
-export async function installSomaForCodex(options: SomaInstallOptions = {}): Promise<SomaInstallResult> {
-  return installSomaForSubstrate("codex", options);
+// Deprecated per-substrate installers. Dispatch is generic (`installSoma`), so
+// a new adapter needs no entry here; these stay only for existing callers.
+export function installSomaForCodex(options: SomaInstallOptions = {}): Promise<SomaInstallResult> {
+  return installSoma("codex", options);
 }
 
-export async function installSomaForPiDev(options: SomaInstallOptions = {}): Promise<SomaInstallResult> {
-  return installSomaForSubstrate("pi-dev", options);
+export function installSomaForPiDev(options: SomaInstallOptions = {}): Promise<SomaInstallResult> {
+  return installSoma("pi-dev", options);
 }
 
 /**
@@ -503,12 +481,12 @@ export async function installSomaForPiDev(options: SomaInstallOptions = {}): Pro
  * `~/.claude/settings.json` idempotently. CLAUDE.md composition remains
  * intentionally out of scope.
  */
-export async function installSomaForClaudeCode(options: ClaudeCodeInstallOptions = {}): Promise<SomaInstallResult> {
-  return installSomaForSubstrate("claude-code", options);
+export function installSomaForClaudeCode(options: ClaudeCodeInstallOptions = {}): Promise<SomaInstallResult> {
+  return installSoma("claude-code", options);
 }
 
-export async function installSomaForCursor(options: SomaInstallOptions = {}): Promise<SomaInstallResult> {
-  return installSomaForSubstrate("cursor", options);
+export function installSomaForCursor(options: SomaInstallOptions = {}): Promise<SomaInstallResult> {
+  return installSoma("cursor", options);
 }
 
 /**
@@ -522,33 +500,28 @@ export async function installSomaForCursor(options: SomaInstallOptions = {}): Pr
  * if 8.3 generation is disabled, install fails loudly rather than emit a
  * silently-broken hook command. `soma export grok` shares this constraint.
  */
-export async function installSomaForGrok(options: SomaInstallOptions = {}): Promise<SomaInstallResult> {
-  return installSomaForSubstrate("grok", options);
+export function installSomaForGrok(options: SomaInstallOptions = {}): Promise<SomaInstallResult> {
+  return installSoma("grok", options);
 }
 
-export async function installSomaForAnthropicCowork(options: SomaInstallOptions = {}): Promise<SomaInstallResult> {
-  return installSomaForSubstrate("anthropic-cowork", options);
+export function installSomaForAnthropicCowork(options: SomaInstallOptions = {}): Promise<SomaInstallResult> {
+  return installSoma("anthropic-cowork", options);
 }
 
-export async function installSomaForDsh(options: SomaInstallOptions = {}): Promise<SomaInstallResult> {
-  return installSomaForSubstrate("dsh", options);
+export function installSomaForDsh(options: SomaInstallOptions = {}): Promise<SomaInstallResult> {
+  return installSoma("dsh", options);
 }
 
-export async function installSomaForAntigravity(options: SomaInstallOptions = {}): Promise<SomaInstallResult> {
-  return installSomaForSubstrate("antigravity", options);
+export function installSomaForAntigravity(options: SomaInstallOptions = {}): Promise<SomaInstallResult> {
+  return installSoma("antigravity", options);
 }
 
 /**
- * Uninstall Soma's projection from a Claude Code home (#29). Removes
- * `<substrateHome>/rules/soma/` and `<substrateHome>/skills/VSA/`
- * entirely. Returns the list of paths actually removed (empty when
- * Soma was never installed). Never touches files outside those two
- * directories — by construction, those are the only paths the
- * installer writes.
+ * Uninstall Soma's projection from a substrate home. Dispatch is through the
+ * adapter-owned uninstall spec; a reserved substrate removes nothing.
  */
-type ImplementedUninstallSubstrate = "claude-code" | "cursor" | "grok" | "antigravity" | "anthropic-cowork";
 export interface ImplementedUninstallOptions { homeDir?: string; somaHome?: string; substrateHome?: string }
-export interface ImplementedUninstallResult<S extends ImplementedUninstallSubstrate> {
+export interface ImplementedUninstallResult<S extends InstallSubstrate = InstallSubstrate> {
   substrate: S;
   substrateHome: string;
   removed: string[];
@@ -599,7 +572,7 @@ async function runImplementedUninstall(
   return removed;
 }
 
-async function uninstallSomaForSubstrate<S extends ImplementedUninstallSubstrate>(
+export async function uninstallSoma<S extends InstallSubstrate>(
   substrate: S,
   options: ImplementedUninstallOptions = {},
 ): Promise<ImplementedUninstallResult<S>> {
@@ -612,32 +585,33 @@ async function uninstallSomaForSubstrate<S extends ImplementedUninstallSubstrate
   return { substrate, substrateHome, removed };
 }
 
-export async function uninstallSomaForClaudeCode(
+// Deprecated per-substrate uninstallers; dispatch is generic (`uninstallSoma`).
+export function uninstallSomaForClaudeCode(
   options: UninstallClaudeCodeOptions = {},
 ): Promise<UninstallClaudeCodeResult> {
-  return uninstallSomaForSubstrate("claude-code", options);
+  return uninstallSoma("claude-code", options);
 }
 
-export async function uninstallSomaForCursor(
+export function uninstallSomaForCursor(
   options: UninstallCursorOptions = {},
 ): Promise<UninstallCursorResult> {
-  return uninstallSomaForSubstrate("cursor", options);
+  return uninstallSoma("cursor", options);
 }
 
-export async function uninstallSomaForGrok(
+export function uninstallSomaForGrok(
   options: UninstallGrokOptions = {},
 ): Promise<UninstallGrokResult> {
-  return uninstallSomaForSubstrate("grok", options);
+  return uninstallSoma("grok", options);
 }
 
-export async function uninstallSomaForAntigravity(
+export function uninstallSomaForAntigravity(
   options: UninstallAntigravityOptions = {},
 ): Promise<UninstallAntigravityResult> {
-  return uninstallSomaForSubstrate("antigravity", options);
+  return uninstallSoma("antigravity", options);
 }
 
-export async function uninstallSomaForAnthropicCowork(
+export function uninstallSomaForAnthropicCowork(
   options: UninstallAnthropicCoworkOptions = {},
 ): Promise<UninstallAnthropicCoworkResult> {
-  return uninstallSomaForSubstrate("anthropic-cowork", options);
+  return uninstallSoma("anthropic-cowork", options);
 }

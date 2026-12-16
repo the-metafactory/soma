@@ -2,7 +2,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { DOCTOR_UNSUPPORTED_DRIFT_MESSAGE, diagnoseProjectionDrift, isDoctorSubstrate, inspectRuntimeArtifact, isGuardedRuntimeSubstrate, readRuntimeArtifactState, type SomaDoctorFinding } from "../substrates/index";
-import { installSomaForAntigravity, installSomaForClaudeCode, installSomaForCodex, installSomaForCursor, installSomaForDsh, installSomaForGrok, installSomaForPiDev } from "./install";
+import { installSoma } from "./install";
 import { migrateClaudeSkills, probeClaudeSkillsSource } from "../migrate/index";
 import { bootstrapSomaHome } from "./home-bootstrap";
 import { isFsUtilsEnoent as isEnoent, pathExists } from "../core/index";
@@ -182,25 +182,6 @@ export async function planSomaInit(options: SomaOnboardingOptions & { apply?: bo
   };
 }
 
-async function installForSubstrate(substrate: InitSubstrate, options: { homeDir: string; somaHome: string }) {
-  switch (substrate) {
-    case "codex":
-      return installSomaForCodex(options);
-    case "pi-dev":
-      return installSomaForPiDev(options);
-    case "claude-code":
-      return installSomaForClaudeCode(options);
-    case "cursor":
-      return installSomaForCursor(options);
-    case "grok":
-      return installSomaForGrok(options);
-    case "dsh":
-      return installSomaForDsh(options);
-    case "antigravity":
-      return installSomaForAntigravity(options);
-  }
-}
-
 export async function applySomaInit(options: SomaOnboardingOptions = {}): Promise<SomaInitApplyResult> {
   const plan = await planSomaInit({ ...options, apply: true });
   const steps: SomaInitApplyResult["steps"] = [];
@@ -223,7 +204,7 @@ export async function applySomaInit(options: SomaOnboardingOptions = {}): Promis
       }
       steps.push({ id: step.id, status: "applied", detail: `${result.writtenCount} written` });
     } else if (step.id.startsWith("install-")) {
-      const result = await installForSubstrate(plan.substrate, {
+      const result = await installSoma(plan.substrate, {
         homeDir: plan.homeDir,
         somaHome: plan.somaHome,
       });

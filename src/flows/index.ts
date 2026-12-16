@@ -37,6 +37,7 @@ export { runGoalSweep } from "./goal-sweep";
 export type { GoalSweepDeps } from "./goal-sweep";
 export { bootstrapSomaHome } from "./home-bootstrap";
 export {
+  installSoma,
   installSomaForAnthropicCowork,
   installSomaForAntigravity,
   installSomaForClaudeCode,
@@ -53,6 +54,8 @@ export {
   planSomaForDshInstall,
   planSomaForGrokInstall,
   planSomaForPiDevInstall,
+  planSomaInstall,
+  uninstallSoma,
   uninstallSomaForAnthropicCowork,
   uninstallSomaForAntigravity,
   uninstallSomaForClaudeCode,

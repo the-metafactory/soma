@@ -2,14 +2,7 @@ import { homedir } from "node:os";
 import { basename, join as pathJoin, relative as pathRelative, resolve as pathResolve } from "node:path";
 import {
   cursorWorkspaceSubstrateHome,
-  buildAnthropicCoworkHomeProjection,
-  buildAntigravityHomeProjection,
-  buildClaudeCodeHomeProjection,
-  buildCodexHomeProjection,
-  buildCursorHomeProjection,
-  buildDshHomeProjection,
-  buildGrokHomeProjection,
-  buildPiDevHomeProjection,
+  buildSubstrateHomeProjection,
   type ClaudeCodeInstallOptions,
   projectVsaSkillBundleFiles,
   defaultSubstrateHome,
@@ -21,33 +14,11 @@ import {
   type SomaInstallResult,
 } from "../substrates/index";
 import {
-  installSomaForAnthropicCowork,
-  installSomaForAntigravity,
-  installSomaForClaudeCode,
-  installSomaForCodex,
-  installSomaForCursor,
-  installSomaForDsh,
-  installSomaForGrok,
-  installSomaForPiDev,
-  planSomaForAnthropicCoworkInstall,
-  planSomaForAntigravityInstall,
-  planSomaForClaudeCodeInstall,
-  planSomaForCodexInstall,
-  planSomaForCursorInstall,
-  planSomaForDshInstall,
-  planSomaForGrokInstall,
-  planSomaForPiDevInstall,
-  uninstallSomaForAnthropicCowork,
-  uninstallSomaForAntigravity,
-  uninstallSomaForClaudeCode,
-  uninstallSomaForCursor,
-  uninstallSomaForGrok,
-  type UninstallAnthropicCoworkResult,
-  type UninstallAntigravityResult,
+  installSoma,
+  planSomaInstall,
+  uninstallSoma,
   type UninstallClaudeCodeOptions,
   type UninstallClaudeCodeResult,
-  type UninstallCursorResult,
-  type UninstallGrokResult,
 } from "../flows/index";
 import { invocationCwd } from "../core/index";
 import { loadSomaHome } from "../home/index";
@@ -137,42 +108,6 @@ function lifecycleSubcommandUsage(command: string, options: string): Record<Inst
 interface ProjectionOptions { homeDir?: string; somaHome?: string; substrateHome?: string }
 interface ProjectionFile { path: string; content: string }
 interface UninstallResult { substrateHome: string; removed: string[] }
-
-const installPlanners: Record<InstallSubstrate, (options: SomaInstallOptions) => SomaInstallPlan> = {
-  codex: planSomaForCodexInstall,
-  "pi-dev": planSomaForPiDevInstall,
-  "claude-code": planSomaForClaudeCodeInstall,
-  cursor: planSomaForCursorInstall,
-  grok: planSomaForGrokInstall,
-  dsh: planSomaForDshInstall,
-  antigravity: planSomaForAntigravityInstall,
-  "anthropic-cowork": planSomaForAnthropicCoworkInstall,
-};
-
-const installers: Record<InstallSubstrate, (options: SomaInstallOptions) => Promise<SomaInstallResult>> = {
-  codex: installSomaForCodex,
-  "pi-dev": installSomaForPiDev,
-  "claude-code": installSomaForClaudeCode,
-  cursor: installSomaForCursor,
-  grok: installSomaForGrok,
-  dsh: installSomaForDsh,
-  antigravity: installSomaForAntigravity,
-  "anthropic-cowork": installSomaForAnthropicCowork,
-};
-
-const projectionBuilders: Record<
-  InstallSubstrate,
-  (input: ProjectionInput, options: ProjectionOptions) => readonly ProjectionFile[]
-> = {
-  codex: (input, options) => buildCodexHomeProjection(input, options).bundle.files,
-  "pi-dev": (input, options) => buildPiDevHomeProjection(input, options).bundle.files,
-  "claude-code": (input, options) => buildClaudeCodeHomeProjection(input, options).bundle.files,
-  cursor: (input, options) => buildCursorHomeProjection(input, options).bundle.files,
-  grok: (input, options) => buildGrokHomeProjection(input, options).bundle.files,
-  dsh: (input, options) => buildDshHomeProjection(input, options).bundle.files,
-  antigravity: (input, options) => buildAntigravityHomeProjection(input, options).bundle.files,
-  "anthropic-cowork": (input, options) => buildAnthropicCoworkHomeProjection(input, options).bundle.files,
-};
 
 export const SUBSTRATE_LIFECYCLE_COMMAND_HELP: Record<
   "install" | "uninstall" | "reproject" | "upgrade" | "export" | "daemon",
@@ -581,39 +516,22 @@ function formatUnprojectable(rows: UnprojectableRegistrySkill[]): string {
 
 
 function planInstall(substrate: InstallSubstrate, options: SomaInstallOptions): SomaInstallPlan {
-  return installPlanners[substrate](options);
+  return planSomaInstall(substrate, options);
 }
 
 async function runInstall(substrate: InstallSubstrate, options: SomaInstallOptions, internals: SubstrateLifecycleCliInternals): Promise<SomaInstallResult> {
-  return installers[substrate](internals.runtimeSourceRoot === undefined ? options : { ...options, runtimeSourceRoot: internals.runtimeSourceRoot });
+  return installSoma(substrate, internals.runtimeSourceRoot === undefined ? options : { ...options, runtimeSourceRoot: internals.runtimeSourceRoot });
 }
 
 async function runUninstall(parsed: ParsedUninstallArgs): Promise<string> {
-  if (parsed.substrate === "claude-code") {
-    return formatClaudeUninstallResult(await uninstallSomaForClaudeCode(parsed.options));
-  }
-  if (parsed.substrate === "cursor") {
-    return formatCursorUninstallResult(await uninstallSomaForCursor(parsed.options));
-  }
-  if (parsed.substrate === "grok") {
-    return formatGrokUninstallResult(await uninstallSomaForGrok(parsed.options));
-  }
-  if (parsed.substrate === "antigravity") {
-    return formatAntigravityUninstallResult(await uninstallSomaForAntigravity(parsed.options));
-  }
-  if (parsed.substrate === "anthropic-cowork") {
-    return formatAnthropicCoworkUninstallResult(await uninstallSomaForAnthropicCowork(parsed.options));
-  }
-  // Remaining uninstallers are reserved. The CLI surface exists so
-  // CONTEXT.md's "Lifecycle verbs" table maps one-to-one (#54 AC); the
-  // message derives from the adapter-owned uninstall spec so it stays
-  // accurate as substrates land real uninstallers.
+  // Dispatch is data-driven: the adapter-owned uninstall spec says whether this
+  // substrate has an uninstaller or only a reserved stub, so the CLI needs no
+  // per-substrate branch as substrates land real uninstallers.
   const uninstallSpec = installSpecFor(parsed.substrate).uninstall;
-  const detail =
-    uninstallSpec.kind === "reserved"
-      ? uninstallSpec.reason
-      : "The adapter implements uninstall but the CLI wiring for it has not landed yet.";
-  throw new SomaCliError(`soma uninstall ${parsed.substrate} is not yet implemented. ${detail}`, 1);
+  if (uninstallSpec.kind === "reserved") {
+    throw new SomaCliError(`soma uninstall ${parsed.substrate} is not yet implemented. ${uninstallSpec.reason}`, 1);
+  }
+  return formatUninstallResult(`soma uninstall ${parsed.substrate}`, await uninstallSoma(parsed.substrate, parsed.options));
 }
 
 async function runExport(parsed: ParsedExportArgs): Promise<{ files: { path: string; content: string }[]; out?: string }> {
@@ -687,7 +605,7 @@ function projectionFilesFor(
   input: ProjectionInput,
   options: ProjectionOptions,
 ): readonly ProjectionFile[] {
-  return projectionBuilders[substrate](input, options);
+  return buildSubstrateHomeProjection(substrate, input, options).bundle.files;
 }
 
 function defaultSomaHomePath(homeDir?: string): string {
@@ -795,22 +713,6 @@ export function formatInstallResult(result: SomaInstallResult): string {
 
 export function formatClaudeUninstallResult(result: UninstallClaudeCodeResult): string {
   return formatUninstallResult("soma adopt claude — uninstall", result);
-}
-
-function formatCursorUninstallResult(result: UninstallCursorResult): string {
-  return formatUninstallResult("soma uninstall cursor", result);
-}
-
-function formatGrokUninstallResult(result: UninstallGrokResult): string {
-  return formatUninstallResult("soma uninstall grok", result);
-}
-
-function formatAntigravityUninstallResult(result: UninstallAntigravityResult): string {
-  return formatUninstallResult("soma uninstall antigravity", result);
-}
-
-function formatAnthropicCoworkUninstallResult(result: UninstallAnthropicCoworkResult): string {
-  return formatUninstallResult("soma uninstall anthropic-cowork", result);
 }
 
 function formatUninstallResult(title: string, result: UninstallResult): string {
