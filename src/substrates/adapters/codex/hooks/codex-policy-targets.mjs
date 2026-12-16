@@ -180,37 +180,18 @@ function degluePrivateToken(token) {
 function absoluteProtectedRoots(config) {
   return Array.from(new Set(config.policyMarkers.filter((marker) => isAbsolute(marker)).map((marker) => resolve(marker))));
 }
-function absolutePrivateRoots(config) {
-  return absoluteProtectedRoots(config);
-}
 function lastPathToken(tokens) {
   return [...tokens].reverse().find((token) => token.length > 0 && !token.startsWith("-") && token !== "--");
 }
 function redirectionTarget(tokens) {
   const redirectIndex = tokens.findIndex((token) => token === ">" || token === ">>");
-  if (redirectIndex !== -1)
-    return tokens[redirectIndex + 1];
-  const redirectToken = tokens.find((token) => token.startsWith(">") && token.length > 1);
-  return redirectToken ? redirectToken.replace(/^>+/u, "") : undefined;
+  return redirectIndex === -1 ? undefined : tokens[redirectIndex + 1];
 }
 function isShellOperator(token) {
   return token === "&&" || token === "||" || token === "|" || token === ";";
 }
 function shellSegments(tokens) {
-  const segments = [];
-  let current = [];
-  for (const token of tokens) {
-    if (isShellOperator(token)) {
-      if (current.length > 0)
-        segments.push(current);
-      current = [];
-    } else {
-      current.push(token);
-    }
-  }
-  if (current.length > 0)
-    segments.push(current);
-  return segments;
+  return shellSegmentsWithOperators(tokens).map((segment) => segment.tokens);
 }
 function shellSegmentsWithOperators(tokens) {
   const segments = [];
@@ -482,9 +463,20 @@ function isPowerShellWriteSink(command) {
   return WRITE_SINK_VERBS.has(dialectVerb(command));
 }
 var POSIX_DESTINATION_VERBS = new Set(["cp", "mv", "rsync", "tee"]);
-var FLATTENED_SHELL_SYNTAX = /[<`\n]|\$\(|(?<!&)&(?!&)/u;
+function isLiteralShellCommand(command) {
+  const unquoted = command.replace(/(?<=^|\s)(?:"([^"]*)"|'([^']*)')(?=$|[\s;|])/gu, "$1$2").replace(/\$HOME(?=\/)|\$\{HOME\}(?=\/)/gu, "");
+  return !/[^\p{L}\p{M}\p{N}_\s./~:=+,@%>|;&-]|[\r\n]|(?<!&)&(?!&)/u.test(unquoted);
+}
+var TARGET_DIRECTORY_FLAG = /^(?:-[A-Za-z]*t(.*)|--t[a-z-]*(?:=(.*))?)$/u;
 function namesTargetDirectory(verb, segment) {
-  return (verb === "cp" || verb === "mv") && segment.some((token) => /^(?:-[A-Za-z]*t|--t)/u.test(token));
+  return (verb === "cp" || verb === "mv") && segment.some((token) => TARGET_DIRECTORY_FLAG.test(token));
+}
+function targetDirectoryOperands(tokens) {
+  return tokens.flatMap((token) => {
+    const flag = TARGET_DIRECTORY_FLAG.exec(token);
+    const operand = flag ? captureGroup(flag, 1) ?? captureGroup(flag, 2) ?? "" : token;
+    return operand === "" || operand.startsWith("-") ? [] : [operand];
+  });
 }
 function dialectNestedPayloadTokens(segment, commandIndex, verb) {
   if (verb === "cmd") {
@@ -589,8 +581,7 @@ function createShellPolicyExtractor(descriptor) {
       if (!privateSource)
         continue;
       if (namesTargetDirectory(command, segment)) {
-        const operands = segment.slice(commandIndex + 1).filter((token) => !token.startsWith("-"));
-        const publicOperand = operands.find((token) => !hasPrivatePathReference(config, token, cwd));
+        const publicOperand = targetDirectoryOperands(segment.slice(commandIndex + 1)).find((token) => !hasPrivatePathReference(config, token, cwd));
         transferTargets.push({
           filePath: publicOperand ? resolveShellPath(config, publicOperand, cwd) : cwd,
           sourcePath: matchedPrivateMarkerSource(config, segment, cwd) ?? resolveShellPath(config, privateSource, cwd),
@@ -670,7 +661,7 @@ function createShellPolicyExtractor(descriptor) {
       if (deglued !== null)
         candidates.push(deglued);
     }
-    const roots = absolutePrivateRoots(config);
+    const roots = absoluteProtectedRoots(config);
     const resolvableToken = candidates.find((token) => hasPrivatePathReference(config, token, cwd) && roots.some((root) => isUnderRoot(resolveShellPath(config, token, cwd), root)));
     if (resolvableToken)
       return resolveShellPath(config, resolvableToken, cwd);
@@ -757,7 +748,7 @@ function createShellPolicyExtractor(descriptor) {
     return targets;
   }
   function writesIntoPrivateRoot(config, verb, segment, commandIndex, command, cwd) {
-    if (!POSIX_DESTINATION_VERBS.has(verb) || FLATTENED_SHELL_SYNTAX.test(command) || namesTargetDirectory(verb, segment))
+    if (!POSIX_DESTINATION_VERBS.has(verb) || !isLiteralShellCommand(command) || namesTargetDirectory(verb, segment))
       return false;
     const destination = lastPathToken(segment.slice(commandIndex + 1));
     if (destination === undefined)

@@ -386,19 +386,13 @@ function absoluteProtectedRoots(config: ShellPolicyTargetConfig): string[] {
   return Array.from(new Set(config.policyMarkers.filter((marker) => isAbsolute(marker)).map((marker) => resolve(marker))));
 }
 
-function absolutePrivateRoots(config: ShellPolicyTargetConfig): string[] {
-  return absoluteProtectedRoots(config);
-}
-
 function lastPathToken(tokens: readonly string[]): string | undefined {
   return [...tokens].reverse().find((token) => token.length > 0 && !token.startsWith("-") && token !== "--");
 }
 
 function redirectionTarget(tokens: readonly string[]): string | undefined {
   const redirectIndex = tokens.findIndex((token) => token === ">" || token === ">>");
-  if (redirectIndex !== -1) return tokens[redirectIndex + 1];
-  const redirectToken = tokens.find((token) => token.startsWith(">") && token.length > 1);
-  return redirectToken ? redirectToken.replace(/^>+/u, "") : undefined;
+  return redirectIndex === -1 ? undefined : tokens[redirectIndex + 1];
 }
 
 function isShellOperator(token: string): boolean {
@@ -406,18 +400,7 @@ function isShellOperator(token: string): boolean {
 }
 
 function shellSegments(tokens: readonly string[]): string[][] {
-  const segments: string[][] = [];
-  let current: string[] = [];
-  for (const token of tokens) {
-    if (isShellOperator(token)) {
-      if (current.length > 0) segments.push(current);
-      current = [];
-    } else {
-      current.push(token);
-    }
-  }
-  if (current.length > 0) segments.push(current);
-  return segments;
+  return shellSegmentsWithOperators(tokens).map((segment) => segment.tokens);
 }
 
 function shellSegmentsWithOperators(tokens: readonly string[]): { tokens: string[]; operatorAfter?: string }[] {
@@ -742,15 +725,31 @@ function isPowerShellWriteSink(command: string | undefined): boolean {
 const POSIX_DESTINATION_VERBS: ReadonlySet<string> = new Set(["cp", "mv", "rsync", "tee"]);
 
 /**
- * Syntax the tokenizer flattens: input redirects, command substitution, a
- * newline or a lone `&`. With any of these the last token of a segment need not
- * be the verb's final argument.
+ * Whether the shell passes a command's words on exactly as the tokenizer sees
+ * them: plain words, whole-word quotes, `$HOME`, and the separators the
+ * segmenter knows. Expansion, substitution, escapes, partial quotes, comments,
+ * input redirects, newlines and a lone `&` can all add, hide or reorder
+ * arguments.
  */
-const FLATTENED_SHELL_SYNTAX = /[<`\n]|\$\(|(?<!&)&(?!&)/u;
+function isLiteralShellCommand(command: string): boolean {
+  const unquoted = command.replace(/(?<=^|\s)(?:"([^"]*)"|'([^']*)')(?=$|[\s;|])/gu, "$1$2").replace(/\$HOME(?=\/)|\$\{HOME\}(?=\/)/gu, "");
+  return !/[^\p{L}\p{M}\p{N}_\s./~:=+,@%>|;&-]|[\r\n]|(?<!&)&(?!&)/u.test(unquoted);
+}
+
+const TARGET_DIRECTORY_FLAG = /^(?:-[A-Za-z]*t(.*)|--t[a-z-]*(?:=(.*))?)$/u;
 
 /** `cp`/`mv` with `-t DIR` (alone, clustered or glued) or `--target-directory`, which GNU lets callers abbreviate. */
 function namesTargetDirectory(verb: string, segment: readonly string[]): boolean {
-  return (verb === "cp" || verb === "mv") && segment.some((token) => /^(?:-[A-Za-z]*t|--t)/u.test(token));
+  return (verb === "cp" || verb === "mv") && segment.some((token) => TARGET_DIRECTORY_FLAG.test(token));
+}
+
+/** Every path a target-directory transfer names, including a directory glued to its flag. */
+function targetDirectoryOperands(tokens: readonly string[]): string[] {
+  return tokens.flatMap((token) => {
+    const flag = TARGET_DIRECTORY_FLAG.exec(token);
+    const operand = flag ? (captureGroup(flag, 1) ?? captureGroup(flag, 2) ?? "") : token;
+    return operand === "" || operand.startsWith("-") ? [] : [operand];
+  });
 }
 
 /** `cmd /c <...>`, `powershell -Command <...>`, `pwsh -c <...>` payloads. */
@@ -878,8 +877,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
       if (!privateSource) continue;
 
       if (namesTargetDirectory(command, segment)) {
-        const operands = segment.slice(commandIndex + 1).filter((token) => !token.startsWith("-"));
-        const publicOperand = operands.find((token) => !hasPrivatePathReference(config, token, cwd));
+        const publicOperand = targetDirectoryOperands(segment.slice(commandIndex + 1)).find((token) => !hasPrivatePathReference(config, token, cwd));
         transferTargets.push({
           filePath: publicOperand ? resolveShellPath(config, publicOperand, cwd) : cwd,
           sourcePath: matchedPrivateMarkerSource(config, segment, cwd) ?? resolveShellPath(config, privateSource, cwd),
@@ -989,7 +987,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
 
     // 1. A candidate that RESOLVES under an absolute protected (marker) root —
     //    the most precise, enforceable source.
-    const roots = absolutePrivateRoots(config);
+    const roots = absoluteProtectedRoots(config);
     const resolvableToken = candidates.find(
       (token) => hasPrivatePathReference(config, token, cwd) && roots.some((root) => isUnderRoot(resolveShellPath(config, token, cwd), root)),
     );
@@ -1152,7 +1150,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
     command: string,
     cwd: string,
   ): boolean {
-    if (!POSIX_DESTINATION_VERBS.has(verb) || FLATTENED_SHELL_SYNTAX.test(command) || namesTargetDirectory(verb, segment)) return false;
+    if (!POSIX_DESTINATION_VERBS.has(verb) || !isLiteralShellCommand(command) || namesTargetDirectory(verb, segment)) return false;
     const destination = lastPathToken(segment.slice(commandIndex + 1));
     if (destination === undefined) return false;
     const destinationIndex = segment.lastIndexOf(destination);
