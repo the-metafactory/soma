@@ -7,11 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-16
+
 ### Added
 
+- Antigravity is a substrate. `soma install antigravity` projects the Soma
+  plugin and linked skills into `~/.gemini/config/`, with a policy guard that
+  denies when it fails, mode and prompt hooks, and session lifecycle hooks.
+  `--workspace` writes a project overlay to `.agents/`. An executor and an
+  inference backend can run `agy`. (#1397, #1399, #1400)
 - `soma memory report [--out <path>]` writes one self-contained, read-only HTML
   page over the memory home: overview counts, audit probes and writes per month,
   durable notes, session and action digests, and the consolidate dry run.
+  (#1384)
+- The Claude Code prompt hook fires a matching memory intention once. (#1390)
+- `bun run ablation verify` checks a file or member directory against the
+  scored text. (#1375, #1376)
+
+### Changed
+
+- The session-end fallback digest writes an outcome record. (#1389, #1391)
+- `soma graph add` refuses a build node filed in a repository other than the
+  one its brief names, and `soma graph audit` reports open ones. (#1341)
+- `soma skill check` lets nested sub-skills inherit `depends_on.tools` from
+  the nearest ancestor skill. (#1382)
+- The ablation runner defaults to three repeats and reports a gate verdict.
+  (#1375)
+
+### Fixed
+
+- The ablation judge transcript attributes tool calls to the subagent that
+  made them. (#1381)
 
 ## [0.34.0] - 2026-12-12
 
@@ -1831,7 +1857,9 @@ but never tagged or published (registry latest was still 0.8.5).
 
 See git history. 0.1.x predates this changelog and was iterated rapidly during the initial ISA + adapter bootstrap. The 0.2.0 entry above marks the first stable surface.
 
-[Unreleased]: https://github.com/the-metafactory/soma/compare/v0.33.0...HEAD
+[Unreleased]: https://github.com/the-metafactory/soma/compare/v0.35.0...HEAD
+[0.35.0]: https://github.com/the-metafactory/soma/compare/v0.34.0...v0.35.0
+[0.34.0]: https://github.com/the-metafactory/soma/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/the-metafactory/soma/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/the-metafactory/soma/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/the-metafactory/soma/compare/v0.30.0...v0.31.0
