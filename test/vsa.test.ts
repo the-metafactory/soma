@@ -1,9 +1,9 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { bootstrapSomaHome } from "../src/flows/onboarding/index";
-import { checkCompleteness, getActiveVsa, getCriteria, getGoal, listAvailableTiers, listVsas, readVsa, recordVsaDecision, scaffoldVsa, setActiveVsa, writeVsa } from "../src/vsa/index";
+import { checkCompleteness, getActiveVsa, getCriteria, getGoal, listAvailableTiers, listVsas, readVsa, readVsaRecordedFields, recordVsaDecision, scaffoldVsa, setActiveVsa, writeVsa } from "../src/vsa/index";
 import { somaMemoryEventsPath } from "../src/events/index";
 // Path helpers are intentionally internal (#34 Sage round-2 finding) —
 // tests import them directly from the implementation module.
@@ -269,5 +269,24 @@ test("recordVsaDecision appends to Decisions section and updates timestamp", asy
     expect(isa.frontmatter.updated).toBe("2026-05-17T10:00:00.000Z");
     const decisions = isa.sections.find((s) => s.name === "Decisions");
     expect(decisions?.content).toContain("Chose path A");
+  });
+});
+
+test("CRLF preserves VSA metadata and sections across readers and round trips", async () => {
+  await withSomaHome(async (homeDir) => {
+    const lf = "---\ntask: sample\neffort: E4\nphase: verify\nupdated: 2026-09-20T12:00:00Z\n---\n## Goal\nKeep evidence.\n";
+    const raw = lf.replaceAll("\n", "\r\n");
+    const options = { homeDir };
+    const file = vsaPath(join(homeDir, ".soma"), "sample");
+    await writeFile(file, raw);
+    const expected = parseVsa(lf, file);
+    expect(expected.frontmatter.effort).toBe("E4");
+    for (const result of [parseVsa(raw, file), await readVsa("sample", options)]) {
+      expect(result).toEqual(expected);
+      expect(serializeVsa(result)).toBe(raw);
+    }
+    expect(await readVsaRecordedFields("sample", options)).toMatchObject({
+      phase: "verify", updated: "2026-09-20T12:00:00Z",
+    });
   });
 });

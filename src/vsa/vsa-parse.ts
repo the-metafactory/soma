@@ -68,7 +68,7 @@ export interface VsaRecordedFields {
 
 /** The fields a measurement needs, exactly as recorded: nothing defaulted to the present. */
 export function parseVsaRecordedFields(markdown: string): VsaRecordedFields {
-  const yaml = parseYamlObject(splitFrontmatter(markdown.replace(/\r\n/g, "\n")).frontmatterRaw);
+  const yaml = parseYamlObject(splitFrontmatter(markdown).frontmatterRaw);
   return {
     ...(typeof yaml.serves === "string" ? { serves: yaml.serves } : {}),
     phase: coercePhase(yaml.phase),
@@ -123,7 +123,8 @@ interface FrontmatterSplit {
   body: string;
 }
 
-function splitFrontmatter(markdown: string): FrontmatterSplit {
+function splitFrontmatter(input: string): FrontmatterSplit {
+  const markdown = input.replaceAll("\r\n", "\n");
   if (!markdown.startsWith("---\n")) {
     return { frontmatterRaw: "", body: markdown };
   }
