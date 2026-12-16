@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.35.0-2A3F6A?labelColor=0E1726" />
+  <img alt="Version" src="https://img.shields.io/badge/version-0.35.1-2A3F6A?labelColor=0E1726" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-2A3F6A?labelColor=0E1726" />
   <img alt="Runs in" src="https://img.shields.io/badge/runs%20in-Codex%20%C2%B7%20Pi.dev%20%C2%B7%20Claude%20Code%20%C2%B7%20Cursor-2A3F6A?labelColor=0E1726" />
 </p>
@@ -30,16 +30,14 @@
 
 ---
 
-## Current release: 0.35.0
+## Current release: 0.35.1
 
-[0.35.0](https://github.com/the-metafactory/soma/releases/tag/v0.35.0)
-adds Google Antigravity as a substrate. Run
-`soma install antigravity --apply` to project Soma into `~/.gemini/config/`
-with linked skills, a fail-closed policy guard and lifecycle hooks. Add
-`--workspace` for a project overlay in `.agents/`, and review it before you
-commit it. The [Antigravity guide](docs/antigravity-substrate.md) lists the limits.
-`soma memory report` writes a private, read-only HTML page over the memory
-home. Keep that file out of shared locations.
+[0.35.1](https://github.com/the-metafactory/soma/releases/tag/v0.35.1)
+fixes three faults. The Antigravity executor now fails a run when the policy
+guard blocked one of its tool calls. Processes that clear the same stale work
+registry lock no longer delete each other's guard, which made a registry write
+fail with `ENOENT`. The prompt check no longer blocks a prompt that asks to
+remove test, environment-variable or React hooks in code.
 
 Earlier releases are summarized in [docs/release-notes.md](docs/release-notes.md).
 
