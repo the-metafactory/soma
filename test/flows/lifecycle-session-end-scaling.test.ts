@@ -125,7 +125,8 @@ for (const historySize of [8, 256]) {
       await Promise.all(Array.from({ length: historySize }, (_, index) =>
         writeAlgorithmRun(fixture(`history-${index}`), { somaHome }),
       ));
-      await Bun.sleep(10);
+      // Runs written just before a scan are read again, so let the history age.
+      await Bun.sleep(50);
       await runSomaLifecycleSessionEnd({ somaHome, timestamp });
       await writeAlgorithmRun(fixture("new-run"), { somaHome });
 

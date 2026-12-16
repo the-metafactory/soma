@@ -301,10 +301,18 @@ export async function listAlgorithmRunSummaries(options: AlgorithmStoreOptions =
 }
 
 /**
+ * File times can be earlier than a clock read made before the write: Linux
+ * stamps them from a clock that advances once per tick, at most 10 ms. Allow
+ * two ticks.
+ */
+const FILE_TIME_LAG_MS = 20;
+
+/**
  * Reconcile the work index with the run directory using mtime and ctime.
  * Unchanged runs reuse cached summaries; new or changed files are loaded.
  * A missing or legacy index falls back to the authoritative full scan.
- * Use scan start, since a run can change before the index write finishes.
+ * Use scan start, since a run can change before the index write finishes, less
+ * the file-time lag, so a run written just after the scan started is loaded.
  */
 export async function listIndexedAlgorithmRunSummaries(options: AlgorithmStoreOptions = {}): Promise<AlgorithmRunSummary[]> {
   const runsDir = resolveAlgorithmRunsDir(options);
@@ -323,13 +331,13 @@ export async function listIndexedAlgorithmRunSummaries(options: AlgorithmStoreOp
       // eslint-disable-next-line @typescript-eslint/return-await -- awaiting here would route this call's rejection into the catch below and change the error path
       return listAlgorithmRunSummaries(options);
     }
-    const scanStartedMs = typeof parsed.scanStartedAt === "string" ? Date.parse(parsed.scanStartedAt) : NaN;
-    if (!Number.isFinite(scanStartedMs) || BigInt(scanStartedMs) * 1_000_000n > after.mtimeNs) {
+    const indexedMs = typeof parsed.scanStartedAt === "string" ? Date.parse(parsed.scanStartedAt) - FILE_TIME_LAG_MS : NaN;
+    if (!Number.isFinite(indexedMs) || BigInt(indexedMs) * 1_000_000n > after.mtimeNs) {
       // eslint-disable-next-line @typescript-eslint/return-await -- awaiting here would route this call's rejection into the catch below and change the error path
       return listAlgorithmRunSummaries(options);
     }
     cached = parsed.runs;
-    indexedAt = BigInt(scanStartedMs) * 1_000_000n;
+    indexedAt = BigInt(indexedMs) * 1_000_000n;
   } catch {
     return listAlgorithmRunSummaries(options);
   }

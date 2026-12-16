@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On Linux, session start and session end no longer reread every Algorithm run
+  when the work index was written in the same clock tick as its scan. A run saved
+  in that tick is no longer missed. (#1409)
 - `soma doctor` no longer reports two Pi extension files as out of date right
   after an install.
 
