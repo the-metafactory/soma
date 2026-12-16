@@ -1,7 +1,8 @@
 import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "bun:test";
+import * as fs from "node:fs/promises";
+import { expect, spyOn, test } from "bun:test";
 import { bootstrapSomaHome } from "../../src/flows/home-bootstrap";
 import { buildSomaStartupContext, writeAlgorithmWorkIndex } from "../../src/flows/lifecycle";
 import { createAlgorithmRun, listAlgorithmRunSummaries, writeAlgorithmRun } from "../../src/algorithm/index";
@@ -102,6 +103,75 @@ test("session startup sees a run changed during work-index construction", async 
   } finally {
     await rm(homeDir, { recursive: true, force: true });
   }
+});
+
+// Linux stamps files from a clock that lags the one behind `scanStartedAt`.
+// Moving `scanStartedAt` later than one file's time reproduces that lag on
+// every platform. A lagging run is also changed after the index was built.
+async function withIndexedRun(
+  { lagMs, laggingFile }: { lagMs: number; laggingFile: "index" | "run" },
+  fn: (context: { somaHome: string; runPath: string }) => Promise<void>,
+): Promise<void> {
+  const somaHome = await mkdtemp(join(tmpdir(), "soma-index-file-time-lag-"));
+  try {
+    const run = createAlgorithmRun({
+      id: "lagging-run",
+      prompt: "Lag fixture",
+      intent: "Compare file times with the scan start",
+      currentState: "Active",
+      goal: "Indexed goal",
+      criteria: [{ id: "C1", text: "The summary is current" }],
+    });
+    const { path: runPath } = await writeAlgorithmRun(run, { somaHome });
+    await Bun.sleep(50);
+    const { path: indexPath, index } = await writeAlgorithmWorkIndex({ somaHome });
+    let laggingMs: number;
+    let indexMs: number;
+    if (laggingFile === "run") {
+      await writeAlgorithmRun({ ...run, updatedAt: "2026-10-03T00:00:00.000Z" }, { somaHome });
+      laggingMs = (await stat(runPath)).mtimeMs;
+      indexMs = laggingMs + 1000;
+    } else {
+      laggingMs = (await stat(indexPath)).mtimeMs;
+      indexMs = laggingMs;
+    }
+    const scanStartedAt = new Date(Math.ceil(laggingMs) + lagMs).toISOString();
+    await writeFile(indexPath, JSON.stringify({ ...index, scanStartedAt }), "utf8");
+    await utimes(indexPath, new Date(indexMs), new Date(indexMs));
+    await fn({ somaHome, runPath });
+  } finally {
+    await rm(somaHome, { recursive: true, force: true });
+  }
+}
+
+async function listWithReadPaths(somaHome: string) {
+  const reads = spyOn(fs, "readFile");
+  try {
+    const summaries = await listIndexedAlgorithmRunSummaries({ somaHome });
+    return { summaries, readPaths: reads.mock.calls.map(([path]) => path) };
+  } finally {
+    reads.mockRestore();
+  }
+}
+
+test("a work index stamped one clock tick before its scan start is still used", async () => {
+  await withIndexedRun({ lagMs: 8, laggingFile: "index" }, async ({ somaHome, runPath }) => {
+    const { summaries, readPaths } = await listWithReadPaths(somaHome);
+    expect(summaries.map((summary) => summary.path)).toEqual([runPath]);
+    expect(readPaths).not.toContain(runPath);
+  });
+});
+
+test("a work index that claims a scan start well after its own write is not trusted", async () => {
+  await withIndexedRun({ lagMs: 1000, laggingFile: "index" }, async ({ somaHome, runPath }) => {
+    expect((await listWithReadPaths(somaHome)).readPaths).toContain(runPath);
+  });
+});
+
+test("a run stamped one clock tick before the scan start is read again", async () => {
+  await withIndexedRun({ lagMs: 8, laggingFile: "run" }, async ({ somaHome }) => {
+    expect((await listIndexedAlgorithmRunSummaries({ somaHome }))[0]?.updatedAt).toBe("2026-10-03T00:00:00.000Z");
+  });
 });
 
 test("session startup reports a run-directory read failure", async () => {
