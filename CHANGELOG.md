@@ -7,12 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.35.1] - 2026-12-16
+
+### Changed
+
+- The orienteer skill carries the MIT notice for the work it was adapted from.
+  (#1408)
+
 ### Fixed
 
 - The Antigravity executor fails a run when the policy guard blocked one of its
-  tool calls. `agy` reports such a run as successful.
+  tool calls. `agy` reports such a run as successful. An otherwise successful
+  run with an output record over 1 MiB also fails, because that record cannot be
+  checked. (#1404)
 - Processes that clear the same stale work registry lock no longer delete each
-  other's reclaim guard, which made a registry write fail with `ENOENT`.
+  other's reclaim guard, which made a registry write fail with `ENOENT`. (#1405)
+- The runtime policy no longer denies a prompt that asks to remove hooks in
+  code, such as test, environment-variable or React hooks. (#1387)
 
 ## [0.35.0] - 2026-12-16
 
@@ -1864,7 +1875,8 @@ but never tagged or published (registry latest was still 0.8.5).
 
 See git history. 0.1.x predates this changelog and was iterated rapidly during the initial ISA + adapter bootstrap. The 0.2.0 entry above marks the first stable surface.
 
-[Unreleased]: https://github.com/the-metafactory/soma/compare/v0.35.0...HEAD
+[Unreleased]: https://github.com/the-metafactory/soma/compare/v0.35.1...HEAD
+[0.35.1]: https://github.com/the-metafactory/soma/compare/v0.35.0...v0.35.1
 [0.35.0]: https://github.com/the-metafactory/soma/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/the-metafactory/soma/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/the-metafactory/soma/compare/v0.32.0...v0.33.0

@@ -5,6 +5,15 @@ lists every change. The
 [GitHub releases](https://github.com/the-metafactory/soma/releases) carry the
 tags.
 
+## 0.35.1
+
+[0.35.1](https://github.com/the-metafactory/soma/releases/tag/v0.35.1)
+fixes three faults. The Antigravity executor now fails a run when the policy
+guard blocked one of its tool calls. Processes that clear the same stale work
+registry lock no longer delete each other's guard, which made a registry write
+fail with `ENOENT`. The prompt check no longer blocks a prompt that asks to
+remove test, environment-variable or React hooks in code.
+
 ## 0.35.0
 
 [0.35.0](https://github.com/the-metafactory/soma/releases/tag/v0.35.0)
