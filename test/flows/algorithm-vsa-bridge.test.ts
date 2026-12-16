@@ -2,16 +2,16 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { bootstrapSomaHome } from "../../src/flows/home-bootstrap";
+import { bootstrapSomaHome } from "../../src/flows/onboarding/home-bootstrap";
 import {
   markVsaVerifiedFromCriteria,
   recordAlgorithmVsaChange,
   recordAlgorithmVsaDecision,
   suggestVsaAtObserve,
-} from "../../src/flows/algorithm-vsa-bridge";
+} from "../../src/flows/lifecycle/algorithm-vsa-bridge";
 import { readVsa, scaffoldVsa, setActiveVsa, writeVsa } from "../../src/vsa/index";
 import { somaMemoryEventsPath } from "../../src/events/index";
-import { _resetSuggestSessionForTests } from "../../src/flows/algorithm-vsa-bridge";
+import { _resetSuggestSessionForTests } from "../../src/flows/lifecycle/algorithm-vsa-bridge";
 import { updateCriterion } from "../../src/vsa/index";
 
 async function withSomaHome<T>(fn: (homeDir: string) => Promise<T>): Promise<T> {
@@ -195,10 +195,10 @@ test("suggestVsaAtObserve honors SOMA_NO_HINTS env var", async () => {
 
 test("AC-5: no requireVsaAtObserve export exists", () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const idx = require("../../src/flows/index") as Record<string, unknown>;
+  const idx = require("../../src/flows/lifecycle/index") as Record<string, unknown>;
   expect(idx.requireVsaAtObserve).toBeUndefined();
   // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const bridge = require("../../src/flows/algorithm-vsa-bridge") as Record<string, unknown>;
+  const bridge = require("../../src/flows/lifecycle/algorithm-vsa-bridge") as Record<string, unknown>;
   expect(bridge.requireVsaAtObserve).toBeUndefined();
 });
 

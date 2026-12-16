@@ -1,25 +1,25 @@
 import { mkdir, open, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, join, normalize, relative, isAbsolute } from "node:path";
-import { listAlgorithmRuns } from "../algorithm/algorithm-store";
-import { redactSomaFeedbackText } from "./feedback";
-import type { SomaMemoryEvent } from "../events/index";
+import { listAlgorithmRuns } from "../../algorithm/algorithm-store";
+import { redactSomaFeedbackText } from "../lifecycle/index";
+import type { SomaMemoryEvent } from "../../events/index";
 import type { ErrataAnswerKind, ErrataCluster, ErrataClusterEvent, ErrataClusterKey, ErrataEvent, ErrataInput, ErrataPassedBy, ErrataRecord } from "./types";
-import type { AlgorithmRun } from "../algorithm/types";
-import { parseTelemetryEventLine, somaMemoryEventsPath, streamEventLines } from "../events/index";
-import { hashJudgmentInput, isEnoent, readJudgments, recordJudgment, type JudgmentRecord } from "../core/index";
-import { loadSomaConfig } from "../home/index";
-import { GITHUB_DOTCOM, parseProposal, parseRemoteUrl, proposalFrontMatterSchema, runCommand } from "../graph/index";
-import { type ProposalKind } from "../core/index";
-import { serializeMemoryNote, toNoteIdSlug } from "../memory/index";
-import type { SomaMemoryNote } from "../memory/types";
+import type { AlgorithmRun } from "../../algorithm/types";
+import { parseTelemetryEventLine, somaMemoryEventsPath, streamEventLines } from "../../events/index";
+import { hashJudgmentInput, isEnoent, readJudgments, recordJudgment, type JudgmentRecord } from "../../core/index";
+import { loadSomaConfig } from "../../home/index";
+import { GITHUB_DOTCOM, parseProposal, parseRemoteUrl, proposalFrontMatterSchema, runCommand } from "../../graph/index";
+import { type ProposalKind } from "../../core/index";
+import { serializeMemoryNote, toNoteIdSlug } from "../../memory/index";
+import type { SomaMemoryNote } from "../../memory/types";
 import {
   classifyErrataMemoryRuleWithClaude, classifyErrataProposalWithClaude, classifyErrataThemeWithClaude, classifyErrataWithClaude,
   validateErrataMemoryRule, validateErrataProposal, validateErrataTheme, validateErrataVerdict,
   type ErrataMemoryRuleInput, type ErrataMemoryRuleVerdict, type ErrataProposalInput, type ErrataProposalVerdict, type ErrataThemeInput, type ErrataThemeVerdict, type ErrataTriageVerdict,
 } from "./errata-classifier";
-import { publishRunFinished, type RunFinishedInput, type RunFinishedResult, type RunLedgerDeps } from "./run-ledger";
-import { localDate } from "./workdays";
+import { publishRunFinished, type RunFinishedInput, type RunFinishedResult, type RunLedgerDeps } from "../goals/index";
+import { localDate } from "../goals/index";
 
 function stringField(data: Record<string, unknown>, key: string, allowEmpty = false): string {
   const value = data[key];

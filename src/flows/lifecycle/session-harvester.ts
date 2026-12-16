@@ -2,11 +2,11 @@ import { createReadStream } from "node:fs";
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { streamEventLines } from "../events/index";
-import { listSomaWorkRegistryEntries, type SomaCurrentWorkPointer, type SomaWorkRegistryEntry } from "../home/index";
-import { isoTimestamp, pathsForLearningOptions, safeFileToken } from "../tools/index";
-import { transcriptContentToText } from "../tools/index";
-import type { HarvestOptions, HarvestedLearning } from "../tools/learning/index";
+import { streamEventLines } from "../../events/index";
+import { listSomaWorkRegistryEntries, type SomaCurrentWorkPointer, type SomaWorkRegistryEntry } from "../../home/index";
+import { isoTimestamp, pathsForLearningOptions, safeFileToken } from "../../tools/index";
+import { transcriptContentToText } from "../../tools/index";
+import type { HarvestOptions, HarvestedLearning } from "../../tools/learning/index";
 
 const CORRECTION_PATTERNS = [/actually,?\s+/i, /wait,?\s+/i, /no,?\s+i meant/i, /let me clarify/i, /you misunderstood/i];
 const ERROR_PATTERNS = [/error:/i, /failed:/i, /exception:/i, /stderr:/i, /command failed/i, /permission denied/i, /not found/i];

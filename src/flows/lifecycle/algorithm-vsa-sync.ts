@@ -20,7 +20,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { resolveSubstrateSessionEnv } from "../substrates/adapters/session-env";
+import { resolveSubstrateSessionEnv } from "../../substrates/adapters/session-env";
 import {
   advanceAlgorithmRun,
   createAlgorithmRun,
@@ -35,19 +35,19 @@ import {
   setAlgorithmPlan,
   verifyAlgorithmCriterion,
   type AlgorithmSessionEnv,
-} from "../algorithm/algorithm";
+} from "../../algorithm/algorithm";
 import {
   registerSomaHomeAlgorithmCapabilities,
   selectAlgorithmCapability,
-} from "../algorithm/algorithm-capabilities";
-import { readAlgorithmRunById, writeAlgorithmRun } from "../algorithm/algorithm-store";
-import { datePrefixSlug } from "../core/index";
-import { getRunPhase } from "../algorithm/algorithm-lifecycle";
-import { getCriteria, getDecisions, getGoal, isClosedCriterion, parseVsa, serializeVsa, type VerificationStateArtifact, type Checkpoint } from "../vsa/index";
+} from "../../algorithm/algorithm-capabilities";
+import { readAlgorithmRunById, writeAlgorithmRun } from "../../algorithm/algorithm-store";
+import { datePrefixSlug } from "../../core/index";
+import { getRunPhase } from "../../algorithm/algorithm-lifecycle";
+import { getCriteria, getDecisions, getGoal, isClosedCriterion, parseVsa, serializeVsa, type VerificationStateArtifact, type Checkpoint } from "../../vsa/index";
 import { _promoteAlgorithmRunMemoryWithCallback } from "./memory-promotion";
 import type { PromotionLessonFields } from "./types";
-import type { AlgorithmPhase, SubstrateId } from "../core/types";
-import type { AlgorithmPlanStep, AlgorithmRun } from "../algorithm/types";
+import type { AlgorithmPhase, SubstrateId } from "../../core/types";
+import type { AlgorithmPlanStep, AlgorithmRun } from "../../algorithm/types";
 
 export interface SyncAlgorithmRunFromVsaOptions extends Partial<PromotionLessonFields> {
   /** Absolute path to the VSA markdown file. */

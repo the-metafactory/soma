@@ -2,7 +2,8 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { bootstrapSomaHome, buildLearningReadback, runSomaLifecycleSessionStart } from "../src/flows/index";
+import { bootstrapSomaHome } from "../src/flows/onboarding/index";
+import { buildLearningReadback, runSomaLifecycleSessionStart } from "../src/flows/lifecycle/index";
 import { createAlgorithmRun, recordAlgorithmMetaReflection } from "../src/algorithm/algorithm";
 import { writeAlgorithmRun } from "../src/algorithm/algorithm-store";
 

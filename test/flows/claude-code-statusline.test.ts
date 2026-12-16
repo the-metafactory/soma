@@ -13,7 +13,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { planSomaForClaudeCodeInstall, uninstallSomaForClaudeCode } from "../../src/flows/install";
+import { planSomaForClaudeCodeInstall, uninstallSomaForClaudeCode } from "../../src/flows/onboarding/install";
 import { STUB_RUNTIME_SOURCE } from "../fixtures/stub-runtime";
 import { installSomaForClaudeCode } from "../fixtures/shared-runtime";
 

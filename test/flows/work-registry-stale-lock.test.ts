@@ -4,7 +4,7 @@ import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, test } from "bun:test";
-import { bootstrapSomaHome } from "../../src/flows/home-bootstrap";
+import { bootstrapSomaHome } from "../../src/flows/onboarding/home-bootstrap";
 import { somaWorkRegistryPaths, upsertSomaWorkRegistryEntry } from "../../src/home/index";
 
 const execFileAsync = promisify(execFile);

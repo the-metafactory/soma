@@ -5,7 +5,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { hostname, tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { afterAll, expect, test } from "bun:test";
-import { bootstrapSomaHome, installSoma, planSomaForAnthropicCoworkInstall, planSomaForCodexInstall, planSomaForPiDevInstall, planSomaInstall, uninstallSoma, uninstallSomaForAnthropicCowork } from "../src/flows/index";
+import { bootstrapSomaHome, installSoma, planSomaForAnthropicCoworkInstall, planSomaForCodexInstall, planSomaForPiDevInstall, planSomaInstall, uninstallSoma, uninstallSomaForAnthropicCowork } from "../src/flows/onboarding/index";
 import { SomaInstallError, type SomaInstallOptions } from "../src/substrates/index";
 import { somaWorkRegistryPaths } from "../src/home/index";
 import { codexInstallSpec, configureCodexAgentsImport } from "../src/substrates/adapters/codex/install";

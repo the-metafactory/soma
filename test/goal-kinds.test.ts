@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { parseGoalArgs, runGoalCli } from "../src/cli/goal";
 import { runSomaCli } from "../src/cli";
-import { feedKind } from "../src/flows/goal-kinds/feed";
-import { queueKind } from "../src/flows/goal-kinds/queue";
-import { outlineKind } from "../src/flows/goal-kinds/outline";
-import { announceKind } from "../src/flows/goal-kinds/announce";
-import { goalKinds, listGoalKinds } from "../src/flows/goal-kinds/registry";
+import { feedKind } from "../src/flows/goals/goal-kinds/feed";
+import { queueKind } from "../src/flows/goals/goal-kinds/queue";
+import { outlineKind } from "../src/flows/goals/goal-kinds/outline";
+import { announceKind } from "../src/flows/goals/goal-kinds/announce";
+import { goalKinds, listGoalKinds } from "../src/flows/goals/goal-kinds/registry";
 
 const params = { goal: "G5", url: "<resource:blog>", window_days: 7, min: 1 };
 const outline = { goal: "G5", tana_tag: "capture", drafts_dir: "/private/open drafts", days: 7 };

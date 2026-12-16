@@ -3,14 +3,14 @@ import { lstat, mkdir, open, readdir, readFile, unlink } from "node:fs/promises"
 import { join } from "node:path";
 import { stringify } from "yaml";
 import { z } from "zod";
-import { isEnoent } from "../core";
+import { isEnoent } from "../../core/index";
 import { goalKinds, listGoalKinds } from "./goal-kinds/registry";
 import { goalInfrastructure, listGoalInfrastructure } from "./goal-kinds/infrastructure";
 import { goalBaselineSchema, type GoalBaseline, type GoalBaselineDeps, type GoalBaselineReader, type GoalKind } from "./goal-kinds/types";
-import { loadGoalResources, loadSomaProfile, resolveGoalResource, type GoalResource } from "../home/index";
-import { inference, type InferenceBackend } from "../tools/inference";
-import { createAutoInferenceBackend } from "../tools/index";
-import type { GoalRecord } from "../goal-records";
+import { loadGoalResources, loadSomaProfile, resolveGoalResource, type GoalResource } from "../../home/index";
+import { inference, type InferenceBackend } from "../../tools/inference/index";
+import { createAutoInferenceBackend } from "../../tools/index";
+import type { GoalRecord } from "../../goal-records";
 
 const DAY_MS = 86_400_000;
 const RESOURCE_REF = /^<resource:([a-z][a-z0-9_-]*)>$/;

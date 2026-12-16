@@ -1,8 +1,8 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { streamEventRecords } from "../events/index";
-import { appendSomaMemoryEvent, somaMemoryEventsPath } from "../events/index";
-import type { SomaMemoryEvent } from "../events/index";
+import { streamEventRecords } from "../../events/index";
+import { appendSomaMemoryEvent, somaMemoryEventsPath } from "../../events/index";
+import type { SomaMemoryEvent } from "../../events/index";
 import type { SomaResultCaptureOptions, SomaResultCaptureResult, SomaResultEventKind, SomaResultMemoryEvent, SomaResultSearchOptions, SomaResultSearchResult } from "./types";
 import { SOMA_RESULT_EVENT_KINDS } from "./types";
 

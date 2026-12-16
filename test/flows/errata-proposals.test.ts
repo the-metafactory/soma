@@ -6,14 +6,14 @@ import { createHash } from "node:crypto";
 import {
   errataClusterSlug, proposeFromCluster, readErrataLandingRegistry, runErrataTriage,
   type ErrataProposalDeps, type ErrataTriageDeps,
-} from "../../src/flows/errata";
-import { proposalQuotesComplaint, type ErrataMemoryRuleVerdict, type ErrataProposalInput, type ErrataProposalVerdict } from "../../src/flows/errata-classifier";
+} from "../../src/flows/errata/errata";
+import { proposalQuotesComplaint, type ErrataMemoryRuleVerdict, type ErrataProposalInput, type ErrataProposalVerdict } from "../../src/flows/errata/errata-classifier";
 import { parseMemoryNote } from "../../src/memory/index";
 import { proposalNodeSpec, readProposalFile } from "../../src/graph/index";
-import { publishRunFinished, runLedgerSpoolPath } from "../../src/flows/run-ledger";
+import { publishRunFinished, runLedgerSpoolPath } from "../../src/flows/goals/run-ledger";
 import { loadSomaConfig } from "../../src/home/index";
 import type { ExecutionRunFinishedEvent } from "@the-metafactory/myelin";
-import type { ErrataCluster, ErrataEvent, ErrataPassedBy, ErrataRecord } from "../../src/flows/types";
+import type { ErrataCluster, ErrataEvent, ErrataPassedBy, ErrataRecord } from "../../src/flows/errata/types";
 import type { SomaMemoryEvent } from "../../src/events/index";
 
 const homes: string[] = [];

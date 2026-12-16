@@ -14,9 +14,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "bun:test";
-import { bootstrapSomaHome } from "../../src/flows/home-bootstrap";
+import { bootstrapSomaHome } from "../../src/flows/onboarding/home-bootstrap";
 import { createAlgorithmRun, writeAlgorithmRun } from "../../src/algorithm/index";
-import { planSomaForClaudeCodeInstall, uninstallSomaForClaudeCode } from "../../src/flows/install";
+import { planSomaForClaudeCodeInstall, uninstallSomaForClaudeCode } from "../../src/flows/onboarding/install";
 import { STUB_RUNTIME_SOURCE } from "../fixtures/stub-runtime";
 import { installSomaForClaudeCode } from "../fixtures/shared-runtime";
 

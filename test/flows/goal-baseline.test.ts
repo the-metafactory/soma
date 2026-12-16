@@ -3,9 +3,9 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { queueKind, queueParams } from "../../src/flows/goal-kinds/queue";
-import { rateKind, rateParams } from "../../src/flows/goal-kinds/rate";
-import { feedKind, feedParams } from "../../src/flows/goal-kinds/feed";
+import { queueKind, queueParams } from "../../src/flows/goals/goal-kinds/queue";
+import { rateKind, rateParams } from "../../src/flows/goals/goal-kinds/rate";
+import { feedKind, feedParams } from "../../src/flows/goals/goal-kinds/feed";
 
 const roots: string[] = [];
 afterEach(async () => {

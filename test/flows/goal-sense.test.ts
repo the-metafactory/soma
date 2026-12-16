@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { validateExecutionRunFinished, type ExecutionRunFinishedEvent } from "@the-metafactory/myelin";
-import { FEED_FETCH_TIMEOUT_MS, FEED_MAX_BYTES, FEED_MAX_REDIRECTS, runFeedSensor, scanFeed, type FeedFetch, type FeedSensorDeps, type FeedSensorOptions } from "../../src/flows/goal-sense";
-import { buildRunFinishedEnvelope, type RunLedgerEnv } from "../../src/flows/run-ledger";
+import { FEED_FETCH_TIMEOUT_MS, FEED_MAX_BYTES, FEED_MAX_REDIRECTS, runFeedSensor, scanFeed, type FeedFetch, type FeedSensorDeps, type FeedSensorOptions } from "../../src/flows/goals/goal-sense";
+import { buildRunFinishedEnvelope, type RunLedgerEnv } from "../../src/flows/goals/run-ledger";
 
 // `soma goal sense feed` (node #838): count one feed's items in a rolling
 // window and publish the goal's state through the run ledger (soma#786 D3–D5).

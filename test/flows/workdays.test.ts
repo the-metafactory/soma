@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { localDate, workdayWindowStart } from "../../src/flows/workdays";
+import { localDate, workdayWindowStart } from "../../src/flows/goals/workdays";
 
 const ZURICH = "Europe/Zurich";
 

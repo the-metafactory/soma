@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "bun:test";
-import { bootstrapSomaHome } from "../src/flows/index";
+import { bootstrapSomaHome } from "../src/flows/onboarding/index";
 import { checkSomaPolicy } from "../src/policy/policy-audit";
 import { evaluateSomaPolicy } from "../src/policy/index";
 import { somaMemoryEventsPath } from "../src/events/index";

@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, test } from "bun:test";
-import { bootstrapSomaHome, planSomaForClaudeCodeInstall, uninstallSomaForClaudeCode } from "../src/flows/index";
+import { bootstrapSomaHome, planSomaForClaudeCodeInstall, uninstallSomaForClaudeCode } from "../src/flows/onboarding/index";
 import { projectClaudeCodeHome } from "../src/substrates/index";
 import { scaffoldVsa, setActiveVsa } from "../src/vsa/index";
 import { unpatchClaudeCodeModeClassifierSettings } from "../src/substrates/adapters/claude-code/hooks";

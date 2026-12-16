@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, expect, test } from "bun:test";
-import { bootstrapSomaHome } from "../src/flows/index";
+import { bootstrapSomaHome } from "../src/flows/onboarding/index";
 import { inspectRuntimePolicy, runtimePolicyTraceRoot } from "../src/policy/runtime-policy";
 import type { InferenceBackend, InferenceRequest } from "../src/tools/index";
 import { runSomaCli } from "../src/cli";

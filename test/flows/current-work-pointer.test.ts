@@ -3,10 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { portableProjectionInput } from "../fixtures";
-import { bootstrapSomaHome } from "../../src/flows/home-bootstrap";
+import { bootstrapSomaHome } from "../../src/flows/onboarding/home-bootstrap";
 import { projectPiDevHome } from "../../src/substrates/index";
 import { readSomaWorkRegistry, somaWorkRegistryPaths, upsertSomaCurrentWorkPointer } from "../../src/home/index";
-import { runSomaLifecycleSessionEnd, runSomaLifecycleSessionStart } from "../../src/flows/lifecycle";
+import { runSomaLifecycleSessionEnd, runSomaLifecycleSessionStart } from "../../src/flows/lifecycle/lifecycle";
 
 async function withTempSomaHome<T>(fn: (homeDir: string, somaHome: string) => Promise<T>): Promise<T> {
   const homeDir = await mkdtemp(join(tmpdir(), "soma-current-work-"));

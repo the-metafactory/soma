@@ -2,12 +2,12 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { isEnoent } from "../core/index";
+import { isEnoent } from "../../core/index";
 import { readFeed, type FeedFetch, type FeedItem } from "./goal-sense";
 import { appendShareDrafts, markdownBlock, zurichIsoWeek } from "./goal-outline";
 import { publishRunFinished, type RunFinishedPublisher, type RunFinishedResult, type RunLedgerEnv } from "./run-ledger";
-import { inference } from "../tools/inference";
-import { createClaudeCodeBackend } from "../tools/index";
+import { inference } from "../../tools/inference/index";
+import { createClaudeCodeBackend } from "../../tools/index";
 
 export const ANNOUNCE_INFERENCE_TIMEOUT_MS = 30_000;
 

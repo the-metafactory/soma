@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { bootstrapSomaHome } from "../src/flows/index";
+import { bootstrapSomaHome } from "../src/flows/onboarding/index";
 import { loadSomaHome } from "../src/home/index";
 import { projectAnthropicCoworkHome } from "../src/substrates/adapters/anthropic-cowork";
 import { projectAntigravity } from "../src/substrates/adapters/antigravity/adapter";

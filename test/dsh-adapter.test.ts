@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "bun:test";
 import { dshAdapter, projectDsh, projectDshHome } from "../src/substrates/index";
-import { installSomaForDsh, planSomaForDshInstall } from "../src/flows/index";
+import { installSomaForDsh, planSomaForDshInstall } from "../src/flows/onboarding/index";
 import { dshMemoryIndexFile } from "../src/substrates/adapters/dsh/adapter";
 import { DSH_AGENTS_BLOCK_BEGIN, DSH_AGENTS_BLOCK_END, removeDshAgentsBlock } from "../src/substrates/adapters/dsh/config-patch";
 import { DSH_HOME_FILES, dshInstallSpec } from "../src/substrates/adapters/dsh/install";

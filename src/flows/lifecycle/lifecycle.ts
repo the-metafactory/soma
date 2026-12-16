@@ -3,28 +3,29 @@ import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { listAlgorithmRunSummaries, listIndexedAlgorithmRunSummaries, readAlgorithmRunById, writeAlgorithmRun } from "../algorithm/algorithm-store";
-import { isEnoent } from "../core/index";
-import { appendAlgorithmProvenance } from "../algorithm/algorithm-provenance";
+import { listAlgorithmRunSummaries, listIndexedAlgorithmRunSummaries, readAlgorithmRunById, writeAlgorithmRun } from "../../algorithm/algorithm-store";
+import { isEnoent } from "../../core/index";
+import { appendAlgorithmProvenance } from "../../algorithm/algorithm-provenance";
 import { buildLearningReadback } from "./learning-readback";
-import { appendSomaMemoryEvent } from "../events/index";
+import { appendSomaMemoryEvent } from "../../events/index";
 import { reprojectSubstrateMemoryProjection } from "./memory-projection-reproject";
-import { repairProjectedArtifacts, type SomaLifecycleOptions } from "../substrates/index";
-import { getProjectionRepairProvider, getSessionEndTranscriptHandler } from "../home/lifecycle-registry";
-import { loadSomaProfile, normalizeSomaWorkRegistryArtifacts, upsertSomaCurrentWorkPointer } from "../home/index";
-import { SECTION_NAME_MAP, getCriteria, getGoal } from "../vsa/index";
-import { getRunPhase } from "../algorithm/algorithm-lifecycle";
+import { repairProjectedArtifacts } from "../../substrates/projection-self-repair";
+import type { SomaLifecycleOptions } from "../../substrates/types";
+import { getProjectionRepairProvider, getSessionEndTranscriptHandler } from "../../home/lifecycle-registry";
+import { loadSomaProfile, normalizeSomaWorkRegistryArtifacts, upsertSomaCurrentWorkPointer } from "../../home/index";
+import { SECTION_NAME_MAP, getCriteria, getGoal } from "../../vsa/index";
+import { getRunPhase } from "../../algorithm/algorithm-lifecycle";
 import {
   applyVsaUpdate,
   checkCompleteness,
   getActiveVsa,
   readVsa,
   type VsaUpdateEntry,
-} from "../vsa/index";
-import type { SubstrateId } from "../core/types";
+} from "../../vsa/index";
+import type { SubstrateId } from "../../core/types";
 import type { AlgorithmWorkIndex, VsaUpdatePayload, SomaLifecycleResult, SomaStartupContext } from "./types";
-import type { AlgorithmRun, AlgorithmRunSummary } from "../algorithm/types";
-import type { VerificationStateArtifact } from "../vsa/index";
+import type { AlgorithmRun, AlgorithmRunSummary } from "../../algorithm/types";
+import type { VerificationStateArtifact } from "../../vsa/index";
 
 const execFileAsync = promisify(execFile);
 

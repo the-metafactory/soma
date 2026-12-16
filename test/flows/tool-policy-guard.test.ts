@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { bootstrapSomaHome } from "../../src/flows/home-bootstrap";
+import { bootstrapSomaHome } from "../../src/flows/onboarding/home-bootstrap";
 import { evaluateToolCallPolicyGuard } from "../../src/policy/index";
 
 async function withHome<T>(fn: (ctx: { homeDir: string; somaHome: string }) => Promise<T>): Promise<T> {

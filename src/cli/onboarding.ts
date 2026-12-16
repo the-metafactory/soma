@@ -1,13 +1,7 @@
-import { installSoma, planSomaInstall, uninstallSoma, type UninstallClaudeCodeOptions } from "../flows/index";
+import { installSoma, planSomaInstall, uninstallSoma, type UninstallClaudeCodeOptions } from "../flows/onboarding/index";
 import { DOCTOR_SUPPORTED_SUBSTRATES, DOCTOR_UNSUPPORTED_SUBSTRATE_MESSAGE, isDoctorSubstrate, type SomaInstallOptions } from "../substrates/index";
-import {
-  ANTHROPIC_COWORK_INIT_UNSUPPORTED_MESSAGE,
-  PAI_MIGRATION_REMOVED_NOTICE,
-  applySomaInit,
-  diagnoseSomaDoctor,
-  planSomaInit,
-} from "../flows/index";
-import type { SomaDoctorDiagnosis, SomaInitPlan, SomaOnboardingOptions } from "../flows/types";
+import { ANTHROPIC_COWORK_INIT_UNSUPPORTED_MESSAGE, PAI_MIGRATION_REMOVED_NOTICE, applySomaInit, diagnoseSomaDoctor, planSomaInit } from "../flows/onboarding/index";
+import type { SomaDoctorDiagnosis, SomaInitPlan, SomaOnboardingOptions } from "../flows/onboarding/index";
 import {
   formatClaudeUninstallResult,
   formatInstallResult,

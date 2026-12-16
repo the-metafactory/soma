@@ -9,7 +9,7 @@ import {
   RUN_KINDS,
   RUN_OUTCOMES,
   type RunFinishedInput,
-} from "../src/flows/run-ledger";
+} from "../src/flows/goals/run-ledger";
 
 const homes: string[] = [];
 

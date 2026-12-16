@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { validateExecutionRunFinished, type ExecutionRunFinishedEvent } from "@the-metafactory/myelin";
 import { parseGoalArgs, runGoalCli } from "../src/cli/goal";
 import { SomaCliError } from "../src/cli/errors";
-import { runQueueSensor, type QueueSensorDeps } from "../src/flows/goal-sense-queue";
-import { buildRunFinishedEnvelope } from "../src/flows/run-ledger";
+import { runQueueSensor, type QueueSensorDeps } from "../src/flows/goals/goal-sense-queue";
+import { buildRunFinishedEnvelope } from "../src/flows/goals/run-ledger";
 
 const roots: string[] = [];
 afterEach(async () => {

@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { migrateVsaStorageDir } from "../../src/flows/home-migration";
-import { bootstrapSomaHome } from "../../src/flows/home-bootstrap";
+import { migrateVsaStorageDir } from "../../src/flows/onboarding/home-migration";
+import { bootstrapSomaHome } from "../../src/flows/onboarding/home-bootstrap";
 import { vsaDir } from "../../src/vsa/index";
 
 async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {

@@ -13,17 +13,11 @@ import {
   type SomaInstallOptions,
   type SomaInstallResult,
 } from "../substrates/index";
-import {
-  installSoma,
-  planSomaInstall,
-  uninstallSoma,
-  type UninstallClaudeCodeOptions,
-  type UninstallClaudeCodeResult,
-} from "../flows/index";
+import { installSoma, planSomaInstall, uninstallSoma, type UninstallClaudeCodeOptions, type UninstallClaudeCodeResult } from "../flows/onboarding/index";
 import { invocationCwd } from "../core/index";
 import { loadSomaHome } from "../home/index";
 import { SHIPPED_SUBSTRATES, type ShippedSubstrate } from "../policy/types";
-import type { SomaInstallPlan } from "../flows/types";
+import type { SomaInstallPlan } from "../flows/onboarding/index";
 import { type ProjectionInput } from "../home/types";
 import { type InstallSubstrate } from "../policy/types";
 import { SomaCliError } from "./errors";

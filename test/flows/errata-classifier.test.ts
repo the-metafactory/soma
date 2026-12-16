@@ -3,9 +3,9 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { appendSomaMemoryEvent } from "../../src/events/index";
-import { readErrata } from "../../src/flows/errata";
+import { readErrata } from "../../src/flows/errata/errata";
 import { readJudgments } from "../../src/core/index";
-import { ERRATA_TRIAGE_MODEL } from "../../src/flows/errata-classifier";
+import { ERRATA_TRIAGE_MODEL } from "../../src/flows/errata/errata-classifier";
 
 const homes: string[] = [];
 afterEach(async () => { await Promise.all(homes.splice(0).map((path) => rm(path, { recursive: true, force: true }))); });

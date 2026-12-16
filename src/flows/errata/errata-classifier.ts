@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { PROPOSAL_KINDS, type ProposalKind } from "../core/index";
+import { PROPOSAL_KINDS, type ProposalKind } from "../../core/index";
 
 export const ERRATA_TRIAGE_MODEL = "claude-sonnet-5-5";
 export const ERRATA_TRIAGE_SCHEMA = {

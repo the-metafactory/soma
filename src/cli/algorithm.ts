@@ -45,7 +45,7 @@ import { getRunPhase } from "../algorithm/algorithm-lifecycle";
 import { renderAlgorithmRun } from "../algorithm/algorithm-render";
 import { readOption } from "./parse-utils";
 import { parseSubstrate } from "./substrate";
-import type { RunLedgerDeps, RunOutcome } from "../flows/index";
+import type { RunLedgerDeps, RunOutcome } from "../flows/goals/index";
 import { resolveSubstrateSessionEnv } from "../substrates/adapters/session-env";
 import { ALGORITHM_REFERENCE_VERDICTS } from "../algorithm/types";
 import type { AlgorithmEffortTier, AlgorithmPhase, EvidenceKind, SubstrateId } from "../core/types";
@@ -961,7 +961,7 @@ export async function updateAndReportAlgorithmRun(
   // The funnel never throws.
   const outcome = finishedOutcome(run, written.run);
   if (outcome !== undefined) {
-    const { publishRunFinished } = await import("../flows/index");
+    const { publishRunFinished } = await import("../flows/goals/index");
     await publishRunFinished(
       {
         kind: "algorithm",
@@ -981,7 +981,7 @@ export async function updateAndReportAlgorithmRun(
     );
   }
 
-  const { runSomaLifecycleAlgorithmUpdated } = await import("../flows/index");
+  const { runSomaLifecycleAlgorithmUpdated } = await import("../flows/lifecycle/index");
   await runSomaLifecycleAlgorithmUpdated({
     homeDir: options.homeDir,
     somaHome: options.somaHome,
@@ -1076,7 +1076,7 @@ export async function runAlgorithmCli(
       homeDir: options.homeDir,
       somaHome: options.somaHome,
     });
-    const { runSomaLifecycleAlgorithmUpdated } = await import("../flows/index");
+    const { runSomaLifecycleAlgorithmUpdated } = await import("../flows/lifecycle/index");
     await runSomaLifecycleAlgorithmUpdated({
       homeDir: options.homeDir,
       somaHome: options.somaHome,
@@ -1332,7 +1332,7 @@ export async function runAlgorithmCli(
   if (parsed.action === "sync-from-isa") {
     if (!options.vsaPath) throw new Error("--isa is required.");
     if (!options.substrate) throw new Error("--substrate is required.");
-    const { syncAlgorithmRunFromVsa, formatSyncResult } = await import("../flows/index");
+    const { syncAlgorithmRunFromVsa, formatSyncResult } = await import("../flows/lifecycle/index");
     const result = await syncAlgorithmRunFromVsa({
       vsaPath: options.vsaPath,
       substrate: options.substrate,

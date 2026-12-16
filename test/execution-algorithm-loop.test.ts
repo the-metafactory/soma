@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { createAlgorithmRun } from "../src/algorithm/algorithm";
 import { MockSubstrateExecutor } from "../src/execution/index";
 import { recordAlgorithmLoopIterationResult } from "../src/algorithm/index";
-import { SubstrateExecutionAlgorithmLoopExecutor } from "../src/flows/index";
+import { SubstrateExecutionAlgorithmLoopExecutor } from "../src/flows/lifecycle/index";
 
 const timestamp = "2026-07-11T09:00:00.000Z";
 

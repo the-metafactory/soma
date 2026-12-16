@@ -2,9 +2,9 @@ import { expect, test } from "bun:test";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { errataLedgerPath, measureErrataLanded, readErrataLanded } from "../../src/flows/errata";
+import { errataLedgerPath, measureErrataLanded, readErrataLanded } from "../../src/flows/errata/errata";
 import { somaMemoryEventsPath } from "../../src/events/index";
-import type { ErrataClusterKey, ErrataEvent } from "../../src/flows/types";
+import type { ErrataClusterKey, ErrataEvent } from "../../src/flows/errata/types";
 import type { SomaMemoryEvent } from "../../src/events/index";
 
 const ref = "errata-artifact-src-a-g1";

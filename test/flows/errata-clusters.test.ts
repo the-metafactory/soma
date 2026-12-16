@@ -2,10 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appendErrata, clusterErrata, dropErrata, errataLedgerPath, readErrata, readErrataClusters, type ErrataClusterDeps } from "../../src/flows/errata";
-import { themeQuotesComplaint, validateErrataTheme, type ErrataThemeInput, type ErrataThemeVerdict } from "../../src/flows/errata-classifier";
+import { appendErrata, clusterErrata, dropErrata, errataLedgerPath, readErrata, readErrataClusters, type ErrataClusterDeps } from "../../src/flows/errata/errata";
+import { themeQuotesComplaint, validateErrataTheme, type ErrataThemeInput, type ErrataThemeVerdict } from "../../src/flows/errata/errata-classifier";
 import { readJudgments, type JudgmentRecord } from "../../src/core/index";
-import type { ErrataEvent, ErrataInput, ErrataPassedBy, ErrataRecord } from "../../src/flows/types";
+import type { ErrataEvent, ErrataInput, ErrataPassedBy, ErrataRecord } from "../../src/flows/errata/types";
 
 const homes: string[] = [];
 afterEach(async () => { await Promise.all(homes.splice(0).map((dir) => rm(dir, { recursive: true, force: true }))); });

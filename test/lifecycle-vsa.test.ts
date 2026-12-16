@@ -2,7 +2,8 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { bootstrapSomaHome, runSomaLifecycleVsaUpdated, runSomaLifecycleSessionEnd, runSomaLifecycleSessionStart } from "../src/flows/index";
+import { bootstrapSomaHome } from "../src/flows/onboarding/index";
+import { runSomaLifecycleVsaUpdated, runSomaLifecycleSessionEnd, runSomaLifecycleSessionStart } from "../src/flows/lifecycle/index";
 import { readVsa, scaffoldVsa, setActiveVsa } from "../src/vsa/index";
 import { somaMemoryEventsPath } from "../src/events/index";
 

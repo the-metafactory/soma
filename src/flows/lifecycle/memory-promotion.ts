@@ -1,23 +1,23 @@
 import { createHash } from "node:crypto";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { readAlgorithmRunById, writeAlgorithmRun } from "../algorithm/algorithm-store";
-import { appendAlgorithmProvenance } from "../algorithm/algorithm-provenance";
-import { appendSomaMemoryEvent } from "../events/index";
-import { createPaths } from "../core/index";
+import { readAlgorithmRunById, writeAlgorithmRun } from "../../algorithm/algorithm-store";
+import { appendAlgorithmProvenance } from "../../algorithm/algorithm-provenance";
+import { appendSomaMemoryEvent } from "../../events/index";
+import { createPaths } from "../../core/index";
 import {
   noteIdSlugSegment,
   toNoteIdSlug,
   writeMemoryNote,
   SOMA_MEMORY_BACKFILL_TYPE_MAP,
   type WritableNoteType,
-} from "../memory/index";
-import { getCriteria, getGoal } from "../vsa/index";
-import { SOMA_MEMORY_PROMOTION_STORE_DIRS } from "../core/index";
-import type { SubstrateId } from "../core/types";
+} from "../../memory/index";
+import { getCriteria, getGoal } from "../../vsa/index";
+import { SOMA_MEMORY_PROMOTION_STORE_DIRS } from "../../core/index";
+import type { SubstrateId } from "../../core/types";
 import type { PromotionLessonFields, SomaMemoryPromotionOptions, SomaMemoryPromotionResult } from "./types";
-import type { AlgorithmRun } from "../algorithm/types";
-import type { SomaMemoryPromotionStore } from "../core/index";
+import type { AlgorithmRun } from "../../algorithm/types";
+import type { SomaMemoryPromotionStore } from "../../core/index";
 
 /**
  * Internal promotion options — extends the public options with `onDurable`, a
@@ -216,7 +216,7 @@ export async function promoteAlgorithmRunMemory(options: SomaMemoryPromotionOpti
 
 /**
  * Module-internal: accepts an `onDurable` callback. NOT exported from
- * src/flows/index.ts — only a direct module importer (`syncAlgorithmRunFromVsa`)
+ * src/flows/lifecycle/index.ts — only a direct module importer (`syncAlgorithmRunFromVsa`)
  * can reach it. Delegates to the SAME `promoteAlgorithmRunMemoryInternal` as
  * the public single-arg export — not a parallel promotion path.
  */

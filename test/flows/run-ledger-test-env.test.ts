@@ -2,10 +2,10 @@ import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { publishRunFinished, runLedgerSpoolPath } from "../../src/flows/run-ledger";
+import { publishRunFinished, runLedgerSpoolPath } from "../../src/flows/goals/run-ledger";
 // The side-effect-free list, never the preload itself: importing the preload
 // would clear the env on its own and make the control below vacuous.
-import { RUN_LEDGER_ENV, RUN_LEDGER_ENV_VARS } from "../../src/flows/run-ledger-env";
+import { RUN_LEDGER_ENV, RUN_LEDGER_ENV_VARS } from "../../src/flows/goals/run-ledger-env";
 
 const PROBE = "the test env carries no run-ledger bus variables";
 const repoRoot = join(import.meta.dir, "../..");

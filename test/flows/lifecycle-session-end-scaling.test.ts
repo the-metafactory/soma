@@ -3,7 +3,7 @@ import { join, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, spyOn, test } from "bun:test";
 import { createAlgorithmRun, listAlgorithmRunSummaries, writeAlgorithmRun } from "../../src/algorithm/index";
-import { captureCompletedAlgorithmLearnings, runSomaLifecycleSessionEnd } from "../../src/flows/lifecycle";
+import { captureCompletedAlgorithmLearnings, runSomaLifecycleSessionEnd } from "../../src/flows/lifecycle/lifecycle";
 
 const timestamp = "2026-11-30T10:00:00.000Z";
 

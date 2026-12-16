@@ -1,4 +1,274 @@
 {
+  "src/algorithm/algorithm-capabilities.ts": {
+    "soma/no-discarded-error": {
+      "count": 4
+    }
+  },
+  "src/algorithm/algorithm-reflection-import.ts": {
+    "soma/no-discarded-error": {
+      "count": 1
+    }
+  },
+  "src/algorithm/algorithm-store.ts": {
+    "soma/no-discarded-error": {
+      "count": 2
+    }
+  },
+  "src/cli/algorithm.ts": {
+    "soma/no-discarded-error": {
+      "count": 1
+    }
+  },
+  "src/cli/graph.ts": {
+    "soma/no-discarded-error": {
+      "count": 3
+    }
+  },
+  "src/cli/policy.ts": {
+    "soma/no-discarded-error": {
+      "count": 3
+    }
+  },
+  "src/core/judge-ledger.ts": {
+    "soma/no-discarded-error": {
+      "count": 1
+    }
+  },
+  "src/core/path-utils.ts": {
+    "soma/no-discarded-error": {
+      "count": 1
+    }
+  },
+  "src/events/event-log.ts": {
+    "soma/no-discarded-error": {
+      "count": 8
+    }
+  },
+  "src/execution/claude-code-executor.ts": {
+    "soma/no-discarded-error": {
+      "count": 1
+    }
+  },
+  "src/execution/codex-executor.ts": {
+    "soma/no-discarded-error": {
+      "count": 1
+    }
+  },
+  "src/execution/command-output.ts": {
+    "soma/no-discarded-error": {
+      "count": 1
+    }
+  },
+  "src/execution/kernel.ts": {
+    "soma/no-discarded-error": {
+      "count": 1
+    }
+  },
+  "src/flows/lifecycle/algorithm-vsa-bridge.ts": {
+    "soma/no-discarded-error": {
+      "count": 2
+    }
+  },
+  "src/flows/lifecycle/algorithm-vsa-sync.ts": {
+    "soma/no-discarded-error": {
+      "count": 2
+    }
+  },
+  "src/flows/errata/errata.ts": {
+    "soma/no-discarded-error": {
+      "count": 3
+    }
+  },
+  "src/flows/goals/goal-announce.ts": {
+    "soma/no-discarded-error": {
+      "count": 4
+    }
+  },
+  "src/flows/goals/goal-outline.ts": {
+    "soma/no-discarded-error": {
+      "count": 5
+    }
+  },
+  "src/flows/goals/goal-sense.ts": {
+    "soma/no-discarded-error": {
+      "count": 5
+    }
+  },
+  "src/flows/goals/goal-sweep.ts": {
+    "soma/no-discarded-error": {
+      "count": 4
+    }
+  },
+  "src/flows/onboarding/home-migration.ts": {
+    "soma/no-discarded-error": {
+      "count": 2
+    }
+  },
+  "src/flows/lifecycle/learning-readback.ts": {
+    "soma/no-discarded-error": {
+      "count": 12
+    }
+  },
+  "src/flows/lifecycle/lifecycle.ts": {
+    "soma/no-discarded-error": {
+      "count": 6
+    }
+  },
+  "src/flows/lifecycle/memory-projection-reproject.ts": {
+    "soma/no-discarded-error": {
+      "count": 2
+    }
+  },
+  "src/flows/lifecycle/memory-promotion.ts": {
+    "soma/no-discarded-error": {
+      "count": 2
+    }
+  },
+  "src/flows/lifecycle/result-capture.ts": {
+    "soma/no-discarded-error": {
+      "count": 1
+    }
+  },
+  "src/flows/goals/run-ledger.ts": {
+    "soma/no-discarded-error": {
+      "count": 3
+    }
+  },
+  "src/flows/lifecycle/session-harvester.ts": {
+    "soma/no-discarded-error": {
+      "count": 6
+    }
+  },
+  "src/goal-records.ts": {
+    "soma/no-discarded-error": {
+      "count": 2
+    }
+  },
+  "src/goal-reference.ts": {
+    "soma/no-discarded-error": {
+      "count": 1
+    }
+  },
+  "src/graph/proposal-file.ts": {
+    "soma/no-discarded-error": {
+      "count": 2
+    }
+  },
+  "src/graph/work-graph-attestation.ts": {
+    "soma/no-discarded-error": {
+      "count": 1
+    }
+  },
+  "src/graph/work-graph-bridge.ts": {
+    "soma/no-discarded-error": {
+      "count": 1
+    }
+  },
+  "src/graph/work-graph-github.ts": {
+    "soma/no-discarded-error": {
+      "count": 1
+    }
+  },
+  "src/graph/work-graph-gitlab.ts": {
+    "soma/no-discarded-error": {
+      "count": 4
+    }
+  },
+  "src/graph/work-graph-probe-registry.ts": {
+    "soma/no-discarded-error": {
+      "count": 2
+    }
+  },
+  "src/graph/work-graph-ref.ts": {
+    "soma/no-discarded-error": {
+      "count": 2
+    }
+  },
+  "src/home/goal-resources.ts": {
+    "soma/no-discarded-error": {
+      "count": 1
+    }
+  },
+  "src/home/soma-config.ts": {
+    "soma/no-discarded-error": {
+      "count": 1
+    }
+  },
+  "src/home/soma-home.ts": {
+    "soma/no-discarded-error": {
+      "count": 4
+    }
+  },
+  "src/memory/memory-audit.ts": {
+    "soma/no-discarded-error": {
+      "count": 2
+    }
+  },
+  "src/memory/memory-backfill.ts": {
+    "soma/no-discarded-error": {
+      "count": 1
+    }
+  },
+  "src/memory/memory-consolidate.ts": {
+    "soma/no-discarded-error": {
+      "count": 10
+    }
+  },
+  "src/memory/memory-index.ts": {
+    "soma/no-discarded-error": {
+      "count": 1
+    }
+  },
+  "src/memory/memory-journal.ts": {
+    "soma/no-discarded-error": {
+      "count": 1
+    }
+  },
+  "src/memory/memory-write.ts": {
+    "soma/no-discarded-error": {
+      "count": 5
+    }
+  },
+  "src/memory/memory.ts": {
+    "soma/no-discarded-error": {
+      "count": 3
+    }
+  },
+  "src/migrate/claude-skills-migrator.ts": {
+    "soma/no-discarded-error": {
+      "count": 1
+    }
+  },
+  "src/policy/policy-path-guard.ts": {
+    "soma/no-discarded-error": {
+      "count": 1
+    }
+  },
+  "src/policy/policy-targets.ts": {
+    "soma/no-discarded-error": {
+      "count": 1
+    }
+  },
+  "src/policy/policy.ts": {
+    "soma/no-discarded-error": {
+      "count": 1
+    }
+  },
+  "src/policy/runtime-policy.ts": {
+    "soma/no-discarded-error": {
+      "count": 1
+    }
+  },
+  "src/router/router-corpus.ts": {
+    "soma/no-discarded-error": {
+      "count": 2
+    }
+  },
+  "src/router/router-embed.ts": {
+    "soma/no-discarded-error": {
+      "count": 1
+    }
+  },
   "src/substrates/adapters/anthropic-cowork.ts": {
     "soma/no-discarded-error": {
       "count": 1
@@ -109,209 +379,9 @@
       "count": 2
     }
   },
-  "src/algorithm/algorithm-capabilities.ts": {
-    "soma/no-discarded-error": {
-      "count": 4
-    }
-  },
-  "src/algorithm/algorithm-reflection-import.ts": {
-    "soma/no-discarded-error": {
-      "count": 1
-    }
-  },
-  "src/algorithm/algorithm-store.ts": {
-    "soma/no-discarded-error": {
-      "count": 2
-    }
-  },
-  "src/flows/algorithm-vsa-bridge.ts": {
-    "soma/no-discarded-error": {
-      "count": 2
-    }
-  },
-  "src/flows/algorithm-vsa-sync.ts": {
-    "soma/no-discarded-error": {
-      "count": 2
-    }
-  },
   "src/substrates/bundled-skills.ts": {
     "soma/no-discarded-error": {
       "count": 3
-    }
-  },
-  "src/migrate/claude-skills-migrator.ts": {
-    "soma/no-discarded-error": {
-      "count": 1
-    }
-  },
-  "src/cli/algorithm.ts": {
-    "soma/no-discarded-error": {
-      "count": 1
-    }
-  },
-  "src/cli/graph.ts": {
-    "soma/no-discarded-error": {
-      "count": 3
-    }
-  },
-  "src/cli/policy.ts": {
-    "soma/no-discarded-error": {
-      "count": 3
-    }
-  },
-  "src/core/judge-ledger.ts": {
-    "soma/no-discarded-error": {
-      "count": 1
-    }
-  },
-  "src/core/path-utils.ts": {
-    "soma/no-discarded-error": {
-      "count": 1
-    }
-  },
-  "src/flows/errata.ts": {
-    "soma/no-discarded-error": {
-      "count": 3
-    }
-  },
-  "src/events/event-log.ts": {
-    "soma/no-discarded-error": {
-      "count": 8
-    }
-  },
-  "src/execution/claude-code-executor.ts": {
-    "soma/no-discarded-error": {
-      "count": 1
-    }
-  },
-  "src/execution/codex-executor.ts": {
-    "soma/no-discarded-error": {
-      "count": 1
-    }
-  },
-  "src/execution/command-output.ts": {
-    "soma/no-discarded-error": {
-      "count": 1
-    }
-  },
-  "src/execution/kernel.ts": {
-    "soma/no-discarded-error": {
-      "count": 1
-    }
-  },
-  "src/flows/goal-announce.ts": {
-    "soma/no-discarded-error": {
-      "count": 4
-    }
-  },
-  "src/flows/goal-outline.ts": {
-    "soma/no-discarded-error": {
-      "count": 5
-    }
-  },
-  "src/goal-records.ts": {
-    "soma/no-discarded-error": {
-      "count": 2
-    }
-  },
-  "src/goal-reference.ts": {
-    "soma/no-discarded-error": {
-      "count": 1
-    }
-  },
-  "src/home/goal-resources.ts": {
-    "soma/no-discarded-error": {
-      "count": 1
-    }
-  },
-  "src/flows/goal-sense.ts": {
-    "soma/no-discarded-error": {
-      "count": 5
-    }
-  },
-  "src/flows/goal-sweep.ts": {
-    "soma/no-discarded-error": {
-      "count": 4
-    }
-  },
-  "src/flows/home-migration.ts": {
-    "soma/no-discarded-error": {
-      "count": 2
-    }
-  },
-  "src/flows/learning-readback.ts": {
-    "soma/no-discarded-error": {
-      "count": 12
-    }
-  },
-  "src/flows/lifecycle.ts": {
-    "soma/no-discarded-error": {
-      "count": 6
-    }
-  },
-  "src/flows/memory-projection-reproject.ts": {
-    "soma/no-discarded-error": {
-      "count": 2
-    }
-  },
-  "src/flows/memory-promotion.ts": {
-    "soma/no-discarded-error": {
-      "count": 2
-    }
-  },
-  "src/memory/memory-audit.ts": {
-    "soma/no-discarded-error": {
-      "count": 2
-    }
-  },
-  "src/memory/memory-backfill.ts": {
-    "soma/no-discarded-error": {
-      "count": 1
-    }
-  },
-  "src/memory/memory-consolidate.ts": {
-    "soma/no-discarded-error": {
-      "count": 10
-    }
-  },
-  "src/memory/memory-index.ts": {
-    "soma/no-discarded-error": {
-      "count": 1
-    }
-  },
-  "src/memory/memory-journal.ts": {
-    "soma/no-discarded-error": {
-      "count": 1
-    }
-  },
-  "src/memory/memory-write.ts": {
-    "soma/no-discarded-error": {
-      "count": 5
-    }
-  },
-  "src/memory/memory.ts": {
-    "soma/no-discarded-error": {
-      "count": 3
-    }
-  },
-  "src/policy/policy-path-guard.ts": {
-    "soma/no-discarded-error": {
-      "count": 1
-    }
-  },
-  "src/policy/policy-targets.ts": {
-    "soma/no-discarded-error": {
-      "count": 1
-    }
-  },
-  "src/policy/policy.ts": {
-    "soma/no-discarded-error": {
-      "count": 1
-    }
-  },
-  "src/policy/runtime-policy.ts": {
-    "soma/no-discarded-error": {
-      "count": 1
     }
   },
   "src/substrates/projected-skill-links.ts": {
@@ -329,31 +399,6 @@
       "count": 3
     }
   },
-  "src/graph/proposal-file.ts": {
-    "soma/no-discarded-error": {
-      "count": 2
-    }
-  },
-  "src/flows/result-capture.ts": {
-    "soma/no-discarded-error": {
-      "count": 1
-    }
-  },
-  "src/router/router-corpus.ts": {
-    "soma/no-discarded-error": {
-      "count": 2
-    }
-  },
-  "src/router/router-embed.ts": {
-    "soma/no-discarded-error": {
-      "count": 1
-    }
-  },
-  "src/flows/run-ledger.ts": {
-    "soma/no-discarded-error": {
-      "count": 3
-    }
-  },
   "src/substrates/runtime-artifact.ts": {
     "soma/no-discarded-error": {
       "count": 10
@@ -364,14 +409,9 @@
       "count": 9
     }
   },
-  "src/home/soma-config.ts": {
+  "src/substrates/vsa-skill-installer.ts": {
     "soma/no-discarded-error": {
-      "count": 1
-    }
-  },
-  "src/home/soma-home.ts": {
-    "soma/no-discarded-error": {
-      "count": 4
+      "count": 3
     }
   },
   "src/tools/inference/index.ts": {
@@ -384,16 +424,6 @@
       "count": 2
     }
   },
-  "src/flows/session-harvester.ts": {
-    "soma/no-discarded-error": {
-      "count": 6
-    }
-  },
-  "src/substrates/vsa-skill-installer.ts": {
-    "soma/no-discarded-error": {
-      "count": 3
-    }
-  },
   "src/vsa/vsa-reconcile.ts": {
     "soma/no-discarded-error": {
       "count": 2
@@ -402,36 +432,6 @@
   "src/vsa/vsa.ts": {
     "soma/no-discarded-error": {
       "count": 1
-    }
-  },
-  "src/graph/work-graph-attestation.ts": {
-    "soma/no-discarded-error": {
-      "count": 1
-    }
-  },
-  "src/graph/work-graph-bridge.ts": {
-    "soma/no-discarded-error": {
-      "count": 1
-    }
-  },
-  "src/graph/work-graph-github.ts": {
-    "soma/no-discarded-error": {
-      "count": 1
-    }
-  },
-  "src/graph/work-graph-gitlab.ts": {
-    "soma/no-discarded-error": {
-      "count": 4
-    }
-  },
-  "src/graph/work-graph-probe-registry.ts": {
-    "soma/no-discarded-error": {
-      "count": 2
-    }
-  },
-  "src/graph/work-graph-ref.ts": {
-    "soma/no-discarded-error": {
-      "count": 2
     }
   }
 }

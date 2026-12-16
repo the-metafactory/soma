@@ -26,8 +26,8 @@
 import { lstatSync, mkdirSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { installSomaForAnthropicCowork as installSomaForAnthropicCoworkUnshared, installSomaForAntigravity as installSomaForAntigravityUnshared, installSomaForClaudeCode as installSomaForClaudeCodeUnshared, installSomaForCodex as installSomaForCodexUnshared, installSomaForCursor as installSomaForCursorUnshared, installSomaForGrok as installSomaForGrokUnshared, installSomaForPiDev as installSomaForPiDevUnshared } from "../../src/flows/index";
-import { resolveSomaHome } from "../../src/flows/lifecycle";
+import { installSomaForAnthropicCowork as installSomaForAnthropicCoworkUnshared, installSomaForAntigravity as installSomaForAntigravityUnshared, installSomaForClaudeCode as installSomaForClaudeCodeUnshared, installSomaForCodex as installSomaForCodexUnshared, installSomaForCursor as installSomaForCursorUnshared, installSomaForGrok as installSomaForGrokUnshared, installSomaForPiDev as installSomaForPiDevUnshared } from "../../src/flows/onboarding/index";
+import { resolveSomaHome } from "../../src/flows/lifecycle/lifecycle";
 import type { SomaInstallOptions } from "../../src/substrates/types";
 
 const STORE_PREFIX = "soma-shared-runtime-";

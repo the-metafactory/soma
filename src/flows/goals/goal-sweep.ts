@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { listGoalRecords } from "../goal-records";
+import { listGoalRecords } from "../../goal-records";
 import { localDate } from "./workdays";
 import { publishRunFinished, type RunFinishedPublisher, type RunFinishedResult, type RunLedgerEnv } from "./run-ledger";
-import type { GoalRecord } from "../goal-records";
-import type { GraphStore } from "../graph/index";
+import type { GoalRecord } from "../../goal-records";
+import type { GraphStore } from "../../graph/index";
 
 const DAY_MS = 86_400_000;
 export type GoalSweepValue = "ok" | "regressed";
@@ -50,7 +50,7 @@ export async function readGoalSweepRepos(somaHome: string): Promise<string[] | u
     throw new Error("Cannot read sweep.yaml", { cause: error });
   }
   const { z } = await import("zod");
-  const { parseRepoRef } = await import("../graph/index");
+  const { parseRepoRef } = await import("../../graph/index");
   const graphRepo = z.string().superRefine((text, ctx) => {
     try {
       parseRepoRef(graphRepoRef(text));
@@ -104,7 +104,7 @@ export async function readGoalSweepBlueprints(dir: string): Promise<GoalSweepBlu
 }
 
 async function readGoalSweepVsas(somaHome: string): Promise<GoalSweepVsa[]> {
-  const { listVsas, readVsaRecordedFields } = await import("../vsa/index");
+  const { listVsas, readVsaRecordedFields } = await import("../../vsa/index");
   return Promise.all((await listVsas({ somaHome })).map(async ({ slug }) => {
     const { serves, phase, updated } = await readVsaRecordedFields(slug, { somaHome });
     // Measurements use the recorded timestamp: a missing date must not imply pursuit.
@@ -196,7 +196,7 @@ export async function runGoalSweep(deps: GoalSweepDeps): Promise<GoalSweepResult
     stderr("soma goal sweep: sweep.yaml is missing; map roots are not scanned");
   }
   const graph = !deps.graphStore && repos.status === "fulfilled" && repos.value?.length
-    ? await import("../graph/index") : undefined;
+    ? await import("../../graph/index") : undefined;
   const store = deps.graphStore ?? ((repo: string) => {
     if (!graph) throw new Error("GraphStore unavailable");
     return graph.createGraphStore(graph.parseRepoRef(graphRepoRef(repo)));

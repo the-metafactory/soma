@@ -1,8 +1,8 @@
-import { runSomaLifecycleAlgorithmObserved, runSomaLifecycleAlgorithmUpdated, runSomaLifecycleSessionEnd, runSomaLifecycleSessionStart } from "../flows/index";
-import { resolveLifecycleHomeDir } from "../flows/index";
+import { runSomaLifecycleAlgorithmObserved, runSomaLifecycleAlgorithmUpdated, runSomaLifecycleSessionEnd, runSomaLifecycleSessionStart } from "../flows/lifecycle/index";
+import { resolveLifecycleHomeDir } from "../flows/lifecycle/index";
 // The public entry registers SessionEnd transcript handlers and projection self-repair.
 import { resolveInstalledLifecycleHomeDir, type SomaLifecycleOptions } from "../substrates/index";
-import type { SomaLifecycleResult } from "../flows/types";
+import type { SomaLifecycleResult } from "../flows/lifecycle/index";
 import { readOption } from "./parse-utils";
 import { parseSubstrate } from "./substrate";
 

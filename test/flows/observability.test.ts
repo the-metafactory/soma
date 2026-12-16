@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { gzipSync } from "node:zlib";
 import { expect, test } from "bun:test";
 import { appendSomaMemoryEvent, querySomaTelemetryEvents, summarizeSomaTelemetry } from "../../src/events/index";
-import { bootstrapSomaHome } from "../../src/flows/home-bootstrap";
+import { bootstrapSomaHome } from "../../src/flows/onboarding/home-bootstrap";
 import { createSomaSnapshot } from "../../src/home/index";
 import { appendEventBatch, compressEventSegment, eventSegmentPath } from "../../src/events/index";
 

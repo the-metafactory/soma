@@ -5,11 +5,11 @@ import { join, resolve } from "node:path";
 import {
   appendErrata, dropErrata, errataLedgerPath, linkErrataCandidate, readErrata,
   type ErrataCloseReceipt, type ErrataLinkDeps,
-} from "../../src/flows/errata";
+} from "../../src/flows/errata/errata";
 import { createAlgorithmRun, verifyAlgorithmCriterion } from "../../src/algorithm/algorithm";
 import { writeAlgorithmRun } from "../../src/algorithm/algorithm-store";
 import type { AlgorithmLogEntry } from "../../src/vsa/index";
-import type { ErrataInput } from "../../src/flows/types";
+import type { ErrataInput } from "../../src/flows/errata/types";
 
 const homes: string[] = [];
 async function home() { const dir = await mkdtemp(join(tmpdir(), "soma-errata-")); homes.push(dir); return dir; }
@@ -170,7 +170,7 @@ describe("Errata ledger", () => {
 
   test("concurrent independent processes never reuse an id", async () => {
     const somaHome = await home();
-    const module = resolve(import.meta.dir, "../../src/flows/errata.ts");
+    const module = resolve(import.meta.dir, "../../src/flows/errata/errata.ts");
     const source = `import { appendErrata } from ${JSON.stringify(module)}; await appendErrata(${JSON.stringify(somaHome)}, ${JSON.stringify(input)});`;
     const children = Array.from({ length: 8 }, () => Bun.spawn([process.execPath, "--eval", source], { stdout: "pipe", stderr: "pipe" }));
     const exits = await Promise.all(children.map(async (child) => ({ exit: await child.exited, error: await new Response(child.stderr).text() })));

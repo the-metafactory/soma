@@ -1,11 +1,11 @@
 import { readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { DOCTOR_UNSUPPORTED_DRIFT_MESSAGE, diagnoseProjectionDrift, isDoctorSubstrate, inspectRuntimeArtifact, isGuardedRuntimeSubstrate, readRuntimeArtifactState, type SomaDoctorFinding } from "../substrates/index";
+import { DOCTOR_UNSUPPORTED_DRIFT_MESSAGE, diagnoseProjectionDrift, isDoctorSubstrate, inspectRuntimeArtifact, isGuardedRuntimeSubstrate, readRuntimeArtifactState, type SomaDoctorFinding } from "../../substrates/index";
 import { installSoma } from "./install";
-import { migrateClaudeSkills, probeClaudeSkillsSource } from "../migrate/index";
+import { migrateClaudeSkills, probeClaudeSkillsSource } from "../../migrate/index";
 import { bootstrapSomaHome } from "./home-bootstrap";
-import { isFsUtilsEnoent as isEnoent, pathExists } from "../core/index";
+import { isFsUtilsEnoent as isEnoent, pathExists } from "../../core/index";
 import type { SomaDoctorDiagnosis, SomaInitApplyResult, SomaInitPlan, SomaInitStep, SomaInitStepId, SomaOnboardingOptions, SomaOnboardingSubstrate } from "./types";
 
 type InitSubstrate = SomaOnboardingSubstrate;
