@@ -217,6 +217,8 @@ const HIDDEN_SOURCE_SURFACE: readonly string[] = [
   "cp {~/.soma/memory/WORK/notes.md,/tmp/leak}",
   "cp \\-t /tmp ~/.soma/memory/WORK/notes.md",
   'cp -"t" /tmp ~/.soma/memory/WORK/notes.md',
+  'cp ~/.soma/memory/WORK/notes.md ";" /tmp',
+  'cp ~/.soma/memory/WORK/notes.md "|" /tmp',
 ];
 
 test("the codex and grok bundles deny a private source in the destination position", async () => {
@@ -231,7 +233,7 @@ test("the codex and grok bundles deny a private source in the destination positi
 
 test("a target directory glued to its flag is the destination, even from inside a private root", async () => {
   const cwd = join(somaHome, "memory");
-  for (const command of ["cp -t/tmp WORK/notes.md", "cp -rt/tmp WORK/notes.md", "mv --target-directory=/tmp WORK/notes.md"]) {
+  for (const command of ["cp -t/tmp WORK/notes.md", "cp -rt/tmp WORK/notes.md", "mv --target-directory=/tmp WORK/notes.md", 'cp --target-directory="/tmp" WORK/notes.md', "cp -t$OUT WORK/notes.md"]) {
     expect({ command, codex: await decide("codex", command, cwd), grok: await decide("grok", command, cwd) }).toEqual({
       command,
       codex: "deny",

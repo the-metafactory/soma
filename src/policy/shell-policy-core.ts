@@ -46,7 +46,7 @@ export interface ShellPolicyPathDescriptor {
 }
 
 /** How one substrate tool's payload becomes policy targets. */
-export const HOOK_TOOL_KINDS = ["write", "edit", "multi-edit", "apply-patch", "shell", "read"] as const;
+export const HOOK_TOOL_KINDS = ["write", "edit", "multi-edit", "apply-patch", "shell"] as const;
 
 export type HookToolKind = (typeof HOOK_TOOL_KINDS)[number];
 
@@ -732,24 +732,26 @@ const POSIX_DESTINATION_VERBS: ReadonlySet<string> = new Set(["cp", "mv", "rsync
  * arguments.
  */
 function isLiteralShellCommand(command: string): boolean {
-  const unquoted = command.replace(/(?<=^|\s)(?:"([^"]*)"|'([^']*)')(?=$|[\s;|])/gu, "$1$2").replace(/\$HOME(?=\/)|\$\{HOME\}(?=\/)/gu, "");
+  const unquoted = command
+    .replace(/\$HOME(?=\/)|\$\{HOME\}(?=\/)/gu, "")
+    .replace(/(?<=^|\s)(?:"([^"'`$\\;|&<>]*)"|'([^"'`$\\;|&<>]*)')(?=$|[\s;|])/gu, "$1$2");
   return !/[^\p{L}\p{M}\p{N}_\s./~:=+,@%>|;&-]|[\r\n]|(?<!&)&(?!&)/u.test(unquoted);
 }
 
-const TARGET_DIRECTORY_FLAG = /^(?:-[A-Za-z]*t(.*)|--t[a-z-]*(?:=(.*))?)$/u;
-
 /** `cp`/`mv` with `-t DIR` (alone, clustered or glued) or `--target-directory`, which GNU lets callers abbreviate. */
 function namesTargetDirectory(verb: string, segment: readonly string[]): boolean {
-  return (verb === "cp" || verb === "mv") && segment.some((token) => TARGET_DIRECTORY_FLAG.test(token));
+  return (verb === "cp" || verb === "mv") && segment.some((token) => /^(?:-[A-Za-z]*t|--t)/u.test(token));
 }
 
-/** Every path a target-directory transfer names, including a directory glued to its flag. */
-function targetDirectoryOperands(tokens: readonly string[]): string[] {
-  return tokens.flatMap((token) => {
-    const flag = TARGET_DIRECTORY_FLAG.exec(token);
-    const operand = flag ? (captureGroup(flag, 1) ?? captureGroup(flag, 2) ?? "") : token;
-    return operand === "" || operand.startsWith("-") ? [] : [operand];
-  });
+/** One command of a pipeline or list, with its verb located past `sudo`, `env` and assignments. */
+interface ParsedShellSegment {
+  readonly tokens: readonly string[];
+  readonly commandIndex: number;
+  readonly verb: string;
+}
+
+function transferTarget(config: ShellPolicyTargetConfig, destination: string, source: string, cwd: string): SomaPolicyBatchTarget {
+  return { filePath: resolveShellPath(config, destination, cwd), sourcePath: resolveShellPath(config, source, cwd), content: "" };
 }
 
 /** `cmd /c <...>`, `powershell -Command <...>`, `pwsh -c <...>` payloads. */
@@ -877,46 +879,25 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
       if (!privateSource) continue;
 
       if (namesTargetDirectory(command, segment)) {
-        const publicOperand = targetDirectoryOperands(segment.slice(commandIndex + 1)).find((token) => !hasPrivatePathReference(config, token, cwd));
+        // The directory can be glued, quoted or expanded, so it is not parsed:
+        // the home directory stands in as a destination that is never private.
         transferTargets.push({
-          filePath: publicOperand ? resolveShellPath(config, publicOperand, cwd) : cwd,
+          filePath: somaHomeParent(config) || cwd,
           sourcePath: matchedPrivateMarkerSource(config, segment, cwd) ?? resolveShellPath(config, privateSource, cwd),
           content: "",
         });
         continue;
       }
 
-      if (command === "cp" || command === "mv" || command === "rsync") {
-        const destination = lastPathToken(segment.slice(commandIndex + 1));
-        if (destination && destination !== privateSource) {
-          transferTargets.push({
-            filePath: resolveShellPath(config, destination, cwd),
-            sourcePath: resolveShellPath(config, privateSource, cwd),
-            content: "",
-          });
-        }
-        continue;
-      }
-
-      const redirectedDestination = redirectionTarget(segment);
+      const redirectedDestination = command === "cp" || command === "mv" || command === "rsync" ? undefined : redirectionTarget(segment);
       if (redirectedDestination) {
-        transferTargets.push({
-          filePath: resolveShellPath(config, redirectedDestination, cwd),
-          sourcePath: resolveShellPath(config, privateSource, cwd),
-          content: "",
-        });
+        transferTargets.push(transferTarget(config, redirectedDestination, privateSource, cwd));
         continue;
       }
 
-      if (command === "tee") {
+      if (POSIX_DESTINATION_VERBS.has(command)) {
         const destination = lastPathToken(segment.slice(commandIndex + 1));
-        if (destination && destination !== privateSource) {
-          transferTargets.push({
-            filePath: resolveShellPath(config, destination, cwd),
-            sourcePath: resolveShellPath(config, privateSource, cwd),
-            content: "",
-          });
-        }
+        if (destination && destination !== privateSource) transferTargets.push(transferTarget(config, destination, privateSource, cwd));
       }
     }
     return transferTargets;
@@ -942,13 +923,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
       // into any writing sink is an egress.
       if (pipedPrivateSource && (command === "tee" || isPowerShellWriteSink(command))) {
         const destination = lastPathToken(shellPathArguments(segment, commandIndex + 1));
-        if (destination) {
-          transferTargets.push({
-            filePath: resolveShellPath(config, destination, cwd),
-            sourcePath: resolveShellPath(config, pipedPrivateSource, cwd),
-            content: "",
-          });
-        }
+        if (destination) transferTargets.push(transferTarget(config, destination, pipedPrivateSource, cwd));
       }
 
       const privateSource = firstPrivatePathToken(config, segment, cwd);
@@ -1142,20 +1117,14 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
    * the last argument is certainly the destination and nothing private remains
    * without it; any doubt leaves the segment to the fail-closed backstop.
    */
-  function writesIntoPrivateRoot(
-    config: ShellPolicyTargetConfig,
-    verb: string,
-    segment: readonly string[],
-    commandIndex: number,
-    command: string,
-    cwd: string,
-  ): boolean {
-    if (!POSIX_DESTINATION_VERBS.has(verb) || !isLiteralShellCommand(command) || namesTargetDirectory(verb, segment)) return false;
-    const destination = lastPathToken(segment.slice(commandIndex + 1));
+  function writesIntoPrivateRoot(config: ShellPolicyTargetConfig, context: ShellPolicyCommandContext, segment: ParsedShellSegment): boolean {
+    const { tokens, commandIndex, verb } = segment;
+    if (!POSIX_DESTINATION_VERBS.has(verb) || !isLiteralShellCommand(context.command) || namesTargetDirectory(verb, tokens)) return false;
+    const destination = lastPathToken(tokens.slice(commandIndex + 1));
     if (destination === undefined) return false;
-    const destinationIndex = segment.lastIndexOf(destination);
-    const rest = segment.filter((_token, index) => index !== destinationIndex);
-    return matchedPrivateMarkerSource(config, rest, cwd) === undefined;
+    const destinationIndex = tokens.lastIndexOf(destination);
+    const rest = tokens.filter((_token, index) => index !== destinationIndex);
+    return matchedPrivateMarkerSource(config, rest, context.cwd) === undefined;
   }
 
   /**
@@ -1165,7 +1134,8 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
    * inspection verbs and writing sinks are exempt, so legitimate inspection
    * and in-place writes stay allowed.
    */
-  function extractFailClosedBackstopTargets(config: ShellPolicyTargetConfig, command: string, tokens: readonly string[], cwd: string): SomaPolicyBatchTarget[] {
+  function extractFailClosedBackstopTargets(config: ShellPolicyTargetConfig, context: ShellPolicyCommandContext, tokens: readonly string[]): SomaPolicyBatchTarget[] {
+    const { cwd } = context;
     const fallbackDestination = cwd;
     const targets: SomaPolicyBatchTarget[] = [];
     for (const segment of shellSegments(tokens)) {
@@ -1175,7 +1145,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
       if (READ_ONLY_VERBS.has(verb) || WRITE_SINK_VERBS.has(verb)) continue;
       const sourcePath = matchedPrivateMarkerSource(config, segment, cwd);
       if (!sourcePath) continue;
-      if (writesIntoPrivateRoot(config, verb, segment, commandIndex, command, cwd)) continue;
+      if (writesIntoPrivateRoot(config, context, { tokens: segment, commandIndex, verb })) continue;
       // sourcePath is a private root; the working dir is the best-effort public
       // destination. A distinct destination keeps no explicit action so the
       // engine runs the private-source -> public-dest leak check.
@@ -1200,7 +1170,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
     if (structured.length > 0) return structured;
     // No structured pass produced a target — fail closed if a private marker is
     // nonetheless present in a non-read-only/non-sink segment.
-    return extractFailClosedBackstopTargets(config, context.command, tokens, context.cwd);
+    return extractFailClosedBackstopTargets(config, context, tokens);
   };
 }
 
@@ -1395,7 +1365,7 @@ export function createAdapterPolicyTargets(descriptor: AdapterPolicyTargetDescri
     extractWriteTargets(config, input) {
       const context = normalizeToolInvocation(descriptor, input);
       const kind = descriptor.targetExtractors[context.toolName];
-      if (kind === undefined || kind === "read") return [];
+      if (kind === undefined) return [];
       if (kind === "shell") return extractShellTarget(config, { command: context.command, cwd: context.cwd });
       const extractor = writeKinds[kind];
       return extractor ? extractor(config, descriptor, context) : [];
