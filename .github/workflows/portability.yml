@@ -38,6 +38,9 @@ jobs:
       - name: Component boundaries
         run: bun run check:boundaries
 
+      - name: Guard mutation checks
+        run: bun run check:guard-mutations
+
       - name: Literal sets
         run: bun run check:literal-sets
 
