@@ -1,6 +1,6 @@
 import { cp, mkdir, readdir, rename, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { components, type ComponentManifest, type ComponentName } from "../src/components";
 import {
@@ -226,20 +226,43 @@ describe("component boundaries on the repository", () => {
     });
   }, { timeout: 30_000 });
 
-  const flowComponents: { component: ComponentName; domain: string; publicEntries: string[] }[] = [
-    { component: "flows-goals", domain: "goals", publicEntries: ["src/flows/goals/index.ts"] },
-    { component: "flows-errata", domain: "errata", publicEntries: ["src/flows/errata/index.ts", "src/flows/errata/types.ts"] },
-    { component: "flows-lifecycle", domain: "lifecycle", publicEntries: ["src/flows/lifecycle/index.ts", "src/flows/lifecycle/types.ts"] },
-    { component: "flows-onboarding", domain: "onboarding", publicEntries: ["src/flows/onboarding/index.ts", "src/flows/onboarding/types.ts"] },
+  const flowComponents: { component: ComponentName; domain: string; publicEntries: string[]; nested: string }[] = [
+    {
+      component: "flows-goals",
+      domain: "goals",
+      publicEntries: ["src/flows/goals/index.ts", "src/flows/goals/run-ledger.ts", "src/flows/goals/workdays.ts"],
+      nested: "src/flows/goals/goal-kinds/registry.ts",
+    },
+    {
+      component: "flows-errata",
+      domain: "errata",
+      publicEntries: ["src/flows/errata/index.ts", "src/flows/errata/types.ts"],
+      nested: "src/flows/errata/errata-classifier.ts",
+    },
+    {
+      component: "flows-lifecycle",
+      domain: "lifecycle",
+      publicEntries: ["src/flows/lifecycle/index.ts", "src/flows/lifecycle/types.ts", "src/flows/lifecycle/feedback.ts"],
+      nested: "src/flows/lifecycle/writeback.ts",
+    },
+    {
+      component: "flows-onboarding",
+      domain: "onboarding",
+      publicEntries: ["src/flows/onboarding/index.ts", "src/flows/onboarding/types.ts"],
+      nested: "src/flows/onboarding/install.ts",
+    },
   ];
-  test.each(flowComponents)("$component public entries reject every internal and have no outward violations", async ({ component, domain, publicEntries }) => {
+  test.each(flowComponents)("$component public entries reject every internal and have no outward violations", async ({ component, domain, publicEntries, nested }) => {
     const spec = components[component];
     expect(spec.files).toEqual([`src/flows/${domain}/**`]);
     expect(spec.publicEntries).toEqual([...publicEntries]);
     await withRepoFixture(`soma-boundaries-flows-${domain}-`, async (root) => {
       const importer = join(root, "src/cli/flows-entry-fixture.ts");
-      const internals = checkBoundaries({ root }).files.filter((file) => file.startsWith(`src/flows/${domain}/`) && !publicEntries.includes(file));
-      expect(internals.length).toBeGreaterThan(0);
+      const walked = await readdir(join(root, "src/flows", domain), { recursive: true });
+      const internals = walked
+        .map((entry) => `src/flows/${domain}/${entry.split(sep).join("/")}`)
+        .filter((file) => file.endsWith(".ts") && !publicEntries.includes(file));
+      expect(internals).toContain(nested);
       await writeFile(importer, internals.map((file) => `import "../${file.slice(4, -3)}";\n`).join(""));
       const internal = checkBoundaries({ root, updateBaseline: true });
       expect(internal.ok).toBe(false);

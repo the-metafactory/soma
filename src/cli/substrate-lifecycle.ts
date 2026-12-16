@@ -17,7 +17,7 @@ import { installSoma, planSomaInstall, uninstallSoma, type UninstallClaudeCodeOp
 import { invocationCwd } from "../core/index";
 import { loadSomaHome } from "../home/index";
 import { SHIPPED_SUBSTRATES, type ShippedSubstrate } from "../policy/types";
-import type { SomaInstallPlan } from "../flows/onboarding/index";
+import type { SomaInstallPlan } from "../flows/onboarding/types";
 import { type ProjectionInput } from "../home/types";
 import { type InstallSubstrate } from "../policy/types";
 import { SomaCliError } from "./errors";

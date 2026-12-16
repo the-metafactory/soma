@@ -2,7 +2,7 @@ import { mkdir, open, readFile, readdir, rename, rm, writeFile } from "node:fs/p
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, join, normalize, relative, isAbsolute } from "node:path";
 import { listAlgorithmRuns } from "../../algorithm/algorithm-store";
-import { redactSomaFeedbackText } from "../lifecycle/index";
+import { redactSomaFeedbackText } from "../lifecycle/feedback";
 import type { SomaMemoryEvent } from "../../events/index";
 import type { ErrataAnswerKind, ErrataCluster, ErrataClusterEvent, ErrataClusterKey, ErrataEvent, ErrataInput, ErrataPassedBy, ErrataRecord } from "./types";
 import type { AlgorithmRun } from "../../algorithm/types";
@@ -18,8 +18,8 @@ import {
   validateErrataMemoryRule, validateErrataProposal, validateErrataTheme, validateErrataVerdict,
   type ErrataMemoryRuleInput, type ErrataMemoryRuleVerdict, type ErrataProposalInput, type ErrataProposalVerdict, type ErrataThemeInput, type ErrataThemeVerdict, type ErrataTriageVerdict,
 } from "./errata-classifier";
-import { publishRunFinished, type RunFinishedInput, type RunFinishedResult, type RunLedgerDeps } from "../goals/index";
-import { localDate } from "../goals/index";
+import { publishRunFinished, type RunFinishedInput, type RunFinishedResult, type RunLedgerDeps } from "../goals/run-ledger";
+import { localDate } from "../goals/workdays";
 
 function stringField(data: Record<string, unknown>, key: string, allowEmpty = false): string {
   const value = data[key];

@@ -4,23 +4,43 @@ import {
   activateGoalRecord, addGoalRecord, listGoalRecords, setGoalStatus,
   type AddGoalOptions, type InactiveGoalStatus,
 } from "../goal-records";
-import { FEED_SENSOR_DEFAULTS, runFeedSensor, type FeedSensorDeps, type FeedSensorOptions } from "../flows/goals/index";
-import { runQueueSensor, type QueueSensorDeps, type QueueSensorOptions } from "../flows/goals/index";
-import { runRateSensor, type RateSensorDeps, type RateSensorOptions } from "../flows/goals/index";
-import { runActiveItemLimitSensor, type ActiveItemSensorDeps } from "../flows/goals/index";
-import { activeItemLimitPublicParams, type ActiveItemLimitOptions } from "../flows/goals/index";
-import { rateParams } from "../flows/goals/index";
-import { queueParams } from "../flows/goals/index";
-import { runGoalOutline, type GoalOutlineDeps, type GoalOutlineOptions } from "../flows/goals/index";
-import { announceRefusal, runGoalAnnounce, type GoalAnnounceDeps, type GoalAnnounceOptions } from "../flows/goals/index";
-import { runGoalSweep, type GoalSweepDeps } from "../flows/goals/index";
-import { isProposalHash } from "../flows/goals/index";
+import {
+  activeItemLimitPublicParams,
+  announceRefusal,
+  FEED_SENSOR_DEFAULTS,
+  isProposalHash,
+  queueParams,
+  rateParams,
+  runActiveItemLimitSensor,
+  runFeedSensor,
+  runGoalAnnounce,
+  runGoalOutline,
+  runGoalSweep,
+  runQueueSensor,
+  runRateSensor,
+} from "../flows/goals/index";
+import {
+  type ActiveItemLimitOptions,
+  type ActiveItemSensorDeps,
+  type FeedSensorDeps,
+  type FeedSensorOptions,
+  type GoalAcceptDeps,
+  type GoalAnnounceDeps,
+  type GoalAnnounceOptions,
+  type GoalOutlineDeps,
+  type GoalOutlineOptions,
+  type GoalProposeDeps,
+  type GoalProposeOptions,
+  type GoalSweepDeps,
+  type QueueSensorDeps,
+  type QueueSensorOptions,
+  type RateSensorDeps,
+  type RateSensorOptions,
+} from "../flows/goals/index";
 import { defaultSomaHome, type SomaPathsOptions } from "../core/index";
 import { loadSomaConfig } from "../home/index";
 import { SomaCliError } from "./errors";
 import { readOption } from "./parse-utils";
-import type { GoalProposeDeps, GoalProposeOptions } from "../flows/goals/index";
-import type { GoalAcceptDeps } from "../flows/goals/index";
 
 const GOAL_ACTIONS = ["add", "activate", "set-status", "list", "catalog", "projects", "project-edit", "sense", "outline", "announce", "kinds", "sweep", "propose"] as const;
 type GoalAction = typeof GOAL_ACTIONS[number];

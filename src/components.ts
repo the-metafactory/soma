@@ -195,10 +195,16 @@ export const components: ComponentManifest<ComponentName> = {
     mayImport: ["core", "home", "substrates"],
   },
   // Flow orchestrators, split by domain (soma#1406 follow-up): each domain is
-  // its own component so a CLI command pays only for the flows it calls.
+  // its own component, so a CLI command's import closure follows only the
+  // domains whose entries it reaches; a cross-domain helper is a leaf entry
+  // rather than the other domain's barrel.
   "flows-goals": {
     files: ["src/flows/goals/**"],
-    publicEntries: ["src/flows/goals/index.ts"],
+    publicEntries: [
+      "src/flows/goals/index.ts",
+      "src/flows/goals/run-ledger.ts",
+      "src/flows/goals/workdays.ts",
+    ],
     mayImport: ["core", "events", "vsa", "purpose", "graph", "tools", "home", "substrates"],
   },
   "flows-errata": {
@@ -208,7 +214,7 @@ export const components: ComponentManifest<ComponentName> = {
   },
   "flows-lifecycle": {
     files: ["src/flows/lifecycle/**"],
-    publicEntries: ["src/flows/lifecycle/index.ts", "src/flows/lifecycle/types.ts"],
+    publicEntries: ["src/flows/lifecycle/index.ts", "src/flows/lifecycle/types.ts", "src/flows/lifecycle/feedback.ts"],
     mayImport: [
       "core",
       "events",

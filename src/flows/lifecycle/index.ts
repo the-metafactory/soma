@@ -34,23 +34,3 @@ export { captureSomaResult, isSomaResultEventKind, searchSomaResults } from "./r
 export { harvestSessions } from "./session-harvester";
 export { applySomaMemoryEventWritebacks, applySomaWriteback } from "./writeback";
 export type { SomaWritebackOptions, SomaWritebackResult } from "./writeback";
-export { SOMA_RESULT_EVENT_KINDS } from "./types";
-export type {
-  AlgorithmWorkIndex,
-  PromotionLessonFields,
-  SomaFeedbackCaptureOptions,
-  SomaFeedbackCaptureResult,
-  SomaLifecycleEventName,
-  SomaLifecycleResult,
-  SomaMemoryPromotionOptions,
-  SomaMemoryPromotionResult,
-  SomaResultCaptureOptions,
-  SomaResultCaptureResult,
-  SomaResultEventKind,
-  SomaResultMemoryEvent,
-  SomaResultSearchMatch,
-  SomaResultSearchOptions,
-  SomaResultSearchResult,
-  SomaStartupContext,
-  VsaUpdatePayload,
-} from "./types";

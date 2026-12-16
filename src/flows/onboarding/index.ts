@@ -44,15 +44,3 @@ export {
   PAI_MIGRATION_REMOVED_NOTICE,
   planSomaInit,
 } from "./onboarding";
-export type {
-  SomaDoctorDiagnosis,
-  SomaHomeBootstrapOptions,
-  SomaInitApplyResult,
-  SomaInitApplyStepResult,
-  SomaInitPlan,
-  SomaInitStep,
-  SomaInitStepId,
-  SomaInstallPlan,
-  SomaOnboardingOptions,
-  SomaOnboardingSubstrate,
-} from "./types";
