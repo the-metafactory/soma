@@ -446,6 +446,7 @@ describe("component boundaries on the repository", () => {
       "src/policy/policy.ts",
       "src/policy/policy-path-guard.ts",
       "src/policy/policy-targets.ts",
+      "src/policy/shell-policy-core.ts",
       "src/policy/policy-audit.ts",
       "src/policy/inbound-security.ts",
       "src/policy/runtime-policy.ts",

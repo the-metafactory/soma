@@ -349,11 +349,6 @@
       "count": 8
     }
   },
-  "src/substrates/adapters/grok/hooks/shell-policy-core.mjs": {
-    "soma/no-discarded-error": {
-      "count": 1
-    }
-  },
   "src/substrates/adapters/grok/version.ts": {
     "soma/no-discarded-error": {
       "count": 1
