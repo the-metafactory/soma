@@ -5,8 +5,8 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { hostname, tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { afterAll, expect, test } from "bun:test";
-import { bootstrapSomaHome, planSomaForAnthropicCoworkInstall, planSomaForCodexInstall, planSomaForPiDevInstall, uninstallSomaForAnthropicCowork } from "../src/flows/index";
-import { SomaInstallError } from "../src/substrates/index";
+import { bootstrapSomaHome, installSoma, planSomaForAnthropicCoworkInstall, planSomaForCodexInstall, planSomaForPiDevInstall, planSomaInstall, uninstallSoma, uninstallSomaForAnthropicCowork } from "../src/flows/index";
+import { SomaInstallError, type SomaInstallOptions } from "../src/substrates/index";
 import { somaWorkRegistryPaths } from "../src/home/index";
 import { codexInstallSpec, configureCodexAgentsImport } from "../src/substrates/adapters/codex/install";
 import { ANTHROPIC_COWORK_ACTIVE_VSA_MARKER, isAnthropicCoworkSkillProjectionPath } from "../src/substrates/adapters/anthropic-cowork";
@@ -19,7 +19,7 @@ import { somaMemoryPrivateRoots, somaProjectionPrivateRoots } from "../src/polic
 import { allInstallSpecs, installSpecFor } from "../src/substrates/install-spec-registry";
 import { expectPlanCoversApplyModuloBundledSkills, expectReprojectPrunesStaleTelos } from "./fixtures";
 import { STUB_RUNTIME_SOURCE } from "./fixtures/stub-runtime";
-import { installSomaForAnthropicCowork, installSomaForClaudeCode, installSomaForCodex, installSomaForCursor, installSomaForPiDev } from "./fixtures/shared-runtime";
+import { installSomaForAnthropicCowork, installSomaForClaudeCode, installSomaForCodex, installSomaForCursor, installSomaForPiDev, sharingStagedRuntime } from "./fixtures/shared-runtime";
 
 // #88 — Canonical PAI v5.0.0 memory taxonomy (DD-2). 17 substrate-neutral +
 // 2 PAI-bound = 19. Tests consume the production-exported lists from
@@ -1956,6 +1956,44 @@ test("code-only anthropic-cowork install skips skill projection and preserves ex
     expect(result.substrateHome.files.some((file) => file.includes("/skills/"))).toBe(false);
     expect(await readFile(projectedSkill, "utf8")).toContain("name: VSA");
   });
+});
+
+test("every registered substrate resolves through the generic installSoma/planSomaInstall dispatch", async () => {
+  // One entry point, no per-substrate branch: the registry is keyed by
+  // `InstallSubstrate`, so adding an adapter to the registry is all a new
+  // substrate needs for plan, install and uninstall to reach it.
+  const substrates = allInstallSpecs().map((spec) => spec.substrate);
+  expect(new Set(substrates).size).toBe(substrates.length);
+
+  for (const substrate of substrates) {
+    await withTempHome(async (homeDir) => {
+      const spec = installSpecFor(substrate);
+      const plan = planSomaInstall(substrate, { homeDir });
+      expect(plan.substrate).toBe(substrate);
+      expect(plan.substrateHome).toBe(join(homeDir, spec.defaultHome));
+      expect(plan.somaFiles.length).toBeGreaterThan(0);
+
+      // The staged runtime is reused across the loop (one staging for the whole
+      // process), so this exercises the real install path for every adapter
+      // without paying a full stage per substrate.
+      const install = sharingStagedRuntime((options: SomaInstallOptions = {}) => installSoma(substrate, options));
+      const result = await install({ homeDir });
+      expect(result.substrate).toBe(substrate);
+      expect(result.substrateHome.rootDir).toBe(plan.substrateHome);
+
+      // The dispatch must reach the adapter's uninstall spec: a reserved spec
+      // refuses rather than reporting an empty `removed` that reads as "never
+      // installed", and an implemented one really deletes projected paths.
+      if (spec.uninstall.kind === "reserved") {
+        await expect(uninstallSoma(substrate, { homeDir })).rejects.toThrow("not yet implemented");
+      } else {
+        const uninstalled = await uninstallSoma(substrate, { homeDir });
+        expect(uninstalled.substrate).toBe(substrate);
+        expect(uninstalled.substrateHome).toBe(plan.substrateHome);
+        expect(uninstalled.removed.length).toBeGreaterThan(0);
+      }
+    });
+  }
 });
 
 test("anthropic-cowork skill predicate recognizes only relative skill projection paths", () => {

@@ -31,7 +31,7 @@ export class SomaHomeNotLoadableError extends Error {
 /**
  * Read-only load of the `ProjectionInput` a real `soma install` would have
  * used for the current Soma home — the READ half of
- * `installSomaForSubstrate`'s context assembly in `install.ts`, without any
+ * `installSoma`'s context assembly in `install.ts`, without any
  * of its WRITE side effects (home creation, VSA-skill baseline, bundled-skill
  * copy). `soma doctor` (soma#370 content-compare drift) uses this to project a
  * substrate in memory and diff it against what is actually on disk, so it must

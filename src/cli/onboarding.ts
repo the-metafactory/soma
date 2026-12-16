@@ -1,4 +1,4 @@
-import { installSomaForClaudeCode, planSomaForClaudeCodeInstall, uninstallSomaForClaudeCode, type UninstallClaudeCodeOptions } from "../flows/index";
+import { installSoma, planSomaInstall, uninstallSoma, type UninstallClaudeCodeOptions } from "../flows/index";
 import { DOCTOR_SUPPORTED_SUBSTRATES, DOCTOR_UNSUPPORTED_SUBSTRATE_MESSAGE, isDoctorSubstrate, type SomaInstallOptions } from "../substrates/index";
 import {
   ANTHROPIC_COWORK_INIT_UNSUPPORTED_MESSAGE,
@@ -198,12 +198,12 @@ export async function runOnboardingCli(parsed: ParsedOnboardingArgs): Promise<st
   }
 
   if (parsed.mode === "uninstall") {
-    return formatClaudeUninstallResult(await uninstallSomaForClaudeCode(parsed.options));
+    return formatClaudeUninstallResult(await uninstallSoma("claude-code", parsed.options));
   }
   if (parsed.mode === "plan") {
-    return formatPlan(planSomaForClaudeCodeInstall(parsed.options));
+    return formatPlan(planSomaInstall("claude-code", parsed.options));
   }
-  return formatInstallResult(await installSomaForClaudeCode(parsed.options));
+  return formatInstallResult(await installSoma("claude-code", parsed.options));
 }
 
 function formatClaudeSkillsDetection(plan: SomaInitPlan): string {

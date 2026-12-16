@@ -145,3 +145,12 @@ export function buildSubstrateHomeProjection(
 ): SomaHomeProjection {
   return buildHomeProjectionFor(substrate, input, options);
 }
+
+/** Generic write surface; mirrors {@link buildSubstrateHomeProjection}. */
+export async function installSubstrateHomeProjection(
+  substrate: InstallSubstrate,
+  input: ProjectionInput,
+  options: SomaHomeProjectionOptions = {},
+): Promise<WrittenProjection> {
+  return installHomeProjectionFor(substrate, input, options);
+}
