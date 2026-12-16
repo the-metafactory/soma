@@ -306,7 +306,7 @@ function splitOperatorToken(token: string): string[] {
   if (!token) return [token];
   // The capturing group keeps the operators as tokens; two-char operators
   // (`&&` / `||` / `>>`) precede their single-char forms so they win.
-  return token.split(/(&&|\|\||>>|;|\||>)/u).filter((piece) => piece !== "");
+  return token.replace(/>\|/gu, ">").split(/(&&|\|\||>>|;|\||>)/u).filter((piece) => piece !== "");
 }
 
 /** A capture group that did not participate reads as undefined, not empty. */
@@ -315,9 +315,13 @@ function captureGroup(match: RegExpExecArray, index: number): string | undefined
   return typeof group === "string" ? group : undefined;
 }
 
-function tokenizeShellCommand(command: string): string[] {
+function tokenizeShellCommand(command: string, newlineSeparates = false): string[] {
   const tokens: string[] = [];
-  for (const match of command.matchAll(/"([^"]*)"|'([^']*)'|[^\s]+/gu)) {
+  for (const match of command.matchAll(/"([^"]*)"|'([^']*)'|\n|[^\s]+/gu)) {
+    if (match[0] === "\n") {
+      if (newlineSeparates) tokens.push(";");
+      continue;
+    }
     const first = captureGroup(match, 1);
     const second = captureGroup(match, 2);
     const quoted = first !== undefined || second !== undefined;
@@ -390,9 +394,25 @@ function lastPathToken(tokens: readonly string[]): string | undefined {
   return [...tokens].reverse().find((token) => token.length > 0 && !token.startsWith("-") && token !== "--");
 }
 
+/** The tokens without redirects that write no file: `2>/dev/null`, `>/dev/null`, `2>&1`. */
+function withoutDiscardedOutput(tokens: readonly string[]): string[] {
+  const kept: string[] = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const target = tokens[i + 1] ?? "";
+    if ((tokens[i] === ">" || tokens[i] === ">>") && (target === "/dev/null" || /^&\d$/u.test(target))) {
+      if (/^[12&]$/u.test(kept.at(-1) ?? "")) kept.pop();
+      i += 1;
+    } else {
+      kept.push(tokens[i]);
+    }
+  }
+  return kept;
+}
+
 function redirectionTarget(tokens: readonly string[]): string | undefined {
-  const redirectIndex = tokens.findIndex((token) => token === ">" || token === ">>");
-  return redirectIndex === -1 ? undefined : tokens[redirectIndex + 1];
+  const operands = withoutDiscardedOutput(tokens);
+  const redirectIndex = operands.findIndex((token) => token === ">" || token === ">>");
+  return redirectIndex === -1 ? undefined : operands[redirectIndex + 1];
 }
 
 function isShellOperator(token: string): boolean {
@@ -726,17 +746,65 @@ const POSIX_DESTINATION_VERBS: ReadonlySet<string> = new Set(["cp", "mv", "rsync
 
 /**
  * Whether the shell passes a command's words on exactly as the tokenizer sees
- * them: plain words, whole-word quotes, `$HOME`, and the separators the
- * segmenter knows. Expansion, substitution, escapes, partial quotes, comments,
- * input redirects, newlines and a lone `&` can all add, hide or reorder
- * arguments.
+ * them: plain words, whole-word quotes, `$HOME`, newlines, and the separators
+ * the segmenter knows. Expansion, substitution, escapes, partial quotes,
+ * comments, input redirects and a lone `&` can all add, hide or reorder
+ * arguments. A quoted separator fails too: the tokenizer drops its quotes.
  */
 function isLiteralShellCommand(command: string): boolean {
   const unquoted = command
     .replace(/\$HOME(?=\/)|\$\{HOME\}(?=\/)/gu, "")
-    .replace(/(?<=^|\s)(?:"([^"'`$\\;|&<>]*)"|'([^"'`$\\;|&<>]*)')(?=$|[\s;|])/gu, "$1$2");
-  return !/[^\p{L}\p{M}\p{N}_\s./~:=+,@%>|;&-]|[\r\n]|(?<!&)&(?!&)/u.test(unquoted);
+    .replace(/(?<=^|\s)(?:"[^"`$\\]*"|'[^']*')(?=$|[\s;|])/gu, (word) => (/^[\s"';|&<>]*$/u.test(word) ? word : "quoted"))
+    .replace(/[12]?>&[12](?=$|[\s;|])|&>(?=\s*\/dev\/null(?:$|[\s;|]))/gu, "");
+  return !/[^\p{L}\p{M}\p{N}_\s./~:=+,@%>|;&-]|\r|(?<!&)&(?!&)/u.test(unquoted);
 }
+
+/** Where a `sed` script may act: a line number, the last line, or a pattern. */
+const SED_ADDRESS = String.raw`(?:\d+|\$|\/(?:[^\/\\\n]|\\[^\n])*\/)`;
+const SED_PRINT_COMMAND = new RegExp(`^\\s*(?:${SED_ADDRESS}(?:,${SED_ADDRESS})?)?\\s*[pdq=]\\s*$`, "u");
+
+/** `sed` limited to printing, deleting or quitting: no `-i`, no script file, and no command that writes or executes. */
+function isPrintOnlySed(args: readonly string[]): boolean {
+  const scripts: string[] = [];
+  let firstOperand: string | undefined;
+  for (let i = 0; i < args.length; i += 1) {
+    if (/^-[nErsuz]*e$/u.test(args[i])) {
+      scripts.push(args[i + 1] ?? "");
+      i += 1;
+    } else if (args[i].startsWith("-")) {
+      if (!/^-[nErsuz]+$/u.test(args[i])) return false;
+    } else {
+      firstOperand ??= args[i];
+    }
+  }
+  if (scripts.length === 0) scripts.push(firstOperand ?? "");
+  return scripts.every((script) => script.split(";").every((command) => SED_PRINT_COMMAND.test(command)));
+}
+
+/** `awk` with an inline program that has no redirect, pipe, command or network read. */
+function isPrintOnlyAwk(args: readonly string[]): boolean {
+  return args.every((arg) => (arg.startsWith("-") ? /^-[Fv]/u.test(arg) : !/[>|@]|system|getline/u.test(arg)));
+}
+
+/** `find` without an action that runs a command, deletes, or writes a file. */
+function isListOnlyFind(args: readonly string[]): boolean {
+  return !args.some((arg) => /^-(?:exec|ok|delete|fprint|fls)/u.test(arg));
+}
+
+/** Readers trusted only in a literal command that pipes into nothing but readers. */
+const CONDITIONAL_READERS: Readonly<Record<string, (args: readonly string[]) => boolean>> = {
+  jq: () => true,
+  nl: () => true,
+  sed: isPrintOnlySed,
+  awk: isPrintOnlyAwk,
+  gawk: isPrintOnlyAwk,
+  mawk: isPrintOnlyAwk,
+  nawk: isPrintOnlyAwk,
+  find: isListOnlyFind,
+};
+
+const SCRIPT_RUNNERS: ReadonlySet<string> = new Set(["bun", "node", "bash", "sh", "zsh", "python", "python3"]);
+const SCRIPT_FILE = /^[^-].*\.(?:[cm]?[jt]s|sh|bash|zsh|py)$/u;
 
 /** `cp`/`mv` with `-t DIR` (alone, clustered or glued) or `--target-directory`, which GNU lets callers abbreviate. */
 function namesTargetDirectory(verb: string, segment: readonly string[]): boolean {
@@ -1033,7 +1101,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
    * fail-closed-unknown backstop. Reuses the POSIX helpers; emits the same
    * target shapes the policy engine already denies.
    */
-  function extractDialectShellTargets(config: ShellPolicyTargetConfig, tokens: readonly string[], cwd: string, depth = 0): SomaPolicyBatchTarget[] {
+  function extractDialectShellTargets(config: ShellPolicyTargetConfig, tokens: readonly string[], cwd: string, readersTrusted: boolean, depth = 0): SomaPolicyBatchTarget[] {
     const targets: SomaPolicyBatchTarget[] = [];
     for (const segment of shellSegments(tokens)) {
       const commandIndex = skipShellPrefixes(segment);
@@ -1043,12 +1111,13 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
       // allowed token.
       if (depth < MAX_NESTING_DEPTH && (verb === "cmd" || verb === "powershell" || verb === "pwsh")) {
         const payload = dialectNestedPayloadTokens(segment, commandIndex, verb);
-        if (payload) targets.push(...extractDialectShellTargets(config, payload, cwd, depth + 1));
+        if (payload) targets.push(...extractDialectShellTargets(config, payload, cwd, false, depth + 1));
         continue;
       }
 
       // Read-only allowlist and POSIX-owned verbs never fail closed here.
-      if (READ_ONLY_VERBS.has(verb) || POSIX_HANDLED_VERBS.has(verb)) continue;
+      if (POSIX_HANDLED_VERBS.has(verb) || isReadingSegment(config, segment, cwd, readersTrusted)) continue;
+      if (readsFromSkillDirectory(config, tokens, segment, cwd, readersTrusted)) continue;
 
       const pathArgs = shellPathArguments(segment, commandIndex + 1);
 
@@ -1098,7 +1167,9 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
         // root, so the emitted target was a no-op deny AND it preempted the
         // marker backstop below — a fail-open.
         const resolvedSource = matchedPrivateMarkerSource(config, segment, cwd) ?? resolveShellPath(config, privateToken, cwd);
-        const destination = pathArgs.find((arg) => resolveShellPath(config, arg, cwd) !== resolvedSource);
+        const destination =
+          pathArgs.find((arg) => !hasPrivatePathReference(config, arg, cwd) && !isUnderRoot(resolveShellPath(config, arg, cwd), config.somaHome)) ??
+          pathArgs.find((arg) => resolveShellPath(config, arg, cwd) !== resolvedSource);
         const resolvedDest = destination ? resolveShellPath(config, destination, cwd) : resolvedSource;
         targets.push({
           ...(resolvedDest === resolvedSource ? { action: "modify" as const } : {}),
@@ -1109,6 +1180,63 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
       }
     }
     return targets;
+  }
+
+  /** Whether a segment only runs a script from the skills directory, with no private path among the script's arguments. */
+  function runsSkillScript(config: ShellPolicyTargetConfig, command: string, args: readonly string[], cwd: string): boolean {
+    const runner = SCRIPT_RUNNERS.has(dialectVerb(command));
+    const scriptIndex = runner && args[0] === "run" ? 1 : 0;
+    const script = runner ? (args.at(scriptIndex) ?? "") : command;
+    if (runner ? !SCRIPT_FILE.test(script) : !script.includes("/")) return false;
+    if (!isUnderRoot(resolve(resolveShellPath(config, script, cwd)), resolve(config.somaHome, "skills"))) return false;
+    const pathArguments = (runner ? args.slice(scriptIndex + 1) : args).filter((arg) => /[./~$]/u.test(arg));
+    return matchedPrivateMarkerSource(config, pathArguments, cwd) === undefined;
+  }
+
+  /** Whether a segment of a literal command only reads, or only runs a skill's own script. */
+  function isReadingSegment(config: ShellPolicyTargetConfig, segment: readonly string[], cwd: string, readersTrusted: boolean): boolean {
+    const commandIndex = skipShellPrefixes(segment);
+    const verb = dialectVerb(segment[commandIndex]);
+    if (READ_ONLY_VERBS.has(verb)) return true;
+    const args = withoutDiscardedOutput(segment.slice(commandIndex + 1));
+    if (!readersTrusted || args.some((arg) => arg === ">" || arg === ">>")) return false;
+    if (Object.hasOwn(CONDITIONAL_READERS, verb)) return CONDITIONAL_READERS[verb](args);
+    return runsSkillScript(config, segment[commandIndex] ?? "", args, cwd);
+  }
+
+  /** Whether every command that receives piped input is itself a reader, so a pipe cannot carry private text out. */
+  function pipesOnlyIntoReaders(config: ShellPolicyTargetConfig, tokens: readonly string[], cwd: string): boolean {
+    const segments = shellSegmentsWithOperators(tokens);
+    return segments.every((segment, index) => index === 0 || segments[index - 1].operatorAfter !== "|" || isReadingSegment(config, segment.tokens, cwd, true));
+  }
+
+  /** The skill directory a `cd` segment enters, or undefined for any other segment. */
+  function enteredSkillDirectory(config: ShellPolicyTargetConfig, segment: readonly string[], cwd: string): string | undefined {
+    const args = withoutDiscardedOutput(segment.slice(1));
+    if (segment[0] !== "cd" || args.length !== 1) return undefined;
+    const directory = resolve(resolveShellPath(config, args[0], cwd));
+    return isUnderRoot(directory, resolve(config.somaHome, "skills")) ? directory : undefined;
+  }
+
+  /**
+   * Whether a command enters a skill directory and from there only reads or
+   * runs that skill's scripts. Relative paths after a `cd` are invisible to the
+   * other passes, so anything else keeps the `cd` itself denied.
+   */
+  function readsFromSkillDirectory(
+    config: ShellPolicyTargetConfig,
+    tokens: readonly string[],
+    segment: readonly string[],
+    cwd: string,
+    readersTrusted: boolean,
+  ): boolean {
+    const directory = enteredSkillDirectory(config, segment, cwd);
+    if (!readersTrusted || directory === undefined) return false;
+    return shellSegments(tokens).every(
+      (other) =>
+        enteredSkillDirectory(config, other, directory) !== undefined ||
+        (redirectionTarget(other) === undefined && isReadingSegment(config, other, directory, readersTrusted)),
+    );
   }
 
   /**
@@ -1134,7 +1262,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
    * inspection verbs and writing sinks are exempt, so legitimate inspection
    * and in-place writes stay allowed.
    */
-  function extractFailClosedBackstopTargets(config: ShellPolicyTargetConfig, context: ShellPolicyCommandContext, tokens: readonly string[]): SomaPolicyBatchTarget[] {
+  function extractFailClosedBackstopTargets(config: ShellPolicyTargetConfig, context: ShellPolicyCommandContext, tokens: readonly string[], readersTrusted: boolean): SomaPolicyBatchTarget[] {
     const { cwd } = context;
     const fallbackDestination = cwd;
     const targets: SomaPolicyBatchTarget[] = [];
@@ -1142,10 +1270,11 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
       if (segment.length === 0) continue;
       const commandIndex = skipShellPrefixes(segment);
       const verb = dialectVerb(segment[commandIndex]);
-      if (READ_ONLY_VERBS.has(verb) || WRITE_SINK_VERBS.has(verb)) continue;
+      if (WRITE_SINK_VERBS.has(verb) || isReadingSegment(config, segment, cwd, readersTrusted)) continue;
       const sourcePath = matchedPrivateMarkerSource(config, segment, cwd);
       if (!sourcePath) continue;
       if (writesIntoPrivateRoot(config, context, { tokens: segment, commandIndex, verb })) continue;
+      if (readsFromSkillDirectory(config, tokens, segment, cwd, readersTrusted)) continue;
       // sourcePath is a private root; the working dir is the best-effort public
       // destination. A distinct destination keeps no explicit action so the
       // engine runs the private-source -> public-dest leak check.
@@ -1160,17 +1289,19 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
   }
 
   return function extractShellTarget(config: ShellPolicyTargetConfig, context: ShellPolicyCommandContext): SomaPolicyBatchTarget[] {
-    const tokens = tokenizeShellCommand(context.command);
+    const literal = isLiteralShellCommand(context.command);
+    const tokens = tokenizeShellCommand(context.command, literal);
+    const readersTrusted = literal && pipesOnlyIntoReaders(config, tokens, context.cwd);
     const destructiveTargets = extractDestructiveShellTargets(config, tokens, context.cwd);
     const transferTargets = extractPrivateShellTransferTargets(config, tokens, context.cwd);
     const pipedTransferTargets = extractPipedPrivateShellTransferTargets(config, tokens, context.cwd);
     // pwsh/cmd dialect coverage + fail-closed unknown verbs.
-    const dialectTargets = extractDialectShellTargets(config, tokens, context.cwd);
+    const dialectTargets = extractDialectShellTargets(config, tokens, context.cwd, readersTrusted);
     const structured = [...destructiveTargets, ...transferTargets, ...pipedTransferTargets, ...dialectTargets];
     if (structured.length > 0) return structured;
     // No structured pass produced a target — fail closed if a private marker is
     // nonetheless present in a non-read-only/non-sink segment.
-    return extractFailClosedBackstopTargets(config, context, tokens);
+    return extractFailClosedBackstopTargets(config, context, tokens, readersTrusted);
   };
 }
 

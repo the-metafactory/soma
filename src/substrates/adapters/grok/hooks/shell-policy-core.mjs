@@ -136,15 +136,21 @@ var SHELL_OPERATORS = new Set(["&&", "||", ";", "|", ">>", ">"]);
 function splitOperatorToken(token) {
   if (!token)
     return [token];
-  return token.split(/(&&|\|\||>>|;|\||>)/u).filter((piece) => piece !== "");
+  return token.replace(/>\|/gu, ">").split(/(&&|\|\||>>|;|\||>)/u).filter((piece) => piece !== "");
 }
 function captureGroup(match, index) {
   const group = match[index];
   return typeof group === "string" ? group : undefined;
 }
-function tokenizeShellCommand(command) {
+function tokenizeShellCommand(command, newlineSeparates = false) {
   const tokens = [];
-  for (const match of command.matchAll(/"([^"]*)"|'([^']*)'|[^\s]+/gu)) {
+  for (const match of command.matchAll(/"([^"]*)"|'([^']*)'|\n|[^\s]+/gu)) {
+    if (match[0] === `
+`) {
+      if (newlineSeparates)
+        tokens.push(";");
+      continue;
+    }
     const first = captureGroup(match, 1);
     const second = captureGroup(match, 2);
     const quoted = first !== undefined || second !== undefined;
@@ -185,9 +191,24 @@ function absoluteProtectedRoots(config) {
 function lastPathToken(tokens) {
   return [...tokens].reverse().find((token) => token.length > 0 && !token.startsWith("-") && token !== "--");
 }
+function withoutDiscardedOutput(tokens) {
+  const kept = [];
+  for (let i = 0;i < tokens.length; i += 1) {
+    const target = tokens[i + 1] ?? "";
+    if ((tokens[i] === ">" || tokens[i] === ">>") && (target === "/dev/null" || /^&\d$/u.test(target))) {
+      if (/^[12&]$/u.test(kept.at(-1) ?? ""))
+        kept.pop();
+      i += 1;
+    } else {
+      kept.push(tokens[i]);
+    }
+  }
+  return kept;
+}
 function redirectionTarget(tokens) {
-  const redirectIndex = tokens.findIndex((token) => token === ">" || token === ">>");
-  return redirectIndex === -1 ? undefined : tokens[redirectIndex + 1];
+  const operands = withoutDiscardedOutput(tokens);
+  const redirectIndex = operands.findIndex((token) => token === ">" || token === ">>");
+  return redirectIndex === -1 ? undefined : operands[redirectIndex + 1];
 }
 function isShellOperator(token) {
   return token === "&&" || token === "||" || token === "|" || token === ";";
@@ -466,9 +487,47 @@ function isPowerShellWriteSink(command) {
 }
 var POSIX_DESTINATION_VERBS = new Set(["cp", "mv", "rsync", "tee"]);
 function isLiteralShellCommand(command) {
-  const unquoted = command.replace(/\$HOME(?=\/)|\$\{HOME\}(?=\/)/gu, "").replace(/(?<=^|\s)(?:"([^"'`$\\;|&<>]*)"|'([^"'`$\\;|&<>]*)')(?=$|[\s;|])/gu, "$1$2");
-  return !/[^\p{L}\p{M}\p{N}_\s./~:=+,@%>|;&-]|[\r\n]|(?<!&)&(?!&)/u.test(unquoted);
+  const unquoted = command.replace(/\$HOME(?=\/)|\$\{HOME\}(?=\/)/gu, "").replace(/(?<=^|\s)(?:"[^"`$\\]*"|'[^']*')(?=$|[\s;|])/gu, (word) => /^[\s"';|&<>]*$/u.test(word) ? word : "quoted").replace(/[12]?>&[12](?=$|[\s;|])|&>(?=\s*\/dev\/null(?:$|[\s;|]))/gu, "");
+  return !/[^\p{L}\p{M}\p{N}_\s./~:=+,@%>|;&-]|\r|(?<!&)&(?!&)/u.test(unquoted);
 }
+var SED_ADDRESS = String.raw`(?:\d+|\$|\/(?:[^\/\\\n]|\\[^\n])*\/)`;
+var SED_PRINT_COMMAND = new RegExp(`^\\s*(?:${SED_ADDRESS}(?:,${SED_ADDRESS})?)?\\s*[pdq=]\\s*$`, "u");
+function isPrintOnlySed(args) {
+  const scripts = [];
+  let firstOperand;
+  for (let i = 0;i < args.length; i += 1) {
+    if (/^-[nErsuz]*e$/u.test(args[i])) {
+      scripts.push(args[i + 1] ?? "");
+      i += 1;
+    } else if (args[i].startsWith("-")) {
+      if (!/^-[nErsuz]+$/u.test(args[i]))
+        return false;
+    } else {
+      firstOperand ??= args[i];
+    }
+  }
+  if (scripts.length === 0)
+    scripts.push(firstOperand ?? "");
+  return scripts.every((script) => script.split(";").every((command) => SED_PRINT_COMMAND.test(command)));
+}
+function isPrintOnlyAwk(args) {
+  return args.every((arg) => arg.startsWith("-") ? /^-[Fv]/u.test(arg) : !/[>|@]|system|getline/u.test(arg));
+}
+function isListOnlyFind(args) {
+  return !args.some((arg) => /^-(?:exec|ok|delete|fprint|fls)/u.test(arg));
+}
+var CONDITIONAL_READERS = {
+  jq: () => true,
+  nl: () => true,
+  sed: isPrintOnlySed,
+  awk: isPrintOnlyAwk,
+  gawk: isPrintOnlyAwk,
+  mawk: isPrintOnlyAwk,
+  nawk: isPrintOnlyAwk,
+  find: isListOnlyFind
+};
+var SCRIPT_RUNNERS = new Set(["bun", "node", "bash", "sh", "zsh", "python", "python3"]);
+var SCRIPT_FILE = /^[^-].*\.(?:[cm]?[jt]s|sh|bash|zsh|py)$/u;
 function namesTargetDirectory(verb, segment) {
   return (verb === "cp" || verb === "mv") && segment.some((token) => /^(?:-[A-Za-z]*t|--t)/u.test(token));
 }
@@ -664,7 +723,7 @@ function createShellPolicyExtractor(descriptor) {
     }
     return;
   }
-  function extractDialectShellTargets(config, tokens, cwd, depth = 0) {
+  function extractDialectShellTargets(config, tokens, cwd, readersTrusted, depth = 0) {
     const targets = [];
     for (const segment of shellSegments(tokens)) {
       const commandIndex = skipShellPrefixes(segment);
@@ -672,10 +731,12 @@ function createShellPolicyExtractor(descriptor) {
       if (depth < MAX_NESTING_DEPTH && (verb === "cmd" || verb === "powershell" || verb === "pwsh")) {
         const payload = dialectNestedPayloadTokens(segment, commandIndex, verb);
         if (payload)
-          targets.push(...extractDialectShellTargets(config, payload, cwd, depth + 1));
+          targets.push(...extractDialectShellTargets(config, payload, cwd, false, depth + 1));
         continue;
       }
-      if (READ_ONLY_VERBS.has(verb) || POSIX_HANDLED_VERBS.has(verb))
+      if (POSIX_HANDLED_VERBS.has(verb) || isReadingSegment(config, segment, cwd, readersTrusted))
+        continue;
+      if (readsFromSkillDirectory(config, tokens, segment, cwd, readersTrusted))
         continue;
       const pathArgs = shellPathArguments(segment, commandIndex + 1);
       if (TRANSFER_VERBS.has(verb)) {
@@ -706,7 +767,7 @@ function createShellPolicyExtractor(descriptor) {
       const privateToken = firstPrivatePathToken(config, segment, cwd);
       if (privateToken) {
         const resolvedSource = matchedPrivateMarkerSource(config, segment, cwd) ?? resolveShellPath(config, privateToken, cwd);
-        const destination = pathArgs.find((arg) => resolveShellPath(config, arg, cwd) !== resolvedSource);
+        const destination = pathArgs.find((arg) => !hasPrivatePathReference(config, arg, cwd) && !isUnderRoot(resolveShellPath(config, arg, cwd), config.somaHome)) ?? pathArgs.find((arg) => resolveShellPath(config, arg, cwd) !== resolvedSource);
         const resolvedDest = destination ? resolveShellPath(config, destination, cwd) : resolvedSource;
         targets.push({
           ...resolvedDest === resolvedSource ? { action: "modify" } : {},
@@ -717,6 +778,46 @@ function createShellPolicyExtractor(descriptor) {
       }
     }
     return targets;
+  }
+  function runsSkillScript(config, command, args, cwd) {
+    const runner = SCRIPT_RUNNERS.has(dialectVerb(command));
+    const scriptIndex = runner && args[0] === "run" ? 1 : 0;
+    const script = runner ? args.at(scriptIndex) ?? "" : command;
+    if (runner ? !SCRIPT_FILE.test(script) : !script.includes("/"))
+      return false;
+    if (!isUnderRoot(resolve(resolveShellPath(config, script, cwd)), resolve(config.somaHome, "skills")))
+      return false;
+    const pathArguments = (runner ? args.slice(scriptIndex + 1) : args).filter((arg) => /[./~$]/u.test(arg));
+    return matchedPrivateMarkerSource(config, pathArguments, cwd) === undefined;
+  }
+  function isReadingSegment(config, segment, cwd, readersTrusted) {
+    const commandIndex = skipShellPrefixes(segment);
+    const verb = dialectVerb(segment[commandIndex]);
+    if (READ_ONLY_VERBS.has(verb))
+      return true;
+    const args = withoutDiscardedOutput(segment.slice(commandIndex + 1));
+    if (!readersTrusted || args.some((arg) => arg === ">" || arg === ">>"))
+      return false;
+    if (Object.hasOwn(CONDITIONAL_READERS, verb))
+      return CONDITIONAL_READERS[verb](args);
+    return runsSkillScript(config, segment[commandIndex] ?? "", args, cwd);
+  }
+  function pipesOnlyIntoReaders(config, tokens, cwd) {
+    const segments = shellSegmentsWithOperators(tokens);
+    return segments.every((segment, index) => index === 0 || segments[index - 1].operatorAfter !== "|" || isReadingSegment(config, segment.tokens, cwd, true));
+  }
+  function enteredSkillDirectory(config, segment, cwd) {
+    const args = withoutDiscardedOutput(segment.slice(1));
+    if (segment[0] !== "cd" || args.length !== 1)
+      return;
+    const directory = resolve(resolveShellPath(config, args[0], cwd));
+    return isUnderRoot(directory, resolve(config.somaHome, "skills")) ? directory : undefined;
+  }
+  function readsFromSkillDirectory(config, tokens, segment, cwd, readersTrusted) {
+    const directory = enteredSkillDirectory(config, segment, cwd);
+    if (!readersTrusted || directory === undefined)
+      return false;
+    return shellSegments(tokens).every((other) => enteredSkillDirectory(config, other, directory) !== undefined || redirectionTarget(other) === undefined && isReadingSegment(config, other, directory, readersTrusted));
   }
   function writesIntoPrivateRoot(config, context, segment) {
     const { tokens, commandIndex, verb } = segment;
@@ -729,7 +830,7 @@ function createShellPolicyExtractor(descriptor) {
     const rest = tokens.filter((_token, index) => index !== destinationIndex);
     return matchedPrivateMarkerSource(config, rest, context.cwd) === undefined;
   }
-  function extractFailClosedBackstopTargets(config, context, tokens) {
+  function extractFailClosedBackstopTargets(config, context, tokens, readersTrusted) {
     const { cwd } = context;
     const fallbackDestination = cwd;
     const targets = [];
@@ -738,12 +839,14 @@ function createShellPolicyExtractor(descriptor) {
         continue;
       const commandIndex = skipShellPrefixes(segment);
       const verb = dialectVerb(segment[commandIndex]);
-      if (READ_ONLY_VERBS.has(verb) || WRITE_SINK_VERBS.has(verb))
+      if (WRITE_SINK_VERBS.has(verb) || isReadingSegment(config, segment, cwd, readersTrusted))
         continue;
       const sourcePath = matchedPrivateMarkerSource(config, segment, cwd);
       if (!sourcePath)
         continue;
       if (writesIntoPrivateRoot(config, context, { tokens: segment, commandIndex, verb }))
+        continue;
+      if (readsFromSkillDirectory(config, tokens, segment, cwd, readersTrusted))
         continue;
       targets.push({
         ...fallbackDestination === sourcePath ? { action: "modify" } : {},
@@ -755,15 +858,17 @@ function createShellPolicyExtractor(descriptor) {
     return targets;
   }
   return function extractShellTarget(config, context) {
-    const tokens = tokenizeShellCommand(context.command);
+    const literal = isLiteralShellCommand(context.command);
+    const tokens = tokenizeShellCommand(context.command, literal);
+    const readersTrusted = literal && pipesOnlyIntoReaders(config, tokens, context.cwd);
     const destructiveTargets = extractDestructiveShellTargets(config, tokens, context.cwd);
     const transferTargets = extractPrivateShellTransferTargets(config, tokens, context.cwd);
     const pipedTransferTargets = extractPipedPrivateShellTransferTargets(config, tokens, context.cwd);
-    const dialectTargets = extractDialectShellTargets(config, tokens, context.cwd);
+    const dialectTargets = extractDialectShellTargets(config, tokens, context.cwd, readersTrusted);
     const structured = [...destructiveTargets, ...transferTargets, ...pipedTransferTargets, ...dialectTargets];
     if (structured.length > 0)
       return structured;
-    return extractFailClosedBackstopTargets(config, context, tokens);
+    return extractFailClosedBackstopTargets(config, context, tokens, readersTrusted);
   };
 }
 function firstPayloadValue(input, keys) {
