@@ -50,6 +50,47 @@ function oracleTestFiles(): string[] {
   return walkTestFiles(root).sort();
 }
 
+const fixtureTestSource = (name: string): string =>
+  `import { test, expect } from "bun:test";\ntest(${JSON.stringify(name)}, () => { expect(1).toBe(1); });\n`;
+
+/**
+ * Builds a throwaway tree under .tmp-tests, writes one trivial passing test file
+ * per path, runs `bun test` there with the junit reporter, and removes the tree
+ * afterwards. Setup, spawn, the exit-status check and cleanup live here only.
+ */
+async function withBunFixture(
+  prefix: string,
+  files: readonly string[],
+  body: (paths: { fixture: string; reportPath: string }) => Promise<void>,
+  extraArgs: readonly string[] = [],
+): Promise<void> {
+  await mkdir(join(root, ".tmp-tests"), { recursive: true });
+  const fixture = await mkdtemp(join(root, ".tmp-tests", prefix));
+  try {
+    for (const name of files) {
+      const path = join(fixture, name);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, fixtureTestSource(name));
+    }
+    const reportPath = join(fixture, "junit.xml");
+    const child = Bun.spawn(
+      [process.execPath, "test", ...extraArgs, "--reporter=junit", `--reporter-outfile=${reportPath}`],
+      { cwd: fixture, stdout: "ignore", stderr: "pipe" },
+    );
+    const [stderr, status] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+    expect(status, stderr).toBe(0);
+    await body({ fixture, reportPath });
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
+}
+
+/** The test files `bun test` reported running, sorted. */
+async function bunReportedSuites(reportPath: string): Promise<string[]> {
+  const report = await Bun.file(reportPath).text();
+  return [...report.matchAll(/<testsuite name="([^"]+)"/gu)].map((match) => match[1]).sort();
+}
+
 describe("test tier partition", () => {
   test("discovery finds exactly the files bun test treats as tests, and all of them live under test/", () => {
     const all = oracleTestFiles();
@@ -125,83 +166,43 @@ describe("test tier partition", () => {
   });
 
   test("discovery matches what bun test runs, asked of bun itself in a fixture tree", async () => {
-    await mkdir(join(root, ".tmp-tests"), { recursive: true });
-    const fixture = await mkdtemp(join(root, ".tmp-tests", "tier-discovery-"));
-    try {
-      const shapes = [
-        "a.test.ts",
-        "b.test.tsx",
-        "c.spec.ts",
-        "d.test.js",
-        "e.test.mjs",
-        "f.test.mts",
-        "g.test.cts",
-        "h.test.cjs",
-        "i_test.ts",
-        "j_spec.ts",
-        "k.spec.tsx",
-        "l.spec.js",
-        "m.test.jsx",
-        "n_test.jsx",
-        "nested/o.test.ts",
-      ];
-      await mkdir(join(fixture, "test", "nested"), { recursive: true });
-      for (const name of [...shapes, "plain.ts"]) {
-        await writeFile(
-          join(fixture, "test", name),
-          `import { test, expect } from "bun:test";\ntest(${JSON.stringify(name)}, () => { expect(1).toBe(1); });\n`,
-        );
-      }
-      const reportPath = join(fixture, "junit.xml");
-      const child = Bun.spawn(
-        [process.execPath, "test", "--reporter=junit", `--reporter-outfile=${reportPath}`],
-        { cwd: fixture, stdout: "ignore", stderr: "pipe" },
-      );
-      const [stderr, status] = await Promise.all([new Response(child.stderr).text(), child.exited]);
-      expect(status, stderr).toBe(0);
-      const report = await Bun.file(reportPath).text();
-      const ranByBun = [...report.matchAll(/<testsuite name="([^"]+)"/gu)].map((match) => match[1]).sort();
+    const shapes = [
+      "a.test.ts",
+      "b.test.tsx",
+      "c.spec.ts",
+      "d.test.js",
+      "e.test.mjs",
+      "f.test.mts",
+      "g.test.cts",
+      "h.test.cjs",
+      "i_test.ts",
+      "j_spec.ts",
+      "k.spec.tsx",
+      "l.spec.js",
+      "m.test.jsx",
+      "n_test.jsx",
+      "nested/o.test.ts",
+    ];
+    const files = [...shapes.map((shape) => `test/${shape}`), "test/plain.ts"];
+    await withBunFixture("tier-discovery-", files, async ({ fixture, reportPath }) => {
+      const ranByBun = await bunReportedSuites(reportPath);
       expect(ranByBun.length).toBeGreaterThan(0);
       expect(ranByBun).not.toContain("test/plain.ts");
-      expect(discoverTestFiles(fixture)).toEqual(shapes.map((shape) => `test/${shape}`).sort());
+      expect(discoverTestFiles(fixture)).toEqual(files.filter((path) => path !== "test/plain.ts"));
       expect(ranByBun).toEqual(discoverTestFiles(fixture));
-    } finally {
-      await rm(fixture, { recursive: true, force: true });
-    }
+    });
   });
 
   test("bun test ignores node_modules and dot-directories, the two places the oracle does not walk", async () => {
-    await mkdir(join(root, ".tmp-tests"), { recursive: true });
-    const fixture = await mkdtemp(join(root, ".tmp-tests", "tier-ignored-"));
-    try {
-      const ignored = [
-        join("node_modules", "pkg", "a.test.ts"),
-        join(".hidden", "b.test.ts"),
-      ];
-      for (const name of ignored) {
-        await mkdir(dirname(join(fixture, name)), { recursive: true });
-        await writeFile(
-          join(fixture, name),
-          `import { test, expect } from "bun:test";\ntest(${JSON.stringify(name)}, () => { expect(1).toBe(1); });\n`,
-        );
-      }
-      const reportPath = join(fixture, "junit.xml");
-      const child = Bun.spawn(
-        [
-          process.execPath,
-          "test",
-          "--pass-with-no-tests",
-          "--reporter=junit",
-          `--reporter-outfile=${reportPath}`,
-        ],
-        { cwd: fixture, stdout: "ignore", stderr: "pipe" },
-      );
-      const [stderr, status] = await Promise.all([new Response(child.stderr).text(), child.exited]);
-      expect(status, stderr).toBe(0);
-      expect(await Bun.file(reportPath).exists()).toBe(false);
-    } finally {
-      await rm(fixture, { recursive: true, force: true });
-    }
+    const ignored = ["node_modules/pkg/a.test.ts", ".hidden/b.test.ts"];
+    await withBunFixture(
+      "tier-ignored-",
+      ignored,
+      async ({ reportPath }) => {
+        expect(await Bun.file(reportPath).exists()).toBe(false);
+      },
+      ["--pass-with-no-tests"],
+    );
   });
 });
 

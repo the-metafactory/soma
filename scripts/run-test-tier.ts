@@ -1,8 +1,9 @@
 /**
- * Runs one tier of the suite: `unit` for the files that do not drive a real
- * substrate install or hook runtime, or `integration` for the files that do.
- * The two tiers partition every test file `bun test` runs under `test/`, and
- * test/test-tier-runner.test.ts proves the partition drops none of them.
+ * Runs one tier of the suite: `integration` for the test files whose names
+ * match `INTEGRATION_PATTERNS`, and `unit` for every other test file under
+ * `test/`. The two tiers partition every test file `bun test` runs under
+ * `test/`, and test/test-tier-runner.test.ts proves the partition drops none of
+ * them.
  *
  * The tier runs through `bun run test`, so the timeout and worker count keep
  * one owner in package.json instead of a second copy here.
@@ -19,9 +20,9 @@ export type TestTier = (typeof TEST_TIERS)[number];
 
 /**
  * Every file name `bun test` treats as a test file: `<name>{.test,_test,.spec,_spec}`
- * with a JavaScript or TypeScript extension. Measured against bun 1.4.4, which
- * discovers all thirteen shapes below. Discovery uses this glob, so a file bun
- * runs is a file some tier also runs.
+ * with a JavaScript or TypeScript extension. Discovery uses this glob, so a file
+ * bun runs is a file some tier also runs; test/test-tier-runner.test.ts checks
+ * the shapes against bun itself in a fixture tree.
  */
 const TEST_FILE_GLOB = "**/*{.test,_test,.spec,_spec}.{ts,tsx,js,jsx,mjs,cjs,mts,cts}";
 
