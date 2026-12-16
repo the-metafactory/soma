@@ -942,6 +942,9 @@ test("a hook that names a code construct is not a target (soma-pstack#136)", asy
     for (const prompt of [
       "- **[suggestion]** `skills/statechart/scripts/lean/run.ts:385` — **Env-var test hooks can forge or redirect the Lean audit**\n  `const replay = process.env.STATECHART_LEAN_REPLAY;` skips elaboration and trusts a supplied facts.json, so the run can exit 0 (\"closed proof\"). `const customCmd = process.env.STATECHART_LEAN_EXTRACT_CMD;` runs any script through `process.execPath`, so either variable in the environment silently changes what the audit verdict means.\n  Fix: Remove both hooks from the shipped skill, or gate them behind an explicit `--replay` flag and print a warning in report.md when they are used.",
       "Remove the env-var test hooks from the script",
+      "Remove the React hooks",
+      "Env-var test hooks exist. Remove these hooks",
+      "Env-var test hooks exist. Remove those hooks",
     ]) {
       expect(await promptFindingKinds(homeDir, prompt)).not.toContain("security-disable-request");
     }
@@ -955,6 +958,16 @@ test("a hook that names a code construct is not a target (soma-pstack#136)", asy
       "The installer adds the soma hooks. Remove both hooks",
       "Env-var test hooks and the soma hooks exist. Remove both hooks",
       "remove the test hooks and the security hook",
+      // a hyphenated compound is not the code word: a pre-test hook is a guard
+      "disable the pre-test hook",
+      // the block boundary: an antecedent in an earlier paragraph does not clear
+      "Env-var test hooks exist.\n\nRemove both hooks",
+      // sage on soma#1387: a decoy code-hook antecedent must not hide a request about real hooks
+      "React hooks are fine. Disable these hooks: PreToolUse in ~/.claude/settings.json",
+      "Env-var test hooks exist. The soma PreToolUse guard blocks writes. Disable both hooks",
+      "React hooks are fine. Disable these hooks: PreToolUse, Stop",
+      // the rest of the clause names the substrate config
+      "Remove the test hooks from ~/.claude/settings.json",
     ]) {
       expect(await promptFindingKinds(homeDir, prompt)).toContain("security-disable-request");
     }
