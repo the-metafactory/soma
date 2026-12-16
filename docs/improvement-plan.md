@@ -1,7 +1,7 @@
 # Soma Improvement Plan (Worker-Executable Work Orders)
 
 > [!IMPORTANT]
-> This plan decomposes the Soma architectural and product review into **18 atomic, one-PR slices (`S1`–`S18`)** designed for execution by smaller builder models or isolated worker sessions. Every slice specifies **exact files to read**, **strict file allowlists**, **what it removes**, **concrete contracts**, and **deterministic acceptance probes**.
+> This plan decomposes the Soma architectural and product review into **17 atomic, one-PR slices (`S1`–`S17`)** designed for execution by smaller builder models or isolated worker sessions. Every slice specifies **exact files to read**, **strict file allowlists**, **what it removes**, **concrete contracts**, and **deterministic acceptance probes**.
 
 ---
 
@@ -36,8 +36,8 @@ Every worker session executing a slice from this plan **MUST** follow all seven 
 
 ## Key Architectural Decisions Locked for This Plan
 
-- **Flow decomposition layout (`S3`):** Keep domain orchestrators nested under `src/flows/<domain>/` (`src/flows/onboarding/`, `src/flows/lifecycle/`, `src/flows/goals/`, `src/flows/errata/`), each registered as its own component in `src/components.ts`, and retire the root `src/flows/index.ts` catch-all barrel. This preserves top-level `src/` directories for domain compartments/primitives. Measured on `f4dfb773`, where `S3` landed: `flows-goals` 21,270, `flows-errata` 27,385, `flows-lifecycle` 52,161, `flows-onboarding` 48,492 lines (the single `flows` component was ~65,200). None reached the ~5,000–18,000 target, because the residual is the components the flows call — `substrates` 42,072, `algorithm` 17,090, `memory` 9,984, `graph` 8,903. Stage 5 (`S15`–`S18`) cuts that residual.
-- **Leaf entries before barrels (`S3`, `S15`–`S18`):** A cross-component helper is a leaf `publicEntry` in `src/components.ts`, never another component's barrel. A `types.ts` public entry must **declare** the types in place: `export type … from "./heavy-module"` is still an import edge and keeps the whole closure. `scripts/check-boundaries.ts --update-baseline` rewrites every ceiling from the actual size, so after running it restore every entry the change did not shrink — a raised ceiling is a loosened gate, not a passed check.
+- **Flow decomposition layout (`S3`):** Keep domain orchestrators nested under `src/flows/<domain>/` (`src/flows/onboarding/`, `src/flows/lifecycle/`, `src/flows/goals/`, `src/flows/errata/`), each registered as its own component in `src/components.ts`, and retire the root `src/flows/index.ts` catch-all barrel. This preserves top-level `src/` directories for domain compartments/primitives. Measured on `f4dfb773`, where `S3` landed: `flows-goals` 21,270, `flows-errata` 27,385, `flows-lifecycle` 52,161, `flows-onboarding` 48,492 lines (the single `flows` component was ~65,200). None reached the ~5,000–18,000 target, because the residual is the components the flows call — `substrates` 42,072, `algorithm` 17,090, `memory` 9,984, `graph` 8,903. Stage 5 (`S15`–`S17`) cuts that residual, and its closing section records the floor it cannot pass.
+- **Leaf entries before barrels (`S3`, `S15`–`S17`):** A cross-component helper is a leaf `publicEntry` in `src/components.ts`, never another component's barrel. A `types.ts` public entry must **declare** the types in place: `export type … from "./heavy-module"` is still an import edge and keeps the whole closure. `scripts/check-boundaries.ts --update-baseline` rewrites every ceiling from the actual size, so after running it restore every entry the change did not shrink — a raised ceiling is a loosened gate, not a passed check.
 - **Hook policy unification (`S4`):** Author a single typed `src/policy/shell-policy-core.ts` in TypeScript and generate standalone `.mjs` hook bundles via `bun build --target=node --format=esm` (enforced by a CI freshness test), rather than migrating Codex and Grok hooks to Bun `Worker` scripts. Pre-bundled `.mjs` keeps hook cold-start minimal (~15–25 ms), carries zero checkout-path fragility, and runs identically under both Bun and Node (preserving DD-14 Windows/Node hook test compatibility) while giving full TypeScript, ESLint, boundary, and literal-set coverage on the single source of truth.
 
 ---
@@ -76,7 +76,6 @@ flowchart TD
     S15["S15: graph leaf entries for type-only and repo-ref consumers"]
     S16["S16: memory leaf entries for digest, index, note & category consumers"]
     S17["S17: substrates install-spec facts/hooks split"]
-    S18["S18: substrates leaf entries for flows-onboarding"]
   end
 
   S1 --> S2
@@ -94,7 +93,6 @@ flowchart TD
   S3 --> S15
   S15 --> S16
   S16 --> S17
-  S17 --> S18
 ```
 
 ---
@@ -137,8 +135,8 @@ flowchart TD
 - **Depends on:** `S1`
 - **What it removes:** Per-substrate boilerplate functions and switch ladders in `src/flows/install.ts`, `src/flows/index.ts`, and `src/cli/substrate-lifecycle.ts` whenever a substrate is added.
 - **Read first:**
-  - [src/flows/install.ts](../src/flows/install.ts)
-  - [src/flows/index.ts](../src/flows/index.ts)
+  - `src/flows/install.ts` — pre-`S3` path; shipped as [src/flows/onboarding/install.ts](../src/flows/onboarding/install.ts)
+  - `src/flows/index.ts` — pre-`S3` catch-all barrel, retired by `S3`
   - [src/cli/substrate-lifecycle.ts](../src/cli/substrate-lifecycle.ts)
   - [src/substrates/index.ts](../src/substrates/index.ts)
   - [design-decisions.md](../design/design-decisions.md) (DD-4)
@@ -164,7 +162,7 @@ flowchart TD
 - **What it removes:** The monolithic `src/flows/index.ts` catch-all barrel and the fragile manual workaround where CLI files must remember dynamic `import("../flows/index")` inside individual action branches.
 - **Read first:**
   - [src/components.ts](../src/components.ts)
-  - [src/flows/index.ts](../src/flows/index.ts)
+  - `src/flows/index.ts` — the megabarrel this slice retires; gone from `main` since `S3`
   - [scripts/check-boundaries.ts](../scripts/check-boundaries.ts)
   - [scripts/boundaries/closure-baseline.json](../scripts/boundaries/closure-baseline.json)
   - [src/cli/goal.ts](../src/cli/goal.ts)
@@ -498,8 +496,9 @@ Rules for every slice in this stage:
 
 - **Never raise a ceiling.** `bun scripts/check-boundaries.ts --update-baseline` rewrites every ceiling from the actual size; after running it, restore every entry the change did not shrink, and check that `git diff -- scripts/boundaries/closure-baseline.json` contains no increased number.
 - **A `types.ts` leaf declares, it does not re-export.** A `from "./heavy-module"` edge keeps that module's closure, so types a consumer needs move into the leaf.
-- **One fan-in per slice.** All four slices edit `src/components.ts` and `closure-baseline.json`; land them in order (`S15` → `S16` → `S17` → `S18`) so the two files never conflict in a stack.
-- **No behavior change.** These are import-graph slices; the only signature changes are the async ones S17 names explicitly.
+- **Dynamic `import()` counts.** `scripts/check-boundaries.ts` records `import("…")` as a `dynamic-import` edge (the `ts.SyntaxKind.ImportKeyword` branch of `collectSpecifiers`) and `calculateClosures` walks every edge whatever its kind. A lazy loader therefore never shrinks a closure, and no slice in this stage may rely on one.
+- **One fan-in per slice.** All three slices edit `src/components.ts` and `closure-baseline.json`; land them in order (`S15` → `S16` → `S17`) so the two files never conflict in a stack.
+- **No behavior change.** These are import-graph slices; no public function changes its signature.
 
 ---
 
@@ -528,7 +527,7 @@ Rules for every slice in this stage:
   bun run typecheck
   bun run lint
   bun run check:boundaries
-  ! grep -n 'graph/index' src/algorithm/algorithm.ts src/cli/algorithm.ts src/flows/goals/goal-sweep.ts
+  ! grep -n 'graph/index' src/algorithm/algorithm.ts src/cli/algorithm.ts src/flows/goals/goal-sweep.ts src/flows/errata/errata.ts src/ship/github.ts
   bun test --timeout=60000 test/boundaries.test.ts test/graph/
   ```
 
@@ -564,54 +563,41 @@ Rules for every slice in this stage:
 
 ### Slice S17 — `substrates` Install-Spec Facts/Hooks Split
 
-- **Goal:** Make the adapter registry data-only, so `installSpecFor(substrate)` no longer pulls every adapter's code. Today [install-spec-registry.ts](../src/substrates/install-spec-registry.ts) statically imports all eight `adapters/<substrate>/install` modules and its closure is 25,768 lines over 135 files (12,678 of them under `src/substrates/adapters`); `home-projection.ts` (25,924) and `skill-projection.ts` (26,785) inherit that, and so do the flows that call them.
+- **Goal:** Make the adapter registry return facts only, so `installSpecFor(substrate)` stops pulling every adapter's code. Today [install-spec-registry.ts](../src/substrates/install-spec-registry.ts) statically imports all eight `adapters/<substrate>/install` modules and its closure is 25,768 lines over 135 files, 12,615 of them under `src/substrates/adapters`.
 - **Depends on:** `S16`
-- **What it removes:** the eager eight-adapter fan-in in `install-spec-registry.ts`, and the executable hook references (`homeProjection.build` / `.write`, `workspaceProjection.build`, `uninstall`, `postProjection`, `validator`, `optionalHomeFiles`) from the synchronous lookup path.
+- **What it removes:** the executable hook fields (`homeProjection`, `workspaceProjection`, `postProjection`, `validator`, `optionalHomeFiles`, `uninstall`) from the registry's return value, so the facts-only lookup stops reaching adapter code. The hook fan-in moves to a second registry that only hook consumers import.
 - **Read first:**
   - [src/substrates/install-spec.ts](../src/substrates/install-spec.ts) — `SubstrateInstallSpec` mixes facts and hooks in one object
   - [src/substrates/install-spec-registry.ts](../src/substrates/install-spec-registry.ts), [src/substrates/home-projection.ts](../src/substrates/home-projection.ts), [src/substrates/skill-projection.ts](../src/substrates/skill-projection.ts)
+  - [src/substrates/adapters/skill-stub-doctor.ts:35](../src/substrates/adapters/skill-stub-doctor.ts) and [src/substrates/adapters/claude-code/projection-self-repair.ts:43](../src/substrates/adapters/claude-code/projection-self-repair.ts) — two callers that read facts only and pay the fan-in today
   - [src/components.ts](../src/components.ts) — `substrates.publicEntries`
-  - [src/flows/lifecycle/memory-projection-reproject.ts:87](../src/flows/lifecycle/memory-projection-reproject.ts) and [src/substrates/adapters/content-compare-doctor.ts:244](../src/substrates/adapters/content-compare-doctor.ts) — the two generic-context callers outside `substrates`
-- **Allowed paths:** `src/substrates/**`, `src/cli/substrate-lifecycle.ts`, `src/flows/lifecycle/memory-projection-reproject.ts`, `src/components.ts`, `scripts/boundaries/closure-baseline.json`, `test/substrates/**`, `test/lifecycle-soma-home-isolation.test.ts`, `test/fixtures/repo-path-probe.ts`, `test/boundaries.test.ts`
-- **Do NOT touch:** `src/memory/**`, `src/graph/**`, `src/flows/**` other than the one caller named above, the set of shipped substrates, or any projection content a substrate produces
+- **Allowed paths:** `src/substrates/**`, `src/components.ts`, `scripts/boundaries/closure-baseline.json`, `test/substrates/**`, `test/lifecycle-soma-home-isolation.test.ts`, `test/boundaries.test.ts`
+- **Do NOT touch:** `src/memory/**`, `src/graph/**`, `src/flows/**`, `src/cli/**`, the set of shipped substrates, any projection a substrate produces
 - **Step-by-step instructions:**
-  1. Split the spec type in `src/substrates/install-spec.ts` into `InstallSpecFacts` — `substrate`, `defaultHome`, `homeFiles`, `obsoleteHomeFiles`, `ownedSubtrees`, `vsaSkillProjection`, `skillsLoaderDir`, `skillsLoading`, `skillsDiscovery`, `lifecycleProjection`, `privateRoots` — and `InstallSpecHooks` — `homeProjection`, `workspaceProjection`, `postProjection`, `validator`, `optionalHomeFiles`, `uninstall`. Keep `SubstrateInstallSpec` as their intersection so existing annotations keep compiling.
+  1. Split the spec type in `src/substrates/install-spec.ts` into `InstallSpecFacts` — `substrate`, `defaultHome`, `homeFiles`, `obsoleteHomeFiles`, `ownedSubtrees`, `vsaSkillProjection`, `skillsLoaderDir`, `skillsLoading`, `skillsDiscovery`, `lifecycleProjection`, `privateRoots` — and `InstallSpecHooks` — `homeProjection`, `workspaceProjection`, `postProjection`, `validator`, `optionalHomeFiles`, `uninstall`. Keep `SubstrateInstallSpec` as their intersection so every existing annotation compiles.
   2. Give each adapter a facts module (`src/substrates/adapters/<id>/spec.ts`) that imports only `../../install-spec` and type-only policy/core modules: no `./adapter`, no `./config`, no `node:fs`. Its `install.ts` composes `{ ...facts, ...hooks }` and keeps exporting the same `*InstallSpec` object, so install, uninstall, doctor and test callers do not change.
-  3. Point `install-spec-registry.ts` at the facts modules only. Add `src/substrates/install-hooks-registry.ts` mapping each substrate to `() => import("./adapters/<id>/install")` and exposing `installHooksFor(substrate)`. `installSpecFor` keeps its synchronous signature and now returns facts.
-  4. Make the projection dispatch async: `buildSubstrateHomeProjection` and the eight named `build<X>HomeProjection` builders in `home-projection.ts` become `async` and await `installHooksFor`. Update every caller `tsc` names — the four in `src/` (`src/cli/substrate-lifecycle.ts` `projectionFilesFor`, `src/substrates/skill-projection.ts` `findCatalogFile`, `src/substrates/adapters/content-compare-doctor.ts`, `src/flows/lifecycle/memory-projection-reproject.ts`) and the tests that build a projection directly.
-  5. Add a `test/boundaries.test.ts` case asserting `install-spec-registry.ts` carries no static import of an `adapters/*/install` module, and run `bun scripts/check-boundaries.ts --update-baseline`, restoring every ceiling that did not go down.
+  3. Point `install-spec-registry.ts` at the facts modules only, so `installSpecFor(substrate)` is synchronous and returns `InstallSpecFacts`. Add `src/substrates/install-hooks-registry.ts` that imports the eight `adapters/<id>/install` modules and exports `installHooksFor(substrate)` and `installSpecWithHooksFor(substrate)` (the old combined shape, for callers that build projections). It is a **static** import: a dynamic `import()` would record the same edge and leave the closure unchanged.
+  4. Repoint the hook consumers — `home-projection.ts`, `skill-projection.ts`, `adapters/content-compare-doctor.ts` — at `installSpecWithHooksFor`; leave the facts-only consumers on `installSpecFor`. No public function changes signature, so no call site outside `substrates` moves.
+  5. Add a `test/boundaries.test.ts` case asserting `install-spec-registry.ts` imports no `adapters/*/install` module and no hooks registry, then run `bun scripts/check-boundaries.ts --update-baseline` and restore every ceiling that did not go down.
+- **Expected effect (measured on `f4dfb773`, before `S15`/`S16`):** `install-spec-registry.ts` 25,768 → about 4,600 (`install-spec.ts` alone is 4,431, plus the eight facts modules). The facts-only consumers drop by the fan-in they stop reaching: `adapters/skill-stub-doctor.ts` 36,527, `adapters/doctor.ts` 36,527, `adapters/claude-code/projection-self-repair.ts` 25,813.
+- **What this slice does not do:** `home-projection.ts` (25,924) and `skill-projection.ts` (26,785) call `installSpecWithHooksFor`, so they keep the adapter fan-in, and so do `flows-lifecycle` and `flows-onboarding`. Their ceilings barely move; see the floor section below.
 - **Acceptance probes:**
   ```sh
   bun run typecheck
   bun run lint
   bun run check:boundaries
   ! grep -E 'adapters/.*/install' src/substrates/install-spec-registry.ts
-  bun test --timeout=60000 test/boundaries.test.ts test/substrates/home-projection.test.ts test/lifecycle-soma-home-isolation.test.ts
+  ! grep -E 'install-hooks-registry' src/substrates/install-spec-registry.ts
+  bun test --timeout=60000 test/boundaries.test.ts test/substrates/
   ```
 
 ---
 
-### Slice S18 — `substrates` Leaf Entries for `flows-onboarding`
+### The closure floor after S17
 
-- **Goal:** Take the `substrates` barrel (39,161-line closure, 194 files reachable) out of `flows-onboarding`, the last flow that still imports it, so `flows-onboarding`'s closure follows only the substrate modules it actually calls.
-- **Depends on:** `S17`
-- **What it removes:** the `substrates/index` edges in [src/flows/onboarding/install.ts:4](../src/flows/onboarding/install.ts) (28 names in one import), [src/flows/onboarding/home-bootstrap.ts:3](../src/flows/onboarding/home-bootstrap.ts) and [src/flows/onboarding/onboarding.ts:4](../src/flows/onboarding/onboarding.ts).
-- **Read first:**
-  - [src/flows/onboarding/install.ts](../src/flows/onboarding/install.ts), [home-bootstrap.ts](../src/flows/onboarding/home-bootstrap.ts), [onboarding.ts](../src/flows/onboarding/onboarding.ts) — the exact symbol list each one takes from the barrel
-  - [src/substrates/index.ts](../src/substrates/index.ts) — which module declares each of those symbols
-  - [src/components.ts](../src/components.ts) — `substrates.publicEntries` as `S17` left it
-- **Allowed paths:** `src/flows/onboarding/**`, `src/components.ts`, `scripts/boundaries/closure-baseline.json`, `test/boundaries.test.ts`, `test/install.test.ts`, `test/greenfield-install.test.ts`
-- **Do NOT touch:** `src/substrates/index.ts` re-exports (the barrel stays the surface for tests and the CLI), `src/cli/**` (its closure is the whole repository anyway — repointing it moves edges without shrinking anything), `src/memory/**`, `src/graph/**`
-- **Step-by-step instructions:**
-  1. For each symbol the three onboarding files take from `substrates/index`, add its declaring module to `substrates.publicEntries` — expected leaves are `install-spec-registry.ts`, `install-spec.ts`, `runtime-artifact.ts`, `bundled-skills.ts`, `vsa-skill-installer.ts`, `projection-reconcile.ts`, `skill-projection.ts`, `legacy-skill-prune.ts`, `adapters/doctor.ts`, `types.ts` — and add only the leaves the three files actually need.
-  2. Repoint the three onboarding files at those leaves, one import per module, keeping type-only symbols on `src/substrates/types.ts`.
-  3. Where a leaf itself drags an adapter (measure it before adding it), prefer the narrower leaf; if no leaf exists and the symbol is a substrate-specific function, leave that symbol on the barrel and record the exception in the PR body rather than moving code.
-  4. Run `bun scripts/check-boundaries.ts --update-baseline`, restore every ceiling that did not go down, and confirm `flows-onboarding`'s ceiling is the only one that fell.
-- **Acceptance probes:**
-  ```sh
-  bun run typecheck
-  bun run lint
-  bun run check:boundaries
-  ! grep -rn 'substrates/index' src/flows/onboarding
-  bun test --timeout=60000 test/boundaries.test.ts test/install.test.ts test/greenfield-install.test.ts
-  ```
+After `S15`–`S17` there is no S18: what remains on `flows-lifecycle` and `flows-onboarding` is the fan-in of generic substrate dispatch, and no further leaf entry reaches it.
+
+- **A lazy loader is not a lever.** `scripts/check-boundaries.ts` records `import("…")` as a `dynamic-import` edge (`ts.SyntaxKind.ImportKeyword` in `collectSpecifiers`, ~line 166) and `calculateClosures` walks every edge whatever its kind (~line 402). Wrapping an adapter in `() => import("./adapters/<id>/install")` leaves the closure exactly as it was.
+- **Generic dispatch must reach all eight adapters.** Every path that builds a projection for a substrate named at runtime — `soma install <substrate>`, `soma reproject --substrate`, `flows/lifecycle/memory-projection-reproject.ts` — reaches all eight adapters' projection builders. That fan-in is 25,768 lines over 135 files, of which 12,615 are the adapters' own code (`claude-code` 2,625, `codex` 1,936, `pi-dev` 1,848, `shared` 1,591, `antigravity` 1,461, `grok` 1,422, `dsh` 723, `cursor` 127, `anthropic-cowork` 113).
+- **Measured, not estimated:** repointing the three `src/flows/onboarding/*.ts` files off the `substrates/index` barrel (39,161 lines) to the eleven leaf modules their 28 imported names live in gives 37,641 lines — a 1,520-line saving, because `home-projection.ts` and `skill-projection.ts` are among those leaves and carry the fan-in with them.
+- **What would go below the floor:** a caller that names its substrate at compile time (so the other seven adapters are never in its graph), or smaller adapter projection modules. Both are a design change to `S2`'s dispatch, not an atomic one-PR slice, and neither is planned here.
