@@ -27,7 +27,7 @@ learning, and adapter contracts.
   large: `src/flows/index.ts` pulls in about 3 MB. Move an import that only
   some actions use inside those actions, as `src/cli/algorithm.ts` does for
   `../flows/index`.
-- Verify changes with `bun run test` and `bun run typecheck` (`bun run test` passes `--timeout=60000`, since bun's default 5 s per test is too short for the install tests on a loaded host, and `--parallel=6`, which runs the files across six workers; one worker per core timed out install tests on a loaded laptop). Use `bun run test:unit` while iterating: it runs every test file outside the install, doctor, hook, policy-guard, worker, CLI and other families that `INTEGRATION_PATTERNS` in `scripts/run-test-tier.ts` owns, and `bun run test:integration` runs those. Every test file `bun test` finds under `test/` lands in one tier, which `test/test-tier-runner.test.ts` proves.
+- Verify changes with `bun run test` and `bun run typecheck` (`bun run test` passes `--timeout=60000`, since bun's default 5 s per test is too short for the install tests on a loaded host, and `--parallel=6`, which runs the files across six workers; one worker per core timed out install tests on a loaded laptop). Use `bun run test:unit` while iterating: it runs every test file except the ones `INTEGRATION_PATTERNS` in `scripts/run-test-tier.ts` names, and `bun run test:integration` runs those. Read the list there rather than guessing from a name: the families are name matches such as install, hook and worker, and CLI coverage is thinner than the name suggests — `test/cli-goal.test.ts` and the other `cli-*.test.ts` files are unit tier. Every test file `bun test` finds under `test/` lands in one tier, which `test/test-tier-runner.test.ts` proves.
 
 ## Enforced rules
 
