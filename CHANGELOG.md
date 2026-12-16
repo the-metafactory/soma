@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The Antigravity executor fails a run when the policy guard blocked one of its
+  tool calls. `agy` reports such a run as successful.
+
 ## [0.35.0] - 2026-12-16
 
 ### Added

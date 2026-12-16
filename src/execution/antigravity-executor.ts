@@ -60,9 +60,20 @@ const finalRecord = z.object({
 });
 type FinalResult = z.infer<typeof finalRecord>["result"];
 
-/** Passes `agy` stdout through unchanged and keeps the last `result` record it carried. */
-class FinalResultTap {
+/** A tool call blocked by a `PreToolUse` hook; agy 1.5.31 leaves these out of `denied_actions`. */
+const hookDenialRecord = z.object({
+  event: z.literal("step_update"),
+  step_update: z.object({
+    step_type: z.literal("tool"),
+    state: z.literal("ERROR"),
+    tool_info: z.object({ error: z.object({ message: z.string().startsWith("tool call denied by pre-tool hook:") }) }),
+  }),
+});
+
+/** Passes `agy` stdout through unchanged, keeping its last `result` record and whether a hook denied a tool call. */
+class RunOutcomeTap {
   result: FinalResult | undefined;
+  hookDenied = false;
 
   async *read(output: CommandOutput): CommandOutput {
     let line = "";
@@ -82,7 +93,7 @@ class FinalResultTap {
   }
 
   private inspect(line: string): void {
-    if (line.length > MAX_FINAL_RECORD_LENGTH || !line.includes('"result"')) return;
+    if (line.length > MAX_FINAL_RECORD_LENGTH || !(line.includes('"result"') || line.includes('"ERROR"'))) return;
     let parsed: unknown;
     try {
       parsed = JSON.parse(line);
@@ -92,19 +103,21 @@ class FinalResultTap {
     }
     const record = finalRecord.safeParse(parsed);
     if (record.success) this.result = record.data.result;
+    else if (hookDenialRecord.safeParse(parsed).success) this.hookDenied = true;
   }
 }
 
 /**
  * Why a run that exited 0 did not complete. `agy` treats a refused tool call
- * and an expired `--print-timeout` as a normal exit and reports them only in
- * the final record (`denied_actions`, `finished_reason`).
+ * and an expired `--print-timeout` as a normal exit. It reports a refused
+ * permission and the timeout in the final record (`denied_actions`,
+ * `finished_reason`), and a hook denial only as a failed tool step.
  */
-function runFailure(result: FinalResult | undefined): RunFailure | undefined {
+function runFailure({ result, hookDenied }: RunOutcomeTap): RunFailure | undefined {
   if (result === undefined) {
     return { code: "malformed-output", summary: "Antigravity exited without a readable final result.", retryable: false };
   }
-  if ((result.denied_actions ?? []).length > 0) {
+  if (hookDenied || (result.denied_actions ?? []).length > 0) {
     return { code: "policy-denied", summary: "Antigravity refused one or more tool actions.", retryable: false };
   }
   if (result.finished_reason === "print_timeout") {
@@ -245,13 +258,13 @@ export class AntigravityExecutor implements SubstrateExecutor {
       yield cancelled(prepared.executionId);
       return;
     }
-    const tap = new FinalResultTap();
+    const tap = new RunOutcomeTap();
     for await (const summary of streamProgressSummaries(tap.read(result.stdout))) {
       yield { kind: "execution.progress", executionId: prepared.executionId, timestamp: new Date().toISOString(), summary };
     }
     const failure: RunFailure | undefined = result.exitCode !== 0
       ? { code: "substrate-exit", summary: "Antigravity exited unsuccessfully.", retryable: false }
-      : runFailure(tap.result);
+      : runFailure(tap);
     if (failure !== undefined) {
       yield { kind: "execution.failed", executionId: prepared.executionId, timestamp: new Date().toISOString(), ...failure };
     } else {
