@@ -204,7 +204,7 @@ test("Antigravity executor maps --print-timeout, handles non-zero exit, and neve
 });
 
 /** A failed tool step as agy 1.5.31 streams it; a hook denial appears nowhere in the final result. */
-function failedToolStep(message: string): string {
+function failedToolStep(message: string, content = "note"): string {
   return `${JSON.stringify({
     event: "step_update",
     step_update: {
@@ -212,7 +212,7 @@ function failedToolStep(message: string): string {
       state: "ERROR",
       step_type: "tool",
       tool_name: "write_file",
-      tool_info: { name: "write_file", parameters: { Path: "/tmp/note.txt" }, error: { type: "TOOL_ERROR", message } },
+      tool_info: { name: "write_file", parameters: { Path: "/tmp/note.txt", Content: content }, error: { type: "TOOL_ERROR", message } },
     },
   })}\n`;
 }
@@ -226,6 +226,8 @@ test("Antigravity executor completes only on a successful final result, not on e
     { stdout: finalResult({ response: "y".repeat(40_000) }), expected: { kind: "execution.completed" } },
     { stdout: finalResult({ denied_actions: [{ tool_name: "write_to_file" }] }), expected: { kind: "execution.failed", code: "policy-denied" } },
     { stdout: failedToolStep(hookDenial) + finalResult(), expected: { kind: "execution.failed", code: "policy-denied" } },
+    { stdout: failedToolStep(hookDenial, "y".repeat(40_000)) + finalResult(), expected: { kind: "execution.failed", code: "policy-denied" } },
+    { stdout: failedToolStep(hookDenial, "y".repeat(1024 * 1024)) + finalResult(), expected: { kind: "execution.failed", code: "malformed-output" } },
     { stdout: failedToolStep("file not found") + finalResult(), expected: { kind: "execution.completed" } },
     { stdout: quotedDenial + finalResult(), expected: { kind: "execution.completed" } },
     { stdout: finalResult({ status: "ERROR", error: "quota" }), expected: { kind: "execution.failed", code: "substrate-exit" } },

@@ -70,10 +70,11 @@ const hookDenialRecord = z.object({
   }),
 });
 
-/** Passes `agy` stdout through unchanged, keeping its last `result` record and whether a hook denied a tool call. */
+/** Passes `agy` stdout through unchanged, keeping its last `result` record, whether a hook denied a tool call and whether a record was too large to check. */
 class RunOutcomeTap {
   result: FinalResult | undefined;
   hookDenied = false;
+  skippedRecord = false;
 
   async *read(output: CommandOutput): CommandOutput {
     let line = "";
@@ -93,7 +94,11 @@ class RunOutcomeTap {
   }
 
   private inspect(line: string): void {
-    if (line.length > MAX_FINAL_RECORD_LENGTH || !(line.includes('"result"') || line.includes('"ERROR"'))) return;
+    if (line.length > MAX_FINAL_RECORD_LENGTH) {
+      this.skippedRecord = true;
+      return;
+    }
+    if (!(line.includes('"result"') || line.includes('"ERROR"'))) return;
     let parsed: unknown;
     try {
       parsed = JSON.parse(line);
@@ -111,14 +116,18 @@ class RunOutcomeTap {
  * Why a run that exited 0 did not complete. `agy` treats a refused tool call
  * and an expired `--print-timeout` as a normal exit. It reports a refused
  * permission and the timeout in the final record (`denied_actions`,
- * `finished_reason`), and a hook denial only as a failed tool step.
+ * `finished_reason`), and a hook denial only as a failed tool step. A record
+ * too large to check could be such a denial, so it fails the run too.
  */
-function runFailure({ result, hookDenied }: RunOutcomeTap): RunFailure | undefined {
+function runFailure({ result, hookDenied, skippedRecord }: RunOutcomeTap): RunFailure | undefined {
   if (result === undefined) {
     return { code: "malformed-output", summary: "Antigravity exited without a readable final result.", retryable: false };
   }
   if (hookDenied || (result.denied_actions ?? []).length > 0) {
     return { code: "policy-denied", summary: "Antigravity refused one or more tool actions.", retryable: false };
+  }
+  if (skippedRecord) {
+    return { code: "malformed-output", summary: "Antigravity emitted a record too large to check for refused actions.", retryable: false };
   }
   if (result.finished_reason === "print_timeout") {
     return { code: "timeout", summary: "Antigravity reached its print timeout.", retryable: true };
