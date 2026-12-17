@@ -339,17 +339,23 @@ test("an empty or struct-invalid failure record is corrupt content, not an absen
     const empty = join(failuresRoot, "2026-07-10-090000_empty");
     const nullRecord = join(failuresRoot, "2026-07-11-090000_null");
     const noStamp = join(failuresRoot, "2026-07-12-090000_nostamp");
-    for (const dir of [empty, nullRecord, noStamp]) await mkdir(dir, { recursive: true });
+    const badStamp = join(failuresRoot, "2026-07-13-090000_badstamp");
+    for (const dir of [empty, nullRecord, noStamp, badStamp]) await mkdir(dir, { recursive: true });
     await writeFile(join(empty, "sentiment.json"), "", "utf8");
     await writeFile(join(nullRecord, "sentiment.json"), "null", "utf8");
     await writeFile(join(noStamp, "sentiment.json"), JSON.stringify({ rating: 3, summary: "no timestamp" }), "utf8");
+    await writeFile(
+      join(badStamp, "sentiment.json"),
+      JSON.stringify({ rating: 3, summary: "unreadable timestamp", captured_at: "" }),
+      "utf8",
+    );
 
     const readback = await buildLearningReadback({ somaHome, now: new Date(NOW) });
 
-    // All three are unusable records, so the digest must name them instead of
+    // All four are unusable records, so the digest must name them instead of
     // returning "" as if the FAILURES tree were empty.
     expect(readback).toContain("### Degraded sources");
-    expect(readback).toContain("3 record(s) hold unusable content");
+    expect(readback).toContain("4 record(s) hold unusable content");
   });
 });
 

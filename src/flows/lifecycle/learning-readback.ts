@@ -206,7 +206,9 @@ async function readFailureRecord(dir: string, name: string, cutoff: Date): Promi
   }
   if (!isRecord(value)) return { malformed: true }; // null, an array or a scalar is not a record
   const capturedAt = typeof value.captured_at === "string" ? value.captured_at : undefined;
-  if (capturedAt === undefined) return { malformed: true }; // no timestamp to place it in a window
+  // No timestamp, or one JavaScript cannot read, is corrupt content: it cannot be
+  // placed in the window, and it must not read as a record that is merely old.
+  if (capturedAt === undefined || Number.isNaN(new Date(capturedAt).getTime())) return { malformed: true };
   if (!inWindow(capturedAt, cutoff)) return { malformed: false };
   const summaryRaw = typeof value.summary === "string" ? value.summary.trim() : "";
   return {
