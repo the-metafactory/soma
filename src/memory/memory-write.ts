@@ -415,6 +415,28 @@ export function resolveMutationGovernance(
   return { trust: target.trust, eventMeta: authorityMeta(target.trust) };
 }
 
+/**
+ * A note-id lookup that resolved to no file under either durable type. Its own
+ * case so a caller can tell a note that vanished (a planned skip) from a note
+ * that exists but cannot be read or parsed (a fault).
+ */
+class NoteNotFoundError extends MemoryNoteError {}
+
+/**
+ * Failures that hide ONE note from a corpus scan rather than breaking the scan:
+ * the note is gone (ENOENT), is a symlink the walk refuses to follow (ELOOP),
+ * or carries unreadable/malformed content (EACCES, EPERM, EISDIR, a parse
+ * failure). The scan records such a note by path as a blind spot. Every other
+ * fault — EIO, EMFILE, a permission change above the note — propagates, so a
+ * broken read can never read as a smaller corpus.
+ */
+export function isUnreadableNoteFailure(error: unknown): boolean {
+  if (error instanceof MemoryNoteError) return true; // malformed content is a note-level blind spot
+  if (isEnoent(error)) return true;
+  const code = error instanceof Error && "code" in error ? error.code : undefined;
+  return code === "EACCES" || code === "EPERM" || code === "ELOOP" || code === "EISDIR";
+}
+
 // Bounded read concurrency for the dedup scan — parallel enough to not serialize
 // on every note, capped so a large corpus can't spike FDs on the write path.
 const DEDUP_SCAN_CONCURRENCY = 16;
@@ -476,11 +498,12 @@ export async function listDurableNotePaths(somaHome: string): Promise<DurableNot
         // the caller rebuilds conservatively rather than claim a false up-to-date.
         if (!isEnoent(error)) unreadableDirs.push(dir);
       }
-    } catch {
-      // Missing dir → [] (listMemoryNotes never throws for that). A GENUINE
-      // readdir failure is surfaced: the dir may hold notes newer than the
-      // index, so the caller fails toward freshness instead of a false no-op.
-      unreadableDirs.push(dir);
+    } catch (error) {
+      // listMemoryNotes returns [] for a missing dir, so a throw here is a real
+      // readdir or traversal failure: the dir may hold notes newer than the
+      // index, so it is recorded as an unscanned blind spot, never read as
+      // empty. Only a dir that vanished outright leaves nothing to miss.
+      if (!isEnoent(error)) unreadableDirs.push(dir);
     }
   }
   return { paths, dirMtimes, unreadableDirs };
@@ -518,12 +541,13 @@ export async function collectDurableNotes(somaHome: string): Promise<CorpusScan>
     let files: string[];
     try {
       files = await listMemoryNotes(dir, { onSymlink: "skip" });
-    } catch {
+    } catch (error) {
       // A missing dir is genuinely empty (listMemoryNotes already returns []
       // for that, never throwing) — anything that DOES throw here (a real
       // readdir failure, or a mid-walk directory-swap TOCTOU) is an unscanned
-      // blind spot and must be surfaced, not treated as empty.
-      unreadableDirs.push(dir);
+      // blind spot and must be surfaced, not treated as empty. A dir that
+      // vanished mid-walk leaves nothing behind to scan.
+      if (!isEnoent(error)) unreadableDirs.push(dir);
       continue;
     }
     for (const path of files) targets.push({ path, type });
@@ -535,12 +559,21 @@ export async function collectDurableNotes(somaHome: string): Promise<CorpusScan>
       // O_NOFOLLOW: a leaf swapped for a symlink after the seam's re-lstat but
       // before this read fails the open (ELOOP) rather than following the link
       // out of the memory tree — the read-time half of the leaf-TOCTOU guard.
-      const content = await readFile(path, { encoding: "utf8", flag: FS.O_RDONLY | FS.O_NOFOLLOW }).catch(() => undefined);
+      const content = await readFile(path, { encoding: "utf8", flag: FS.O_RDONLY | FS.O_NOFOLLOW }).catch((error: unknown) => {
+        // An absent, refused-symlink or unreadable note is a blind spot surfaced
+        // by path. Any other fault breaks the scan instead of shrinking the
+        // corpus it reports.
+        if (isUnreadableNoteFailure(error)) return undefined;
+        throw error;
+      });
       if (content === undefined) return { unreadable: path };
       try {
         return { path, type, note: parseMemoryNote(content) };
-      } catch {
-        return { unreadable: path };
+      } catch (error) {
+        // Malformed frontmatter is a note-level blind spot the caller surfaces;
+        // a fault that is not a parse failure is not a corrupt note.
+        if (error instanceof MemoryNoteError) return { unreadable: path };
+        throw error;
       }
     },
     DEDUP_SCAN_CONCURRENCY,
@@ -741,7 +774,7 @@ async function loadNoteById(somaHome: string, id: string): Promise<LoadedNote> {
     }
     return { path, type, note, raw };
   }
-  throw new MemoryNoteError(`Soma memory note not found: ${id}`, "id");
+  throw new NoteNotFoundError(`Soma memory note not found: ${id}`, "id");
 }
 
 /**
@@ -1037,8 +1070,12 @@ export async function mergeAndCloseAssistantPair(
   try {
     keep = await loadNoteById(somaHome, keepId);
     drop = await loadNoteById(somaHome, dropId);
-  } catch {
-    return undefined; // one of the pair vanished since planning — skip, not an error
+  } catch (error) {
+    // A pair member that vanished since planning is a planned skip. A note that
+    // exists but cannot be read or parsed is a fault: it must not read as
+    // "already gone" and silently drop the merge from the applied delta.
+    if (error instanceof NoteNotFoundError) return undefined;
+    throw error;
   }
   // Already closed (by a prior run, or a concurrent process) — skip.
   if (keep.note.valid_until !== null || drop.note.valid_until !== null) return undefined;

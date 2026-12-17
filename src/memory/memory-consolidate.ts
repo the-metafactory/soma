@@ -1,11 +1,12 @@
 import { mkdir, readdir, readFile, realpath, rename, lstat, unlink, writeFile } from "node:fs/promises";
+import type { Stats } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { createPaths, isFsUtilsEnoent as isEnoent, runBoundedConcurrent, type SomaPaths } from "../core/index";
 import { listMemoryNotes } from "./memory-fs";
 import { appendSomaMemoryEvent } from "../events/index";
 import { parseMemoryNote, serializeMemoryNote, MemoryNoteError, NOTE_ID_PATTERN, NOTE_ID_MAX_LEN } from "./memory-note";
 import { renderDigestPointer } from "./episodic-digest";
-import { collectDurableNotes, mergeAndCloseAssistantPair } from "./memory-write";
+import { collectDurableNotes, isUnreadableNoteFailure, mergeAndCloseAssistantPair } from "./memory-write";
 import { computeNoteRetrievalCounts } from "./memory-journal";
 import { memoryTermSet } from "./memory-terms";
 import { jaccard, ageDays, NEAR_DUPLICATE_JACCARD_THRESHOLD } from "./memory-corpus";
@@ -98,9 +99,45 @@ function isIsoDate(s: string): boolean {
   return new Date(Date.UTC(y, m - 1, d)).toISOString().slice(0, 10) === s;
 }
 
+/** `lstat` with "absent" as `undefined`. ENOENT and ENOTDIR both mean the entry
+ *  cannot exist (its own path, or a parent segment, is not there); every other
+ *  failure — EACCES, ELOOP, EIO — is a real fault and propagates, so a guard can
+ *  never mistake an unreadable path for an absent one. */
+async function lstatIfPresent(path: string): Promise<Stats | undefined> {
+  return lstat(path).catch((error: unknown) => {
+    const code = error instanceof Error && "code" in error ? error.code : undefined;
+    if (isEnoent(error) || code === "ENOTDIR") return undefined;
+    throw error;
+  });
+}
+
+/** `realpath`, or `undefined` when no segment of the path resolves yet. */
+async function realpathIfResolvable(probe: string): Promise<string | undefined> {
+  return realpath(probe).catch((error: unknown) => {
+    const code = error instanceof Error && "code" in error ? error.code : undefined;
+    // Not resolvable yet (absent, or a non-directory segment above it): the
+    // caller walks up to the deepest ancestor that does resolve. Any other
+    // failure leaves this path's real location unknown, which must not pass a
+    // containment check by default.
+    if (isEnoent(error) || code === "ENOTDIR") return undefined;
+    throw error;
+  });
+}
+
+/** The memory root's real path, or its lexical path when it does not exist yet. */
+async function realMemoryRootOrLexical(memoryRoot: string): Promise<string> {
+  return realpath(memoryRoot).catch((error: unknown) => {
+    // A root that does not exist has no symlinked ancestor to resolve, so the
+    // lexical path is the reference. Any other failure leaves the containment
+    // check blind and must not pass silently.
+    if (isEnoent(error)) return memoryRoot;
+    throw error;
+  });
+}
+
 /** True iff `path` is a real (non-symlink) entry of the wanted kind. */
 async function isRealEntry(path: string, kind: "dir" | "file"): Promise<boolean> {
-  const info = await lstat(path).catch(() => undefined); // lstat: does NOT follow a symlink
+  const info = await lstatIfPresent(path); // lstat: does NOT follow a symlink
   if (info === undefined || info.isSymbolicLink()) return false;
   return kind === "dir" ? info.isDirectory() : info.isFile();
 }
@@ -132,7 +169,16 @@ async function listEpisodicNotes(base: string): Promise<string[]> {
 function parseNotesBounded(paths: string[]): Promise<{ path: string; note: SomaMemoryNote | undefined }[]> {
   return runBoundedConcurrent(
     paths,
-    async (path) => ({ path, note: await readFile(path, "utf8").then(parseMemoryNote).catch(() => undefined) }),
+    async (path) => ({
+      path,
+      note: await readFile(path, "utf8").then(parseMemoryNote).catch((error: unknown) => {
+        // A note that is gone, unreadable or malformed is surfaced by path as a
+        // consolidation blind spot; a fault that is none of those breaks the
+        // plan instead of reading as a note that simply has no content.
+        if (isUnreadableNoteFailure(error)) return undefined;
+        throw error;
+      }),
+    }),
     16,
   );
 }
@@ -169,7 +215,7 @@ async function assertRealParentChain(memoryRoot: string, target: string, verifie
   for (const seg of relative(memoryRoot, dirname(target)).split(sep)) {
     cur = join(cur, seg);
     if (verified?.has(cur)) continue; // an ancestor already proven real this run — skip the re-lstat
-    const info = await lstat(cur).catch(() => undefined);
+    const info = await lstatIfPresent(cur);
     if (info === undefined) break; // this and deeper segments don't exist yet
     if (info.isSymbolicLink() || !info.isDirectory()) {
       throw new MemoryNoteError(`consolidation destination parent "${cur}" is a symlink or non-directory — refusing to write outside the memory root.`, "id");
@@ -185,7 +231,7 @@ async function assertRealParentChain(memoryRoot: string, target: string, verifie
  */
 async function assertSafeArchiveDest(memoryRoot: string, target: string, verified?: Set<string>): Promise<void> {
   await assertRealParentChain(memoryRoot, target, verified);
-  if ((await lstat(target).catch(() => undefined)) !== undefined) {
+  if ((await lstatIfPresent(target)) !== undefined) {
     throw new MemoryNoteError(`archive target already exists: ${target} — refusing to overwrite the tombstone.`, "id");
   }
 }
@@ -396,7 +442,7 @@ async function planStateGc(paths: SomaPaths, now: Date): Promise<string[]> {
     const full = join(stateDir, entry);
     // lstat (not stat): a symlinked current-work file must NOT be followed or
     // deleted — only a real, regular state file is a GC candidate.
-    const info = await lstat(full).catch(() => undefined);
+    const info = await lstatIfPresent(full);
     if (info === undefined || info.isSymbolicLink() || !info.isFile()) continue;
     if ((now.getTime() - info.mtimeMs) / MS_PER_DAY > STATE_GC_DAYS) {
       out.push(relative(paths.root(), full));
@@ -481,7 +527,7 @@ async function applyEpisodicArchive(paths: SomaPaths, episodic: EpisodicArchive[
 async function applyStaleMarks(marks: { path: string; rel: string; note: SomaMemoryNote }[]): Promise<{ skipped: string[] }> {
   const skipped: string[] = [];
   for (const { path, rel, note } of marks) {
-    const info = await lstat(path).catch(() => undefined);
+    const info = await lstatIfPresent(path);
     if (info === undefined || info.isSymbolicLink() || !info.isFile()) {
       skipped.push(rel); // swapped away since planning — NOT marked; caller drops it from the result
       continue;
@@ -493,7 +539,18 @@ async function applyStaleMarks(marks: { path: string; rel: string; note: SomaMem
       await writeFile(tmp, serializeMemoryNote({ ...note, review: "stale" }), { encoding: "utf8", flag: "wx" });
       await rename(tmp, path); // atomic replace of the real file (not a follow-through write)
     } catch (error) {
-      await unlink(tmp).catch(() => undefined); // best-effort cleanup; re-surface the original error
+      // Best-effort cleanup of the temp path — ENOENT means the temp was never
+      // created. Any other cleanup failure is attached to the primary error
+      // rather than dropped, so a stranded temp file shows up in the diagnostic
+      // instead of vanishing from it.
+      await unlink(tmp).catch((unlinkError: unknown) => {
+        if (isEnoent(unlinkError)) return;
+        throw new AggregateError(
+          [error, unlinkError],
+          `stale-mark write for ${rel} failed and the temp file ${tmp} could not be removed`,
+          { cause: unlinkError },
+        );
+      });
       throw error;
     }
   }
@@ -514,7 +571,7 @@ async function applyStateGc(root: string, stateGc: string[], now: Date): Promise
   const deleted: string[] = [];
   for (const rel of stateGc) {
     const full = join(root, rel);
-    const info = await lstat(full).catch(() => undefined);
+    const info = await lstatIfPresent(full);
     if (info === undefined) continue; // already gone
     if (info.isSymbolicLink() || !info.isFile()) continue; // swapped to symlink/dir — refuse
     if ((now.getTime() - info.mtimeMs) / MS_PER_DAY <= STATE_GC_DAYS) continue; // replaced with a fresh file
@@ -674,7 +731,7 @@ export async function planConsolidation(paths: SomaPaths, options: SomaMemoryCon
  *       stay inside the real memory root — catching a symlinked ancestor.
  */
 async function assertPlanPathsInsideMemory(somaHome: string, memoryRoot: string, plan: ConsolidationPlan): Promise<void> {
-  const realMemoryRoot = await realpath(memoryRoot).catch(() => memoryRoot);
+  const realMemoryRoot = await realMemoryRootOrLexical(memoryRoot);
   const escapes = (root: string, target: string): boolean => {
     const rel = relative(root, target);
     return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel);
@@ -686,7 +743,7 @@ async function assertPlanPathsInsideMemory(somaHome: string, memoryRoot: string,
     // Resolve symlinks on the deepest existing ancestor.
     let probe = target;
     for (;;) {
-      const real = await realpath(probe).catch(() => undefined);
+      const real = await realpathIfResolvable(probe);
       if (real !== undefined) {
         if (escapes(realMemoryRoot, real)) {
           throw new Error(`Soma consolidation plan path resolves outside the memory tree: ${target}`);

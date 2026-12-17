@@ -52,7 +52,12 @@ export function parseTelemetryEventLine(line: string): SomaMemoryEvent | undefin
   try {
     const value: unknown = JSON.parse(line);
     return isTelemetryEvent(value) ? value : undefined;
-  } catch { return undefined; }
+  } catch (error) {
+    // A line that is not JSON is malformed data, not a failed read: this parser
+    // exists to tell the two apart, and the caller counts it as malformed.
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
 }
 
 function classifyEventLine<T>(
@@ -105,14 +110,33 @@ function alive(pid: number): boolean {
   catch (error) { return !(error instanceof Error && "code" in error && error.code === "ESRCH"); }
 }
 
+/**
+ * Parse a checksummed cache or metadata record. Text that is not JSON, or JSON
+ * that is not an object, means "no usable record" (the caller recomputes or
+ * refuses to trust it); a read-side fault that is not a parse failure still
+ * propagates.
+ */
+function parseMetadataRecord(raw: string): Record<string, unknown> | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+}
+
 async function retireStaleOwnedDirectory(path: string): Promise<boolean> {
-  const age = Date.now() - (await stat(path).then((s) => s.mtimeMs).catch(() => Date.now()));
-  if (age <= LOCK_TIMEOUT_MS) return false;
+  const info = await stat(path).catch((error: unknown) => { if (isGone(error)) return undefined; throw error; });
+  if (info === undefined) return false; // already retired by a peer — nothing to reclaim
+  if (Date.now() - info.mtimeMs <= LOCK_TIMEOUT_MS) return false;
   const raw = await readFile(join(path, "owner.json"), "utf8").catch((error: unknown) => { if (isGone(error)) return undefined; throw error; });
   if (raw === undefined) return false;
-  let parsed: unknown;
-  try { parsed = JSON.parse(raw); } catch { return false; }
-  if (typeof parsed !== "object" || parsed === null) return false;
+  // An owner record that is not a readable object proves no ownership: this
+  // directory must not be retired on it.
+  const parsed = parseMetadataRecord(raw);
+  if (parsed === undefined) return false;
   const owner = parsed as { host?: string; pid?: number };
   if (owner.host !== hostname() || typeof owner.pid !== "number" || alive(owner.pid)) return false;
   const retired = `${path}.stale-${process.pid}-${crypto.randomUUID()}`;
@@ -262,7 +286,7 @@ async function recordedNextSegment(eventsPath: string): Promise<number | undefin
   if (raw === undefined) return undefined;
   let value: unknown;
   try { value = JSON.parse(raw); }
-  catch { throw new Error(`Malformed event segment index: ${eventIndexPath(eventsPath)}`); }
+  catch (error) { throw new Error(`Malformed event segment index: ${eventIndexPath(eventsPath)}`, { cause: error }); }
   const next = (value as { nextSegment?: unknown } | null)?.nextSegment;
   if (!Number.isSafeInteger(next) || typeof next !== "number" || next < 1) throw new Error(`Invalid event segment index: ${eventIndexPath(eventsPath)}`);
   return next;
@@ -280,7 +304,7 @@ export async function recoverPendingEventRotation(eventsPath: string): Promise<v
   if (raw === undefined) return;
   let number: unknown;
   try { number = (JSON.parse(raw) as { number?: unknown }).number; }
-  catch { throw new Error(`Malformed pending event rotation: ${marker}`); }
+  catch (error) { throw new Error(`Malformed pending event rotation: ${marker}`, { cause: error }); }
   if (!Number.isSafeInteger(number) || typeof number !== "number" || number < 1) throw new Error(`Invalid pending event rotation: ${marker}`);
   const closed = eventSegmentPath(eventsPath, number);
   const closedExists = await pathExists(closed);
@@ -546,9 +570,30 @@ export async function appendEventBatch(eventsPath: string, payload: Buffer, limi
 interface OpenSegment { path: string; handle?: FileHandle; size?: number; gzip: boolean; mirror?: FileHandle; mirrorPath?: string }
 interface EventSnapshot { segments: OpenSegment[]; leasePath?: string }
 
+/** Close every pinned handle, then report a failure as one error carrying the first cause. */
 async function closeSegments(segments: readonly OpenSegment[]): Promise<void> {
   const handles = segments.flatMap((segment) => [segment.handle, segment.mirror].filter((handle): handle is FileHandle => handle !== undefined));
-  await Promise.all(handles.map((handle) => handle.close().catch(() => undefined)));
+  const failures = await Promise.allSettled(handles.map((handle) => handle.close()));
+  const failed = failures.filter((result): result is PromiseRejectedResult => result.status === "rejected");
+  if (failed.length === 0) return;
+  throw new Error(`Failed to close ${String(failed.length)} of ${String(handles.length)} event segment handle(s)`, {
+    cause: failed[0].reason,
+  });
+}
+
+/**
+ * Close a snapshot while a primary failure is already in flight: the close failure
+ * must neither mask the primary error nor disappear. Both travel in one
+ * AggregateError so the diagnostic names what went wrong first and what is left
+ * open.
+ */
+async function closeSnapshotOnFailure(snapshot: EventSnapshot, primary: unknown): Promise<never> {
+  try {
+    await closeEventSnapshot(snapshot);
+  } catch (closeError) {
+    throw new AggregateError([primary, closeError], "opening the event snapshot failed and closing it also failed", { cause: closeError });
+  }
+  throw primary;
 }
 
 async function closeEventSnapshot(snapshot: EventSnapshot): Promise<void> {
@@ -583,7 +628,7 @@ async function openSegmentsSnapshot(eventsPath: string, allowLease: boolean): Pr
       }
       if (live) opened.push({ path: eventsPath, handle: live, size: (await live.stat()).size, gzip: false });
       return { segments: opened, ...(leasePath ? { leasePath } : {}) };
-    } catch (error) { await closeEventSnapshot({ segments: opened, ...(leasePath ? { leasePath } : {}) }); throw error; }
+    } catch (error) { return await closeSnapshotOnFailure({ segments: opened, ...(leasePath ? { leasePath } : {}) }, error); }
 }
 
 /** Pin archive handles and the live byte bound under the writer lock. */
@@ -610,7 +655,7 @@ async function snapshotSegments(eventsPath: string): Promise<EventSnapshot> {
     try {
       if ((await segmentListingVersion(eventsPath)) !== before) throw new Error(`Event archive changed during read-only snapshot: ${eventsPath}`, { cause: error });
       return opened;
-    } catch (snapshotError) { await closeEventSnapshot(opened); throw snapshotError; }
+    } catch (snapshotError) { return await closeSnapshotOnFailure(opened, snapshotError); }
   }
 }
 
@@ -818,10 +863,11 @@ async function savedSegmentCounts(item: OpenSegment): Promise<{ totalEvents: num
   const plainPath = item.gzip ? item.path.slice(0, -3) : item.path;
   const raw = await readFile(countPath(plainPath), "utf8").catch((error: unknown) => { if (isGone(error)) return null; throw error; });
   if (raw === null) return undefined;
-  let value: unknown;
-  try { value = JSON.parse(raw); } catch { return undefined; }
-  if (typeof value !== "object" || value === null) return undefined;
-  const counts = value as Partial<SegmentCounts>;
+  // Saved counts are a checksummed cache: an unparseable or non-object record is
+  // a stale cache to recompute, and the field checks below reject it too.
+  const record = parseMetadataRecord(raw);
+  if (record === undefined) return undefined;
+  const counts = record as Partial<SegmentCounts>;
   if (typeof counts.version !== "string" || typeof counts.gzipVersion !== "string" || typeof counts.checksum !== "string" ||
       typeof counts.totalEvents !== "number" || typeof counts.skippedMalformedLines !== "number" ||
       !Number.isSafeInteger(counts.totalEvents) || !Number.isSafeInteger(counts.skippedMalformedLines) ||
@@ -895,10 +941,11 @@ export async function writeCumulativeEventCounts(eventsPath: string): Promise<vo
 async function readCumulativeEventCounts(eventsPath: string, segments: readonly OpenSegment[]): Promise<CumulativeEventCounts | undefined> {
   const raw = await readFile(eventCountsIndexPath(eventsPath), "utf8").catch((error: unknown) => { if (isGone(error)) return undefined; throw error; });
   if (raw === undefined) return undefined;
-  let value: unknown;
-  try { value = JSON.parse(raw); } catch { return undefined; }
-  if (typeof value !== "object" || value === null) return undefined;
-  const index = value as Partial<CumulativeEventCounts>;
+  // The cumulative index is a checksummed cache: an unparseable or non-object
+  // record is recomputed, and the field checks below reject it too.
+  const record = parseMetadataRecord(raw);
+  if (record === undefined) return undefined;
+  const index = record as Partial<CumulativeEventCounts>;
   if (typeof index.segmentCount !== "number" || typeof index.totalEvents !== "number" ||
       typeof index.skippedMalformedLines !== "number" || typeof index.lastName !== "string" ||
       typeof index.lastVersion !== "string" || !Array.isArray(index.versions) ||

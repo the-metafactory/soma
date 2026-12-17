@@ -297,3 +297,38 @@ test("hard budget is enforced even when it is smaller than the truncation marker
     expect(readback.length).toBeLessThanOrEqual(tiny);
   });
 });
+
+test("a corrupt ratings log degrades that source by name instead of reading as an empty tree", async () => {
+  await withTempHome(async (_homeDir, somaHome) => {
+    const signals = join(somaHome, "memory/LEARNING/SIGNALS");
+    await mkdir(signals, { recursive: true });
+    await writeFile(join(signals, "ratings.jsonl"), "not-json-at-all\n", "utf8");
+
+    const readback = await buildLearningReadback({ somaHome, now: new Date(NOW) });
+
+    expect(readback).toContain("## Learning Readback");
+    expect(readback).toContain("### Degraded sources");
+    expect(readback).toContain("ratings");
+  });
+});
+
+test("a malformed failure record is counted in the degraded section rather than dropped in silence", async () => {
+  await withTempHome(async (_homeDir, somaHome) => {
+    const broken = join(somaHome, "memory/LEARNING/FAILURES", "2026-07", "2026-07-10-090000_broken");
+    await mkdir(broken, { recursive: true });
+    await writeFile(join(broken, "sentiment.json"), "{ not json", "utf8");
+    await seedFailure(somaHome, {
+      month: "2026-07",
+      slug: "2026-07-11-090000_good",
+      capturedAt: "2026-07-11T09:00:00.000Z",
+      rating: 2,
+      summary: "a readable failure inside the window",
+    });
+
+    const readback = await buildLearningReadback({ somaHome, now: new Date(NOW) });
+
+    expect(readback).toContain("a readable failure inside the window");
+    expect(readback).toContain("### Degraded sources");
+    expect(readback).toContain("record(s) are not readable JSON");
+  });
+});
