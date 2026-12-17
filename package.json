@@ -15,6 +15,7 @@
     "route-notes": "bun scripts/route-notes.ts",
     "typecheck": "bun --bun tsc --noEmit",
     "check:boundaries": "bun scripts/check-boundaries.ts",
+    "check:guard-mutations": "bun scripts/check-guard-mutations.ts",
     "check:literal-sets": "bun scripts/check-literal-sets.ts",
     "check:skills": "bun scripts/check-skills.ts",
     "check:suppressions": "bun scripts/check-suppressions.ts",

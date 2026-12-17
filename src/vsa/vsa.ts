@@ -132,7 +132,7 @@ export async function readVsaAt(path: string, somaHome: string): Promise<Verific
     throw new VsaFileReadError(path, "read", error);
   }
   try {
-    return parseVsa(raw.replaceAll("\r\n", "\n"), path, { somaHome });
+    return parseVsa(raw, path, { somaHome });
   } catch (error: unknown) {
     throw new VsaFileReadError(path, "parse", error);
   }

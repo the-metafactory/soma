@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { appendFile, link, lstat, mkdir, readFile, realpath, rename, rmdir, unlink, writeFile } from "node:fs/promises";
+import { appendFile, link, lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
+import { withDirectoryLock } from "../core/portable-directory-lock";
 import { createPaths, isFsUtilsEnoent as isEnoent } from "../core/index";
 import type { SomaPathsOptions } from "../core/index";
 import { appendSomaMemoryEvent, type SomaFeedbackActor } from "../events/index";
@@ -155,23 +156,7 @@ async function mutateStore<T>(options: MemoryIntentionOptions, work: () => Promi
   await assertStore(options);
   await mkdir(paths.memory(), { recursive: true });
   await mkdir(storePath(options), { recursive: true });
-  const lock = join(storePath(options), ".mutation-lock");
-  const deadline = Date.now() + 5000;
-  for (;;) {
-    try {
-      await mkdir(lock);
-      break;
-    } catch (error) {
-      if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
-      if (Date.now() >= deadline) throw new Error(`Intention store is busy: ${lock}. If a writer crashed, remove its abandoned lock before retrying.`, { cause: error });
-      await Bun.sleep(10);
-    }
-  }
-  try {
-    return await work();
-  } finally {
-    await rmdir(lock);
-  }
+  return withDirectoryLock(join(storePath(options), ".mutation-lock"), { timeout: 5000 }, work);
 }
 
 function resolveExpiry(origin: MemoryIntentionOrigin, now: Date, requested?: string): string {
