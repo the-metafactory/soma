@@ -176,24 +176,27 @@ async function readFileTail(path: string, maxBytes: number): Promise<string> {
   }
 }
 
-/** One failure record: its entry when it parses into the window, a malformed flag,
- *  or neither when the record is absent or outside the window. */
+/** One failure record: its entry when it parses into the window, a malformed flag
+ *  when the file holds unusable content, or neither when the record is absent or
+ *  older than the window. */
 interface FailureRecordRead {
   entry?: RecentFailure;
   malformed: boolean;
 }
 
 /**
- * Read one captured failure record. A missing `sentiment.json` is absence, a
- * record that is not JSON is counted as malformed rather than dropped in silence,
- * and a read fault that is neither propagates to the caller's source guard.
+ * Read one captured failure record. A missing `sentiment.json` is absence; a file
+ * that is empty, not JSON, not an object or without the `captured_at` the capture
+ * writes is corrupt content and counts as malformed rather than reading as absent.
+ * A read fault that is neither propagates, so the caller can settle it per record.
  */
 async function readFailureRecord(dir: string, name: string, cutoff: Date): Promise<FailureRecordRead> {
   const raw = await readFile(join(dir, "sentiment.json"), "utf8").catch((error: unknown) => {
-    if (isEnoent(error)) return ""; // the slug dir has no sentiment record
+    if (isEnoent(error)) return undefined; // the slug dir has no sentiment record
     throw error;
   });
-  if (!raw) return { malformed: false };
+  if (raw === undefined) return { malformed: false };
+  if (raw.trim().length === 0) return { malformed: true }; // zero-byte record is corrupt, not absent
   let value: unknown;
   try {
     value = JSON.parse(raw);
@@ -201,9 +204,10 @@ async function readFailureRecord(dir: string, name: string, cutoff: Date): Promi
     if (error instanceof SyntaxError) return { malformed: true };
     throw error;
   }
-  if (!isRecord(value)) return { malformed: false };
+  if (!isRecord(value)) return { malformed: true }; // null, an array or a scalar is not a record
   const capturedAt = typeof value.captured_at === "string" ? value.captured_at : undefined;
-  if (capturedAt === undefined || !inWindow(capturedAt, cutoff)) return { malformed: false };
+  if (capturedAt === undefined) return { malformed: true }; // no timestamp to place it in a window
+  if (!inWindow(capturedAt, cutoff)) return { malformed: false };
   const summaryRaw = typeof value.summary === "string" ? value.summary.trim() : "";
   return {
     malformed: false,
@@ -215,6 +219,15 @@ async function readFailureRecord(dir: string, name: string, cutoff: Date): Promi
   };
 }
 
+/** What one failures-tree scan produced: the readable entries in the window, how
+ *  many records held unusable content, and the read faults stepped over per record. */
+interface RecentFailuresScan {
+  failures: RecentFailure[];
+  malformed: number;
+  unreadable: number;
+  firstUnreadable?: string;
+}
+
 /**
  * Recent failures from `memory/LEARNING/FAILURES/<month>/<slug>/sentiment.json`.
  * Child entries are descended only when `Dirent.isDirectory()` is true (false for
@@ -222,7 +235,7 @@ async function readFailureRecord(dir: string, name: string, cutoff: Date): Promi
  * is per-child only — the FAILURES root itself is not independently lstat'd here;
  * it is trusted via createPaths' somaHome root guard.
  */
-async function readRecentFailures(root: string, cutoff: Date, limit: number): Promise<{ failures: RecentFailure[]; malformed: number }> {
+async function readRecentFailures(root: string, cutoff: Date, limit: number): Promise<RecentFailuresScan> {
   const failuresRoot = join(root, "FAILURES");
   const months = await readdir(failuresRoot, { withFileTypes: true }).catch((error: unknown) => {
     if (isEnoent(error)) return []; // no FAILURES tree yet — nothing captured
@@ -252,19 +265,34 @@ async function readRecentFailures(root: string, cutoff: Date, limit: number): Pr
   candidates.sort((a, b) => b.name.localeCompare(a.name));
   const failures: RecentFailure[] = [];
   let malformed = 0;
+  let unreadable = 0;
+  let firstUnreadable: string | undefined;
   const BATCH = 8;
   for (let start = 0; start < candidates.length && failures.length < limit; start += BATCH) {
-    const batch = await Promise.all(
+    // Settle every record on its own: one unreadable slug keeps its readable
+    // siblings rather than failing the whole tree, and names itself below.
+    const settled = await Promise.allSettled(
       candidates.slice(start, start + BATCH).map(({ dir, name }) => readFailureRecord(dir, name, cutoff)),
     );
-    for (const record of batch) {
-      if (record.malformed) malformed++;
-      if (record.entry !== undefined) failures.push(record.entry);
+    for (const result of settled) {
+      if (result.status === "rejected") {
+        unreadable++;
+        firstUnreadable ??= describeFailure(result.reason);
+        continue;
+      }
+      if (result.value.malformed) malformed++;
+      if (result.value.entry !== undefined) failures.push(result.value.entry);
     }
   }
 
   // Sort on the authoritative captured_at (name order only approximates it).
-  return { failures: failures.sort((a, b) => b.capturedAt.localeCompare(a.capturedAt)).slice(0, limit), malformed };
+  const scan: RecentFailuresScan = {
+    failures: failures.sort((a, b) => b.capturedAt.localeCompare(a.capturedAt)).slice(0, limit),
+    malformed,
+    unreadable,
+  };
+  if (firstUnreadable !== undefined) scan.firstUnreadable = firstUnreadable;
+  return scan;
 }
 
 /** All ratings whose timestamp falls inside the freshness window. */
@@ -405,6 +433,35 @@ function renderReadbackFailure(error: unknown, maxChars: number): string {
 }
 
 /**
+ * Every degradation the digest must name: a source that failed to read, and the
+ * failure records the scan stepped over. An empty list means every source read
+ * cleanly, so an empty digest is a real "no signal" answer.
+ */
+function degradedEntries(sources: {
+  ratings: SourceRead<Rating[]>;
+  failures: SourceRead<RecentFailuresScan>;
+  principles: SourceRead<VerifiedPrinciple[]>;
+  reflections: SourceRead<string[]>;
+}): string[] {
+  const entries = [
+    sources.ratings.failure,
+    sources.failures.failure,
+    sources.principles.failure,
+    sources.reflections.failure,
+  ].filter((entry): entry is string => entry !== undefined);
+  const scan = sources.failures.value;
+  if (scan.malformed > 0) {
+    entries.push(`recent failures: ${String(scan.malformed)} record(s) hold unusable content and were skipped`);
+  }
+  if (scan.unreadable > 0) {
+    entries.push(
+      `recent failures: ${String(scan.unreadable)} record(s) could not be read (${scan.firstUnreadable ?? "unknown fault"}) and were skipped`,
+    );
+  }
+  return entries;
+}
+
+/**
  * Assemble the session-start learning readback. Returns a bounded markdown block,
  * or "" when no in-window / above-threshold signal exists (clean no-op). Never
  * throws: each source is settled independently and the whole is wrapped, so the
@@ -426,7 +483,7 @@ export async function buildLearningReadback(options: LearningReadbackOptions): P
       settleSource(
         "recent failures",
         readRecentFailures(paths.learning(), cutoff, options.maxFailures ?? DEFAULT_MAX_FAILURES),
-        { failures: [] as RecentFailure[], malformed: 0 },
+        { failures: [] as RecentFailure[], malformed: 0, unreadable: 0 },
       ),
       settleSource(
         "verified wisdom",
@@ -445,14 +502,16 @@ export async function buildLearningReadback(options: LearningReadbackOptions): P
     ]);
 
     const ratings = ratingSource.value;
-    const failures = failureSource.value.failures;
+    const failureScan = failureSource.value;
+    const failures = failureScan.failures;
     const principles = principleSource.value;
     const reflections = reflectionSource.value;
-    const degraded = [ratingSource.failure, failureSource.failure, principleSource.failure, reflectionSource.failure]
-      .filter((entry): entry is string => entry !== undefined);
-    if (failureSource.value.malformed > 0) {
-      degraded.push(`recent failures: ${String(failureSource.value.malformed)} record(s) are not readable JSON and were skipped`);
-    }
+    const degraded = degradedEntries({
+      ratings: ratingSource,
+      failures: failureSource,
+      principles: principleSource,
+      reflections: reflectionSource,
+    });
 
     const lowRatings = windowRatings(ratings, cutoff)
       .filter((rating) => rating.rating <= LOW_RATING_THRESHOLD)

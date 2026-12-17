@@ -329,6 +329,46 @@ test("a malformed failure record is counted in the degraded section rather than 
 
     expect(readback).toContain("a readable failure inside the window");
     expect(readback).toContain("### Degraded sources");
-    expect(readback).toContain("record(s) are not readable JSON");
+    expect(readback).toContain("hold unusable content");
+  });
+});
+
+test("an empty or struct-invalid failure record is corrupt content, not an absent one", async () => {
+  await withTempHome(async (_homeDir, somaHome) => {
+    const failuresRoot = join(somaHome, "memory/LEARNING/FAILURES", "2026-07");
+    const empty = join(failuresRoot, "2026-07-10-090000_empty");
+    const nullRecord = join(failuresRoot, "2026-07-11-090000_null");
+    const noStamp = join(failuresRoot, "2026-07-12-090000_nostamp");
+    for (const dir of [empty, nullRecord, noStamp]) await mkdir(dir, { recursive: true });
+    await writeFile(join(empty, "sentiment.json"), "", "utf8");
+    await writeFile(join(nullRecord, "sentiment.json"), "null", "utf8");
+    await writeFile(join(noStamp, "sentiment.json"), JSON.stringify({ rating: 3, summary: "no timestamp" }), "utf8");
+
+    const readback = await buildLearningReadback({ somaHome, now: new Date(NOW) });
+
+    // All three are unusable records, so the digest must name them instead of
+    // returning "" as if the FAILURES tree were empty.
+    expect(readback).toContain("### Degraded sources");
+    expect(readback).toContain("3 record(s) hold unusable content");
+  });
+});
+
+test("an unreadable failure record keeps its readable siblings and names the blind spot", async () => {
+  await withTempHome(async (_homeDir, somaHome) => {
+    const unreadable = join(somaHome, "memory/LEARNING/FAILURES", "2026-07", "2026-07-12-090000_dirrecord");
+    await mkdir(join(unreadable, "sentiment.json"), { recursive: true }); // a directory where the record belongs
+    await seedFailure(somaHome, {
+      month: "2026-07",
+      slug: "2026-07-11-090000_sibling",
+      capturedAt: "2026-07-11T09:00:00.000Z",
+      rating: 2,
+      summary: "a sibling failure that is still readable",
+    });
+
+    const readback = await buildLearningReadback({ somaHome, now: new Date(NOW) });
+
+    expect(readback).toContain("a sibling failure that is still readable");
+    expect(readback).toContain("### Degraded sources");
+    expect(readback).toContain("1 record(s) could not be read");
   });
 });
