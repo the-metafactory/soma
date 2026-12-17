@@ -99,29 +99,27 @@ function isIsoDate(s: string): boolean {
   return new Date(Date.UTC(y, m - 1, d)).toISOString().slice(0, 10) === s;
 }
 
-/** `lstat` with "absent" as `undefined`. ENOENT and ENOTDIR both mean the entry
- *  cannot exist (its own path, or a parent segment, is not there); every other
- *  failure — EACCES, ELOOP, EIO — is a real fault and propagates, so a guard can
- *  never mistake an unreadable path for an absent one. */
-async function lstatIfPresent(path: string): Promise<Stats | undefined> {
-  return lstat(path).catch((error: unknown) => {
-    const code = error instanceof Error && "code" in error ? error.code : undefined;
-    if (isEnoent(error) || code === "ENOTDIR") return undefined;
-    throw error;
-  });
+/**
+ * Classify "this path cannot exist yet": ENOENT and ENOTDIR both mean the entry
+ * is not there, either at its own path or at a parent segment. Every other
+ * failure — EACCES, ELOOP, EIO — is a real fault and rethrows, so a containment
+ * guard can never mistake an unreadable path for an absent one.
+ */
+function absentPathOrThrow(error: unknown): undefined {
+  const code = error instanceof Error && "code" in error ? error.code : undefined;
+  if (isEnoent(error) || code === "ENOTDIR") return undefined;
+  throw error;
 }
 
-/** `realpath`, or `undefined` when no segment of the path resolves yet. */
+/** `lstat` with "absent" as `undefined`, on the shared absence policy above. */
+async function lstatIfPresent(path: string): Promise<Stats | undefined> {
+  return lstat(path).catch(absentPathOrThrow);
+}
+
+/** `realpath`, or `undefined` when no segment of the path resolves yet — the
+ *  caller then walks up to the deepest ancestor that does resolve. */
 async function realpathIfResolvable(probe: string): Promise<string | undefined> {
-  return realpath(probe).catch((error: unknown) => {
-    const code = error instanceof Error && "code" in error ? error.code : undefined;
-    // Not resolvable yet (absent, or a non-directory segment above it): the
-    // caller walks up to the deepest ancestor that does resolve. Any other
-    // failure leaves this path's real location unknown, which must not pass a
-    // containment check by default.
-    if (isEnoent(error) || code === "ENOTDIR") return undefined;
-    throw error;
-  });
+  return realpath(probe).catch(absentPathOrThrow);
 }
 
 /** The memory root's real path, or its lexical path when it does not exist yet. */
