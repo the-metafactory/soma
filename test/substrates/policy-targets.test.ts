@@ -1,8 +1,11 @@
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { shouldCheckSomaPolicyTarget, somaPolicyActionForToolAction } from "../../src/policy/policy-targets";
-import { extractCodexPolicyTargets } from "../../src/substrates/adapters/codex/policy-targets";
-import { extractCodexInboundContentTargets } from "../../src/substrates/adapters/codex/policy-targets";
+import { somaPolicyActionForToolAction } from "../../src/policy/policy-targets";
+import {
+  extractInboundContentTargets as extractCodexInboundContentTargets,
+  extractWriteTargets as extractCodexPolicyTargets,
+  shouldCheckPolicyTarget,
+} from "../../src/substrates/adapters/codex/hooks/codex-policy-targets";
 import { extractToolCallPolicyTargets } from "../../src/substrates/adapters/pi-dev/extensions/policy-targets";
 
 const privateHome = "/home/me/." + "soma";
@@ -96,12 +99,12 @@ test("extractCodexPolicyTargets preserves Codex private shell transfer detection
 
   expect(targets).toEqual([
     {
-      action: "write",
       filePath: "/repo/public.md",
       sourcePath: `${privateHome}/profile/private.md`,
+      content: "",
     },
   ]);
-  expect(shouldCheckSomaPolicyTarget(config, targets[0])).toBe(true);
+  expect(shouldCheckPolicyTarget(config, targets[0])).toBe(true);
 });
 
 test("extractCodexInboundContentTargets flags reads from untrusted inbound roots", () => {
@@ -145,19 +148,19 @@ test("extractCodexPolicyTargets flags protected mv sources", () => {
   expect(targets).toEqual([
     {
       action: "modify",
+      content: "",
       filePath: "/repo/.codex/memories/soma/private.md",
     },
     {
-      // The egress target is `write`, not `modify`: `modify` runs the
-      // destination path guard only, so a private source moved to a public
-      // destination under an allowed-modify subpath (`.soma/memory`) slipped
-      // through. The source-removal guard is the `modify` target above.
-      action: "write",
+      // No action, so the caller's `write` applies: `modify` would check the
+      // destination alone and let the private source through. The
+      // source-removal guard is the `modify` target above.
+      content: "",
       filePath: "/repo/public.md",
       sourcePath: "/repo/.codex/memories/soma/private.md",
     },
   ]);
-  expect(targets.map((target) => shouldCheckSomaPolicyTarget(config, target))).toEqual([true, true]);
+  expect(targets.map((target) => shouldCheckPolicyTarget(config, target))).toEqual([true, true]);
 });
 
 test("extractCodexPolicyTargets flags direct protected find-delete roots", () => {
@@ -178,9 +181,10 @@ test("extractCodexPolicyTargets flags direct protected find-delete roots", () =>
     {
       action: "delete",
       filePath: `${privateHome}/profile`,
+      content: "",
     },
   ]);
-  expect(shouldCheckSomaPolicyTarget(config, targets[0])).toBe(true);
+  expect(shouldCheckPolicyTarget(config, targets[0])).toBe(true);
 });
 
 test("extractCodexPolicyTargets carries private sources through pipelines", () => {
@@ -199,12 +203,12 @@ test("extractCodexPolicyTargets carries private sources through pipelines", () =
 
   expect(targets).toEqual([
     {
-      action: "write",
       filePath: "/repo/public.md",
       sourcePath: `${privateHome}/profile/private.md`,
+      content: "",
     },
   ]);
-  expect(shouldCheckSomaPolicyTarget(config, targets[0])).toBe(true);
+  expect(shouldCheckPolicyTarget(config, targets[0])).toBe(true);
 });
 
 test("extractCodexPolicyTargets extracts apply_patch deletes and private marker additions", () => {
@@ -242,5 +246,5 @@ test("extractCodexPolicyTargets extracts apply_patch deletes and private marker 
       content: `Source: ${privateMemoryPath}`,
     },
   ]);
-  expect(targets.map((target) => shouldCheckSomaPolicyTarget(config, target))).toEqual([true, true]);
+  expect(targets.map((target) => shouldCheckPolicyTarget(config, target))).toEqual([true, true]);
 });

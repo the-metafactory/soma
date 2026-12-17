@@ -23,14 +23,13 @@ import { somaPolicyPrivateMarkers } from "./policy";
 import {
   extractEditPolicyTargets,
   extractMultiEditPolicyTargets,
-  extractShellPolicyTargets,
   extractWritePolicyTargets,
-  shouldCheckSomaPolicyTarget,
   somaPolicyActionForToolAction,
   type SomaPolicyTargetConfig,
   type SomaPolicyToolInvocation,
   type SomaToolPolicyAction,
 } from "./policy-targets";
+import { createShellPolicyExtractor, shouldCheckPolicyTarget } from "./shell-policy-core";
 import { defaultInboundContentSecurityConfig, scanInboundContent } from "./inbound-security";
 import { inspectRuntimePolicy } from "./runtime-policy";
 import { evaluatePermissionGate } from "./permissions";
@@ -61,6 +60,19 @@ export interface ToolCallPolicyGuardResult {
   stage: "cwd" | "runtime" | "permissions" | "write-target" | "inbound" | "none";
 }
 
+/** The relative paths the guard's callers treat as private or protected. */
+const extractShellTargets = createShellPolicyExtractor({
+  privatePathPrefixes: [
+    { path: ".soma", bare: true },
+    { path: ".codex/memories/soma", bare: false },
+    { path: ".pi/agent/soma", bare: false },
+  ],
+  protectedPathPrefixes: [
+    { path: ".codex/memories", bare: true },
+    { path: ".claude", bare: true },
+  ],
+});
+
 function stringInput(toolInput: Record<string, unknown>, ...keys: string[]): string {
   for (const key of keys) {
     const value = toolInput[key];
@@ -76,8 +88,13 @@ function toolActionFor(normalizedToolName: string): SomaToolPolicyAction {
     case "write":
     case "notebookedit":
       return "write";
+    case "bash":
+    case "shell":
+      // The shell extractor leaves the action off a leak target, and only a
+      // `write` check compares that target's source with its destination.
+      return "write";
     default:
-      // edit, multiedit, bash/shell — all mutate.
+      // edit and multiedit mutate.
       return "modify";
   }
 }
@@ -111,7 +128,7 @@ function extractWriteTargets(config: SomaPolicyTargetConfig, normalizedToolName:
       return extractMultiEditPolicyTargets(config, invocation);
     case "bash":
     case "shell":
-      return extractShellPolicyTargets(config, invocation);
+      return extractShellTargets(config, invocation);
     default:
       return [];
   }
@@ -180,10 +197,10 @@ export async function evaluateToolCallPolicyGuard(options: ToolCallPolicyGuardOp
 
   const normalizedToolName = options.toolName.toLowerCase();
   const action = toolActionFor(normalizedToolName);
-  const markers = somaPolicyPrivateMarkers(options.somaHome ?? "", options.homeDir, options.privateRoots ?? []);
+  const markers = somaPolicyPrivateMarkers(runtime.somaHome, options.homeDir, options.privateRoots ?? []);
   const inbound = defaultInboundContentSecurityConfig({ somaHome: options.somaHome, homeDir: options.homeDir });
   const targetConfig: SomaPolicyTargetConfig = {
-    somaHome: options.somaHome ?? "",
+    somaHome: runtime.somaHome,
     policyMarkers: markers,
     inboundSecurity: { untrustedRoots: inbound.untrustedRoots },
   };
@@ -191,7 +208,7 @@ export async function evaluateToolCallPolicyGuard(options: ToolCallPolicyGuardOp
   // 2. Write-target private-context check.
   const invocation = buildInvocation(options, cwd, action);
   const writeTargets = extractWriteTargets(targetConfig, normalizedToolName, invocation).filter((target) =>
-    shouldCheckSomaPolicyTarget(targetConfig, target),
+    shouldCheckPolicyTarget(targetConfig, target),
   );
   if (writeTargets.length > 0) {
     const batch = await checkSomaPolicyBatch({

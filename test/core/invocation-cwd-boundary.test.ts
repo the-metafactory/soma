@@ -19,7 +19,6 @@ const ALLOWED: Record<string, string> = {
   "substrates/adapters/pi-dev/path-guard.ts": "a pi extension: runs inside pi, whose cwd is the session's",
   "substrates/adapters/pi-dev/extensions/policy-targets.ts": "a pi extension: runs inside pi, whose cwd is the session's",
   "substrates/adapters/pi-dev/extensions/soma-algorithm.ts": "a pi extension: runs inside pi, whose cwd is the session's",
-  "substrates/adapters/codex/policy-targets.ts": "falls back only when the codex hook payload carries no cwd",
 };
 
 /** A read of the process cwd: a call, a reference (`map(process.cwd)`) or a destructure (`const { cwd } = process`). */

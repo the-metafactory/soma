@@ -130,11 +130,11 @@ function resolveShellPath(config, rawPath, cwd) {
 function cleanShellToken(token) {
   return token.replace(/^[<>"']+|[>"']+$/gu, "");
 }
-var SHELL_OPERATORS = new Set(["&&", "||", ";", "|", ">>", ">"]);
+var SHELL_OPERATORS = new Set(["&&", "||", ";", "|", ">>", ">", "<"]);
 function splitOperatorToken(token) {
   if (!token)
     return [token];
-  return token.replace(/>\|/gu, ">").split(/(&&|\|\||>>|;|\||>)/u).filter((piece) => piece !== "");
+  return token.replace(/>\|/gu, ">").replace(/<+/gu, "<").split(/(&&|\|\||>>|;|\||>|<)/u).filter((piece) => piece !== "");
 }
 function captureGroup(match, index) {
   const group = match[index];
@@ -241,6 +241,10 @@ function skipShellPrefixes(tokens) {
       index += 1;
       continue;
     }
+    if (token === "rtk") {
+      index += tokens[index + 1] === "proxy" ? 2 : 1;
+      continue;
+    }
     if (token === "sudo") {
       index += 1;
       while (index < tokens.length && tokens[index].startsWith("-")) {
@@ -292,7 +296,7 @@ function shellPathArguments(tokens, startIndex) {
       }
       continue;
     }
-    if (token === ">" || token === ">>") {
+    if (token === ">" || token === ">>" || token === "<") {
       i += 1;
       continue;
     }
@@ -399,6 +403,7 @@ var DIALECT_READ_ONLY_COMMANDS = [
   "cmp",
   "od",
   "hexdump",
+  "read",
   "get-childitem",
   "gci",
   "dir",
@@ -451,6 +456,7 @@ var POSIX_HANDLED_VERBS = new Set([
   "trash",
   "trash-put",
   "gtrash",
+  "unlink",
   "find",
   "bash",
   "sh",
@@ -459,6 +465,10 @@ var POSIX_HANDLED_VERBS = new Set([
   "scp",
   "sftp"
 ]);
+var DELETE_VERBS = new Set(["rm", "rmdir", "trash", "trash-put", "gtrash", "unlink"]);
+function isDestructiveFind(segment) {
+  return segment.some((token, index) => token === "-delete" || /^-(?:exec|ok)(?:dir)?$/u.test(token) && !READ_ONLY_VERBS.has(dialectVerb(segment[index + 1])));
+}
 var TRANSFER_VERBS = new Set([
   "copy-item",
   "copy",
@@ -488,6 +498,20 @@ function isLiteralShellCommand(command) {
   const unquoted = command.replace(/\$HOME(?=\/)|\$\{HOME\}(?=\/)/gu, "").replace(/(?<=^|\s)(?:"[^"`$\\]*"|'[^']*')(?=$|[\s;|])/gu, (word) => /^[\s"';|&<>]*$/u.test(word) ? word : "quoted").replace(/[12]?>&[12](?=$|[\s;|])|&>(?=\s*\/dev\/null(?:$|[\s;|]))/gu, "");
   return !/[^\p{L}\p{M}\p{N}_\s./~:=+,@%>|;&-]|\r|(?<!&)&(?!&)/u.test(unquoted);
 }
+var PLAIN_ASSIGNMENT = /(?<=^|[;\n]|&&)[ \t]*([A-Za-z_]\w*)=("?)((?:\$HOME\/)?[\p{L}\p{N}_./~:@%+-]+)\2[ \t]*(?=$|[;\n]|&&)/gu;
+function withAssignmentsExpanded(command) {
+  let expanded = command.replace(/(?<!\\)\\\n/gu, " ");
+  for (const match of [...expanded.matchAll(PLAIN_ASSIGNMENT)]) {
+    const [assignment, name, , value] = match;
+    if ([...expanded.matchAll(new RegExp(`(?<![\\w$]|\\$\\{)${name}(?!\\w)`, "gu"))].length !== 1)
+      continue;
+    const start = expanded.indexOf(assignment);
+    const uses = new RegExp(`\\$(?:${name}(?!\\w)|\\{${name}\\})`, "gu");
+    const rest = expanded.slice(start + assignment.length).replace(uses, () => value);
+    expanded = `${expanded.slice(0, start)} ${name}=${value}${rest}`;
+  }
+  return expanded;
+}
 var SED_ADDRESS = String.raw`(?:\d+|\$|\/(?:[^\/\\\n]|\\[^\n])*\/)`;
 var SED_PRINT_COMMAND = new RegExp(`^\\s*(?:${SED_ADDRESS}(?:,${SED_ADDRESS})?)?\\s*[pdq=]\\s*$`, "u");
 function isPrintOnlySed(args) {
@@ -514,9 +538,49 @@ function isPrintOnlyAwk(args) {
 function isListOnlyFind(args) {
   return !args.some((arg) => /^-(?:exec|ok|delete|fprint|fls)/u.test(arg));
 }
+var GIT_READING_SUBCOMMANDS = new Set([
+  "blame",
+  "cat-file",
+  "check-ignore",
+  "diff",
+  "grep",
+  "log",
+  "ls-files",
+  "ls-tree",
+  "merge-base",
+  "rev-list",
+  "rev-parse",
+  "shortlog",
+  "show",
+  "status"
+]);
+function isReadOnlyGit(args) {
+  const start = args[0] === "-C" ? 2 : 0;
+  const options = args.slice(start + 1);
+  switch (args[start]) {
+    case "branch":
+      return options.every((arg) => /^(?:-[arv]+|--all|--list|--show-current)$/u.test(arg));
+    case "remote":
+      return options.every((arg) => arg === "-v");
+    default:
+      return GIT_READING_SUBCOMMANDS.has(args[start] ?? "") && !options.some((arg) => /^(?:-O|--ou|--op|--ext-diff)/u.test(arg));
+  }
+}
+function staysInSomaHome(args) {
+  return (args[0] === "algorithm" || args[0] === "memory") && !args.some((arg) => /^--(?:out|sync|home-dir|[a-z]+-home)/u.test(arg));
+}
 var CONDITIONAL_READERS = {
+  cut: () => true,
   jq: () => true,
+  md5: () => true,
+  md5sum: () => true,
   nl: () => true,
+  sha256sum: () => true,
+  shasum: () => true,
+  tr: () => true,
+  git: isReadOnlyGit,
+  soma: staysInSomaHome,
+  uniq: (args) => args.filter((arg) => !arg.startsWith("-")).length <= 1,
   sed: isPrintOnlySed,
   awk: isPrintOnlyAwk,
   gawk: isPrintOnlyAwk,
@@ -524,6 +588,10 @@ var CONDITIONAL_READERS = {
   nawk: isPrintOnlyAwk,
   find: isListOnlyFind
 };
+function isReaderVerb(segment) {
+  const verb = dialectVerb(segment[skipShellPrefixes(segment)]);
+  return READ_ONLY_VERBS.has(verb) || Object.hasOwn(CONDITIONAL_READERS, verb);
+}
 var SCRIPT_RUNNERS = new Set(["bun", "node", "bash", "sh", "zsh", "python", "python3"]);
 var SCRIPT_FILE = /^[^-].*\.(?:[cm]?[jt]s|sh|bash|zsh|py)$/u;
 function namesTargetDirectory(verb, segment) {
@@ -595,14 +663,14 @@ function createShellPolicyExtractor(descriptor) {
         destructiveTargets.push(...extractDestructiveShellTargets(config, nested, cwd, depth + 1));
         continue;
       }
-      if (command === "rm" || command === "rmdir" || command === "trash" || command === "trash-put" || command === "gtrash") {
+      if (DELETE_VERBS.has(command)) {
         destructiveTargets.push(...protectedPathTokens(config, shellPathArguments(segment, commandIndex + 1), cwd).map((token) => ({
           action: "delete",
           filePath: resolveShellPath(config, token, cwd),
           content: ""
         })));
       }
-      if (command === "find" && segment.includes("-delete")) {
+      if (command === "find" && isDestructiveFind(segment)) {
         destructiveTargets.push(...[
           ...protectedPathTokens(config, shellPathArguments(segment, commandIndex + 1), cwd).map((token) => resolveShellPath(config, token, cwd)),
           ...findDeleteParentTargets(config, segment, commandIndex, cwd)
@@ -651,7 +719,7 @@ function createShellPolicyExtractor(descriptor) {
         continue;
       }
       if (POSIX_DESTINATION_VERBS.has(command)) {
-        const destination = lastPathToken(segment.slice(commandIndex + 1));
+        const destination = lastPathToken(shellPathArguments(withoutDiscardedOutput(segment), commandIndex + 1));
         if (destination && destination !== privateSource)
           transferTargets.push(transferTarget(config, destination, privateSource, cwd));
       }
@@ -737,7 +805,7 @@ function createShellPolicyExtractor(descriptor) {
       }
       if (POSIX_HANDLED_VERBS.has(verb) || isReadingSegment(config, segment, cwd, readersTrusted))
         continue;
-      if (readsFromSkillDirectory(config, tokens, segment, cwd, readersTrusted))
+      if (readsFromSomaDirectory(config, tokens, segment, cwd, readersTrusted))
         continue;
       const pathArgs = shellPathArguments(segment, commandIndex + 1);
       if (TRANSFER_VERBS.has(verb)) {
@@ -763,12 +831,23 @@ function createShellPolicyExtractor(descriptor) {
       const privateToken = firstPrivatePathToken(config, segment, cwd);
       if (privateToken) {
         const resolvedSource = matchedPrivateMarkerSource(config, segment, cwd) ?? resolveShellPath(config, privateToken, cwd);
+        if (verb === "cd" || verb === "pushd") {
+          targets.push({ filePath: somaHomeParent(config) || cwd, sourcePath: resolvedSource, content: "" });
+          continue;
+        }
         const destination = pathArgs.find((arg) => !hasPrivatePathReference(config, arg, cwd) && !isUnderRoot(resolveShellPath(config, arg, cwd), config.somaHome)) ?? pathArgs.find((arg) => resolveShellPath(config, arg, cwd) !== resolvedSource);
         const resolvedDest = destination ? resolveShellPath(config, destination, cwd) : resolvedSource;
         targets.push(resolvedTransferTarget(resolvedDest, resolvedSource));
       }
     }
     return targets;
+  }
+  function namesSkillPath(config, token, cwd) {
+    const separator = token.indexOf("=");
+    const name = token.slice(0, Math.max(separator, 0));
+    if (!/^[A-Za-z_]\w*$/u.test(name) || /^(?:HOME|PATH|CDPATH|PWD|OLDPWD|IFS|ENV|ZDOTDIR|BASH_\w*|\w+_(?:PATH|OPTIONS))$/iu.test(name))
+      return false;
+    return isUnderRoot(resolve(resolveShellPath(config, token.slice(separator + 1), cwd)), resolve(config.somaHome, "skills"));
   }
   function runsSkillScript(config, command, args, cwd) {
     const runner = SCRIPT_RUNNERS.has(dialectVerb(command));
@@ -791,6 +870,8 @@ function createShellPolicyExtractor(descriptor) {
       return false;
     if (Object.hasOwn(CONDITIONAL_READERS, verb))
       return CONDITIONAL_READERS[verb](args);
+    if (segment.every((token) => namesSkillPath(config, token, cwd)))
+      return true;
     return runsSkillScript(config, segment[commandIndex] ?? "", args, cwd);
   }
   function keepsOutput(config, tokens, cwd) {
@@ -802,28 +883,29 @@ function createShellPolicyExtractor(descriptor) {
         return true;
       if (!isReadingSegment(config, segment, cwd, true))
         return false;
-      const verb = dialectVerb(segment[skipShellPrefixes(segment)]);
-      if (READ_ONLY_VERBS.has(verb) || Object.hasOwn(CONDITIONAL_READERS, verb))
+      if (isReaderVerb(segment))
         return true;
       const upstream = segments.slice(0, index).flatMap((earlier) => earlier.tokens);
       return matchedPrivateMarkerSource(config, upstream, cwd) === undefined;
     });
   }
-  function enteredSkillDirectory(config, segment, cwd) {
+  function enteredSomaDirectory(config, segment, cwd) {
     const args = withoutDiscardedOutput(segment.slice(1));
     if (segment[0] !== "cd" || args.length !== 1)
       return;
     const directory = resolve(resolveShellPath(config, args[0], cwd));
-    return isUnderRoot(directory, resolve(config.somaHome, "skills")) ? directory : undefined;
+    return isUnderRoot(directory, resolve(config.somaHome)) ? directory : undefined;
   }
-  function readsFromSkillDirectory(config, tokens, segment, cwd, readersTrusted) {
-    const directory = enteredSkillDirectory(config, segment, cwd);
+  function readsFromSomaDirectory(config, tokens, segment, cwd, readersTrusted) {
+    const directory = enteredSomaDirectory(config, segment, cwd);
     if (!readersTrusted || directory === undefined)
       return false;
     const others = shellSegments(tokens).filter((other) => other[0] !== "cd");
-    return others.length === shellSegments(tokens).length - 1 && others.every((other) => isReadingSegment(config, other, directory, readersTrusted));
+    const scriptsTrusted = isUnderRoot(directory, resolve(config.somaHome, "skills"));
+    return others.length === shellSegments(tokens).length - 1 && others.every((other) => isReadingSegment(config, other, directory, readersTrusted) && (scriptsTrusted || isReaderVerb(other)));
   }
-  function writesIntoPrivateRoot(config, { tokens, commandIndex, verb }, cwd) {
+  function writesIntoPrivateRoot(config, { tokens: segment, commandIndex, verb }, cwd) {
+    const tokens = withoutDiscardedOutput(segment);
     if (!POSIX_DESTINATION_VERBS.has(verb) || namesTargetDirectory(verb, tokens))
       return false;
     const destination = lastPathToken(tokens.slice(commandIndex + 1));
@@ -847,16 +929,17 @@ function createShellPolicyExtractor(descriptor) {
         continue;
       if (literal && writesIntoPrivateRoot(config, { tokens: segment, commandIndex, verb }, cwd))
         continue;
-      if (readsFromSkillDirectory(config, tokens, segment, cwd, readersTrusted))
+      if (readsFromSomaDirectory(config, tokens, segment, cwd, readersTrusted))
         continue;
       targets.push(resolvedTransferTarget(cwd, sourcePath));
     }
     return targets;
   }
   return function extractShellTarget(config, context) {
-    const literal = isLiteralShellCommand(context.command);
-    const tokens = tokenizeShellCommand(context.command, literal);
-    const readersTrusted = literal && keepsOutput(config, tokens, context.cwd);
+    const command = withAssignmentsExpanded(context.command);
+    const literal = isLiteralShellCommand(command);
+    const tokens = tokenizeShellCommand(command, literal);
+    const readersTrusted = literal && !tokens.some((token) => /^GIT_\w*=/u.test(token)) && keepsOutput(config, tokens, context.cwd);
     const destructiveTargets = extractDestructiveShellTargets(config, tokens, context.cwd);
     const transferTargets = extractPrivateShellTransferTargets(config, tokens, context.cwd);
     const pipedTransferTargets = extractPipedPrivateShellTransferTargets(config, tokens, context.cwd);
