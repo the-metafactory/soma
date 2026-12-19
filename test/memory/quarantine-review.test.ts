@@ -8,10 +8,6 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, test } from "bun:test";
 import {
-  approveQuarantinedNote,
-  archiveQuarantinedNote,
-  defaultApprovedNoteId,
-  listQuarantinedNotes,
   memoryIndexPath,
   memoryNotePath,
   parseMemoryNote,
@@ -22,7 +18,14 @@ import {
   type WritableType,
 } from "../../src/memory/index";
 import { appendSomaMemoryEvent, somaMemoryEventsPath, type SomaMemoryEvent } from "../../src/events/index";
-import { parseMemoryArgs, runMemoryCli } from "../../src/cli/memory";
+import {
+  approveQuarantinedNote,
+  archiveQuarantinedNote,
+  defaultApprovedNoteId,
+  listQuarantinedNotes,
+  parseMemoryArgs,
+  runMemoryCli,
+} from "../../src/cli/memory";
 
 const NOW = new Date("2026-07-11T10:00:00.000Z");
 
