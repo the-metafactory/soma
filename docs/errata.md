@@ -30,15 +30,20 @@ resolved to absolute paths: the rejected artifact and the fixed one. A later
 link replaces an earlier one until the Errata closes. Both fixtures must be
 readable and different. An eval is linked by the command that runs it.
 
-`soma errata close` runs the check twice through the shell, in the linked
-directory, with `SOMA_ERRATA_FIXTURE` set to each fixture's path. The check
-must exit non-zero on the rejected fixture and zero on the fixed one; a check
-that does not finish within 300 seconds is neither and refuses the close. The
-close then appends a `closed` event with a verification digest: SHA-256 over
-the check, its directory, both fixture paths, their content hashes and both
-exit codes. A fixture that changes while the check runs, or a link that changes
-before the close is written, refuses the close. The checks run outside the
-ledger lock.
+`soma errata close` copies both fixtures into a private temporary directory
+while hashing them, so a later change to the linked files never reaches the
+check. A fixture must be a regular file; a device or FIFO is refused. The
+close runs the check twice through the shell, in the linked directory, with
+`SOMA_ERRATA_FIXTURE` set to each snapshot's path; the snapshot keeps the
+fixture's file name. The check must exit non-zero on the rejected fixture and
+zero on the fixed one; a check that does not finish within 300 seconds is
+neither and refuses the close. The close then appends a `closed` event with a
+verification digest: SHA-256 over the check, its directory, both fixture paths,
+their content hashes and both exit codes. A snapshot that differs from its hash
+after the checks ran, or a link that changes before the close is written,
+refuses the close. The approved check itself decides its exit codes, so the
+gate shows that the principal's check tells the fixtures apart, not that the
+check is honest. The checks run outside the ledger lock.
 
 A linked check runs only with the principal's approval of that exact check.
 The ledger is data, and a Soma home passed with `--soma-home` may come from

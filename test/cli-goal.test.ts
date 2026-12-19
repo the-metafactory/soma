@@ -254,7 +254,9 @@ test.each([
   args[args.indexOf(flag) + 1] = "";
   const result = f.invoke("add", "--wording", PRIVATE_WORDING, ...args);
   expect(result.code).toBe(2);
+  expect(result.out).toBe("");
   expect(result.err).toContain(`soma goal add: Missing ${label} (${flag}). Usage:`);
+  for (const secret of [PRIVATE_WORDING, PRIVATE_MECHANISM, PRIVATE_FIRST_MOVE]) expect(result.err).not.toContain(secret);
   expect(await readdir(f.goalsDir)).toEqual([]);
 });
 

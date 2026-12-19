@@ -92,16 +92,50 @@ test("a timed-out check neither fails nor passes: the close is refused", async (
 test("the check sees each fixture through SOMA_ERRATA_FIXTURE in the linked cwd", async () => {
   const f = await fixture();
   const link = await linkErrataEval(f.somaHome, f.passed.id, { check: CHECK, rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root });
-  const seen: { cwd?: string; fixture?: string; shell?: string }[] = [];
+  const seen: { cwd?: string; content: string; shell?: string }[] = [];
   const result = await closeErrata(f.somaHome, f.passed.id, {
     ...approve(f, link),
     runCommand: async (request) => {
-      seen.push({ cwd: request.cwd, fixture: request.env?.SOMA_ERRATA_FIXTURE, shell: request.shell });
-      return { exitCode: request.env?.SOMA_ERRATA_FIXTURE === f.fixed ? 0 : 3, stdout: "", stderr: "", timedOut: false };
+      const content = await readFile(request.env?.SOMA_ERRATA_FIXTURE ?? "", "utf8");
+      seen.push({ cwd: request.cwd, content, shell: request.shell });
+      return { exitCode: content === await readFile(f.fixed, "utf8") ? 0 : 3, stdout: "", stderr: "", timedOut: false };
     },
   });
-  expect(seen).toEqual([{ cwd: f.root, fixture: f.rejected, shell: CHECK }, { cwd: f.root, fixture: f.fixed, shell: CHECK }]);
+  expect(seen).toEqual([
+    { cwd: f.root, content: await readFile(f.rejected, "utf8"), shell: CHECK },
+    { cwd: f.root, content: await readFile(f.fixed, "utf8"), shell: CHECK },
+  ]);
   expect(result).toMatchObject({ status: "closed", verification: { rejectedExitCode: 3, fixedExitCode: 0 } });
+});
+
+test("the check runs on private snapshots: a swapped original never reaches it, an edited snapshot refuses the close", async () => {
+  const f = await fixture();
+  const link = await linkErrataEval(f.somaHome, f.passed.id, { check: CHECK, rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root });
+  const original = await readFile(f.fixed, "utf8");
+  const seen: string[] = [];
+  const swapped = await closeErrata(f.somaHome, f.passed.id, {
+    ...approve(f, link),
+    runCommand: async (request) => {
+      // Another writer swaps the linked fixture while the check runs, then restores it.
+      await writeFile(f.fixed, "swapped fixed\n");
+      seen.push(await readFile(request.env?.SOMA_ERRATA_FIXTURE ?? "", "utf8"));
+      await writeFile(f.fixed, original);
+      return { exitCode: seen.at(-1) === original ? 0 : 3, stdout: "", stderr: "", timedOut: false };
+    },
+  });
+  expect(seen).toEqual([await readFile(f.rejected, "utf8"), original]);
+  expect(swapped.status).toBe("closed");
+
+  const g = await fixture();
+  const gLink = await linkErrataEval(g.somaHome, g.passed.id, { check: CHECK, rejectedFixture: g.rejected, fixedFixture: g.fixed, cwd: g.root });
+  const editsSnapshot = async (request: { env?: Record<string, string> }) => {
+    const path = request.env?.SOMA_ERRATA_FIXTURE ?? "";
+    const passes = (await readFile(path, "utf8")).includes("fixed");
+    if (passes) await writeFile(path, "edited\n");
+    return { exitCode: passes ? 0 : 3, stdout: "", stderr: "", timedOut: false };
+  };
+  await expect(closeErrata(g.somaHome, g.passed.id, { ...approve(g, gLink), runCommand: editsSnapshot })).rejects.toThrow("snapshot changed");
+  expect((await readErrata(g.somaHome, { all: true })).find((record) => record.id === g.passed.id)?.status).toBe("active");
 });
 
 test("an Errata with no passing check closes without an eval link", async () => {
@@ -262,6 +296,13 @@ test("a hand-written closure that skips the ISC-9 gate fails the ledger read", a
   await closeErrata(relinked.somaHome, relinked.passed.id, approve(relinked, link));
   await appendFile(errataLedgerPath(relinked.somaHome), `${JSON.stringify({ kind: "eval-linked", id: relinked.passed.id, at: "2026-10-15T00:00:00Z", check: "true", cwd: relinked.root, rejectedFixture: relinked.rejected, fixedFixture: relinked.fixed, linkId: link.linkId })}\n`);
   await expect(readErrata(relinked.somaHome)).rejects.toThrow(`Invalid Errata eval link in ledger: ${relinked.passed.id} is closed`);
+
+  const dropped = await fixture();
+  await appendFile(errataLedgerPath(dropped.somaHome), [
+    { kind: "dropped", id: dropped.unlinked.id, at: "2026-10-15T00:00:00Z" },
+    { kind: "closed", id: dropped.unlinked.id, at: "2026-10-16T00:00:00Z" },
+  ].map((event) => `${JSON.stringify(event)}\n`).join(""));
+  await expect(readErrata(dropped.somaHome)).rejects.toThrow(`Invalid Errata closure in ledger: ${dropped.unlinked.id}`);
 
   const plain = await fixture();
   await closeErrata(plain.somaHome, plain.unlinked.id);

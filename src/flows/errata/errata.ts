@@ -1,7 +1,8 @@
 import { constants } from "node:fs";
-import { mkdir, open, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readFile, readdir, rename, rm, writeFile, type FileHandle } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
-import { dirname, join, normalize, relative, isAbsolute, resolve } from "node:path";
+import { basename, dirname, join, normalize, relative, isAbsolute, resolve } from "node:path";
 import { listAlgorithmRuns } from "../../algorithm/algorithm-store";
 import { redactSomaFeedbackText } from "../lifecycle/feedback";
 import type { SomaMemoryEvent } from "../../events/index";
@@ -255,7 +256,7 @@ function foldLedger(events: readonly ErrataEvent[]): FoldedLedger {
       // verification replays. Accepted residual (D3): whoever can write this 0700 ledger can write anything.
       const gated = record.evalLink !== undefined || isRejectedAfterPassing(record);
       const proven = event.verification !== undefined && catchesTheMiss(event.verification.rejectedExitCode) && passesTheFix(event.verification.fixedExitCode);
-      if (gated ? !(record.evalLink !== undefined && proven) : event.verification !== undefined) {
+      if (record.status !== "active" || (gated ? !(record.evalLink !== undefined && proven) : event.verification !== undefined)) {
         throw new Error(`Invalid Errata closure in ledger: ${event.id}`);
       }
       records.set(event.id, { ...record, status: "closed", closedAt: event.at, ...(event.verification === undefined ? {} : { verification: event.verification }) });
@@ -346,15 +347,24 @@ export const isRejectedAfterPassing = (record: Pick<ErrataRecord, "passedBy">): 
 /** `cwd` is where the check runs and relative fixtures resolve. */
 export type ErrataEvalLinkInput = Pick<ErrataEvalLink, "check" | "rejectedFixture" | "fixedFixture" | "cwd">;
 
-/** Streamed SHA-256 of a regular fixture file; a device or FIFO, which may never reach EOF, is refused. */
-async function fixtureDigest(path: string): Promise<string> {
+/**
+ * Streamed SHA-256 of a regular fixture file, copied to `snapshot` when given so the check runs on
+ * exactly the hashed bytes. A device or FIFO, which may never reach EOF, is refused.
+ */
+async function fixtureDigest(path: string, snapshot?: string): Promise<string> {
   const hash = createHash("sha256");
   try {
     const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    let copy: FileHandle | undefined;
     try {
       if (!(await handle.stat()).isFile()) throw new Error("not a regular file");
-      for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk as Buffer);
+      if (snapshot !== undefined) copy = await open(snapshot, "wx", 0o600);
+      for await (const chunk of handle.createReadStream({ autoClose: false })) {
+        hash.update(chunk as Buffer);
+        await copy?.write(chunk as Buffer);
+      }
     } finally {
+      await copy?.close();
       await handle.close();
     }
   } catch (error) {
@@ -364,8 +374,8 @@ async function fixtureDigest(path: string): Promise<string> {
 }
 
 /** Both fixtures' digests; equal bytes cannot tell a miss from its fix, whatever their paths. */
-async function distinctFixtureDigests(rejectedFixture: string, fixedFixture: string): Promise<[string, string]> {
-  const [rejected, fixed] = await Promise.all([fixtureDigest(rejectedFixture), fixtureDigest(fixedFixture)]);
+async function distinctFixtureDigests(rejectedFixture: string, fixedFixture: string, snapshots: [string?, string?] = []): Promise<[string, string]> {
+  const [rejected, fixed] = await Promise.all([fixtureDigest(rejectedFixture, snapshots[0]), fixtureDigest(fixedFixture, snapshots[1])]);
   if (rejected === fixed) throw new Error("Errata rejected and fixed fixtures must differ in content.");
   return [rejected, fixed];
 }
@@ -449,14 +459,23 @@ export async function closeErrata(somaHome: string, id: string, deps: ErrataClos
   let verification: ErrataCloseVerification | undefined;
   if (link !== undefined) {
     if (deps.approval !== errataCheckApproval(somaHome, id, link)) throw approvalRequired(somaHome, id, link);
-    const [rejectedHash, fixedHash] = await distinctFixtureDigests(link.rejectedFixture, link.fixedFixture);
-    const rejectedExitCode = await runLinkedCheck(link, link.rejectedFixture, deps);
-    if (!catchesTheMiss(rejectedExitCode)) throw new Error(`Errata ${id} stays open: the linked check passed on the rejected fixture, so it does not catch the miss.`);
-    const fixedExitCode = await runLinkedCheck(link, link.fixedFixture, deps);
-    if (!passesTheFix(fixedExitCode)) throw new Error(`Errata ${id} stays open: the linked check failed on the fixed fixture (exit ${fixedExitCode}).`);
-    // A fixture edited while its check ran would make the digest describe bytes that never ran.
-    if (await fixtureDigest(link.rejectedFixture) !== rejectedHash || await fixtureDigest(link.fixedFixture) !== fixedHash) {
-      throw new Error(`Errata ${id} stays open: a fixture changed while the check ran.`);
+    // The check runs on private snapshots taken while hashing, so the digest names the bytes it ran on.
+    const snapshots = await mkdtemp(join(tmpdir(), "soma-errata-"));
+    let rejectedHash: string, fixedHash: string, rejectedExitCode: number, fixedExitCode: number;
+    try {
+      const rejected = join(snapshots, "rejected", basename(link.rejectedFixture));
+      const fixed = join(snapshots, "fixed", basename(link.fixedFixture));
+      await Promise.all([mkdir(dirname(rejected), { mode: 0o700 }), mkdir(dirname(fixed), { mode: 0o700 })]);
+      [rejectedHash, fixedHash] = await distinctFixtureDigests(link.rejectedFixture, link.fixedFixture, [rejected, fixed]);
+      rejectedExitCode = await runLinkedCheck(link, rejected, deps);
+      if (!catchesTheMiss(rejectedExitCode)) throw new Error(`Errata ${id} stays open: the linked check passed on the rejected fixture, so it does not catch the miss.`);
+      fixedExitCode = await runLinkedCheck(link, fixed, deps);
+      if (!passesTheFix(fixedExitCode)) throw new Error(`Errata ${id} stays open: the linked check failed on the fixed fixture (exit ${fixedExitCode}).`);
+      if (await fixtureDigest(rejected) !== rejectedHash || await fixtureDigest(fixed) !== fixedHash) {
+        throw new Error(`Errata ${id} stays open: a fixture snapshot changed while the check ran.`);
+      }
+    } finally {
+      await rm(snapshots, { recursive: true, force: true });
     }
     const digest = createHash("sha256").update(JSON.stringify({
       check: link.check, cwd: link.cwd,
