@@ -157,9 +157,12 @@ function isWithin(root: string, path: string): boolean {
 /** More links than this in one path is a loop. */
 const MAX_LINK_HOPS = 40;
 
-/** The components below the path's root (`/` or a drive), without `.`. */
-function pathSegments(path: string): string[] {
-  return path.slice(parse(path).root.length).split(/[\\/]+/).filter((segment) => segment !== "" && segment !== ".");
+/** This platform's separators: on POSIX a backslash is an ordinary filename character. */
+const SEPARATORS = sep === "/" ? /\/+/ : /[\\/]+/;
+
+/** The components below the path's root (`/` or a drive), without `.`, in reverse order for popping. */
+function reversedSegments(path: string): string[] {
+  return path.slice(parse(path).root.length).split(SEPARATORS).filter((segment) => segment !== "" && segment !== ".").reverse();
 }
 
 /**
@@ -170,12 +173,11 @@ function pathSegments(path: string): string[] {
  */
 export function canonicalPath(path: string): string {
   const absolute = isAbsolute(path) ? path : `${invocationCwd()}${sep}${path}`;
-  let pending = pathSegments(absolute);
+  // A stack: the next component is on top.
+  const pending = reversedSegments(absolute);
   let current = parse(absolute).root;
   let hops = 0;
-  while (pending.length > 0) {
-    const [segment, ...rest] = pending;
-    pending = rest;
+  for (let segment = pending.pop(); segment !== undefined; segment = pending.pop()) {
     if (segment === "..") {
       current = dirname(current);
       continue;
@@ -190,7 +192,7 @@ export function canonicalPath(path: string): string {
     if (hops > MAX_LINK_HOPS) throw new Error(`Too many symbolic links resolving ${path}.`);
     // `current` holds no link, so a relative target starts from it as it stands.
     if (isAbsolute(target)) current = parse(target).root;
-    pending = [...pathSegments(target), ...pending];
+    pending.push(...reversedSegments(target));
   }
   return current;
 }

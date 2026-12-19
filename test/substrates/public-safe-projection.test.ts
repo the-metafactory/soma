@@ -286,6 +286,16 @@ describe("soma install --workspace --public-safe", () => {
       expect(await readdir(join(homeDir, "other"))).toEqual(["subdir"]);
     });
   });
+
+  test.skipIf(process.platform === "win32")("a backslash is part of a POSIX filename, not a separator", async () => {
+    await withTempHome(async (homeDir) => {
+      await mkdir(join(homeDir, ".codex"));
+      await symlink(join(homeDir, ".codex"), join(homeDir, "a\\b"));
+      await expect(installSoma("codex", { homeDir, substrateHome: join(homeDir, "a\\b"), publicSafe: true, workspace: true, ...STUB_RUNTIME }))
+        .rejects.toThrow("publicSafe requires a workspace substrateHome");
+      expect(await readdir(join(homeDir, ".codex"))).toEqual([]);
+    });
+  });
 });
 
 function refusal(files: readonly BundleFile[], markers: Parameters<typeof assertPublicSafeProjection>[1]): PublicSafeProjectionError {
