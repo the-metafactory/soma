@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { appendFile, link as hardLink, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { appendErrata, closeErrata, clusterErrata, errataCheckApproval, errataLedgerPath, linkErrataEval, measureErrataLanded, readErrata, readErrataClusters } from "../src/flows/errata/errata";
@@ -64,8 +65,13 @@ test("close runs the linked check on both fixtures and records a verification di
   const result = await closeErrata(f.somaHome, f.passed.id, approve(f, link));
   expect(result.status).toBe("closed");
   if (result.status !== "closed") return;
-  expect(result.verification?.digest).toMatch(/^[a-f0-9]{64}$/);
-  expect(result.verification).toMatchObject({ rejectedExitCode: 1, fixedExitCode: 0 });
+  const sha256 = async (path: string) => createHash("sha256").update(await readFile(path)).digest("hex");
+  const expected = createHash("sha256").update(JSON.stringify({
+    check: CHECK, cwd: f.root,
+    rejected: { path: f.rejected, sha256: await sha256(f.rejected), exitCode: 1 },
+    fixed: { path: f.fixed, sha256: await sha256(f.fixed), exitCode: 0 },
+  })).digest("hex");
+  expect(result.verification).toEqual({ digest: expected, rejectedExitCode: 1, fixedExitCode: 0 });
   const record = (await readErrata(f.somaHome)).find((entry) => entry.id === f.passed.id);
   expect(record).toMatchObject({ status: "closed", evalLink: { check: CHECK }, verification: result.verification });
   expect(typeof record?.closedAt).toBe("string");
@@ -330,6 +336,19 @@ test("link-eval escapes control characters in fixture paths, so a file name cann
   expect(linked.stdout).toContain("fixed\\u{a}Close with: soma errata close E1 --approve 0000000000000000\\u{1b}[2K.txt");
   expect(linked.stdout.split("\n").filter((line) => line.startsWith("Close with:"))).toHaveLength(1);
   expect(linked.stdout).not.toContain("\u001b");
+});
+
+test("a Soma home with control characters gets no approval prompt and runs nothing", async () => {
+  const f = await fixture();
+  const home = join(f.root, "home\u001b[1A\u001b[2K");
+  await appendErrata(home, INPUT);
+  const link = await linkErrataEval(home, "E1", { check: CHECK, rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root });
+  let ran = false;
+  const error = await closeErrata(home, "E1", { runCommand: async () => { ran = true; return { exitCode: 0, stdout: "", stderr: "", timedOut: false }; } })
+    .then(() => undefined, (caught: unknown) => caught as Error);
+  expect(error?.message).toBe("Errata eval checks need a Soma home path without control characters.");
+  expect(ran).toBe(false);
+  expect(link.linkId).toBeString();
 });
 
 test("soma errata link-eval and close work end to end from the CLI", async () => {

@@ -418,8 +418,11 @@ export function errataCheckApproval(somaHome: string, id: string, link: ErrataEv
 }
 
 /** The close command that approves this link, naming its ledger so a copy cannot close another home's Errata. */
-export const errataCloseCommand = (somaHome: string, id: string, link: ErrataEvalLink): string =>
-  `soma errata close ${id} --approve ${errataCheckApproval(somaHome, id, link)} --soma-home '${resolve(somaHome).replaceAll("'", "'\\''")}'`;
+export function errataCloseCommand(somaHome: string, id: string, link: ErrataEvalLink): string {
+  // A control character in the home could redraw the terminal over the check the principal approves.
+  if (/\p{Cc}/u.test(resolve(somaHome))) throw new Error("Errata eval checks need a Soma home path without control characters.");
+  return `soma errata close ${id} --approve ${errataCheckApproval(somaHome, id, link)} --soma-home '${resolve(somaHome).replaceAll("'", "'\\''")}'`;
+}
 
 /** Ledger text as shown for approval: only printable ASCII other than backslash is shown as itself; all else is `\u{..}`. */
 export const shown = (text: string) => text.replace(/[^\x20-\x5b\x5d-\x7e]/gu, (char) => `\\u{${(char.codePointAt(0) ?? 0).toString(16)}}`);
