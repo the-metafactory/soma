@@ -26,7 +26,9 @@ writeback channel.
   eager startup availability.
 - The MCP server does not replace filesystem-native Soma memory.
 - The MCP server does not mirror raw prompts, transcripts, full tool inputs, or
-  command output into shared memory by default.
+  command output into shared memory by default. One exception matches the CLI:
+  memory search and recall record their query text in the `memory.recall`
+  event (see "No writes" under Running the Server).
 - The first implementation does not include mutating writes.
 
 ## Tool Inventory
@@ -168,7 +170,8 @@ What the first slice enforces:
   file, and `soma_algorithm_classify` and `soma_vsa_check` record nothing.
   `soma_memory_search` and `soma_memory_recall` call the same core functions as
   `soma memory search` and `soma memory recall`, so they append that path's
-  observational `memory.recall` event, tagged with the server's substrate, and
-  the recall metric counts MCP reads. The deferred write tools answer
+  observational `memory.recall` event to `memory/STATE/events.jsonl`, tagged
+  with the server's substrate. Like the CLI's event, it records the query text
+  the client sent, and the recall metric counts MCP reads. The deferred write tools answer
   `{ "status": "requires_confirmation" }` and write nothing until the
   confirmation protocol exists.
