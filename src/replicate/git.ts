@@ -31,6 +31,7 @@ export function replicaRefs(remote: string, branch: string): ReplicaRefs {
 
 const GIT_TIMEOUT_MS = 120_000;
 const MAX_BUFFER = 512 * 1024 * 1024;
+const BATCH_BYTES = 64 * 1024 * 1024;
 const REPLICA_IDENTITY = {
   GIT_AUTHOR_NAME: "Soma Replica",
   GIT_AUTHOR_EMAIL: "soma-replica@localhost",
@@ -128,14 +129,40 @@ export class ReplicaGit {
     return blob;
   }
 
-  /** Reads many blobs through one `cat-file --batch` process. */
+  /**
+   * Reads many blobs through `cat-file --batch`, in batches whose combined
+   * size stays under `BATCH_BYTES`, so the limit applies per batch (and per
+   * blob), never to the whole pull.
+   */
   readBlobs(oids: readonly string[]): Map<string, Buffer> {
     const unique = [...new Set(oids)];
     const blobs = new Map<string, Buffer>();
     if (unique.length === 0) return blobs;
+    const sizes = this.run(["cat-file", "--batch-check"], { input: `${unique.join("\n")}\n` }).stdout.split("\n");
+    const batches: string[][] = [];
+    let current: string[] = [];
+    let currentBytes = 0;
+    unique.forEach((oid, index) => {
+      const [listed = "", type = "", size = ""] = (sizes[index] ?? "").split(" ");
+      if (listed !== oid || type !== "blob") throw new Error(`git cat-file: ${oid} is not a stored blob`);
+      const bytes = Number(size);
+      if (current.length > 0 && currentBytes + bytes > BATCH_BYTES) {
+        batches.push(current);
+        current = [];
+        currentBytes = 0;
+      }
+      current.push(oid);
+      currentBytes += bytes;
+    });
+    if (current.length > 0) batches.push(current);
+    for (const batch of batches) this.readBatch(batch, blobs);
+    return blobs;
+  }
+
+  private readBatch(oids: readonly string[], into: Map<string, Buffer>): void {
     const result = spawnSync("git", [`--git-dir=${this.gitDir}`, "cat-file", "--batch"], {
       cwd: this.somaHome,
-      input: `${unique.join("\n")}\n`,
+      input: `${oids.join("\n")}\n`,
       maxBuffer: MAX_BUFFER,
       timeout: GIT_TIMEOUT_MS,
     });
@@ -143,15 +170,14 @@ export class ReplicaGit {
     if (result.status !== 0) throw new Error(`git cat-file --batch failed: ${result.stderr.toString().trim()}`);
     const output = result.stdout;
     let offset = 0;
-    for (const oid of unique) {
+    for (const oid of oids) {
       const newline = output.indexOf(10, offset);
       const header = output.subarray(offset, newline).toString("utf8").split(" ");
       if (header[0] !== oid || header[1] !== "blob") throw new Error(`git cat-file --batch: ${oid} is not a stored blob`);
       const size = Number(header[2]);
-      blobs.set(oid, Buffer.from(output.subarray(newline + 1, newline + 1 + size)));
+      into.set(oid, oids.length === 1 ? output.subarray(newline + 1, newline + 1 + size) : Buffer.from(output.subarray(newline + 1, newline + 1 + size)));
       offset = newline + 1 + size + 1;
     }
-    return blobs;
   }
 
   writeBlob(content: Uint8Array): string {

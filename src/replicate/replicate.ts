@@ -143,6 +143,11 @@ function unsyncedScopes(context: Context): ReplicationScope[] {
   return context.active.filter((scope) => !context.synced.has(scope));
 }
 
+/** Nothing to pull: no remote branch, or the base is the remote and covers every active scope. */
+function isPullUpToDate(context: Context, baseCommit: string | undefined, remoteCommit: string | undefined): boolean {
+  return remoteCommit === undefined || (remoteCommit === baseCommit && unsyncedScopes(context).length === 0);
+}
+
 async function withReplicaLock<T>(context: Context, action: () => Promise<T>): Promise<T> {
   return withDirectoryLock(join(context.git.gitDir, "soma-replica.lock"), { timeout: LOCK_TIMEOUT_MS, reclaimOwnerlessAfter: LOCK_TIMEOUT_MS }, action);
 }
@@ -270,10 +275,22 @@ function planPull(context: Context, trees: Trees, local: LocalState, resolutions
   const paths = new Set([...base.keys(), ...remote.keys(), ...local.entries.keys()]);
   for (const path of [...paths].sort(comparePaths)) {
     const scope = scopeForPath(path);
-    if (scope === undefined || scope === "state-events" || !context.active.includes(scope) || isLocallyRefused(local, path)) continue;
+    if (scope === undefined || scope === "state-events" || !context.active.includes(scope)) continue;
     const b = versionOf(baseFor(context, base, path, scope));
-    const l = versionOf(local.entries.get(path));
     const r = versionOf(remote.get(path));
+    if (isLocallyRefused(local, path)) {
+      // A remote change this home cannot apply must not pass silently: the
+      // base would advance past it and a later push would undo it.
+      if (r === b) continue;
+      if (resolutionFor(resolutions, path, remote.get(path)) !== undefined) {
+        steps.push({ path, scope, action: "kept-local" });
+      } else {
+        steps.push({ path, scope, action: "conflict" });
+        conflicts.push({ path, scope, kind: "refused-local" });
+      }
+      continue;
+    }
+    const l = versionOf(local.entries.get(path));
     if (l === r || r === b) continue;
     if (isKeyedWorkStateFile(path)) {
       steps.push({ path, scope, action: "merge-keys" });
@@ -467,7 +484,7 @@ export async function replicaPlan(options: ReplicaOptions = {}): Promise<Replica
     const current = trees(context);
     const status = await buildStatus(context, local, current);
     const { report } = await readConflictReport(context);
-    const upToDate = current.remoteCommit === undefined || (current.remoteCommit === current.baseCommit && unsyncedScopes(context).length === 0);
+    const upToDate = isPullUpToDate(context, current.baseCommit, current.remoteCommit);
     const pull = upToDate
       ? { steps: [], conflicts: [], incomingEvents: [], malformedRemote: [] }
       : planPull(context, current, local, report?.resolutions ?? []);
@@ -515,7 +532,7 @@ async function pullLocked(context: Context): Promise<ReplicaPullResult> {
     malformedEventsTotal: 0,
     upToDate: true,
   };
-  if (remoteCommit === undefined || (remoteCommit === baseCommit && unsyncedScopes(context).length === 0)) {
+  if (remoteCommit === undefined || isPullUpToDate(context, baseCommit, remoteCommit)) {
     result.conflicts = previous?.conflicts ?? [];
     return result;
   }

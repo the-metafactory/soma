@@ -4,7 +4,8 @@ import type { ReplicationScope, ReplicationScopeDefault } from "./scopes";
 
 export type { RefusedPath };
 
-export const REPLICA_CONFLICT_KINDS = ["durable-file", "work-state-keys", "unsafe-write"] as const;
+/** `refused-local`: the remote changed a path this home refuses (a symlink, or a file under a symlinked directory). */
+export const REPLICA_CONFLICT_KINDS = ["durable-file", "work-state-keys", "unsafe-write", "refused-local"] as const;
 export type ReplicaConflictKind = (typeof REPLICA_CONFLICT_KINDS)[number];
 
 export interface ReplicaConflict {

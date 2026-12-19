@@ -450,3 +450,21 @@ test("pointing a replica at a new remote starts a history without the old remote
     expect(git(second, ["rev-list", "--count", "main"])).toBe("1");
   });
 });
+
+test("a remote change under a locally refused directory is a conflict, not a silent skip", async () => {
+  await withReplicas(async ({ dir, a, b }) => {
+    await replicaPush({ somaHome: a });
+    await replicaPull({ somaHome: b });
+    const outside = join(dir, "outside-profile");
+    await mkdir(outside, { recursive: true });
+    await rm(join(b, "profile"), { recursive: true, force: true });
+    await symlink(outside, join(b, "profile"));
+    await writeFile(join(a, "profile", "purpose.md"), "changed on a\n");
+    await replicaPush({ somaHome: a });
+
+    const pulled = await replicaPull({ somaHome: b });
+    expect(pulled.conflicts).toEqual([{ path: "profile/purpose.md", scope: "purpose", kind: "refused-local" }]);
+    expect(await readdir(outside)).toEqual([]);
+    await expect(replicaPush({ somaHome: b })).rejects.toThrow(/has not pulled/);
+  });
+});
