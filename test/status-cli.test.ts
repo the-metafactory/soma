@@ -78,6 +78,18 @@ test("status marks a projection stale once a projected principal skill is delete
   });
 });
 
+test("status marks a projection stale once a whole source root is deleted", async () => {
+  await withTempHome(async (homeDir) => {
+    await runSomaCli(["install", "claude-code", "--apply", "--home-dir", homeDir], STUB_RUNTIME);
+    const somaHome = join(homeDir, ".soma");
+    expect(substrateLine(await runSomaCli(["status", "--home-dir", homeDir]), "claude-code")).toEndWith("(current)");
+
+    await Bun.sleep(20);
+    await rm(join(somaHome, "policy"), { recursive: true });
+    expect(substrateLine(await runSomaCli(["status", "--home-dir", homeDir]), "claude-code")).toContain("(stale:");
+  });
+});
+
 test("an unreadable substrate home is reported by status and reproject --all, and the others still run", async () => {
   await withTempHome(async (homeDir) => {
     await runSomaCli(["install", "codex", "--apply", "--home-dir", homeDir], STUB_RUNTIME);

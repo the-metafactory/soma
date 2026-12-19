@@ -1,3 +1,4 @@
+import { lstat } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { defaultSomaHome, isEnoent, type SomaPathsOptions } from "../core/index";
 import { detectProjectedSubstrates, listFilesUnder, newestModification, type ProjectedSubstrate } from "../flows/onboarding/index";
@@ -50,10 +51,25 @@ async function isBundledSkillCopy(skillsRoot: string): Promise<(path: string) =>
   };
 }
 
+async function somaHomeModifiedAt(somaHome: string): Promise<Date | undefined> {
+  try {
+    return (await lstat(somaHome)).mtime;
+  } catch (error) {
+    if (isEnoent(error)) return undefined;
+    throw error;
+  }
+}
+
+/**
+ * A missing source root dates from the Soma home's own modification time:
+ * removing the root moves that time, so deleting a whole source directory
+ * after a projection still marks the projection stale.
+ */
 async function newestSourceChange(somaHome: string): Promise<Date | undefined> {
   const times = await Promise.all(PROJECTION_SOURCE_DIRS.map(async (dir) => {
     const root = join(somaHome, dir);
-    return newestModification(root, dir === "skills" ? await isBundledSkillCopy(root) : undefined);
+    const newest = await newestModification(root, dir === "skills" ? await isBundledSkillCopy(root) : undefined);
+    return newest ?? somaHomeModifiedAt(somaHome);
   }));
   return times.reduce<Date | undefined>((newest, time) => (time !== undefined && (newest === undefined || time > newest) ? time : newest), undefined);
 }
