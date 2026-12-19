@@ -5,7 +5,7 @@ import { listGoalRecords } from "../../goal-records";
 import { localDate } from "./workdays";
 import { publishRunFinished, type RunFinishedPublisher, type RunFinishedResult, type RunLedgerEnv } from "./run-ledger";
 import type { GoalRecord } from "../../goal-records";
-import type { GraphStore } from "../../graph/index";
+import type { GraphStore } from "../../graph/types";
 
 const DAY_MS = 86_400_000;
 export type GoalSweepValue = "ok" | "regressed";
@@ -50,7 +50,7 @@ export async function readGoalSweepRepos(somaHome: string): Promise<string[] | u
     throw new Error("Cannot read sweep.yaml", { cause: error });
   }
   const { z } = await import("zod");
-  const { parseRepoRef } = await import("../../graph/index");
+  const { parseRepoRef } = await import("../../graph/work-graph-ref");
   const graphRepo = z.string().superRefine((text, ctx) => {
     try {
       parseRepoRef(graphRepoRef(text));
@@ -196,7 +196,10 @@ export async function runGoalSweep(deps: GoalSweepDeps): Promise<GoalSweepResult
     stderr("soma goal sweep: sweep.yaml is missing; map roots are not scanned");
   }
   const graph = !deps.graphStore && repos.status === "fulfilled" && repos.value?.length
-    ? await import("../../graph/index") : undefined;
+    ? {
+      createGraphStore: (await import("../../graph/work-graph-bridge")).createGraphStore,
+      parseRepoRef: (await import("../../graph/work-graph-ref")).parseRepoRef,
+    } : undefined;
   const store = deps.graphStore ?? ((repo: string) => {
     if (!graph) throw new Error("GraphStore unavailable");
     return graph.createGraphStore(graph.parseRepoRef(graphRepoRef(repo)));

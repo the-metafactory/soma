@@ -158,11 +158,21 @@ export const components: ComponentManifest<ComponentName> = {
     publicEntries: ["src/router/index.ts"],
     mayImport: ["core", "algorithm"],
   },
-  // Node #810 declares a single public entry. Type-only consumers therefore
-  // count the full barrel in the static closure, while Bun erases their imports.
+  // Node #810's single entry still holds for runtime consumers of the whole graph.
+  // A type-only consumer reads types.ts, which declares its types in place, and a
+  // consumer of one helper reads the leaf that declares it, so neither counts the
+  // barrel's closure.
   graph: {
     files: ["src/graph/**"],
-    publicEntries: ["src/graph/index.ts"],
+    publicEntries: [
+      "src/graph/index.ts",
+      "src/graph/types.ts",
+      "src/graph/work-graph-ref.ts",
+      "src/graph/proposal-file.ts",
+      "src/graph/work-graph-probes.ts",
+      "src/graph/work-graph-github.ts",
+      "src/graph/work-graph-bridge.ts",
+    ],
     mayImport: ["core"],
   },
   execution: {

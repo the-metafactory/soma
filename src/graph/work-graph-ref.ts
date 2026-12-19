@@ -20,19 +20,10 @@
  * `work-graph-bridge.ts`.
  */
 
+import { FORGES, type Forge, type RepoRef } from "./types";
 import { WorkGraphError } from "./work-graph";
 
-export const FORGES = ["github", "gitlab"] as const;
-export type Forge = (typeof FORGES)[number];
-
-/** A repository (GitHub) or namespace path (GitLab) on one host of one forge. */
-export interface RepoRef {
-  forge: Forge;
-  /** Lower-cased; hostnames are case-insensitive. No port — a forge's API is addressed by name. */
-  host: string;
-  /** `owner/name` on GitHub; `group/sub/project` (or a bare group, for an epic) on GitLab. */
-  path: string;
-}
+export { FORGES, type Forge, type RepoRef };
 
 /** A node named with its full location. `sigil` is `&` only for a GitLab epic. */
 export interface QualifiedNodeRef {

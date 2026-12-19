@@ -5,9 +5,9 @@ import { assertAlgorithmCapabilitiesSatisfied, recordAlgorithmCapabilityInvocati
 // The narrow report type the graph publishes for §2.7 — declared THERE, so the
 // graph owns the shape it publishes and this module names a contract rather than
 // a `NodeState`. Type-only: no runtime dependency on the graph from this pure module.
-// Node #810 requires graph/index as the sole public entry. The boundary check
-// follows type edges too, so its static closure includes graph's backends.
-import type { BridgedNodeReport } from "../graph/index";
+// The boundary check follows type edges too, so this names the graph's
+// type-only leaf rather than the barrel and its backends.
+import type { BridgedNodeReport } from "../graph/types";
 import { classifyAlgorithmPrompt } from "./algorithm-classifier";
 import { DECISION_REFERENCE_LETTER, ReservedReferenceLetterError, isReservedReferenceLetter, requireReferenceCode } from "../home/communication-contract";
 import { compactSmarterRun } from "./algorithm-reflection-digest";
