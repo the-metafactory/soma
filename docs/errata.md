@@ -41,9 +41,11 @@ neither and refuses the close. The close then appends a `closed` event with a
 verification digest: SHA-256 over the check, its directory, both fixture paths,
 their content hashes and both exit codes. A snapshot or a linked fixture that
 differs from its hash after the checks ran, or a link that changes before the
-close is written, refuses the close. The approved check itself decides its exit codes, so the
-gate shows that the principal's check tells the fixtures apart, not that the
-check is honest. The checks run outside the ledger lock.
+close is written, refuses the close. The approved check itself decides its
+exit codes, so the gate records that the principal's check failed on the
+rejected snapshot and then passed on the fixed one; it does not prove why, for
+example a check that depends on a warm cache. The checks run outside the
+ledger lock.
 
 A linked check runs only with the principal's approval of that exact check.
 The ledger is data, and a Soma home passed with `--soma-home` may come from

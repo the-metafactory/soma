@@ -361,7 +361,7 @@ async function fixtureDigest(path: string, snapshot?: string): Promise<string> {
       if (snapshot !== undefined) copy = await open(snapshot, "wx", 0o600);
       for await (const chunk of handle.createReadStream({ autoClose: false })) {
         hash.update(chunk as Buffer);
-        await copy?.write(chunk as Buffer);
+        await copy?.writeFile(chunk as Buffer);
       }
     } finally {
       await copy?.close();
@@ -501,8 +501,9 @@ export async function closeErrata(somaHome: string, id: string, deps: ErrataClos
     if (current?.status !== "active") throw new Error(`Errata ${id} is no longer active.`);
     if (JSON.stringify(current.evalLink) !== JSON.stringify(link)) throw new Error(`Errata ${id} eval link changed while its check ran; close again.`);
     // The digest names the linked paths, so under the lock they must still hold the bytes the check ran on.
-    if (link !== undefined && checked !== undefined
-      && (await fixtureDigest(link.rejectedFixture) !== checked.rejectedHash || await fixtureDigest(link.fixedFixture) !== checked.fixedHash)) {
+    const now = link === undefined || checked === undefined ? undefined
+      : await Promise.all([fixtureDigest(link.rejectedFixture), fixtureDigest(link.fixedFixture)]);
+    if (now !== undefined && (now[0] !== checked?.rejectedHash || now[1] !== checked.fixedHash)) {
       throw new Error(`Errata ${id} stays open: a linked fixture changed while the check ran.`);
     }
     await writeEvent(somaHome, { kind: "closed", id, at: new Date().toISOString(), ...(verification === undefined ? {} : { verification }) });
