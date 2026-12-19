@@ -207,14 +207,15 @@ test("no module reachable from a generated pi.dev extension uses a bun-only impo
 });
 
 test("the detector still fires on the import that actually broke pi", () => {
-  // Negative control. `install-spec-registry` eagerly imports every adapter's
+  // Negative control. `install-hooks-registry` eagerly imports every adapter's
   // installer, which is how a policy check used to reach the claude-code hook
-  // assets. Seeding the walk there must still produce a finding — otherwise the
+  // assets (through `install-spec-registry`, before it was split into facts and
+  // hooks). Seeding the walk there must still produce a finding — otherwise the
   // assertion above would be passing because the detector went blind, not
   // because the graph is clean.
   const seed = {
     label: "<synthetic>",
-    source: `import "file://${REPO_ROOT}/src/substrates/install-spec-registry.ts";`,
+    source: `import "file://${REPO_ROOT}/src/substrates/install-hooks-registry.ts";`,
     importerPath: REPO_ROOT,
   };
 

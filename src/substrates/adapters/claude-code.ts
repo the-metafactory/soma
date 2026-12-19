@@ -1,7 +1,10 @@
-import type { SkillsDiscoveryMode } from "../install-spec";
 import type { SomaAdapter, Projection } from "../types";
 import type { ProjectionInput } from "../../home/types";
-import { buildPortableSkillFiles, communicationContractFile, workingMethodFile, projectedRulesFiles, skillCatalogFile, renderAssistantCore, renderMemoryLayout, renderPolicyProjection, renderSkills } from "./shared/index";
+// The rules file set is an install fact, declared in the facts module so the
+// install-spec registry does not reach this projection code; this module
+// exports it unchanged so its own consumers keep working.
+import { CLAUDE_CODE_PROJECTED_RULES_FILES, CLAUDE_CODE_RULES_FILES, CLAUDE_CODE_SKILLS_DISCOVERY } from "./claude-code/spec";
+import { buildPortableSkillFiles, communicationContractFile, workingMethodFile, skillCatalogFile, renderAssistantCore, renderMemoryLayout, renderPolicyProjection, renderSkills } from "./shared/index";
 import { SELF_HEALING_DOCTRINE_ADVISORY } from "../../policy/self-healing-doctrine";
 import { withProvenance } from "./shared/provenance";
 import { activeVsaBundleFile } from "../../vsa/index";
@@ -129,63 +132,7 @@ function renderClaudePolicy(input: ProjectionInput): string {
   );
 }
 
-/**
- * Single source of truth for the Claude Code rules/soma/ file set
- * (sage r1: planner + writer used to drift). The planner imports this
- * constant; the writer assembles content for each path via the
- * accessor map below. Adding a file = update the map AND this array.
- */
-/**
- * soma#638: Claude Code discovers skills through its own loader — the Skill tool
- * lists every `~/.claude/skills/<name>/SKILL.md` by name and description — so Soma
- * projects no second catalog. Declared here (beside CLAUDE_CODE_RULES_FILES, the
- * other constant the install spec reads back) so the projection and the install
- * spec cannot drift, and so the spec module does not import a registry that
- * imports it back.
- */
-export const CLAUDE_CODE_SKILLS_DISCOVERY: SkillsDiscoveryMode = "loader";
-
-// Each fact lands in one auto-loaded file (soma#1204). CONTEXT.md carries the
-// assistant core, purpose included, so there is no PURPOSE.md or PROFILE.md, and
-// the human maintenance note lives in docs/substrate-adapters.md, not here. A
-// home installed before #1204 loses those three files to the owned-subtree
-// reconcile, as TELOS.md did.
-export const CLAUDE_CODE_RULES_FILES = [
-  "rules/soma/CONTEXT.md",
-  "rules/soma/MEMORY_LAYOUT.md",
-  "rules/soma/SKILLS.md",
-  "rules/soma/POLICY.md",
-  "rules/soma/ACTIVE_VSA.md",
-  // Memory index (M4). Conditional like ACTIVE_VSA — omitted when memory is
-  // disabled or no index exists — so it is declared here (for the planner /
-  // doctor / owned-subtree reconcile) but excluded from the always-on builders
-  // map below and appended by memoryIndexBundleFile.
-  "rules/soma/MEMORY.md",
-  // Communication contract (Identity compartment). Conditional like
-  // ACTIVE_VSA/MEMORY — omitted when the home has no
-  // `profile/communication.md` — so it is declared here (for the planner /
-  // doctor / owned-subtree reconcile) but excluded from the always-on builders
-  // map below and appended by communicationContractFile.
-  "rules/soma/COMMUNICATION.md",
-  // Working method (principles + playbooks). Conditional like COMMUNICATION:
-  // omitted when the home has no installed the-algorithm skill.
-  "rules/soma/PRINCIPLES.md",
-] as const;
-
-/**
- * The rules files this substrate actually WRITES, given its discovery mode
- * (soma#638). `CLAUDE_CODE_RULES_FILES` stays the full declared set — doctor and
- * the owned-subtree reconcile still need to know `rules/soma/SKILLS.md` is a
- * path Soma owns, so a catalog from an older install is cleaned up rather than
- * treated as a foreign file. The install PLAN, though, must promise only what
- * lands: declaring a file the projection never emits turns every greenfield
- * install into a "planned but never written" failure.
- */
-export const CLAUDE_CODE_PROJECTED_RULES_FILES = projectedRulesFiles(
-  CLAUDE_CODE_RULES_FILES,
-  "rules/soma/SKILLS.md",
-  CLAUDE_CODE_SKILLS_DISCOVERY,
-);
+export { CLAUDE_CODE_PROJECTED_RULES_FILES, CLAUDE_CODE_RULES_FILES, CLAUDE_CODE_SKILLS_DISCOVERY };
 
 // The conditionally-projected rules files (ACTIVE_VSA + MEMORY + COMMUNICATION):
 // each is omitted when its source is absent, so none has an always-on content builder.

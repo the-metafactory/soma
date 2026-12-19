@@ -2,17 +2,9 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { isEnoent } from "../../../core/index";
-import { skillsLoaderUnder, vsaSkillUnder, type SubstrateInstallSpec } from "../../install-spec";
+import { skillsLoaderUnder, type SubstrateInstallSpec } from "../../install-spec";
 import { removeProjectedSkillLinks } from "../../projected-skill-links";
-import { GROK_DEFAULT_HOME, grokProjectionPrivateRoots } from "../../../policy/private-roots";
-import {
-  GROK_LIFECYCLE_CONFIG_PATH,
-  GROK_AGENT_MARKER,
-  GROK_PERSONA_MARKER,
-  GROK_ROLE_MARKER,
-  GROK_SOMA_REPO_POINTER_PATH,
-  GROK_STARTUP_CONTEXT_PATH,
-} from "./projection-constants";
+import { GROK_AGENT_MARKER, GROK_PERSONA_MARKER, GROK_ROLE_MARKER } from "./projection-constants";
 import {
   configureGrokAgentsPointer,
   configureGrokConfigPatch,
@@ -25,62 +17,11 @@ import { validateGrokInstallRuntime } from "./version";
 import { isGrokSkillProjectionPath, projectGrokHome } from "./adapter";
 import { reconcileGrokPortableSkillProjection, writeGrokInstallManifest } from "./install-manifest";
 import { writeProjection } from "../../projection";
+// The file sets are install facts declared in `./spec`; this module exports
+// them unchanged so its own consumers keep working.
+import { GROK_HOME_FILES, GROK_LIFECYCLE_FILES, GROK_PATCH_TARGETS, GROK_PROJECTED_SKILL_NAMES, GROK_STATIC_PROJECTION_FILES, grokInstallFacts } from "./spec";
 
-/**
- * Static file set emitted by `projectGrokHome`, relative to `~/.grok` —
- * the grok-install sync test asserts this list against the projection.
- * Dynamic entries (the active-VSA file, portable skill files) are NOT
- * listed, mirroring `CODEX_HOME_FILES`.
- */
-export const GROK_STATIC_PROJECTION_FILES = [
-  "skills/soma/SKILL.md",
-  "skills/soma/context.md",
-  "skills/soma/memory-layout.md",
-  "skills/soma/skills.md",
-  "skills/soma/policy.md",
-  // Conditional: omitted when the home has no `profile/communication.md`.
-  "skills/soma/communication.md",
-  // Conditional: omitted when the home has no installed the-algorithm skill.
-  "skills/soma/principles.md",
-  "hooks/soma-lifecycle.json",
-  "hooks/soma-lifecycle.mjs",
-  GROK_LIFECYCLE_CONFIG_PATH,
-  "hooks/grok-hook-entry.mjs",
-  // The shell-extraction core precedes its importer so a reproject never
-  // has a window where grok-policy-targets.mjs is on disk without it.
-  "hooks/shell-policy-core.mjs",
-  "hooks/grok-policy-targets.mjs",
-  "hooks/grok-hook-verbs.mjs",
-  "hooks/policy-marker.mjs",
-  "hooks/soma-feedback-capture.mjs",
-  "skills/the-algorithm/SKILL.md",
-  // native Grok subagent surfaces (shared dirs, like hooks/).
-  "personas/soma.toml",
-  "roles/soma-algorithm.toml",
-  "agents/soma-explore.md",
-] as const;
-
-/** Written by the shared lifecycle-projection step, not the bundle. */
-export const GROK_LIFECYCLE_FILES = [GROK_STARTUP_CONTEXT_PATH, GROK_SOMA_REPO_POINTER_PATH] as const;
-
-/** User-owned files install patches (marker-guarded), never overwrites. */
-export const GROK_PATCH_TARGETS = ["AGENTS.md", "config.toml"] as const;
-
-/**
- * Everything `soma install grok` writes or patches, relative to
- * `~/.grok` — the install plan derives `substrateFiles` from this list,
- * so it is the union of the three sub-lists above (dry-run == apply).
- */
-export const GROK_HOME_FILES = [...GROK_STATIC_PROJECTION_FILES, ...GROK_LIFECYCLE_FILES, ...GROK_PATCH_TARGETS] as const;
-
-/**
- * Skill directories the static projection owns under `~/.grok/skills/`,
- * derived from `GROK_HOME_FILES` so uninstall (and the doctor's
- * discovery checks) can never drift from what install writes.
- */
-export const GROK_PROJECTED_SKILL_NAMES = GROK_HOME_FILES
-  .map((file) => /^skills\/([^/]+)\/SKILL\.md$/.exec(file)?.[1])
-  .filter((name): name is string => name !== undefined);
+export { GROK_HOME_FILES, GROK_LIFECYCLE_FILES, GROK_PATCH_TARGETS, GROK_PROJECTED_SKILL_NAMES, GROK_STATIC_PROJECTION_FILES };
 
 /**
  * Soma-ownership markers for the removable directories: uninstall
@@ -178,9 +119,7 @@ export function isGrokPortableSkillProjectionPath(path: string): boolean {
 }
 
 export const grokInstallSpec: SubstrateInstallSpec<"grok"> = {
-  substrate: "grok",
-  defaultHome: GROK_DEFAULT_HOME,
-  homeFiles: GROK_HOME_FILES,
+  ...grokInstallFacts,
   homeProjection: {
     build: (input, context) => projectGrokHome(input, context.somaHome, {
       homeDir: context.homeDir,
@@ -212,21 +151,6 @@ export const grokInstallSpec: SubstrateInstallSpec<"grok"> = {
   // `~/.grok/version.json`; a missing manifest is an unversioned dev
   // runtime and does not block.
   validator: validateGrokInstallRuntime,
-  skillsLoaderDir: skillsLoaderUnder(),
-  skillsLoading: "on-demand",
-  skillsDiscovery: "catalog",
-  vsaSkillProjection: {
-    // Lands the versioned VSA skill at `~/.grok/skills/VSA` (same shape
-    // as Codex's `vsaSkillUnder()` → `~/.codex/skills/VSA`).
-    destinationDir: vsaSkillUnder(),
-  },
-  lifecycleProjection: {
-    startupContextPath: GROK_STARTUP_CONTEXT_PATH,
-    somaRepoPathPath: GROK_SOMA_REPO_POINTER_PATH,
-  },
-  privateRoots: {
-    projection: grokProjectionPrivateRoots,
-  },
   postProjection: [
     {
       // Marker-guarded pointer block in the user-owned ~/.grok/AGENTS.md

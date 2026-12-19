@@ -1,42 +1,15 @@
 import { installToolNudges } from "../shared/tool-nudges";
-import { CODEX_LIFECYCLE_CONFIG_PATH } from "./projection-constants";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { configureCodexInstall } from "./config";
-import { skillsLoaderUnder, vsaSkillUnder, type SubstrateInstallSpec } from "../../install-spec";
-import { vsaSiblingPrunePrepare } from "../../legacy-skill-prune";
-import { CODEX_DEFAULT_HOME, codexMemoryPrivateRoots, codexProjectionPrivateRoots } from "../../../policy/private-roots";
+import type { SubstrateInstallSpec } from "../../install-spec";
 import { pathExists } from "../../../core/index";
 import { isCodexSkillProjectionPath, projectCodexHome } from "./adapter";
+// The home file set is an install fact declared in `./spec`; this module
+// exports it unchanged so its own consumers keep working.
+import { CODEX_HOME_FILES, codexInstallFacts } from "./spec";
 
-export const CODEX_HOME_FILES = [
-  "rules/soma.rules",
-  "hooks.json",
-  "hooks/soma-lifecycle.mjs",
-  CODEX_LIFECYCLE_CONFIG_PATH,
-  "hooks/codex-hook-entry.mjs",
-  "hooks/soma-feedback-capture.mjs",
-  "hooks/codex-policy-hook.mjs",
-  "hooks/codex-policy-targets.mjs",
-  "hooks/policy-marker.mjs",
-  "skills/soma/SKILL.md",
-  "skills/the-algorithm/SKILL.md",
-  "memories/soma/context.md",
-  "memories/soma/profile.md",
-  "memories/soma/startup-context.md",
-  "memories/soma/lifecycle.md",
-  "memories/soma/memory-layout.md",
-  "memories/soma/pai-imports.md",
-  "memories/soma/skills.md",
-  "memories/soma/policy.md",
-  // Conditional: omitted when the home has no `profile/communication.md`.
-  "memories/soma/communication.md",
-  // Conditional: omitted when the home has no installed the-algorithm skill.
-  "memories/soma/principles.md",
-  "memories/soma/soma-repo.txt",
-  "AGENTS.md",
-  "config.toml",
-] as const;
+export { CODEX_HOME_FILES };
 
 export const CODEX_AGENTS_IMPORTS = ["@./memories/soma/context.md", "@./skills/the-algorithm/SKILL.md", "@./memories/soma/startup-context.md"] as const;
 
@@ -92,28 +65,10 @@ export async function configureCodexAgentsImport(codexHome: string): Promise<str
 }
 
 export const codexInstallSpec: SubstrateInstallSpec<"codex"> = {
-  substrate: "codex",
-  defaultHome: CODEX_DEFAULT_HOME,
-  homeFiles: CODEX_HOME_FILES,
+  ...codexInstallFacts,
   homeProjection: {
     build: (input, context) => projectCodexHome(input, context.somaHome, context.homeDir, context.somaRepoPath, context.bunPath),
     isSkillProjectionPath: isCodexSkillProjectionPath,
-  },
-  // Owned (Soma-exclusive) dir — see ownedSubtrees JSDoc. (hooks/ + skills/ are shared.)
-  ownedSubtrees: ["memories/soma"],
-  skillsLoaderDir: skillsLoaderUnder(),
-  skillsLoading: "on-demand",
-  skillsDiscovery: "catalog",
-  vsaSkillProjection: {
-    destinationDir: vsaSkillUnder(),
-    // soma#329: before reprojecting VSA, prune a sibling renamed-away "ISA" skill
-    // from <home>/skills (provenance-gated to Soma's published ISA identity — a
-    // user skill lacking that identity is preserved; see pruneLegacyVsaSkill doc).
-    prepare: vsaSiblingPrunePrepare(),
-  },
-  lifecycleProjection: {
-    startupContextPath: "memories/soma/startup-context.md",
-    somaRepoPathPath: "memories/soma/soma-repo.txt",
   },
   postProjection: [
     { name: "tool-nudges", run: installToolNudges },
@@ -126,10 +81,6 @@ export const codexInstallSpec: SubstrateInstallSpec<"codex"> = {
       run: async ({ substrateHome, somaHome }) => [await configureCodexInstall(substrateHome, somaHome)],
     },
   ],
-  privateRoots: {
-    projection: codexProjectionPrivateRoots,
-    memory: codexMemoryPrivateRoots,
-  },
   uninstall: {
     kind: "reserved",
     reason: "Codex uninstall is not implemented yet; projection removal needs a follow-up that preserves user-owned AGENTS.md and config.toml content.",

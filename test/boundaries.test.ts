@@ -66,6 +66,7 @@ describe("component boundaries on the repository", () => {
       "src/substrates/projection-self-repair.ts",
       "src/substrates/home-projection.ts",
       "src/substrates/install-spec-registry.ts",
+      "src/substrates/install-hooks-registry.ts",
       "src/substrates/adapters/session-env.ts",
       "src/substrates/skill-content-slug.ts",
       "src/substrates/skill-content-normalizer.ts",
@@ -187,6 +188,18 @@ describe("component boundaries on the repository", () => {
       .filter((v) => v.fromComponent === "substrates")
       .map((v) => `${v.from} -> ${v.to}`);
     expect(outward).toEqual([]);
+  }, { timeout: 30_000 });
+
+  test("the install-spec facts registry reaches no adapter install module and no hooks registry", () => {
+    const report = checkBoundaries({ root: repoRoot });
+    const isHookModule = (file: string) =>
+      /^src\/substrates\/adapters\/[^/]+\/install\.ts$/.test(file) || file === "src/substrates/install-hooks-registry.ts";
+    const direct = report.edges.filter((edge) => edge.from === "src/substrates/install-spec-registry.ts").map((edge) => edge.to);
+    // Vacuity guard: the facts registry still reads all eight adapters' facts modules.
+    expect(direct.filter((file) => /^src\/substrates\/adapters\/[^/]+\/spec\.ts$/.test(file))).toHaveLength(8);
+    expect([...reachableFrom(report, "src/substrates/install-spec-registry.ts")].filter(isHookModule)).toEqual([]);
+    // The hooks registry is where the adapters' install modules are reached.
+    expect([...reachableFrom(report, "src/substrates/install-hooks-registry.ts")].filter(isHookModule)).toHaveLength(9);
   }, { timeout: 30_000 });
 
   test("router public entry rejects every internal and has no outward violations", async () => {

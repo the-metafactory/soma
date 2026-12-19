@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { installSpecWithHooksFor } from "./install-hooks-registry";
 import { installSpecFor, isRegisteredInstallSubstrate } from "./install-spec-registry";
 import type { HomeProjectionBuildContext } from "./install-spec";
 import { writeProjection } from "./projection";
@@ -45,7 +46,7 @@ function buildHomeProjectionFor<S extends InstallSubstrate>(
 ): SomaHomeProjection {
   const paths = resolveHomeProjectionPaths(substrate, options);
   const homeDir = resolve(options.homeDir ?? homedir());
-  const spec = installSpecFor(substrate);
+  const spec = installSpecWithHooksFor(substrate);
   const publicSafe = options.publicSafe === true ? { somaHome: paths.somaHome, homeDir, officialSkills: options.officialSkills } : undefined;
   // Public-safe output must not name this machine's paths, so the adapter
   // builds against placeholders; the returned paths still say where to write.
@@ -82,7 +83,7 @@ async function installHomeProjectionFor<S extends InstallSubstrate>(
   options: SomaHomeProjectionOptions = {},
 ): Promise<WrittenProjection> {
   const projection = buildHomeProjectionFor(substrate, input, options);
-  return (await installSpecFor(substrate).homeProjection.write?.(projection, options)) ?? writeProjection(projection.bundle, projection.substrateHome);
+  return (await installSpecWithHooksFor(substrate).homeProjection.write?.(projection, options)) ?? writeProjection(projection.bundle, projection.substrateHome);
 }
 
 // Public compatibility interfaces. Native build/write facts live with the adapter install specs.

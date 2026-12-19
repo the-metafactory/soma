@@ -8,7 +8,8 @@ import { projectGrokHome, SomaInstallError } from "../src/substrates/index";
 import { activeVsaProjectionPath } from "../src/vsa/index";
 import { smokeTestInstalledGrokHookCommand } from "../src/substrates/adapters/grok/hook-smoke";
 import { GROK_INSTALL_MANIFEST_SCHEMA, grokInstallManifestPath } from "../src/substrates/adapters/grok/install-manifest";
-import { allInstallSpecs, installSpecFor } from "../src/substrates/install-spec-registry";
+import { allInstallSpecs } from "../src/substrates/install-spec-registry";
+import { installSpecWithHooksFor } from "../src/substrates/install-hooks-registry";
 import { GROK_HOME_FILES, GROK_HOOK_FILE_MARKERS, GROK_STATIC_PROJECTION_FILES, grokInstallSpec } from "../src/substrates/adapters/grok/install";
 import { isUnsupportedGrokVersion } from "../src/substrates/adapters/grok/version";
 import { configureGrokAgentsPointer, configureGrokConfigPatch, GROK_AGENTS_BLOCK_BEGIN, GROK_AGENTS_BLOCK_END, GROK_CONFIG_BLOCK_BEGIN, GROK_CONFIG_BLOCK_END } from "../src/substrates/adapters/grok/config-patch";
@@ -36,7 +37,7 @@ async function withTempDir<T>(prefix: string, fn: (dir: string) => Promise<T>): 
 test("grok is a registered install substrate with adapter-owned facts", () => {
   expect(allInstallSpecs().map((spec) => spec.substrate)).toContain("grok");
 
-  const spec = installSpecFor("grok");
+  const spec = installSpecWithHooksFor("grok");
   expect(spec).toBe(grokInstallSpec);
   expect(spec.substrate).toBe("grok");
   expect(spec.defaultHome).toBe(".grok");

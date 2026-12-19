@@ -6,6 +6,9 @@ import { resolveBunExecutable } from "../../../core/index";
 import { isEnoent } from "../../../core/index";
 import { renderFeedbackHookHelper } from "../shared/feedback-helper";
 import { isClaudeCodeInstallOptions } from "./install-options";
+// The always-installed hook paths are install facts declared in `./spec`; this
+// module exports them unchanged so its own consumers keep working.
+import { SOMA_CLAUDE_HOOK_CONFIG_RELATIVE_PATH, SOMA_CLAUDE_HOOK_RELATIVE_PATH } from "./spec";
 
 // Hook assets are inlined at bundle time (`with { type: "text" }`) so the
 // compiled binary can project them; a runtime readFileSync against
@@ -41,8 +44,7 @@ export function claudeCodeHookEnabled(
   return options[hook] !== false;
 }
 
-export const SOMA_CLAUDE_HOOK_RELATIVE_PATH = "hooks/soma/soma-claude-code-hook.mjs";
-export const SOMA_CLAUDE_HOOK_CONFIG_RELATIVE_PATH = "hooks/soma/soma-claude-code-hook.config.json";
+export { SOMA_CLAUDE_HOOK_CONFIG_RELATIVE_PATH, SOMA_CLAUDE_HOOK_RELATIVE_PATH };
 export const SOMA_CLAUDE_MODE_CLASSIFIER_RELATIVE_PATH = "hooks/soma/soma-mode-classifier.mjs";
 export const SOMA_CLAUDE_MODE_CLASSIFIER_CONFIG_RELATIVE_PATH = "hooks/soma/soma-mode-classifier.config.json";
 export const SOMA_CLAUDE_POLICY_GUARD_RELATIVE_PATH = "hooks/soma/soma-policy-guard.mjs";

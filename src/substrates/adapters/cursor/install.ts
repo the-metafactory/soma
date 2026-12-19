@@ -1,9 +1,10 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { isEnoent } from "../../../core/index";
-import { skillsLoaderUnder, vsaSkillUnder, type SubstrateInstallSpec } from "../../install-spec";
+import type { SubstrateInstallSpec } from "../../install-spec";
 import { writeProjection } from "../../projection";
-import { CURSOR_CONTEXT_HEADING, CURSOR_CONTEXT_PATH, CURSOR_HOME_FILE_PATHS, CURSOR_RULES_BLOCK_BEGIN, CURSOR_RULES_BLOCK_END, CURSOR_RULES_PATH, isCursorSkillProjectionPath, projectCursorHome } from "../cursor";
+import { CURSOR_CONTEXT_HEADING, CURSOR_RULES_BLOCK_BEGIN, CURSOR_RULES_BLOCK_END, isCursorSkillProjectionPath, projectCursorHome } from "../cursor";
+import { CURSOR_CONTEXT_PATH, CURSOR_RULES_PATH, cursorInstallFacts } from "./spec";
 import { stripProvenance } from "../shared/provenance";
 
 function renderCursorRulesBlock(content: string): string {
@@ -84,9 +85,7 @@ async function removeCursorRulesProjection(path: string): Promise<boolean> {
 }
 
 export const cursorInstallSpec: SubstrateInstallSpec<"cursor"> = {
-  substrate: "cursor",
-  defaultHome: ".",
-  homeFiles: CURSOR_HOME_FILE_PATHS,
+  ...cursorInstallFacts,
   homeProjection: {
     build: (input) => projectCursorHome(input),
     isSkillProjectionPath: isCursorSkillProjectionPath,
@@ -105,15 +104,6 @@ export const cursorInstallSpec: SubstrateInstallSpec<"cursor"> = {
       }
       return written;
     },
-  },
-  // Owned (Soma-exclusive) dir — see ownedSubtrees JSDoc. Subsumes the former
-  // obsoleteHomeFiles for TELOS.md/ACTIVE_ISA.md under .cursor/rules/soma.
-  ownedSubtrees: [".cursor/rules/soma"],
-  skillsLoaderDir: skillsLoaderUnder(".cursor/rules/soma"),
-  skillsLoading: "on-demand",
-  skillsDiscovery: "catalog",
-  vsaSkillProjection: {
-    destinationDir: vsaSkillUnder(".cursor/rules/soma"),
   },
   uninstall: {
     kind: "implemented",

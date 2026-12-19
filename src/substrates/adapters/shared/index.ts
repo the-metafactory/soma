@@ -245,24 +245,6 @@ export function renderSkills(input: ProjectionInput): string {
 }
 
 /**
- * The rules/projection files a substrate actually WRITES, given its discovery
- * mode (soma#638): the declared set minus its catalog when the harness does its
- * own discovery.
- *
- * Kept as a function so the substrate's declared mode reaches the comparison as a
- * union-typed value. Inlining it against a `const` mode lets TypeScript narrow the
- * check to a literal and the condition reads as dead code — which is exactly the
- * coupling this indirection is meant to keep live.
- */
-export function projectedRulesFiles<T extends string>(
-  files: readonly T[],
-  catalogPath: T,
-  discovery: SkillsDiscoveryMode,
-): T[] {
-  return files.filter((path) => !(path === catalogPath && discovery === "loader"));
-}
-
-/**
  * The eager skill catalog for one substrate, or `[]` when that substrate's own
  * loader already advertises its skills (soma#638).
  *

@@ -45,7 +45,8 @@ import type { SomaInstallOptions } from "../src/substrates/types";
 import type { SomaInstallPlan } from "../src/flows/onboarding/types";
 import { INSTALL_SUBSTRATES, PROJECTION_LIFECYCLE_SUBSTRATES, parseInstallArgs, runSubstrateLifecycleCli } from "../src/cli/substrate-lifecycle";
 import { type InstallSubstrate } from "../src/policy/types";
-import { defaultSubstrateHome, installSpecFor } from "../src/substrates/install-spec-registry";
+import { defaultSubstrateHome } from "../src/substrates/install-spec-registry";
+import { installSpecWithHooksFor } from "../src/substrates/install-hooks-registry";
 
 async function withGreenfieldHomes<T>(
   fn: (homeDir: string, somaHome: string) => Promise<T>,
@@ -352,7 +353,7 @@ for (const substrate of PROJECTION_LIFECYCLE_SUBSTRATES) {
       // ugly-parse-free structured plan: it fails if a planned NON-conditional
       // projection silently didn't get written.
       const plan = SUBSTRATE_PLANNERS[substrate]({ homeDir, somaHome });
-      const spec = installSpecFor(substrate);
+      const spec = installSpecWithHooksFor(substrate);
       // `optionalHomeFiles` are only written when opted-in / their source
       // exists; drop them from the "must land" set.
       const optional = new Set(

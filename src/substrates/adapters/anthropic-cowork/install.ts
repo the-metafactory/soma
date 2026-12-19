@@ -1,12 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { isEnoent } from "../../../core/index";
-import { skillsLoaderUnder, type SubstrateInstallSpec, type UninstallContext } from "../../install-spec";
+import type { SubstrateInstallSpec, UninstallContext } from "../../install-spec";
 import { projectVsaSkillBundleFiles } from "../../vsa-skill-installer";
-import { anthropicCoworkProjectionPrivateRoots } from "../../../policy/private-roots";
-import { ANTHROPIC_COWORK_ACTIVE_VSA_PATH, ANTHROPIC_COWORK_ACTIVE_VSA_MARKER, ANTHROPIC_COWORK_ENTRYPOINT_PATH, ANTHROPIC_COWORK_GENERATED_HOME_FILE_MARKERS, ANTHROPIC_COWORK_HOME_FILE_PATHS, ANTHROPIC_COWORK_SKILLS_ROOT_PATH } from "../anthropic-cowork";
-import { ANTHROPIC_COWORK_DEFAULT_HOME } from "../../../policy/private-roots";
+import { ANTHROPIC_COWORK_ACTIVE_VSA_PATH, ANTHROPIC_COWORK_ACTIVE_VSA_MARKER, ANTHROPIC_COWORK_GENERATED_HOME_FILE_MARKERS } from "../anthropic-cowork";
 import { isAnthropicCoworkSkillProjectionPath, projectAnthropicCoworkHome } from "../anthropic-cowork";
+import { ANTHROPIC_COWORK_ENTRYPOINT_PATH, ANTHROPIC_COWORK_HOME_FILE_PATHS, anthropicCoworkInstallFacts } from "./spec";
 
 type CoworkRemovalTargetKind = "entrypoint" | "projection-file" | "vsa-skill";
 
@@ -84,21 +83,10 @@ async function shouldRemoveCoworkProjection(target: string, context: UninstallCo
 }
 
 export const anthropicCoworkInstallSpec: SubstrateInstallSpec<"anthropic-cowork"> = {
-  substrate: "anthropic-cowork",
-  defaultHome: ANTHROPIC_COWORK_DEFAULT_HOME,
-  homeFiles: ANTHROPIC_COWORK_HOME_FILE_PATHS,
+  ...anthropicCoworkInstallFacts,
   homeProjection: {
     build: (input) => projectAnthropicCoworkHome(input),
     isSkillProjectionPath: isAnthropicCoworkSkillProjectionPath,
-  },
-  skillsLoaderDir: skillsLoaderUnder(ANTHROPIC_COWORK_SKILLS_ROOT_PATH),
-  skillsLoading: "on-demand",
-  skillsDiscovery: "catalog",
-  vsaSkillProjection: {
-    destinationDir: (substrateHome) => resolve(substrateHome, "skills", "VSA"),
-  },
-  privateRoots: {
-    projection: anthropicCoworkProjectionPrivateRoots,
   },
   uninstall: {
     kind: "implemented",

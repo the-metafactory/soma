@@ -100,7 +100,7 @@ export type SkillsLoadingMode = "on-demand" | "eager";
  * context.
  *
  * - `loader` — the harness advertises the contents of
- *   {@link SubstrateInstallSpec.skillsLoaderDir} itself (Claude Code's Skill tool
+ *   {@link InstallSpecFacts.skillsLoaderDir} itself (Claude Code's Skill tool
  *   lists every `~/.claude/skills/<name>/SKILL.md` by name + description). Soma emits
  *   NO catalog: a second list is paid for on every turn, and — because the
  *   catalog names skills by their `~/.soma/skills` dir while the harness
@@ -144,13 +144,15 @@ export interface PrivateRootSpec {
   memory?(options?: PrivateRootOptions): string[];
 }
 
-export interface SubstrateInstallSpec<S extends InstallSubstrate = InstallSubstrate> {
+/**
+ * The declarative half of an install spec: what a substrate home holds and
+ * where its skills load from. `installSpecFor` returns only this half, so a
+ * caller that reads facts does not reach any adapter's projection code.
+ */
+export interface InstallSpecFacts<S extends InstallSubstrate = InstallSubstrate> {
   substrate: S;
   defaultHome: string;
   homeFiles: readonly string[];
-  homeProjection: HomeProjectionSpec<S>;
-  /** Absent → a `--workspace` install writes the home projection into the workspace. */
-  workspaceProjection?: WorkspaceProjectionSpec;
   /**
    * Files this substrate used to manage but no longer writes (e.g. a renamed
    * projection). Removed under the substrate home on every install/reproject/
@@ -168,7 +170,6 @@ export interface SubstrateInstallSpec<S extends InstallSubstrate = InstallSubstr
    * are relative to the substrate home, same as `homeFiles`.
    */
   ownedSubtrees?: readonly string[];
-  optionalHomeFiles?(options: unknown): readonly string[];
   vsaSkillProjection: VsaSkillProjectionSpec;
   /**
    * The substrate's invocable skill-loader root (parent of where individual
@@ -179,7 +180,7 @@ export interface SubstrateInstallSpec<S extends InstallSubstrate = InstallSubstr
   /**
    * Whether this substrate's loader keeps skill bodies out of context until a
    * skill is invoked. Drives how `project-skill` materialises a skill into
-   * {@link SubstrateInstallSpec.skillsLoaderDir}: `on-demand` symlinks the body,
+   * {@link InstallSpecFacts.skillsLoaderDir}: `on-demand` symlinks the body,
    * `eager` writes a frontmatter-only stub pointing at it (soma#542).
    */
   skillsLoading: SkillsLoadingMode;
@@ -189,9 +190,41 @@ export interface SubstrateInstallSpec<S extends InstallSubstrate = InstallSubstr
    * {@link SkillsDiscoveryMode}.
    */
   skillsDiscovery: SkillsDiscoveryMode;
-  validator?: InstallValidator;
   lifecycleProjection?: LifecycleProjectionSpec;
-  postProjection?: readonly InstallPostProjectionStep[];
   privateRoots?: PrivateRootSpec;
+}
+
+/**
+ * The executable half of an install spec: the projection builders, install
+ * steps and uninstaller. Only `installSpecWithHooksFor` returns it, so only a
+ * caller that runs an install reaches the adapters' code.
+ */
+export interface InstallSpecHooks<S extends InstallSubstrate = InstallSubstrate> {
+  homeProjection: HomeProjectionSpec<S>;
+  /** Absent → a `--workspace` install writes the home projection into the workspace. */
+  workspaceProjection?: WorkspaceProjectionSpec;
+  optionalHomeFiles?(options: unknown): readonly string[];
+  validator?: InstallValidator;
+  postProjection?: readonly InstallPostProjectionStep[];
   uninstall: UninstallSpec;
+}
+
+export type SubstrateInstallSpec<S extends InstallSubstrate = InstallSubstrate> = InstallSpecFacts<S> & InstallSpecHooks<S>;
+
+/**
+ * The rules/projection files a substrate actually WRITES, given its discovery
+ * mode (soma#638): the declared set minus its catalog when the harness does its
+ * own discovery.
+ *
+ * Kept as a function so the substrate's declared mode reaches the comparison as a
+ * union-typed value. Inlining it against a `const` mode lets TypeScript narrow the
+ * check to a literal and the condition reads as dead code — which is exactly the
+ * coupling this indirection is meant to keep live.
+ */
+export function projectedRulesFiles<T extends string>(
+  files: readonly T[],
+  catalogPath: T,
+  discovery: SkillsDiscoveryMode,
+): T[] {
+  return files.filter((path) => !(path === catalogPath && discovery === "loader"));
 }

@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import { assertPublicSafeInstallTarget, installSubstrateHomeProjection, type ClaudeCodeInstallOptions, pruneLegacyVsaSkill, installBundledSkillsIntoHome, installVsaSkillProjection, isUnderOrEqual, reconcileOwnedDir, isGuardedRuntimeSubstrate, prepareRuntimeSource, type RuntimeArtifactTarget, stageRuntimeArtifacts, SomaInstallExecution, type ImplementedUninstallSpec, type LifecycleProjectionSpec, type SubstrateInstallSpec, type UninstallContext, allInstallSpecs, defaultSubstrateHome, installSpecFor, loadOfficialSkillFiles, projectSkills, scanRegistrySkills, type InstalledSkill, type SomaInstallOptions, type SomaInstallResult, type UninstallableSkillReport } from "../../substrates/index";
+import { assertPublicSafeInstallTarget, installSubstrateHomeProjection, type ClaudeCodeInstallOptions, pruneLegacyVsaSkill, installBundledSkillsIntoHome, installVsaSkillProjection, isUnderOrEqual, reconcileOwnedDir, isGuardedRuntimeSubstrate, prepareRuntimeSource, type RuntimeArtifactTarget, stageRuntimeArtifacts, SomaInstallExecution, type ImplementedUninstallSpec, type LifecycleProjectionSpec, type SubstrateInstallSpec, type UninstallContext, allInstallSpecs, defaultSubstrateHome, installSpecWithHooksFor, loadOfficialSkillFiles, projectSkills, scanRegistrySkills, type InstalledSkill, type SomaInstallOptions, type SomaInstallResult, type UninstallableSkillReport } from "../../substrates/index";
 import { type InstallSubstrate } from "../../policy/types";
 import { buildSomaStartupContext, runSomaLifecycleAlgorithmUpdated } from "../lifecycle/lifecycle";
 import { SOMA_MEMORY_CATEGORIES } from "../../memory/memory-readmes";
@@ -60,7 +60,7 @@ export function planSomaInstall(
   substrate: InstallSubstrate,
   options: SomaInstallOptions = {},
 ): SomaInstallPlan {
-  const spec = installSpecFor(substrate);
+  const spec = installSpecWithHooksFor(substrate);
   const homes = resolveInstallHomes(substrate, options);
   const workspaceFiles = options.workspace === true ? spec.workspaceProjection?.files : undefined;
   const substrateFiles = workspaceFiles ?? [...spec.homeFiles, ...(spec.optionalHomeFiles?.(options) ?? [])];
@@ -173,7 +173,7 @@ export async function installSoma(
   options: SomaInstallOptions = {},
 ): Promise<SomaInstallResult> {
   const execution = new SomaInstallExecution(substrate);
-  const spec = installSpecFor(substrate);
+  const spec = installSpecWithHooksFor(substrate);
   // A public-safe projection targets a workspace, named by `substrateHome` (the
   // CLI's `--workspace` sets it). Over the default home it would replace the
   // principal's own install with the scrubbed one. Checked before any write.
@@ -593,7 +593,7 @@ export async function uninstallSoma<S extends InstallSubstrate>(
 ): Promise<ImplementedUninstallResult<S>> {
   const resolvedHomeDir = resolve(options.homeDir ?? homedir());
   const substrateHome = resolve(options.substrateHome ?? join(resolvedHomeDir, defaultSubstrateHome(substrate)));
-  const spec = installSpecFor(substrate).uninstall;
+  const spec = installSpecWithHooksFor(substrate).uninstall;
   if (spec.kind === "reserved") {
     throw new Error(`soma uninstall ${substrate} is not yet implemented. ${spec.reason}`);
   }

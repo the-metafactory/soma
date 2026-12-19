@@ -9,19 +9,41 @@ import { SELF_HEALING_DOCTRINE_ADVISORY } from "../../policy/self-healing-doctri
 import { behaviorPolicyAdvisory } from "../../policy/behavior-policy";
 import { activeGoalLines } from "../../goal-records";
 
-export const ANTHROPIC_COWORK_ENTRYPOINT_PATH = "SOMA.md";
-export const ANTHROPIC_COWORK_README_PATH = "soma/README.md";
-export const ANTHROPIC_COWORK_INSTRUCTIONS_PATH = "soma/instructions.md";
-export const ANTHROPIC_COWORK_PROFILE_PATH = "soma/profile.md";
-export const ANTHROPIC_COWORK_PURPOSE_PATH = "soma/purpose.md";
-export const ANTHROPIC_COWORK_SKILLS_PATH = "soma/skills.md";
-export const ANTHROPIC_COWORK_POLICY_PATH = "soma/policy.md";
-export const ANTHROPIC_COWORK_COMMUNICATION_PATH = "soma/communication.md";
-export const ANTHROPIC_COWORK_PRINCIPLES_PATH = "soma/principles.md";
-export const ANTHROPIC_COWORK_MEMORY_SNAPSHOT_PATH = "soma/memory-snapshot.md";
+// The home file paths are install facts declared in `./anthropic-cowork/spec`;
+// this module exports them unchanged so its own consumers keep working.
+import {
+  ANTHROPIC_COWORK_CAPTURE_README_PATH,
+  ANTHROPIC_COWORK_COMMUNICATION_PATH,
+  ANTHROPIC_COWORK_ENTRYPOINT_PATH,
+  ANTHROPIC_COWORK_HOME_FILE_PATHS,
+  ANTHROPIC_COWORK_INSTRUCTIONS_PATH,
+  ANTHROPIC_COWORK_MEMORY_SNAPSHOT_PATH,
+  ANTHROPIC_COWORK_POLICY_PATH,
+  ANTHROPIC_COWORK_PRINCIPLES_PATH,
+  ANTHROPIC_COWORK_PROFILE_PATH,
+  ANTHROPIC_COWORK_PURPOSE_PATH,
+  ANTHROPIC_COWORK_README_PATH,
+  ANTHROPIC_COWORK_SKILLS_PATH,
+  ANTHROPIC_COWORK_SKILLS_ROOT_PATH,
+  ANTHROPIC_COWORK_STATIC_HOME_FILE_PATHS,
+} from "./anthropic-cowork/spec";
+
+export {
+  ANTHROPIC_COWORK_CAPTURE_README_PATH,
+  ANTHROPIC_COWORK_COMMUNICATION_PATH,
+  ANTHROPIC_COWORK_ENTRYPOINT_PATH,
+  ANTHROPIC_COWORK_HOME_FILE_PATHS,
+  ANTHROPIC_COWORK_INSTRUCTIONS_PATH,
+  ANTHROPIC_COWORK_MEMORY_SNAPSHOT_PATH,
+  ANTHROPIC_COWORK_POLICY_PATH,
+  ANTHROPIC_COWORK_PRINCIPLES_PATH,
+  ANTHROPIC_COWORK_PROFILE_PATH,
+  ANTHROPIC_COWORK_PURPOSE_PATH,
+  ANTHROPIC_COWORK_README_PATH,
+  ANTHROPIC_COWORK_SKILLS_PATH,
+  ANTHROPIC_COWORK_SKILLS_ROOT_PATH,
+};
 export const ANTHROPIC_COWORK_ACTIVE_VSA_PATH = activeVsaProjectionPath("anthropic-cowork");
-export const ANTHROPIC_COWORK_CAPTURE_README_PATH = "capture/README.md";
-export const ANTHROPIC_COWORK_SKILLS_ROOT_PATH = "skills";
 
 const COWORK_README_HEADING = "# Soma Anthropic Cowork Projection";
 const COWORK_INSTRUCTIONS_HEADING = "# Soma Anthropic Cowork Instructions";
@@ -187,63 +209,52 @@ interface CoworkStaticHomeFileDescriptor {
   };
 }
 
-const ANTHROPIC_COWORK_STATIC_HOME_FILE_DESCRIPTORS = [
-  {
-    path: ANTHROPIC_COWORK_ENTRYPOINT_PATH,
+type CoworkStaticHomeFilePath = (typeof ANTHROPIC_COWORK_STATIC_HOME_FILE_PATHS)[number];
+
+// Keyed by the facts module's path list, so a path added there without a
+// renderer here, or the reverse, fails to compile.
+const COWORK_STATIC_HOME_FILES: Record<CoworkStaticHomeFilePath, Omit<CoworkStaticHomeFileDescriptor, "path">> = {
+  [ANTHROPIC_COWORK_ENTRYPOINT_PATH]: {
     render: renderEntrypoint,
     marker: { text: "generated Soma projection for Claude Cowork", match: "includes" },
   },
-  {
-    path: ANTHROPIC_COWORK_README_PATH,
+  [ANTHROPIC_COWORK_README_PATH]: {
     render: () => renderReadme(),
     marker: { text: COWORK_README_HEADING, match: "startsWith" },
   },
-  {
-    path: ANTHROPIC_COWORK_INSTRUCTIONS_PATH,
+  [ANTHROPIC_COWORK_INSTRUCTIONS_PATH]: {
     render: renderInstructions,
     marker: { text: COWORK_INSTRUCTIONS_HEADING, match: "startsWith" },
   },
-  {
-    path: ANTHROPIC_COWORK_PROFILE_PATH,
+  [ANTHROPIC_COWORK_PROFILE_PATH]: {
     render: renderProfile,
     marker: { text: COWORK_PROFILE_HEADING, match: "startsWith" },
   },
-  {
-    path: ANTHROPIC_COWORK_PURPOSE_PATH,
+  [ANTHROPIC_COWORK_PURPOSE_PATH]: {
     render: renderPurpose,
     marker: { text: COWORK_PURPOSE_HEADING, match: "startsWith" },
   },
-  {
-    path: ANTHROPIC_COWORK_SKILLS_PATH,
+  [ANTHROPIC_COWORK_SKILLS_PATH]: {
     render: renderSkills,
     marker: { text: SOMA_SKILLS_HEADING, match: "startsWith" },
   },
-  {
-    path: ANTHROPIC_COWORK_POLICY_PATH,
+  [ANTHROPIC_COWORK_POLICY_PATH]: {
     render: (input) => renderPolicy(input),
     marker: { text: SOMA_POLICY_PROJECTION_HEADING, match: "startsWith" },
   },
-  {
-    path: ANTHROPIC_COWORK_MEMORY_SNAPSHOT_PATH,
+  [ANTHROPIC_COWORK_MEMORY_SNAPSHOT_PATH]: {
     render: renderMemorySnapshot,
     marker: { text: COWORK_MEMORY_SNAPSHOT_HEADING, match: "startsWith" },
   },
-  {
-    path: ANTHROPIC_COWORK_CAPTURE_README_PATH,
+  [ANTHROPIC_COWORK_CAPTURE_README_PATH]: {
     render: () => renderCaptureReadme(),
     marker: { text: COWORK_CAPTURE_HEADING, match: "startsWith" },
   },
-] satisfies readonly CoworkStaticHomeFileDescriptor[];
+};
 
-export const ANTHROPIC_COWORK_HOME_FILE_PATHS: readonly string[] = [
-  ...ANTHROPIC_COWORK_STATIC_HOME_FILE_DESCRIPTORS.map((file) => file.path),
-  // Conditional and verbatim, so it has no marker-guarded static descriptor —
-  // but the planner must still list it, or install writes a file the plan never
-  // declared. Omitted at projection time when the home has no contract.
-  ANTHROPIC_COWORK_COMMUNICATION_PATH,
-  // Same shape: omitted when the home has no installed the-algorithm skill.
-  ANTHROPIC_COWORK_PRINCIPLES_PATH,
-];
+const ANTHROPIC_COWORK_STATIC_HOME_FILE_DESCRIPTORS: readonly CoworkStaticHomeFileDescriptor[] = ANTHROPIC_COWORK_STATIC_HOME_FILE_PATHS.map(
+  (path) => ({ path, ...COWORK_STATIC_HOME_FILES[path] }),
+);
 
 export const ANTHROPIC_COWORK_GENERATED_HOME_FILE_MARKERS = ANTHROPIC_COWORK_STATIC_HOME_FILE_DESCRIPTORS.map((file) => ({
   path: file.path,
