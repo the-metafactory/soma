@@ -646,13 +646,16 @@ soma export codex --public-safe --out ./soma-bundle
 soma install claude-code --workspace --public-safe --apply
 ```
 
-The projection keeps the working method, the communication contract, the
-behavioral policy (`policy/behavior.md`), the active project VSA, and public
-skills. A skill is public when its directory is an official `soma-*` pack
-skill, a skill shipped in the Soma repository (`src/skills/*`), or a skill
-whose `SKILL.md` frontmatter says `visibility: public`. Inside a public skill,
-`*.local.*` files and `*-local/` directories are the principal's own overlays
-and are left out.
+The projection keeps the working method, the communication contract
+(verbatim), the behavioral policy (`policy/behavior.md`), the active project
+VSA, and public skills. A skill's `SKILL.md` frontmatter decides first:
+`visibility: public` keeps it, and any other `visibility:` value drops it. A
+skill that declares no visibility is kept only when its provenance is
+official: it ships in the Soma repository (`src/skills/*`), or its directory
+resolves into a checkout of an official `soma-*` pack
+(`<…>/soma-<pack>/skills/<skill>`). A directory name alone proves nothing.
+Inside a public skill, `*.local*` files and `*-local/` or `*.local/`
+directories are the principal's own overlays and are left out.
 
 Everything else is replaced or removed before any adapter runs
 (`scrubProjectionInputForPublicSafe` in `src/substrates/public-safe.ts`):
@@ -672,7 +675,8 @@ emitted path and byte is scanned for the private values of the unscrubbed
 input: the Soma home and home directory paths, identity names and profile
 values, Purpose wording, goal wording and memory index lines. A hit fails the
 projection with `PublicSafeProjectionError`, which names the file and the
-compartment but never the value it caught.
+compartment but never the value it caught; a file path that itself carries a
+private value is printed with that value replaced by `<redacted>`.
 
 `soma install --public-safe` requires `--workspace` and rejects `--skills` and
 `--claude-md`, which link or write private home content by design. It skips

@@ -139,13 +139,6 @@ export interface ProjectionInput {
    * the principal did not write is worse than projecting none.
    */
   behavior?: BehaviorPolicy;
-  /**
-   * Set by `scrubProjectionInputForPublicSafe` (`src/substrates/public-safe.ts`): the
-   * input carries no private Identity, Purpose wording or Memory, and the
-   * projection built from it is checked against the unscrubbed input's markers
-   * before anything is written.
-   */
-  publicSafe?: boolean;
 }
 
 /** The rendered working-method rules file; read by `src/home/working-method.ts`. */
