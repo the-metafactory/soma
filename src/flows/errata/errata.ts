@@ -13,7 +13,7 @@ import { GITHUB_DOTCOM, parseRemoteUrl } from "../../graph/work-graph-ref";
 import { parseProposal, proposalFrontMatterSchema } from "../../graph/proposal-file";
 import { runCommand } from "../../graph/work-graph-probes";
 import { type ProposalKind } from "../../core/index";
-import { serializeMemoryNote, toNoteIdSlug } from "../../memory/index";
+import { serializeMemoryNote, toNoteIdSlug } from "../../memory/memory-note";
 import type { SomaMemoryNote } from "../../memory/types";
 import {
   classifyErrataMemoryRuleWithClaude, classifyErrataProposalWithClaude, classifyErrataThemeWithClaude, classifyErrataWithClaude,

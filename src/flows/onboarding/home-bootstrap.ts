@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { allInstallSpecs, type SomaHomeBootstrapResult } from "../../substrates/index";
 import { migrateVsaStorageDir } from "./home-migration";
-import { SOMA_MEMORY_CATEGORIES, SOMA_MEMORY_CATEGORY_READMES } from "../../memory/index";
+import { SOMA_MEMORY_CATEGORIES, SOMA_MEMORY_CATEGORY_READMES } from "../../memory/memory-readmes";
 import { createPaths } from "../../core/index";
 import { loadSomaHome } from "../../home/index";
 import type { SomaHomeBootstrapOptions } from "./types";

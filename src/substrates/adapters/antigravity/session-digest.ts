@@ -6,7 +6,8 @@ import { createInterface } from "node:readline";
 import { isFsUtilsEnoent as isEnoent } from "../../../core/index";
 import type { SubstrateId } from "../../../core/types";
 import { registerSessionEndTranscriptHandler, type SessionEndDigestOutcome } from "../../../home/lifecycle-registry";
-import { hasSessionDigest, writeSessionDigest, type SomaMemoryDigestResult } from "../../../memory/index";
+import { hasSessionDigest, writeSessionDigest } from "../../../memory/memory-episodic";
+import type { SomaMemoryDigestResult } from "../../../memory/types";
 
 const FALLBACK_MIN_PROMPTS = 6;
 const FALLBACK_MAX_PROMPT_LINES = 13;

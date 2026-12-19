@@ -4,8 +4,8 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { registerSessionEndTranscriptHandler, type SessionEndDigestOutcome } from "../../../home/lifecycle-registry";
-import { hasSessionDigest, writeSessionDigest } from "../../../memory/index";
-import type { SomaMemoryDigestResult } from "../../../memory/index";
+import { hasSessionDigest, writeSessionDigest } from "../../../memory/memory-episodic";
+import type { SomaMemoryDigestResult } from "../../../memory/types";
 import type { SubstrateId } from "../../../core/types";
 
 const FALLBACK_MIN_PROMPTS = 6;

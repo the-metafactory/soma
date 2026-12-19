@@ -78,7 +78,15 @@ export const components: ComponentManifest<ComponentName> = {
   memory: {
     files: ["src/memory/**"],
     mayImport: ["core", "events"],
-    publicEntries: ["src/memory/index.ts", "src/memory/types.ts"],
+    publicEntries: [
+      "src/memory/index.ts",
+      "src/memory/types.ts",
+      "src/memory/memory-readmes.ts",
+      "src/memory/memory-note.ts",
+      "src/memory/memory-episodic.ts",
+      "src/memory/memory-index.ts",
+      "src/memory/memory-write.ts",
+    ],
   },
   // Typed goal records (soma#784): Soma owns Purpose (docs/boundaries.md).
   purpose: {

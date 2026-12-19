@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { createPaths } from "../../core/index";
 import { buildSubstrateHomeProjection } from "../../substrates/home-projection";
 import { isRegisteredInstallSubstrate } from "../../substrates/install-spec-registry";
-import { loadMemoryIndexForProjection, reindexMemoryIfStale } from "../../memory/index";
+import { loadMemoryIndexForProjection, reindexMemoryIfStale } from "../../memory/memory-index";
 import { appendSomaMemoryEvent } from "../../events/index";
 import { loadSomaHome } from "../../home/index";
 import type { SubstrateId } from "../../core/types";

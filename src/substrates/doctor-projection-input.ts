@@ -1,7 +1,7 @@
 import { bundledSkillNames as listBundledSkills } from "./bundled-skill-source";
 import { loadActiveVsaForBundle } from "../vsa";
 import { isFsUtilsEnoent as isEnoent } from "../core";
-import { loadMemoryIndexForProjection } from "../memory";
+import { loadMemoryIndexForProjection } from "../memory/memory-index";
 import { loadSomaHome } from "../home";
 import type { ProjectionInput } from "../home/types";
 

@@ -2,9 +2,9 @@ import { constants as fsConstants } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { hasSessionDigest, writeSessionDigest } from "../../../memory/index";
+import { hasSessionDigest, writeSessionDigest } from "../../../memory/memory-episodic";
 import { registerSessionEndTranscriptHandler, type SessionEndDigestOutcome } from "../../../home/lifecycle-registry";
-import type { SomaMemoryDigestResult } from "../../../memory/index";
+import type { SomaMemoryDigestResult } from "../../../memory/types";
 import type { SubstrateId } from "../../../core/types";
 
 /**
