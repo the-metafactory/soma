@@ -1,4 +1,5 @@
 import { cancelMemoryIntention, fireMemoryIntentions, listMemoryIntentions, resolveIntentionProject, writeMemoryIntention, type CancelMemoryIntentionOptions, type ListMemoryIntentionsOptions, type WriteMemoryIntentionOptions } from "../memory/index";
+import { approveQuarantinedNote, archiveQuarantinedNote, listQuarantinedNotes } from "../memory/index";
 import { auditMemory, consolidateMemory, rebuildMemoryIndex, recallMemory, resurfaceMemoryNote, runMemoryBackfill, searchSomaMemory, verifyMemoryNote, writeMemoryAction, writeMemoryNote, writeMemoryReport, writeSessionDigest } from "../memory/index";
 import { promoteAlgorithmRunMemory, reprojectSubstrateMemoryProjection, type ReprojectSubstrateMemoryProjectionResult } from "../flows/lifecycle/index";
 import { WRITABLE_NOTE_TYPES, isWritableNoteType, sanitizeNoteText, SOMA_MEMORY_ACTION_APPROVALS } from "../memory/index";
@@ -20,6 +21,12 @@ import type {
   SomaMemoryDigestResult,
   SomaMemoryIndexResult,
   SomaMemoryNoteType,
+  SomaMemoryQuarantineApproveOptions,
+  SomaMemoryQuarantineApproveResult,
+  SomaMemoryQuarantineArchiveOptions,
+  SomaMemoryQuarantineArchiveResult,
+  SomaMemoryQuarantineListOptions,
+  SomaMemoryQuarantineListResult,
   SomaMemoryRecallOptions,
   SomaMemoryRecallResult,
   SomaMemoryReportOptions,
@@ -133,6 +140,21 @@ export interface ParsedMemoryBackfillArgs {
   options: SomaMemoryBackfillOptions;
 }
 
+const QUARANTINE_ACTIONS = ["list", "approve", "archive"] as const;
+type QuarantineAction = (typeof QUARANTINE_ACTIONS)[number];
+
+/** Parsed `soma memory quarantine <list|approve|archive>`. */
+export type MemoryQuarantineCliOptions =
+  | { quarantineAction: "list"; options: SomaMemoryQuarantineListOptions }
+  | { quarantineAction: "approve"; options: SomaMemoryQuarantineApproveOptions }
+  | { quarantineAction: "archive"; options: SomaMemoryQuarantineArchiveOptions };
+
+export interface ParsedMemoryQuarantineArgs {
+  command: "memory";
+  action: "quarantine";
+  options: MemoryQuarantineCliOptions;
+}
+
 interface FireIntentionsCliOptions extends MemoryReindexOptions {
   sessionId?: string;
   cwd?: string;
@@ -158,13 +180,14 @@ export type ParsedMemoryArgs =
   | ParsedMemoryConsolidateArgs
   | ParsedMemoryAuditArgs
   | { command: "memory"; action: "report"; options: MemoryReportCliOptions }
-  | ParsedMemoryBackfillArgs;
+  | ParsedMemoryBackfillArgs
+  | ParsedMemoryQuarantineArgs;
 
-const MEMORY_ACTIONS = ["intend", "intentions", "cancel-intention", "fire-intentions", "search", "recall", "promote", "write", "verify", "used", "reindex", "reproject", "digest", "action", "consolidate", "audit", "report", "backfill"] as const;
+const MEMORY_ACTIONS = ["intend", "intentions", "cancel-intention", "fire-intentions", "search", "recall", "promote", "write", "verify", "used", "reindex", "reproject", "digest", "action", "consolidate", "audit", "report", "backfill", "quarantine"] as const;
 type MemoryAction = (typeof MEMORY_ACTIONS)[number];
 
 export const MEMORY_COMMAND_HELP: { usage: string; subcommands: Record<MemoryAction, string> } = {
-  usage: "Usage: soma memory <intend|intentions|cancel-intention|fire-intentions|search|recall|promote|write|verify|used|reindex|reproject|digest|action|consolidate|audit|report|backfill> ...",
+  usage: "Usage: soma memory <intend|intentions|cancel-intention|fire-intentions|search|recall|promote|write|verify|used|reindex|reproject|digest|action|consolidate|audit|report|backfill|quarantine> ...",
   subcommands: {
     intend: "Usage: soma memory intend --trigger <phrase> [--trigger <phrase> ...] --body <text> --origin <principal|assistant> (--project <key> | --global) [--expires <YYYY-MM-DD>] [--home-dir <dir>] [--soma-home <dir>]. Interactive sessions only; assistant intentions expire within 30 days and have a cap of 10 live entries.",
     intentions: "Usage: soma memory intentions [--all] [--home-dir <dir>] [--soma-home <dir>]. Lists live intentions, or every intention with its state.",
@@ -172,9 +195,12 @@ export const MEMORY_COMMAND_HELP: { usage: string; subcommands: Record<MemoryAct
     "fire-intentions": "Usage: soma memory fire-intentions [--session <id>] [--cwd <dir>] [--home-dir <dir>] [--soma-home <dir>] < prompt. Reads the prompt on stdin and prints the live intentions it matches, each fired once. Interactive sessions only.",
     search: "Usage: soma memory search [query] [--query <text>] [--limit <n>] [--home-dir <dir>] [--soma-home <dir>]",
     recall:
-      "Usage: soma memory recall <query> [--query <text>] [--limit <n>] [--home-dir <dir>] [--soma-home <dir>]. " +
+      "Usage: soma memory recall <query> [--query <text>] [--limit <n>] [--include-legacy] [--home-dir <dir>] [--soma-home <dir>]. " +
       "Note-aware retrieval over durable notes: term-scored whole-file matches (limit 3) + 1-hop links, " +
-      "superseded notes excluded, each result carrying a verification banner. Mutates no note (read-only); " +
+      "superseded notes excluded, each result carrying a verification banner. " +
+      "--include-legacy also scores the pre-note markdown under memory/WORK, KNOWLEDGE and LEARNING and lists those matches " +
+      "after the governed notes, each badged [legacy-unverified]; files already backfilled into a note are left out. " +
+      "Use `soma memory search` for a line-level grep over the whole memory tree. Mutates no note (read-only); " +
       "appends one `memory.recall` journal event per call for the retrieval-quality audit probe (`soma memory audit`).",
     promote:
       "Usage: soma memory promote --from-run <run-id> --store <learning|knowledge|relationship|work> --title <text> " +
@@ -249,6 +275,13 @@ export const MEMORY_COMMAND_HELP: { usage: string; subcommands: Record<MemoryAct
       "Bulk-import legacy free-form markdown (default source: <somaHome>/memory category dirs) into schema-valid notes via the import trigger. " +
       "Every note lands at QUARANTINED trust (recall-discoverable with a ⚠ banner, excluded from INDEX until re-authored at higher trust); category dir → type is mapped (LEARNING→procedural, KNOWLEDGE→semantic) unless --type forces one. " +
       "Deterministic, idempotent (SHA manifest); --dry-run prints the plan without writing.",
+    quarantine:
+      "Usage: soma memory quarantine list [--limit <n>] | approve <id> --principal-authority [--body <text>] [--id <new-id>] | archive <id> " +
+      "[--substrate <s>] [--home-dir <dir>] [--soma-home <dir>]. " +
+      "Triage the quarantined notes backfill imports. list ranks active quarantined notes by recall hits, then recency (default 20). " +
+      "approve supersedes the note with a principal-trust copy (default id <id>-approved; --body replaces the text) and rebuilds the INDEX; " +
+      "it requires --principal-authority. archive closes the note (valid_until = today) without a replacement; the file stays. " +
+      "Both refuse a note that is not active and quarantined.",
   },
 };
 
@@ -300,7 +333,81 @@ export function parseMemoryArgs(args: string[]): ParsedMemoryArgs {
       return { command, action, options: parseMemoryReportArgs(rest) };
     case "backfill":
       return { command, action, options: parseMemoryBackfillArgs(rest) };
+    case "quarantine":
+      return { command, action, options: parseMemoryQuarantineArgs(rest) };
   }
+}
+
+function isQuarantineAction(value: string | undefined): value is QuarantineAction {
+  return (QUARANTINE_ACTIONS as readonly (string | undefined)[]).includes(value);
+}
+
+function parseMemoryQuarantineArgs(args: string[]): MemoryQuarantineCliOptions {
+  const [quarantineAction, ...rest] = args;
+  if (!isQuarantineAction(quarantineAction)) {
+    throw new Error(MEMORY_COMMAND_HELP.subcommands.quarantine);
+  }
+  const shared: { homeDir?: string; somaHome?: string; substrate?: SubstrateId } = {};
+  let limit: number | undefined;
+  let principalAuthority = false;
+  let body: string | undefined;
+  let newId: string | undefined;
+  let positionalId: string | undefined;
+
+  for (let index = 0; index < rest.length; index += 1) {
+    const arg = rest[index];
+    const consumed = consumeSharedMemoryOption(rest, index, arg, shared);
+    if (consumed > 0) {
+      index += consumed;
+      continue;
+    }
+    if (quarantineAction === "list" && arg === "--limit") {
+      const value = Number(readOption(rest, index, arg));
+      if (!Number.isInteger(value) || value < 1) throw new Error("--limit must be a positive integer.");
+      limit = value;
+      index += 1;
+    } else if (quarantineAction === "approve" && arg === "--principal-authority") {
+      principalAuthority = true;
+    } else if (quarantineAction === "approve" && arg === "--body") {
+      body = readOption(rest, index, arg);
+      index += 1;
+    } else if (quarantineAction === "approve" && arg === "--id") {
+      newId = readOption(rest, index, arg);
+      index += 1;
+    } else if (arg.startsWith("-") || quarantineAction === "list") {
+      throw new Error(`Unknown option for soma memory quarantine ${quarantineAction}: ${arg}`);
+    } else if (positionalId !== undefined) {
+      throw new Error(`soma memory quarantine ${quarantineAction} accepts only one note id; unexpected argument: ${arg}`);
+    } else {
+      positionalId = arg;
+    }
+  }
+
+  if (quarantineAction === "list") {
+    // list is read-only and appends no event, so a substrate tag would be inert.
+    if (shared.substrate !== undefined) throw new Error("Unknown option for soma memory quarantine list: --substrate");
+    return { quarantineAction, options: { homeDir: shared.homeDir, somaHome: shared.somaHome, ...(limit !== undefined ? { limit } : {}) } };
+  }
+  if (positionalId === undefined) {
+    throw new Error(`soma memory quarantine ${quarantineAction} needs the quarantined note id as its argument.`);
+  }
+  if (quarantineAction === "archive") {
+    return { quarantineAction, options: { ...shared, id: positionalId } };
+  }
+  // Fail closed at the parser too, so a missing flag is reported before any read.
+  if (!principalAuthority) {
+    throw new Error("soma memory quarantine approve mints a principal-trust note and requires --principal-authority.");
+  }
+  return {
+    quarantineAction,
+    options: {
+      ...shared,
+      id: positionalId,
+      principalAuthority,
+      ...(body !== undefined ? { body } : {}),
+      ...(newId !== undefined ? { newId } : {}),
+    },
+  };
 }
 
 function consumeIntentionHomeOption(args: string[], index: number, options: MemoryReindexOptions): boolean {
@@ -705,7 +812,10 @@ function parseMemorySearchArgs(args: string[]): SomaMemorySearchOptions {
 }
 
 function parseMemoryRecallArgs(args: string[]): SomaMemoryRecallOptions {
-  return parseQueryCommandArgs(args, "recall");
+  // Same split as search's --include-state: the flag means something only to recall.
+  const includeLegacy = args.includes("--include-legacy");
+  const options = parseQueryCommandArgs(args.filter((arg) => arg !== "--include-legacy"), "recall");
+  return includeLegacy ? { ...options, includeLegacy: true } : options;
 }
 
 function parseMemoryPromoteArgs(args: string[]): SomaMemoryPromotionOptions {
@@ -1120,7 +1230,63 @@ export async function runMemoryCli(parsed: ParsedMemoryArgs): Promise<string> {
       if (!result.dryRun && result.errorCount > 0) throw new SomaCliError(report, 1);
       return report;
     }
+    case "quarantine":
+      return runMemoryQuarantineCli(parsed.options);
   }
+}
+
+async function runMemoryQuarantineCli(parsed: MemoryQuarantineCliOptions): Promise<string> {
+  switch (parsed.quarantineAction) {
+    case "list":
+      return formatQuarantineListResult(await listQuarantinedNotes(parsed.options));
+    case "approve":
+      return formatQuarantineApproveResult(await approveQuarantinedNote(parsed.options));
+    case "archive":
+      return formatQuarantineArchiveResult(await archiveQuarantinedNote(parsed.options));
+  }
+}
+
+function formatQuarantineListResult(result: SomaMemoryQuarantineListResult): string {
+  const lines = [
+    "Soma memory quarantine list",
+    `somaHome: ${sanitizeNoteText(result.somaHome)}`,
+    `quarantined: ${result.total} active note(s), showing ${result.notes.length}`,
+    "",
+  ];
+  if (result.notes.length === 0) lines.push("No quarantined notes.");
+  for (const note of result.notes) {
+    const hook = note.hook === null ? "" : ` · ${sanitizeNoteText(note.hook, { oneLine: true })}`;
+    lines.push(`- ${sanitizeNoteText(note.id)} [${note.type}] · recalled ${note.recalled}x · verified ${note.lastVerified}${hook}`);
+    if (note.sourceOfTruth !== null) lines.push(`  source: ${sanitizeNoteText(note.sourceOfTruth, { oneLine: true })}`);
+  }
+  if (result.unreadable.length > 0) {
+    lines.push(`⚠ ${result.unreadable.length} corpus file(s) unreadable — the list may be incomplete.`);
+  }
+  return lines.join("\n");
+}
+
+function formatQuarantineApproveResult(result: SomaMemoryQuarantineApproveResult): string {
+  const { write } = result;
+  return [
+    "Soma memory quarantine approve",
+    `id: ${write.note.id}`,
+    `type: ${write.note.type}`,
+    `trust: ${write.note.trust}`,
+    `path: ${write.path}`,
+    `superseded: ${write.supersededId} (valid_until set)`,
+    `event: ${write.event.id}`,
+    `index: ${result.index.path} (${result.index.rendered} line(s))`,
+  ].join("\n");
+}
+
+function formatQuarantineArchiveResult(result: SomaMemoryQuarantineArchiveResult): string {
+  return [
+    "Soma memory quarantine archive",
+    `id: ${result.note.id}`,
+    `valid_until: ${result.note.valid_until}`,
+    `path: ${result.path}`,
+    `event: ${result.event.id}`,
+  ].join("\n");
 }
 
 function formatMemoryBackfillResult(result: SomaMemoryBackfillResult): string {
@@ -1350,6 +1516,22 @@ function formatMemoryRecallResult(result: SomaMemoryRecallResult): string {
     lines.push("No active notes matched.");
   } else {
     for (const match of result.matches) lines.push(...formatRecalledMatch(match));
+  }
+
+  // Legacy matches come after every governed note and carry their badge on the
+  // heading, so no reader can take one for a verified note.
+  if (result.legacy !== undefined) {
+    lines.push("", "Legacy matches (unverified, outside the note schema):");
+    if (result.legacy.length === 0) lines.push("No legacy files matched.");
+    for (const legacy of result.legacy) {
+      lines.push(
+        `━━ [legacy-unverified] ${sanitizeNoteText(legacy.relativePath)} · ${legacy.score} term${legacy.score === 1 ? "" : "s"} matched · ${legacy.ageDays}d since modified`,
+        `path: ${sanitizeNoteText(legacy.path)}`,
+        "",
+        sanitizeNoteText(legacy.body),
+        "",
+      );
+    }
   }
 
   // Surface both blind spots explicitly — recall never hides an unresolved link or

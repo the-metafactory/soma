@@ -142,6 +142,19 @@ recall-discoverable (with a ⚠ untrusted banner) but out of the always-loaded
 INDEX until the principal re-authors them at higher trust (the admission filter
 excludes quarantined unconditionally, so `verify` alone — which only bumps
 freshness — cannot promote them; `principal-correction`/`supersede` can).
+`soma memory quarantine` is the triage surface for those imports: `list` ranks
+active quarantined notes by how often `memory.recall` events returned them, then
+by recency; `approve <id> --principal-authority [--body <text>]` supersedes the
+note with a principal-trust copy through that same `supersede` write (one
+`memory.write.supersede` event, INDEX rebuilt); `archive <id>` closes the note
+(`valid_until`, one `memory.quarantine.archive` event) without a replacement.
+Both refuse any note that is not active and quarantined, and both leave the old
+file in place, so backfill's manifest never re-imports its source.
+`soma memory recall --include-legacy` reads the legacy `WORK/`, `KNOWLEDGE/` and
+`LEARNING/` markdown as well, listing its matches after the governed notes and
+badged `[legacy-unverified]`; a legacy file some note already names as its
+`source_of_truth` is left out. `soma memory search` remains the line-level grep
+over the whole memory tree.
 
 Each note is one file: strict frontmatter (id, type, trust, provenance,
 bi-temporal `valid_until`, `last_verified`, `resurface_count`, links) plus a

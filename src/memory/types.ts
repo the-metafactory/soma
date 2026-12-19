@@ -702,6 +702,30 @@ export interface SomaMemoryRecallOptions {
   now?: Date;
   /** Substrate tag for the `memory.recall` event this call appends. Defaults to `"custom"`. */
   substrate?: SubstrateId;
+  /**
+   * Also score the pre-note legacy markdown under `memory/WORK`, `memory/KNOWLEDGE`
+   * and `memory/LEARNING`, returned separately in `legacy` after the governed
+   * notes. Off by default.
+   */
+  includeLegacy?: boolean;
+}
+
+/**
+ * One legacy markdown file matched by `recall --include-legacy`. It is not a
+ * governed note: no schema, no trust tier, no verification. The CLI badges it
+ * `[legacy-unverified]`.
+ */
+export interface SomaMemoryLegacyMatch {
+  /** Absolute path of the legacy file. */
+  path: string;
+  /** POSIX path under `memory/`, for example `KNOWLEDGE/topic.md`. */
+  relativePath: string;
+  /** Distinct query terms present in the file. */
+  score: number;
+  /** Whole days since the file's mtime, clamped at 0 (derived from the injected `now`). */
+  ageDays: number;
+  /** The whole file content. */
+  body: string;
 }
 
 /** One retrieved note with its verification banner (M2). */
@@ -736,6 +760,80 @@ export interface SomaMemoryRecallResult {
   unresolvedLinks: string[];
   /** Corpus files that exist but could not be read/parsed — recall's blind spot, never silent. */
   unreadable: string[];
+  /**
+   * Legacy markdown matches, present only when `includeLegacy` was set. Ranked
+   * by distinct terms, then frequency, then path; capped at `limit`. A legacy
+   * file already backfilled into a note (its path is some note's
+   * `source_of_truth`) is left out, because the note represents it.
+   */
+  legacy?: SomaMemoryLegacyMatch[];
+}
+
+export interface SomaMemoryQuarantineListOptions {
+  homeDir?: string;
+  somaHome?: string;
+  /** Cap on listed notes. Default 20. */
+  limit?: number;
+}
+
+/** One active quarantined note, as `soma memory quarantine list` ranks it. */
+export interface SomaMemoryQuarantinedNote {
+  id: string;
+  type: SomaMemoryNoteType;
+  path: string;
+  /** Times a `memory.recall` event returned this id. */
+  recalled: number;
+  lastVerified: string;
+  sourceOfTruth: string | null;
+  hook: string | null;
+}
+
+export interface SomaMemoryQuarantineListResult {
+  somaHome: string;
+  /** Every active quarantined note, before `limit` applied. */
+  total: number;
+  /** Ranked by recall hits desc, then `last_verified` desc, then id asc. */
+  notes: SomaMemoryQuarantinedNote[];
+  /** Corpus files that could not be read or parsed. */
+  unreadable: string[];
+}
+
+export interface SomaMemoryQuarantineApproveOptions {
+  homeDir?: string;
+  somaHome?: string;
+  substrate?: SubstrateId;
+  now?: Date;
+  /** The quarantined note to approve. */
+  id: string;
+  /** Id of the principal-trust replacement. Default `<id>-approved`. */
+  newId?: string;
+  /** Revised body for the replacement. Default: the quarantined note's body, verbatim. */
+  body?: string;
+  /** Required: approval mints a principal-trust note. */
+  principalAuthority?: boolean;
+}
+
+export interface SomaMemoryQuarantineApproveResult {
+  /** The supersede write: the principal-trust replacement and the closed quarantined note's id. */
+  write: SomaMemoryWriteResult;
+  /** The INDEX rebuild that admits the replacement. */
+  index: SomaMemoryIndexResult;
+}
+
+export interface SomaMemoryQuarantineArchiveOptions {
+  homeDir?: string;
+  somaHome?: string;
+  substrate?: SubstrateId;
+  now?: Date;
+  /** The quarantined note to close without a replacement. */
+  id: string;
+}
+
+export interface SomaMemoryQuarantineArchiveResult {
+  somaHome: string;
+  path: string;
+  note: SomaMemoryNote;
+  event: SomaMemoryEvent;
 }
 
 // Memory subsystem M3 (index renderer). The result of rebuilding the tiny,
