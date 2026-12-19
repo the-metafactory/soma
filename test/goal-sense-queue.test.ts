@@ -7,6 +7,7 @@ import { validateExecutionRunFinished, type ExecutionRunFinishedEvent } from "@t
 import { parseGoalArgs, runGoalCli } from "../src/cli/goal";
 import { SomaCliError } from "../src/cli/errors";
 import { runQueueSensor, type QueueSensorDeps } from "../src/flows/goals/goal-sense-queue";
+import { rangerEscalationsSource } from "../src/flows/goals/goal-sources";
 import { buildRunFinishedEnvelope } from "../src/flows/goals/run-ledger";
 
 const roots: string[] = [];
@@ -58,7 +59,7 @@ test.each([
 ])("default route counts only two open HITL rows against max=$max", async ({ max, value }) => {
   const h = await fixture();
   const before = await readFile(h.journal);
-  expect(await runQueueSensor({ ...options, max }, h.journal, h.deps)).toMatchObject({ exitCode: 0, count: 2, value });
+  expect(await runQueueSensor({ ...options, max }, rangerEscalationsSource(h.journal), h.deps)).toMatchObject({ exitCode: 0, count: 2, value });
   expect(h.events).toHaveLength(1);
   expect(h.events[0].input.payload).toMatchObject({
     producer: "soma", ran: { kind: "job", ref: "goal-sense/G8" }, serves: { goal: "G8" },
@@ -77,7 +78,7 @@ test.each([
 test("provisioning route counts one open row and ignores closed rows", async () => {
   const h = await fixture();
   const before = await readFile(h.journal);
-  expect(await runQueueSensor({ ...options, route: "provisioning", max: 0 }, h.journal, h.deps))
+  expect(await runQueueSensor({ ...options, route: "provisioning", max: 0 }, rangerEscalationsSource(h.journal), h.deps))
     .toMatchObject({ exitCode: 0, count: 1, value: "off-track" });
   expect(await readFile(h.journal)).toEqual(before);
 });
@@ -85,7 +86,7 @@ test("provisioning route counts one open row and ignores closed rows", async () 
 test("an empty queue is on-track even with max zero", async () => {
   const h = await fixture("empty");
   const before = await readFile(h.journal);
-  expect(await runQueueSensor({ ...options, max: 0 }, h.journal, h.deps))
+  expect(await runQueueSensor({ ...options, max: 0 }, rangerEscalationsSource(h.journal), h.deps))
     .toMatchObject({ exitCode: 0, count: 0, value: "on-track" });
   expect(h.events[0].input.payload.state).toEqual({ subject: "G8", value: "on-track" });
   expect(await readFile(h.journal)).toEqual(before);
@@ -94,7 +95,7 @@ test("an empty queue is on-track even with max zero", async () => {
 test.each(["missing", "no-table", "corrupt"] as const)("%s journal fails without state, creation or mutation", async (mode) => {
   const h = await fixture(mode);
   const before = mode === "missing" ? undefined : await readFile(h.journal);
-  const result = await runQueueSensor(options, h.journal, h.deps);
+  const result = await runQueueSensor(options, rangerEscalationsSource(h.journal), h.deps);
   expect(result).toMatchObject({ exitCode: 1, error: expect.stringContaining("journal read failed") });
   expect(result).not.toHaveProperty("count");
   expect(result).not.toHaveProperty("value");
@@ -114,16 +115,16 @@ test("a live WAL journal includes committed open rows without changing journal o
     writer.run("INSERT INTO escalations VALUES ('live', 'open', 'escalate-hitl', 'private')");
     const before = await readFile(h.journal);
     const wal = await readFile(`${h.journal}-wal`);
-    expect(await runQueueSensor(options, h.journal, h.deps)).toMatchObject({ count: 1, value: "on-track", exitCode: 0 });
+    expect(await runQueueSensor(options, rangerEscalationsSource(h.journal), h.deps)).toMatchObject({ count: 1, value: "on-track", exitCode: 0 });
     expect(await readFile(h.journal)).toEqual(before);
     expect(await readFile(`${h.journal}-wal`)).toEqual(wal);
   } finally { writer.close(); }
 });
 
-test.each([{ source: "github" }, { max: -1 }, { max: 1.5 }, { goal: "private wording" }, { route: "other" }])(
+test.each([{ source: "Not a source" }, { max: -1 }, { max: 1.5 }, { goal: "private wording" }, { route: "other" }])(
   "invalid sensor options %j refuse before clock, journal or publication", async (invalid) => {
     const h = await fixture("missing");
-    const result = await runQueueSensor({ ...options, ...invalid } as never, h.journal, {
+    const result = await runQueueSensor({ ...options, ...invalid } as never, rangerEscalationsSource(h.journal), {
       ...h.deps, now: () => { throw new Error("must refuse before starting a run"); },
     });
     expect(result.exitCode).toBe(2);
@@ -132,10 +133,10 @@ test.each([{ source: "github" }, { max: -1 }, { max: 1.5 }, { goal: "private wor
   },
 );
 
-test("queue CLI dispatch reads Ranger's fixed path under the selected home", async () => {
+test("queue CLI dispatch reads Ranger's default path under the selected home", async () => {
   const h = await fixture();
   const parsed = parseGoalArgs(["goal", "sense", "queue", "--goal", "G8", "--source", "ranger-escalations", "--max", "2", "--home-dir", h.root]);
-  expect(parsed.options.queue).toEqual({ ...options, route: "escalate-hitl" });
+  expect(parsed.options.queue).toEqual({ ...options, route: undefined });
   expect(await runGoalCli(parsed, { queueSensor: h.deps })).toContain("G8: on-track (2 open escalate-hitl");
   expect(h.events).toHaveLength(1);
 });
@@ -151,7 +152,7 @@ test("CLI journal failure preserves exit 1 and the failed ledger event", async (
 });
 
 test.each([
-  ["--source", "github", "--max", "2"],
+  ["--source", "Not a source", "--max", "2"],
   ["--source", "ranger-escalations", "--max", "-1"],
   ["--source", "ranger-escalations", "--max", "1.5"],
   ["--source", "ranger-escalations", "--max", "NaN"],
