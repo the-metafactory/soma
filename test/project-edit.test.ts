@@ -281,3 +281,12 @@ local("goal project set --title - reads the title from stdin", () => {
   expect(result.status).toBe(0);
   expect(issue(read).projects[0].title).toBe("From stdin");
 });
+
+local("goal project set --title - refuses a title past the engine's request limit before it reads projects.yaml", () => {
+  const result = spawnSync(process.execPath, ["src/cli.ts", "goal", "project", "set", "--id", "P1", "--title", "-", "--lifecycle", "active", "--confirm", "--soma-home", home], {
+    input: "x".repeat(256 * 1024 + 1), encoding: "utf8",
+  });
+  expect(result.status).toBe(2);
+  expect(result.stderr).toContain("the title on stdin is longer than 262144 bytes");
+  expect(readdirSync(profile)).toEqual(["goals"]);
+});

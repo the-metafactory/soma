@@ -65,9 +65,10 @@ export async function detectProjectedSubstrates(options: { homeDir?: string } = 
 }
 
 /**
- * The newest modification time of any file under `root` that `exclude` does
- * not name, without following symlinks. Undefined when `root` does not exist
- * or holds no such file.
+ * The newest modification time of `root` and of any file or directory under
+ * it that `exclude` does not name, without following symlinks. A directory's
+ * own time moves when an entry in it is added, removed or renamed, so a
+ * deleted source counts as a change. Undefined when `root` does not exist.
  */
 export async function newestModification(root: string, exclude: (path: string) => boolean = () => false): Promise<Date | undefined> {
   let entries;
@@ -77,7 +78,7 @@ export async function newestModification(root: string, exclude: (path: string) =
     if (isEnoent(error)) return undefined;
     throw error;
   }
-  let newest: Date | undefined;
+  let newest = exclude(root) ? undefined : await modifiedAt(root);
   for (const entry of entries) {
     const path = join(root, entry.name);
     if (!entry.isDirectory() && exclude(path)) continue;

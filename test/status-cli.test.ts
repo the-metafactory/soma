@@ -63,6 +63,21 @@ test("status marks a projection stale once a profile, policy or principal skill 
   });
 });
 
+test("status marks a projection stale once a projected principal skill is deleted", async () => {
+  await withTempHome(async (homeDir) => {
+    const somaHome = join(homeDir, ".soma");
+    const principalSkillDir = join(somaHome, "skills", "sample-skill");
+    await mkdir(principalSkillDir, { recursive: true });
+    await writeFile(join(principalSkillDir, "SKILL.md"), "---\nname: sample-skill\ndescription: A sample.\n---\n", "utf8");
+    await runSomaCli(["install", "claude-code", "--apply", "--home-dir", homeDir], STUB_RUNTIME);
+    expect(substrateLine(await runSomaCli(["status", "--home-dir", homeDir]), "claude-code")).toEndWith("(current)");
+
+    await Bun.sleep(20);
+    await rm(principalSkillDir, { recursive: true });
+    expect(substrateLine(await runSomaCli(["status", "--home-dir", homeDir]), "claude-code")).toContain("(stale:");
+  });
+});
+
 test("an unreadable substrate home is reported by status and reproject --all, and the others still run", async () => {
   await withTempHome(async (homeDir) => {
     await runSomaCli(["install", "codex", "--apply", "--home-dir", homeDir], STUB_RUNTIME);

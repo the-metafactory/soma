@@ -1,4 +1,4 @@
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { defaultSomaHome, isEnoent, type SomaPathsOptions } from "../core/index";
 import { detectProjectedSubstrates, listFilesUnder, newestModification, type ProjectedSubstrate } from "../flows/onboarding/index";
 import { listSomaWorkRegistryEntries } from "../home/index";
@@ -40,7 +40,14 @@ export function parseStatusArgs(args: string[]): ParsedStatusArgs {
  */
 async function isBundledSkillCopy(skillsRoot: string): Promise<(path: string) => boolean> {
   const bundled = await listFilesUnder(join(import.meta.dir, "..", "skills"));
-  return (path) => bundled.has(relative(skillsRoot, path));
+  const bundledDirs = new Set<string>();
+  for (const file of bundled) {
+    for (let dir = dirname(file); dir !== "." && !bundledDirs.has(dir); dir = dirname(dir)) bundledDirs.add(dir);
+  }
+  return (path) => {
+    const relativePath = relative(skillsRoot, path);
+    return bundled.has(relativePath) || bundledDirs.has(relativePath);
+  };
 }
 
 async function newestSourceChange(somaHome: string): Promise<Date | undefined> {

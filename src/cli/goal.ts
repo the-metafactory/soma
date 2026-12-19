@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
@@ -576,9 +576,24 @@ const PROJECT_EDIT_FAILURES: Partial<Record<string, string>> = {
   unavailable: "unavailable: projects.yaml could not be read or written",
 };
 
+/** The project-edit engine refuses a request over 256 KiB, so a longer title could never be written. */
+const MAX_STDIN_TITLE_BYTES = 256 * 1024;
+
+function readTitleFromStdin(id: string): string {
+  const bytes = Buffer.alloc(MAX_STDIN_TITLE_BYTES + 1);
+  let size = 0;
+  while (size < bytes.length) {
+    const count = readSync(0, bytes, size, bytes.length - size, null);
+    if (count === 0) break;
+    size += count;
+  }
+  if (size === bytes.length) throw new SomaCliError(`soma goal project set ${id}: the title on stdin is longer than ${MAX_STDIN_TITLE_BYTES} bytes`, 2);
+  return bytes.subarray(0, size).toString("utf8").replace(/\r?\n$/, "");
+}
+
 async function setProject(somaHome: string, set: ProjectSetOptions): Promise<string> {
   const failed = (status: string, code: 1 | 2 = 1) => new SomaCliError(`soma goal project set ${set.id}: ${status}`, code);
-  const title = set.title === "-" ? readFileSync(0, "utf8").replace(/\r?\n$/, "") : set.title;
+  const title = set.title === "-" ? readTitleFromStdin(set.id) : set.title;
   const current = callProjectEdit(somaHome, { version: 1, op: "read" });
   if ((current.status !== "missing" && current.status !== "ready") || current.revision === undefined) {
     throw failed(PROJECT_EDIT_FAILURES[current.status] ?? current.status);
