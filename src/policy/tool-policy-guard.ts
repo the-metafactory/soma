@@ -13,6 +13,8 @@
  *      that touch Soma private markers (deny → block).
  *   3. Inbound content scan — reads pulling content from an untrusted root are
  *      TOFU-scanned (BLOCKED / HUMAN_REVIEW → block).
+ *   4. Read-the-VSA gate — in a project with a `VSA.md`, a session's first file
+ *      edit is denied until the session has read it (`vsa-read-gate.ts`).
  *
  * Returns a single substrate-neutral decision; the hook layer maps it to each
  * substrate's deny/block shape.
@@ -34,6 +36,7 @@ import {
 import { defaultInboundContentSecurityConfig, scanInboundContent } from "./inbound-security";
 import { inspectRuntimePolicy } from "./runtime-policy";
 import { evaluatePermissionGate } from "./permissions";
+import { SOMA_SESSION_ENV, evaluateVsaReadBeforeEditGate, vsaGateActorFromEnv } from "./vsa-read-gate";
 import type { SubstrateId } from "../core/types";
 import type { RuntimePolicyDecision } from "./types";
 
@@ -48,6 +51,8 @@ export interface ToolCallPolicyGuardOptions {
   privateRoots?: string[];
   record?: "all" | "deny" | "none";
   timestamp?: string;
+  /** Where the VSA gate reads `SOMA_SESSION_ID` and the ranger actor. Defaults to `process.env`. */
+  env?: Readonly<Record<string, string | undefined>>;
 }
 
 // The guard's decision domain is exactly the runtime-policy decision domain
@@ -58,7 +63,7 @@ export type ToolCallPolicyGuardDecision = RuntimePolicyDecision;
 export interface ToolCallPolicyGuardResult {
   decision: ToolCallPolicyGuardDecision;
   reason: string;
-  stage: "cwd" | "runtime" | "permissions" | "write-target" | "inbound" | "none";
+  stage: "cwd" | "runtime" | "permissions" | "write-target" | "inbound" | "vsa" | "none";
 }
 
 function stringInput(toolInput: Record<string, unknown>, ...keys: string[]): string {
@@ -224,6 +229,20 @@ export async function evaluateToolCallPolicyGuard(options: ToolCallPolicyGuardOp
       return { decision: "deny", reason: `Soma inbound content ${scan.decision}: ${scan.reason}`, stage: "inbound" };
     }
   }
+
+  // 4. Read-the-VSA gate, last so a read records its receipt only when nothing above blocked it.
+  const env = options.env ?? process.env;
+  const vsa = await evaluateVsaReadBeforeEditGate({
+    somaHome: runtime.somaHome,
+    sessionId: env[SOMA_SESSION_ENV],
+    actor: vsaGateActorFromEnv(env),
+    cwd,
+    toolName: options.toolName,
+    targetPaths: invocation.filePath ? [invocation.filePath] : [],
+    command: invocation.command,
+    record: permissionsAsk === undefined,
+  });
+  if (vsa.decision === "deny") return { decision: "deny", reason: vsa.reason, stage: "vsa" };
 
   if (permissionsAsk) {
     return { decision: "ask", reason: permissionsAsk.reason, stage: "permissions" };
