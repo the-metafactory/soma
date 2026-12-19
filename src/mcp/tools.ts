@@ -142,8 +142,10 @@ export const MCP_READ_TOOLS: readonly McpToolDefinition[] = [
     description: "List installed skills: id, name, summary and token estimate. Never returns skill bodies.",
     inputSchema: { type: "object", properties: { limit: limitProperty(100), cursor: cursorProperty }, additionalProperties: false },
     run: async (context, args) => {
+      const start = readCursor(args.cursor);
+      const limit = readLimit(args.limit, 40, 100);
       const skills = await readSkillIndex(context.somaHome);
-      const page = pageList(skills, readCursor(args.cursor), readLimit(args.limit, 40, 100));
+      const page = pageList(skills, start, limit);
       return { total: skills.length, skills: page.items, nextCursor: page.nextCursor };
     },
   },

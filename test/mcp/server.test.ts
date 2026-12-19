@@ -159,6 +159,16 @@ describe("skills", () => {
     expect(route.json.matches).toEqual([]);
   });
 
+  test("unclosed frontmatter in a whole file yields no metadata from the body", async () => {
+    await mkdir(join(home.somaHome, "skills", "zeta"), { recursive: true });
+    await writeFile(join(home.somaHome, "skills", "zeta", "SKILL.md"), "---\ndescription: body-only ocarina text\n");
+    const registry = await callTool(initializedSession(home.somaHome), "soma_skill_registry");
+    const zeta = registry.json.skills.find((skill: { id: string }) => skill.id === "zeta");
+    expect(zeta).toMatchObject({ name: "zeta", summary: "" });
+    const route = await callTool(initializedSession(home.somaHome), "soma_skill_route", { task: "ocarina" });
+    expect(route.json.matches).toEqual([]);
+  });
+
   test("a block description keeps paragraphs after a blank line", async () => {
     await mkdir(join(home.somaHome, "skills", "epsilon"), { recursive: true });
     await writeFile(

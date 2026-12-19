@@ -1,4 +1,5 @@
-import { readFile, realpath, stat } from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
+import { open, realpath, stat, type FileHandle } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { isEnoent, isInsidePath } from "../core/index";
 
@@ -49,6 +50,36 @@ export async function resolveScopedFile(root: string, requested: string, allowed
   if (!isScoped(realRoot, real, allowed)) throw refusal;
   if (!(await stat(real)).isFile()) throw new McpToolError(`Not a file: ${label}`);
   return real;
+}
+
+/**
+ * Open a scoped file and prove the open reached the file the scope check
+ * accepted. The leaf opens without following a symlink, and after the open the
+ * path is resolved and checked again and must still name the opened inode, so
+ * a leaf or directory swapped between check and open is refused.
+ */
+export async function openScopedFile(root: string, requested: string, allowed: ScopePredicate = () => true): Promise<FileHandle> {
+  const label = clip(requested, 200);
+  const path = await resolveScopedFile(root, requested, allowed);
+  let handle: FileHandle;
+  try {
+    handle = await open(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+  } catch (error) {
+    if (hasErrorCode(error, "ELOOP")) throw new McpToolError(`Path is out of scope: ${label}`, { cause: error });
+    if (isEnoent(error) || hasErrorCode(error, "ENOTDIR")) throw new McpToolError(`Not found: ${label}`, { cause: error });
+    throw error;
+  }
+  try {
+    const opened = await handle.stat();
+    const current = await stat(await resolveScopedFile(root, requested, allowed));
+    if (!opened.isFile() || opened.dev !== current.dev || opened.ino !== current.ino) {
+      throw new McpToolError(`Path is out of scope: ${label}`);
+    }
+    return handle;
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
 }
 
 export function clip(text: string, max: number): string {
@@ -116,7 +147,13 @@ export async function readScopedTextPage(
   allowed: ScopePredicate,
   start: number,
 ): Promise<{ totalChars: number; text: string; nextCursor?: string }> {
-  const content = await readFile(await resolveScopedFile(root, requested, allowed), "utf8");
+  const handle = await openScopedFile(root, requested, allowed);
+  let content: string;
+  try {
+    content = await handle.readFile("utf8");
+  } finally {
+    await handle.close();
+  }
   if (content.includes("\0")) throw new McpToolError(`Not a text file: ${clip(requested, 200)}`);
   return { totalChars: content.length, ...pageText(content, start) };
 }

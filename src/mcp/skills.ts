@@ -1,7 +1,7 @@
-import { open, readdir } from "node:fs/promises";
+import { readdir, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { createPaths, isEnoent, runBoundedConcurrent } from "../core/index";
-import { clip, McpToolError, readScopedTextPage, resolveScopedFile } from "./scope";
+import { clip, McpToolError, openScopedFile, readScopedTextPage } from "./scope";
 
 const SKILL_ENTRYPOINT = "SKILL.md";
 /**
@@ -19,11 +19,23 @@ export interface SkillIndexEntry {
   entrypoint: typeof SKILL_ENTRYPOINT;
 }
 
-/** A frontmatter scalar, including a folded (`>`) or literal (`|`) block. */
-function frontmatterValue(content: string, key: string): string | undefined {
-  const all = content.split(/\r?\n/);
+/** The start of a SKILL.md; `complete` when the read reached the end of the file. */
+interface SkillHead {
+  text: string;
+  size: number;
+  complete: boolean;
+}
+
+/**
+ * A frontmatter scalar, including a folded (`>`) or literal (`|`) block. A
+ * whole file with no closing `---` has no frontmatter; a truncated head may
+ * close past the prefix, so its fields count.
+ */
+function frontmatterValue(head: SkillHead, key: string): string | undefined {
+  const all = head.text.split(/\r?\n/);
   if (all[0] !== "---") return undefined;
   const close = all.indexOf("---", 1);
+  if (close === -1 && head.complete) return undefined;
   const lines = all.slice(1, close === -1 ? undefined : close);
   const index = lines.findIndex((line) => line.startsWith(`${key}:`));
   if (index === -1) return undefined;
@@ -56,8 +68,8 @@ export async function readSkillIndex(somaHome: string): Promise<SkillIndexEntry[
     if (head === undefined) return;
     skills.push({
       id: entry.name,
-      name: clip(frontmatterValue(head.text, "name") ?? entry.name, 80),
-      summary: clip(frontmatterValue(head.text, "description") ?? "", 280),
+      name: clip(frontmatterValue(head, "name") ?? entry.name, 80),
+      summary: clip(frontmatterValue(head, "description") ?? "", 280),
       tokenEstimate: Math.ceil(head.size / 4),
       entrypoint: SKILL_ENTRYPOINT,
     });
@@ -66,19 +78,19 @@ export async function readSkillIndex(somaHome: string): Promise<SkillIndexEntry[
 }
 
 /** The frontmatter-bearing head of a skill's SKILL.md and its size; undefined when the skill has no in-scope entrypoint. */
-async function readSkillHead(skillDir: string): Promise<{ text: string; size: number } | undefined> {
-  let path: string;
+async function readSkillHead(skillDir: string): Promise<SkillHead | undefined> {
+  let handle: FileHandle;
   try {
-    path = await resolveScopedFile(skillDir, SKILL_ENTRYPOINT);
+    handle = await openScopedFile(skillDir, SKILL_ENTRYPOINT);
   } catch (error) {
     if (error instanceof McpToolError) return undefined;
     throw error;
   }
-  const handle = await open(path, "r");
   try {
     const buffer = Buffer.alloc(FRONTMATTER_READ_BYTES);
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-    return { text: buffer.subarray(0, bytesRead).toString("utf8"), size: (await handle.stat()).size };
+    const size = (await handle.stat()).size;
+    return { text: buffer.subarray(0, bytesRead).toString("utf8"), size, complete: bytesRead >= size };
   } finally {
     await handle.close();
   }
