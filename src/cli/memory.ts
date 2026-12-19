@@ -1256,8 +1256,9 @@ async function runMemoryQuarantineCli(parsed: MemoryQuarantineCliOptions): Promi
  * - approve supersedes the quarantined note with a principal-trust copy through
  *   `writeMemoryNote` (mode `supersede`, trigger `principal-correction`), whose
  *   own governance demands `principalAuthority`, journals one
- *   `memory.write.supersede` event and rolls both files back on failure. The
- *   INDEX is rebuilt afterwards so the new note is admitted at once.
+ *   `memory.write.supersede` event and rolls both files back if that write
+ *   fails. The INDEX is rebuilt after the write commits so the new note is
+ *   admitted at once; a failed rebuild is reported with the reindex recovery.
  * - archive closes the note (`valid_until` = today) with no replacement through
  *   the same atomic write + event primitive and journals a
  *   `memory.quarantine.archive` event. The file stays, so backfill's manifest
@@ -1318,8 +1319,10 @@ export interface SomaMemoryQuarantineApproveOptions {
 export interface SomaMemoryQuarantineApproveResult {
   /** The supersede write: the principal-trust replacement and the closed quarantined note's id. */
   write: SomaMemoryWriteResult;
-  /** The INDEX rebuild that admits the replacement. */
-  index: SomaMemoryIndexResult;
+  /** The INDEX rebuild that admits the replacement; null when it failed after the write committed. */
+  index: SomaMemoryIndexResult | null;
+  /** Why the INDEX rebuild failed; `soma memory reindex` recovers. */
+  indexError?: string;
 }
 
 export interface SomaMemoryQuarantineArchiveOptions {
@@ -1426,11 +1429,17 @@ export async function approveQuarantinedNote(options: SomaMemoryQuarantineApprov
     links: note.links,
     ...(note.hook !== undefined ? { hook: note.hook } : {}),
   });
-  const index = await rebuildMemoryIndex({ somaHome });
-  return { write, index };
+  // The supersede above is committed. A failed rebuild must not read as a
+  // failed approval (a retry would be refused: the original is now closed), so
+  // it is reported with the reindex recovery instead of thrown.
+  try {
+    return { write, index: await rebuildMemoryIndex({ somaHome }) };
+  } catch (error) {
+    return { write, index: null, indexError: error instanceof Error ? error.message : String(error) };
+  }
 }
 
-/** Close a quarantined note without a replacement. The file stays; recall and the INDEX stop seeing it. */
+/** Close a quarantined note without a replacement. The file stays; recall stops returning it. */
 export async function archiveQuarantinedNote(options: SomaMemoryQuarantineArchiveOptions): Promise<SomaMemoryQuarantineArchiveResult> {
   const somaHome = createPaths(options).root();
   const now = options.now ?? new Date();
@@ -1451,7 +1460,7 @@ export async function archiveQuarantinedNote(options: SomaMemoryQuarantineArchiv
       metadata: { id: note.id, type, ...governance.eventMeta },
     },
   );
-  await rebuildMemoryIndex({ somaHome });
+  // No INDEX rebuild: the INDEX never admits a quarantined note, so closing one changes nothing there.
   return { somaHome, path, note: closed, event };
 }
 
@@ -1476,7 +1485,7 @@ function formatQuarantineListResult(result: SomaMemoryQuarantineListResult): str
 
 function formatQuarantineApproveResult(result: SomaMemoryQuarantineApproveResult): string {
   const { write } = result;
-  return [
+  const lines = [
     "Soma memory quarantine approve",
     `id: ${write.note.id}`,
     `type: ${write.note.type}`,
@@ -1484,8 +1493,14 @@ function formatQuarantineApproveResult(result: SomaMemoryQuarantineApproveResult
     `path: ${write.path}`,
     `superseded: ${write.supersededId} (valid_until set)`,
     `event: ${write.event.id}`,
-    `index: ${result.index.path} (${result.index.rendered} line(s))`,
+  ];
+  if (result.index !== null) return [...lines, `index: ${result.index.path} (${result.index.rendered} line(s))`].join("\n");
+  const report = [
+    ...lines,
+    `index: rebuild FAILED (${sanitizeNoteText(result.indexError ?? "unknown error", { oneLine: true })})`,
+    "The approval is committed; run `soma memory reindex` to admit the new note to the INDEX.",
   ].join("\n");
+  throw new SomaCliError(report, 1);
 }
 
 function formatQuarantineArchiveResult(result: SomaMemoryQuarantineArchiveResult): string {

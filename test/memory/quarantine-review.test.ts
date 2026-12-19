@@ -140,6 +140,27 @@ test("approve supersedes a backfilled note with a principal-trust copy, journals
   });
 });
 
+test("a failed INDEX rebuild after approve reports the committed approval and the reindex recovery", async () => {
+  await withTempSoma(async (somaHome) => {
+    await seedNote(somaHome, { id: "index-blocked", body: "approved even though the INDEX cannot be written" });
+    // A directory where INDEX.md belongs makes the rebuild fail after the supersede commits.
+    await mkdir(memoryIndexPath(somaHome), { recursive: true });
+
+    const parsed = parseMemoryArgs(["memory", "quarantine", "approve", "index-blocked", "--principal-authority", "--soma-home", somaHome]);
+    const failure = await runMemoryCli(parsed).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(Error);
+    const message = (failure as Error).message;
+    expect(message).toContain("id: index-blocked-approved");
+    expect(message).toContain("index: rebuild FAILED");
+    expect(message).toContain("soma memory reindex");
+    expect((await readNote(memoryNotePath(somaHome, "semantic", "index-blocked"))).valid_until).not.toBeNull();
+    expect((await readNote(memoryNotePath(somaHome, "semantic", "index-blocked-approved"))).trust).toBe("principal");
+  });
+});
+
 test("approve takes a revised body and an explicit replacement id", async () => {
   await withTempSoma(async (somaHome) => {
     await seedNote(somaHome, { id: "rough-import", type: "procedural", body: "rough legacy text", hook: "rough import" });

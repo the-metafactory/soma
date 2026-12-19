@@ -1,4 +1,4 @@
-import { open } from "node:fs/promises";
+import { lstat, open, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { createPaths, runBoundedConcurrent } from "../core/index";
 import { collectDurableNotes, isUnreadableNoteFailure } from "./memory-write";
@@ -162,11 +162,22 @@ interface LegacyScan {
   unreadable: string[];
 }
 
-/** Read a legacy file without following a final-component symlink; returns its text and mtime. */
-async function readLegacyFile(path: string): Promise<{ content: string; mtimeMs: number }> {
+/**
+ * Read a legacy file without following a final-component symlink; returns its
+ * text and mtime. `O_NOFOLLOW` guards only the leaf, so the opened inode must
+ * also be the file at `expectedReal`, its canonical path inside the memory
+ * root: an ancestor swapped for a symlink after the walk resolves elsewhere and
+ * is refused as unreadable (ELOOP).
+ */
+async function readLegacyFile(path: string, expectedReal: string): Promise<{ content: string; mtimeMs: number }> {
   const handle = await open(path, NOFOLLOW_READ);
   try {
     const stats = await handle.stat();
+    const real = await realpath(path);
+    const pinned = await lstat(real);
+    if (real !== expectedReal || pinned.dev !== stats.dev || pinned.ino !== stats.ino) {
+      throw Object.assign(new Error(`legacy file ${path} resolves outside the memory root`), { code: "ELOOP" });
+    }
     return { content: await handle.readFile("utf8"), mtimeMs: stats.mtimeMs };
   } finally {
     await handle.close();
@@ -208,12 +219,13 @@ async function recallLegacy(
   }
 
   const unreadable: string[] = [];
+  const realRoot = files.length > 0 ? await realpath(memoryRoot) : memoryRoot;
   const scored = await runBoundedConcurrent(
     files,
     async (file) => {
       let read;
       try {
-        read = await readLegacyFile(file.path);
+        read = await readLegacyFile(file.path, join(realRoot, ...file.relativePath.split("/")));
       } catch (error) {
         if (!isUnreadableNoteFailure(error)) throw error;
         unreadable.push(file.path);

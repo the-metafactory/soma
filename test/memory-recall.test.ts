@@ -387,16 +387,19 @@ test("--include-legacy returns governed notes first, then legacy matches in a se
 
 test("--include-legacy skips backfilled sources, promotion-owned PROMOTED files and symlinks, and honours limit", async () => {
   await withTempSoma(async (somaHome) => {
-    const backfilled = await seedLegacy(somaHome, "KNOWLEDGE/imported.md", "gateway fact already imported");
-    await seed(somaHome, { id: "knowledge-imported", body: "gateway fact already imported", trust: "quarantined", provenance: "import", source_of_truth: backfilled, valid_until: "2026-07-05" });
-    await seedLegacy(somaHome, "LEARNING/PROMOTED/promoted.md", "gateway promoted lesson");
-    const target = await seedLegacy(somaHome, "outside/secret.md", "gateway secret outside the legacy dirs");
+    const backfilled = await seedLegacy(somaHome, "KNOWLEDGE/imported.md", "gateway gateway gateway fact already imported");
+    await seed(somaHome, { id: "knowledge-imported", body: "gateway gateway gateway fact already imported", trust: "quarantined", provenance: "import", source_of_truth: backfilled, valid_until: "2026-07-05" });
+    await seedLegacy(somaHome, "LEARNING/PROMOTED/promoted.md", "gateway gateway gateway promoted lesson");
+    const target = await seedLegacy(somaHome, "outside/secret.md", "gateway gateway gateway secret outside the legacy dirs");
     await mkdir(join(somaHome, "memory", "WORK"), { recursive: true });
     await symlink(target, join(somaHome, "memory", "WORK", "link.md"));
     for (const n of [1, 2, 3, 4]) await seedLegacy(somaHome, `WORK/file-${n}.md`, `gateway entry ${n}`);
 
+    // Each excluded file outscores the eligible ones (three occurrences), so including any of them would change the top 3.
     const result = await recallMemory({ somaHome, query: "gateway", now: NOW, includeLegacy: true, limit: 3 });
     expect(result.legacy?.map((l) => l.relativePath)).toEqual(["WORK/file-1.md", "WORK/file-2.md", "WORK/file-3.md"]);
+    const all = await recallMemory({ somaHome, query: "gateway", now: NOW, includeLegacy: true, limit: 10 });
+    expect(all.legacy?.map((l) => l.relativePath)).toEqual(["WORK/file-1.md", "WORK/file-2.md", "WORK/file-3.md", "WORK/file-4.md"]);
   });
 });
 
