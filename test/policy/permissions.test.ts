@@ -407,15 +407,26 @@ async function storedTable(somaHome: string): Promise<Record<string, unknown> & 
   return JSON.parse(await readFile(join(somaHome, "policy", "permissions.json"), "utf8")) as Record<string, unknown> & { grants: Record<string, unknown>[] };
 }
 
+// Written out here rather than read from the implementation, so dropping a
+// substrate's variable from ASSISTANT_SESSION_MARKERS fails this suite.
+const EXPECTED_SESSION_MARKERS: Record<string, string> = {
+  "claude-code": "CLAUDECODE",
+  "claude-code session id": "CLAUDE_CODE_SESSION_ID",
+  codex: "CODEX_THREAD_ID",
+  grok: "GROK_SESSION_ID",
+  "pi-dev": "PI_SESSION_ID",
+  "soma kernel": "SOMA_SESSION_ID",
+};
+
 function envWithoutSessionMarkers(): Record<string, string | undefined> {
-  const markers: readonly string[] = ASSISTANT_SESSION_MARKERS;
+  const markers: readonly string[] = [...Object.values(EXPECTED_SESSION_MARKERS), ...ASSISTANT_SESSION_MARKERS];
   return Object.fromEntries(Object.entries(process.env).filter(([name]) => !markers.includes(name)));
 }
 
 test("D9: grant and revoke refuse inside every substrate's session and leave the table unchanged", async () => {
   const ctx = await home({ actions: ALL_ASK, grants: [{ action: "push" }] });
   const before = await readFile(join(ctx.somaHome, "policy", "permissions.json"), "utf8");
-  for (const marker of ASSISTANT_SESSION_MARKERS) {
+  for (const marker of Object.values(EXPECTED_SESSION_MARKERS)) {
     for (const args of [["grant", "send"], ["revoke", "push"], ["revoke", "--expired"]]) {
       const run = runPolicyCli(parsePolicyArgs(["policy", ...args, "--soma-home", ctx.somaHome]), { [marker]: "1" });
       await expect(run).rejects.toThrow(`soma policy ${args[0]} refuses to run inside an in-substrate assistant session (${marker} is set)`);
