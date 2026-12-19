@@ -77,6 +77,10 @@ const COMMANDS = {
     const { parseMemoryArgs, runMemoryCli } = await import("./cli/memory");
     return (args) => runMemoryCli(parseMemoryArgs(args));
   },
+  mcp: async () => {
+    const { parseMcpArgs, runMcpCli } = await import("./cli/mcp");
+    return (args) => runMcpCli(parseMcpArgs(args));
+  },
   metrics: loadToolCommand,
   migrate: async () => {
     const { parseMigrateArgs, runMigrateCli } = await import("./cli/migrate");
@@ -197,20 +201,21 @@ async function loadVsaCommand(viaIsaAlias: boolean): Promise<CommandRunner> {
 async function loadCommandHelp(): Promise<Record<string, CommandHelp>> {
   const [
     algorithm, graph, goal, memory, telemetry, feedback, errata, judge, router, redact, tools, result, policy,
-    writeback, lifecycle, precompact, substrateLifecycle, skillProjection, onboarding, migrate, snapshots, run, runtime, vsa, jobs, skill, ship,
+    writeback, lifecycle, precompact, substrateLifecycle, skillProjection, onboarding, migrate, snapshots, run, runtime, vsa, jobs, skill, ship, mcp,
   ] = await Promise.all([
     import("./cli/algorithm"), import("./cli/graph"), import("./cli/goal"), import("./cli/memory"), import("./cli/telemetry"),
     import("./cli/feedback"), import("./cli/errata"), import("./cli/judge"), import("./cli/router"), import("./cli/redact"),
     import("./cli/tools"), import("./cli/result"), import("./cli/policy"), import("./cli/writeback"), import("./cli/lifecycle"),
     import("./cli/precompact"), import("./cli/substrate-lifecycle"), import("./cli/skill-projection-cli"), import("./cli/onboarding"),
     import("./cli/migrate"), import("./cli/snapshots"), import("./cli/run"), import("./cli/runtime"), import("./cli/vsa"), import("./cli/jobs"),
-    import("./cli/skill"), import("./cli/ship"),
+    import("./cli/skill"), import("./cli/ship"), import("./cli/mcp"),
   ]);
   return {
     algorithm: algorithm.ALGORITHM_COMMAND_HELP,
     graph: graph.GRAPH_COMMAND_HELP,
     goal: goal.GOAL_COMMAND_HELP,
     memory: memory.MEMORY_COMMAND_HELP,
+    mcp: mcp.MCP_COMMAND_HELP,
     telemetry: telemetry.TELEMETRY_COMMAND_HELP,
     stats: telemetry.STATS_COMMAND_HELP,
     feedback: feedback.FEEDBACK_COMMAND_HELP,

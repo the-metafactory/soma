@@ -51,6 +51,7 @@ export const componentNames = [
   "jobs",
   "skill-check",
   "ship",
+  "mcp",
   "cli",
 ] as const;
 
@@ -256,6 +257,12 @@ export const components: ComponentManifest<ComponentName> = {
     files: ["src/ship/**"],
     publicEntries: ["src/ship/index.ts"],
     mayImport: ["core", "graph", "policy"],
+  },
+  // The read-only MCP server behind `soma mcp serve` (DD-10, docs/mcp-server.md).
+  mcp: {
+    files: ["src/mcp/**"],
+    publicEntries: ["src/mcp/index.ts"],
+    mayImport: ["core", "memory", "vsa", "home", "algorithm"],
   },
   cli: {
     files: ["src/cli", "src/cli-launcher", "src/cli/**"],
