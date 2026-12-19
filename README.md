@@ -160,18 +160,25 @@ then activate it after its sensor has been provisioned in Reflex:
 
 ```bash
 soma goal add --supports M1 --wording "<private wording>" \
-  --sensor <activation-id> --review-by 2026-12-31
+  --sensor <activation-id> --mechanism "<what moves it>" \
+  --first-move "<the next step>" --review-by 2026-12-31
 soma goal activate G5
 soma goal set-status G5 paused
 soma goal list
 soma goal list --wording
 ```
 
-`add` prints only the new ID and always writes `status: draft`, including when
-sensor and review date are supplied. IDs start at G5 and use the largest existing
-`G<n>.md` filename plus one, leaving gaps untouched. Repeat `--supports` to name
-multiple missions; `--sensor` and `--review-by` are optional on creation.
-Wording must be one non-empty line; edit wording and supports by hand afterwards.
+`add` prints only the new ID and always writes `status: draft`. Every goal says
+how it is measured, what moves it and what happens next: `--sensor`,
+`--mechanism` and `--first-move` are required, and a missing one exits 2 with
+an error that names it (Sensor, Mechanism or First move). `--accept <hash>`
+takes these from an accepted proposal instead. IDs start at G5 and use the
+largest existing `G<n>.md` filename plus one, leaving gaps untouched. Repeat
+`--supports` to name multiple missions; `--review-by` is optional on creation.
+Wording, mechanism and first move must each be one non-empty line; they are
+stored as `mechanism` and `first_move` in the frontmatter. Goal files written
+before these fields were required still load. Edit wording and supports by hand
+afterwards.
 
 `activate` requires `sensor` and a valid `review_by` date. It reads every
 `*.yaml` under `~/.config/reflex/personal-activations` by default. Set

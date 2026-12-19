@@ -1,2 +1,2 @@
-export { dropErrata, readErrata, readErrataLanded, runErrataTriage } from "./errata";
-export type { ErrataLandedResult, ErrataTriageDeps } from "./errata";
+export { closeErrata, dropErrata, isRejectedAfterPassing, linkErrataEval, readErrata, readErrataLanded, runErrataTriage } from "./errata";
+export type { ErrataCloseDeps, ErrataCloseResult, ErrataEvalLinkInput, ErrataLandedResult, ErrataTriageDeps } from "./errata";

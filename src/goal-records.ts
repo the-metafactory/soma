@@ -24,6 +24,10 @@ export interface GoalRecord {
   reviewBy?: string;
   /** Whole days a goal counts as pursued after its last live link (default 14). */
   pursuitWindow?: number;
+  /** What moves the goal (ISC-8); absent on records written before it was required. */
+  mechanism?: string;
+  /** The next concrete step (ISC-8); absent on records written before it was required. */
+  firstMove?: string;
   wording: string;
   body: string;
 }
@@ -68,6 +72,8 @@ async function goalFrontmatterSchema() {
     sensor: z.string().min(1).optional(),
     review_by: z.iso.date().optional(),
     pursuit_window: z.number().int().positive().optional(),
+    mechanism: z.string().min(1).optional(),
+    first_move: z.string().min(1).optional(),
   });
 }
 
@@ -190,6 +196,8 @@ function parseGoalFile(
       ...(data.sensor === undefined ? {} : { sensor: data.sensor }),
       ...(data.review_by === undefined ? {} : { reviewBy: data.review_by }),
       ...(data.pursuit_window === undefined ? {} : { pursuitWindow: data.pursuit_window }),
+      ...(data.mechanism === undefined ? {} : { mechanism: data.mechanism }),
+      ...(data.first_move === undefined ? {} : { firstMove: data.first_move }),
       wording,
       body: parts.body,
     },
@@ -244,8 +252,34 @@ export interface AddGoalOptions {
   wording: string;
   sensor?: string;
   reviewBy?: string;
+  /** What moves the goal; required on a direct add (ISC-8). */
+  mechanism?: string;
+  /** The next concrete step; required on a direct add (ISC-8). */
+  firstMove?: string;
   /** Private text following the wording line. */
   body?: string;
+}
+
+/**
+ * The fields a directly added goal must carry (ISC-8): how it is measured, what
+ * moves it and what happens next. `label` is the name an error reports.
+ */
+export const ACTIONABLE_GOAL_FIELDS = [
+  { key: "sensor", label: "Sensor", flag: "--sensor" },
+  { key: "mechanism", label: "Mechanism", flag: "--mechanism" },
+  { key: "firstMove", label: "First move", flag: "--first-move" },
+] as const;
+
+export type ActionableGoalField = (typeof ACTIONABLE_GOAL_FIELDS)[number];
+
+/** The actionable fields `options` leaves absent or blank, in declaration order. */
+export function missingActionableGoalFields(options: Pick<AddGoalOptions, ActionableGoalField["key"]>): ActionableGoalField[] {
+  return ACTIONABLE_GOAL_FIELDS.filter((field) => !options[field.key]?.trim());
+}
+
+/** `Missing Sensor (--sensor), First move (--first-move)`; never echoes field values. */
+export function missingActionableGoalFieldsMessage(missing: readonly ActionableGoalField[]): string {
+  return `Missing ${missing.map((field) => `${field.label} (${field.flag})`).join(", ")}`;
 }
 
 function validateGoalOptions(options: AddGoalOptions): void {
@@ -255,13 +289,28 @@ function validateGoalOptions(options: AddGoalOptions): void {
   if (options.supports.some((code) => !/^M\d+$/.test(code))) {
     throw new Error("supports must contain M<n> mission codes");
   }
+  // The sensor is an activation id, checked by the frontmatter schema; the two prose fields are lines.
+  for (const field of ACTIONABLE_GOAL_FIELDS) {
+    if (field.key === "sensor") continue;
+    const value = options[field.key];
+    if (value !== undefined && (!value.trim() || /[\r\n]/.test(value))) {
+      throw new Error(`${field.label} must be a non-empty single line`);
+    }
+  }
 }
 
 /** Allocate from file names, including invalid records; never fill a gap.
- * A factory binds dependent activation ids to the exclusively allocated id.
+ * A direct add (an options object) must name Sensor, Mechanism and First move
+ * (ISC-8). A factory is the accept path: it binds dependent activation ids to
+ * the exclusively allocated id, and its proposal carries its own sensor and
+ * mechanisms in the body.
  */
 export async function addGoalRecord(goalsDir: string, input: AddGoalOptions | ((id: string) => AddGoalOptions)): Promise<string> {
-  if (typeof input !== "function") validateGoalOptions(input);
+  if (typeof input !== "function") {
+    const missing = missingActionableGoalFields(input);
+    if (missing.length > 0) throw new Error(missingActionableGoalFieldsMessage(missing));
+    validateGoalOptions(input);
+  }
   const schema = await goalFrontmatterSchema();
   for (;;) {
     const ids = (await readGoalFiles(goalsDir)).map((file) => BigInt(file.slice(1, -3)));
@@ -273,6 +322,8 @@ export async function addGoalRecord(goalsDir: string, input: AddGoalOptions | ((
       id, status: "draft", supports: options.supports,
       ...(options.sensor === undefined ? {} : { sensor: options.sensor }),
       ...(options.reviewBy === undefined ? {} : { review_by: options.reviewBy }),
+      ...(options.mechanism === undefined ? {} : { mechanism: options.mechanism }),
+      ...(options.firstMove === undefined ? {} : { first_move: options.firstMove }),
     });
     if (!parsed.success) throw new Error(`Invalid goal field: ${parsed.error.issues[0].path.join(".")}`);
     await mkdir(goalsDir, { recursive: true, mode: 0o700 });
@@ -280,6 +331,8 @@ export async function addGoalRecord(goalsDir: string, input: AddGoalOptions | ((
     const lines = [`id: ${id}`, "status: draft", `supports: ${JSON.stringify(options.supports)}`];
     if (options.sensor !== undefined) lines.push(`sensor: ${JSON.stringify(options.sensor)}`);
     if (options.reviewBy !== undefined) lines.push(`review_by: ${options.reviewBy}`);
+    if (options.mechanism !== undefined) lines.push(`mechanism: ${JSON.stringify(options.mechanism)}`);
+    if (options.firstMove !== undefined) lines.push(`first_move: ${JSON.stringify(options.firstMove)}`);
     try {
       await writeFile(join(goalsDir, `${id}.md`), `---\n${lines.join("\n")}\n---\n${options.wording}\n${options.body ?? ""}`, {
         encoding: "utf8", flag: "wx", mode: 0o600,
@@ -335,6 +388,7 @@ export async function listGoalRecords(goalsDir: string): Promise<GoalRecord[]> {
     return {
       id: data.id, status: data.status, supports: data.supports,
       sensor: data.sensor, reviewBy: data.review_by, pursuitWindow: data.pursuit_window,
+      mechanism: data.mechanism, firstMove: data.first_move,
       wording: wordingOf(parts.body), body: parts.body,
     };
   }));

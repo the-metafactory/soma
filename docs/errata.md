@@ -16,7 +16,35 @@ soma errata list
 soma errata list --all --json
 soma errata drop E2
 soma errata triage
+soma errata link-eval E1 --check '<command>' --rejected-fixture <path> --fixed-fixture <path>
+soma errata close E1
 ```
+
+### Closing an Errata against an eval check
+
+An Errata whose `passedBy` is not null was rejected after passing: a check
+passed the delivered output and the principal rejected it anyway. Such an
+Errata closes only when an eval check defends the fix. `soma errata link-eval`
+records the check, the directory it was run from, and two fixture files,
+resolved to absolute paths: the rejected artifact and the fixed one. A later
+link replaces an earlier one until the Errata closes. Both fixtures must be
+readable and different. An eval is linked by the command that runs it.
+
+`soma errata close` runs the check twice through the shell, in the linked
+directory, with `SOMA_ERRATA_FIXTURE` set to each fixture's path. The check
+must exit non-zero on the rejected fixture and zero on the fixed one; a check
+that does not finish within 300 seconds is neither and refuses the close. The
+close then appends a `closed` event with a verification digest: SHA-256 over
+the check, its directory, both fixture paths, their content hashes and both
+exit codes. A fixture that changes while the check runs, or a link that changes
+before the close is written, refuses the close. The checks run outside the
+ledger lock.
+
+An Errata with `passedBy: null` closes without a check, and runs its check the
+same way when one is linked. A closed Errata no longer counts toward a cluster's
+ripeness or proposals, and still counts as a complaint in the landed fix
+measurement. A dropped Errata does not close. The check is a command from the
+principal's own ledger and runs with the principal's environment.
 
 `linkErrataCandidate({ candidate, readTranscript, readRuns, readCloseReceipts })`
 is read-only. The transcript reader defaults to a local JSONL file; the run

@@ -1,17 +1,20 @@
 import { mkdir, open, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
-import { dirname, join, normalize, relative, isAbsolute } from "node:path";
+import { dirname, join, normalize, relative, isAbsolute, resolve } from "node:path";
 import { listAlgorithmRuns } from "../../algorithm/algorithm-store";
 import { redactSomaFeedbackText } from "../lifecycle/feedback";
 import type { SomaMemoryEvent } from "../../events/index";
-import type { ErrataAnswerKind, ErrataCluster, ErrataClusterEvent, ErrataClusterKey, ErrataEvent, ErrataInput, ErrataPassedBy, ErrataRecord } from "./types";
+import type {
+  ErrataAnswerKind, ErrataCloseVerification, ErrataCluster, ErrataClusterEvent, ErrataClusterKey, ErrataEvalLink, ErrataEvent, ErrataInput,
+  ErrataPassedBy, ErrataRecord,
+} from "./types";
 import type { AlgorithmRun } from "../../algorithm/types";
 import { parseTelemetryEventLine, somaMemoryEventsPath, streamEventLines } from "../../events/index";
 import { hashJudgmentInput, isEnoent, readJudgments, recordJudgment, type JudgmentRecord } from "../../core/index";
 import { loadSomaConfig } from "../../home/index";
 import { GITHUB_DOTCOM, parseRemoteUrl } from "../../graph/work-graph-ref";
 import { parseProposal, proposalFrontMatterSchema } from "../../graph/proposal-file";
-import { runCommand } from "../../graph/work-graph-probes";
+import { runCommand, type CommandOutcome, type CommandRequest } from "../../graph/work-graph-probes";
 import { type ProposalKind } from "../../core/index";
 import { serializeMemoryNote, toNoteIdSlug } from "../../memory/memory-note";
 import type { SomaMemoryNote } from "../../memory/types";
@@ -46,6 +49,25 @@ function parsePassedBy(raw: unknown): ErrataPassedBy {
   if (pass.kind === "algorithm-verify") return { kind: pass.kind, runId: stringField(pass, "runId"), criterionId: stringField(pass, "criterionId") };
   if (pass.kind === "close-receipt") return { kind: pass.kind, repo: stringField(pass, "repo"), nodeId: stringField(pass, "nodeId"), receiptCommentId: stringField(pass, "receiptCommentId") };
   throw new Error("Invalid Errata passedBy.");
+}
+
+function absolutePathField(data: Record<string, unknown>, key: string): string {
+  const value = stringField(data, key);
+  if (!isAbsolute(value)) throw new Error(`Invalid Errata ${key}.`);
+  return value;
+}
+
+function exitCodeField(data: Record<string, unknown>, key: string): number {
+  const value = data[key];
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) throw new Error(`Invalid Errata ${key}.`);
+  return value;
+}
+
+function parseVerification(raw: unknown): ErrataCloseVerification {
+  const data = object(raw);
+  const digest = stringField(data, "digest");
+  if (!/^[a-f0-9]{64}$/u.test(digest)) throw new Error("Invalid Errata verification digest.");
+  return { digest, rejectedExitCode: exitCodeField(data, "rejectedExitCode"), fixedExitCode: exitCodeField(data, "fixedExitCode") };
 }
 
 function parseClusterKey(raw: unknown): ErrataClusterKey {
@@ -146,6 +168,18 @@ function parseEvent(raw: unknown): ErrataEvent {
   if (data.kind === "clustered") {
     return { kind: data.kind, id: idField(data), clusterId: clusterIdField(data), key: parseClusterKey(data.key), at: timestampField(data, "at") };
   }
+  if (data.kind === "eval-linked") {
+    return {
+      kind: data.kind, id: idField(data), check: stringField(data, "check"), cwd: absolutePathField(data, "cwd"),
+      rejectedFixture: absolutePathField(data, "rejectedFixture"), fixedFixture: absolutePathField(data, "fixedFixture"),
+      at: timestampField(data, "at"),
+    };
+  }
+  if (data.kind === "closed") {
+    const at = timestampField(data, "at");
+    if (data.verification === undefined) return { kind: data.kind, id: idField(data), at };
+    return { kind: data.kind, id: idField(data), at, verification: parseVerification(data.verification) };
+  }
   const cluster = parseClusterEvent(data);
   if (cluster !== undefined) return cluster;
   if (data.kind !== "created") throw new Error("Invalid Errata event kind.");
@@ -206,6 +240,15 @@ function foldLedger(events: readonly ErrataEvent[]): FoldedLedger {
     const record = records.get(event.id);
     if (!record) throw new Error(`Unknown Errata id in ledger: ${event.id}`);
     if (event.kind === "dropped") { records.set(event.id, { ...record, status: "dropped" }); continue; }
+    if (event.kind === "eval-linked") {
+      const { check, cwd, rejectedFixture, fixedFixture, at } = event;
+      records.set(event.id, { ...record, evalLink: { check, cwd, rejectedFixture, fixedFixture, linkedAt: at } });
+      continue;
+    }
+    if (event.kind === "closed") {
+      records.set(event.id, { ...record, status: "closed", closedAt: event.at, ...(event.verification === undefined ? {} : { verification: event.verification }) });
+      continue;
+    }
     if (record.clusterId !== undefined) throw new Error(`Errata already clustered: ${event.id}`);
     records.set(event.id, { ...record, clusterId: event.clusterId });
     const cluster = clusters.get(event.clusterId) ?? { id: event.clusterId, key: event.key, memberIds: [], createdAt: event.at };
@@ -282,6 +325,122 @@ export async function dropErrata(somaHome: string, id: string): Promise<void> {
     if (!record) throw new Error(`Unknown Errata id: ${id}`);
     if (record.status === "dropped") return;
     await writeEvent(somaHome, { kind: "dropped", id, at: new Date().toISOString() });
+  });
+}
+
+/**
+ * "Rejected after passing" (ISC-9): a check passed the delivered output and the
+ * principal rejected it anyway. Such an Errata closes only on a linked eval check.
+ */
+export function isRejectedAfterPassing(record: Pick<ErrataRecord, "passedBy">): boolean {
+  return record.passedBy !== null;
+}
+
+export interface ErrataEvalLinkInput {
+  check: string;
+  rejectedFixture: string;
+  fixedFixture: string;
+  /** The directory the check runs in and relative fixtures resolve against. */
+  cwd: string;
+}
+
+async function fixtureDigest(path: string): Promise<string> {
+  let bytes: Buffer;
+  try { bytes = await readFile(path); }
+  catch (error) {
+    throw new Error(`Cannot read Errata fixture: ${path}`, { cause: error });
+  }
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+/** Link the eval check that defends an Errata's fix; a later link replaces it until the record closes. */
+export async function linkErrataEval(somaHome: string, id: string, input: ErrataEvalLinkInput): Promise<ErrataEvalLink> {
+  if (!input.check.trim()) throw new Error("Errata eval check must be a non-empty command.");
+  if (!isAbsolute(input.cwd)) throw new Error("Errata eval cwd must be absolute.");
+  const rejectedFixture = resolve(input.cwd, input.rejectedFixture);
+  const fixedFixture = resolve(input.cwd, input.fixedFixture);
+  if (rejectedFixture === fixedFixture) throw new Error("Errata rejected and fixed fixtures must differ.");
+  // Fail at link time on a fixture the close could not read.
+  await Promise.all([fixtureDigest(rejectedFixture), fixtureDigest(fixedFixture)]);
+  return withLedgerLock(somaHome, async () => {
+    const record = foldEvents(await readEvents(somaHome)).find((record) => record.id === id);
+    if (!record) throw new Error(`Unknown Errata id: ${id}`);
+    if (record.status !== "active") throw new Error(`Errata ${id} is ${record.status}; only an active Errata takes an eval link.`);
+    const at = new Date().toISOString();
+    await writeEvent(somaHome, { kind: "eval-linked", id, check: input.check, cwd: input.cwd, rejectedFixture, fixedFixture, at });
+    return { check: input.check, cwd: input.cwd, rejectedFixture, fixedFixture, linkedAt: at };
+  });
+}
+
+export interface ErrataCloseDeps {
+  runCommand?: (request: CommandRequest) => Promise<CommandOutcome>;
+  /** Seconds each of the two check runs may take. */
+  timeoutSec?: number;
+  env?: Readonly<Record<string, string | undefined>>;
+}
+
+export const ERRATA_CHECK_TIMEOUT_SEC = 300;
+
+export type ErrataCloseResult = { id: string; status: "closed"; verification?: ErrataCloseVerification } | { id: string; status: "already-closed" };
+
+function sameLink(left: ErrataEvalLink | undefined, right: ErrataEvalLink | undefined): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+async function runLinkedCheck(link: ErrataEvalLink, fixture: string, deps: ErrataCloseDeps): Promise<number> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(deps.env ?? process.env)) if (value !== undefined) env[key] = value;
+  env.SOMA_ERRATA_FIXTURE = fixture;
+  const outcome = await (deps.runCommand ?? runCommand)({
+    shell: link.check, cwd: link.cwd, env, timeoutSec: deps.timeoutSec ?? ERRATA_CHECK_TIMEOUT_SEC,
+  });
+  if (outcome.timedOut || outcome.exitCode === null) {
+    throw new Error(`Errata eval check did not finish on ${fixture}; a timeout is neither a fail nor a pass.`);
+  }
+  return outcome.exitCode;
+}
+
+/**
+ * Close an Errata. A "rejected after passing" Errata (ISC-9) closes only when its
+ * linked check fails on the rejected fixture and passes on the fixed one; the
+ * close records a digest of what ran. Any other Errata closes directly, and runs
+ * its check the same way when one is linked. The checks run outside the ledger
+ * lock; the close is refused if the link changed meanwhile.
+ */
+export async function closeErrata(somaHome: string, id: string, deps: ErrataCloseDeps = {}): Promise<ErrataCloseResult> {
+  const record = (await readErrata(somaHome, { all: true })).find((record) => record.id === id);
+  if (!record) throw new Error(`Unknown Errata id: ${id}`);
+  if (record.status === "closed") return { id, status: "already-closed" };
+  if (record.status === "dropped") throw new Error(`Errata ${id} is dropped; a dropped Errata does not close.`);
+  const link = record.evalLink;
+  if (link === undefined && isRejectedAfterPassing(record)) {
+    throw new Error(`Errata ${id} was rejected after passing; link an eval check first: soma errata link-eval ${id} --check <command> --rejected-fixture <path> --fixed-fixture <path>`);
+  }
+  let verification: ErrataCloseVerification | undefined;
+  if (link !== undefined) {
+    const [rejectedHash, fixedHash] = await Promise.all([fixtureDigest(link.rejectedFixture), fixtureDigest(link.fixedFixture)]);
+    const rejectedExitCode = await runLinkedCheck(link, link.rejectedFixture, deps);
+    if (rejectedExitCode === 0) throw new Error(`Errata ${id} stays open: the linked check passed on the rejected fixture, so it does not catch the miss.`);
+    const fixedExitCode = await runLinkedCheck(link, link.fixedFixture, deps);
+    if (fixedExitCode !== 0) throw new Error(`Errata ${id} stays open: the linked check failed on the fixed fixture (exit ${fixedExitCode}).`);
+    // A fixture edited while its check ran would make the digest describe bytes that never ran.
+    if (await fixtureDigest(link.rejectedFixture) !== rejectedHash || await fixtureDigest(link.fixedFixture) !== fixedHash) {
+      throw new Error(`Errata ${id} stays open: a fixture changed while the check ran.`);
+    }
+    const digest = createHash("sha256").update(JSON.stringify({
+      check: link.check, cwd: link.cwd,
+      rejected: { path: link.rejectedFixture, sha256: rejectedHash, exitCode: rejectedExitCode },
+      fixed: { path: link.fixedFixture, sha256: fixedHash, exitCode: fixedExitCode },
+    })).digest("hex");
+    verification = { digest, rejectedExitCode, fixedExitCode };
+  }
+  return withLedgerLock(somaHome, async () => {
+    const current = foldEvents(await readEvents(somaHome)).find((record) => record.id === id);
+    if (current?.status === "closed") return { id, status: "already-closed" as const };
+    if (current?.status !== "active") throw new Error(`Errata ${id} is no longer active.`);
+    if (!sameLink(current.evalLink, link)) throw new Error(`Errata ${id} eval link changed while its check ran; close again.`);
+    await writeEvent(somaHome, { kind: "closed", id, at: new Date().toISOString(), ...(verification === undefined ? {} : { verification }) });
+    return { id, status: "closed" as const, ...(verification === undefined ? {} : { verification }) };
   });
 }
 
@@ -680,7 +839,8 @@ function indexErrataLanded(events: readonly ErrataEvent[], feedbackEvents: reado
   }
   const complaints = new Map<string, number[]>();
   for (const record of ledger.records) {
-    if (record.status !== "active" || record.clusterId === undefined) continue;
+    // A closed Errata was still a complaint in its window; only a veto removes it.
+    if (record.status === "dropped" || record.clusterId === undefined) continue;
     const cluster = clusters.get(record.clusterId);
     if (cluster === undefined) continue;
     const key = landedKey(cluster.key);

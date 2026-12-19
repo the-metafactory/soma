@@ -235,3 +235,38 @@ test("no active goal renders no Goals heading", () => {
   const core = renderAssistantCore(withGoals([record("G5", "draft")]));
   expect(core).not.toMatch(/^Goals:$/m);
 });
+
+// ISC-8: a directly added goal names how it is measured, what moves it and its first move.
+test("addGoalRecord refuses a direct add missing Sensor, Mechanism or First move, naming each", async () => {
+  const { addGoalRecord } = await import("../src/goal-records");
+  const dir = await mkdtemp(join(tmpdir(), "soma-goal-add-"));
+  homes.push(dir);
+  const complete = { wording: "w", supports: ["M1"], sensor: "s", mechanism: "m", firstMove: "f" };
+  for (const [key, label] of [["sensor", "Sensor"], ["mechanism", "Mechanism"], ["firstMove", "First move"]] as const) {
+    await expect(addGoalRecord(dir, { ...complete, [key]: undefined })).rejects.toThrow(`Missing ${label} (`);
+    await expect(addGoalRecord(dir, { ...complete, [key]: "  " })).rejects.toThrow(`Missing ${label} (`);
+  }
+  await expect(addGoalRecord(dir, { wording: "w", supports: [] })).rejects.toThrow(
+    "Missing Sensor (--sensor), Mechanism (--mechanism), First move (--first-move)",
+  );
+});
+
+test("addGoalRecord stores mechanism and first_move in frontmatter and both readers return them", async () => {
+  const { addGoalRecord, listGoalRecords, loadGoalRecords } = await import("../src/goal-records");
+  const dir = await mkdtemp(join(tmpdir(), "soma-goal-add-"));
+  homes.push(dir);
+  const mechanism = "weekly: draft # then publish";
+  const id = await addGoalRecord(dir, { wording: "w", supports: ["M1"], sensor: "s", mechanism, firstMove: "pick a topic" });
+  const content = await Bun.file(join(dir, `${id}.md`)).text();
+  expect(content).toContain(`mechanism: ${JSON.stringify(mechanism)}\nfirst_move: "pick a topic"\n`);
+  expect((await loadGoalRecords(dir, ["M1 — x"])).goals[0]).toMatchObject({ id, mechanism, firstMove: "pick a topic" });
+  expect((await listGoalRecords(dir))[0]).toMatchObject({ id, mechanism, firstMove: "pick a topic" });
+});
+
+test("a goal file written before ISC-8, without mechanism or first_move, still loads", async () => {
+  const { goals, warnings } = await load({ "G5.md": goal("id: G5\nstatus: draft\nsupports: [M1]") });
+  expect(warnings).toEqual([]);
+  expect(goals).toHaveLength(1);
+  expect(goals[0]).not.toHaveProperty("mechanism");
+  expect(goals[0]).not.toHaveProperty("firstMove");
+});
