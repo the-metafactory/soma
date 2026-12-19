@@ -61,8 +61,9 @@ export function readJsonSourceItems(path: string): GoalSourceItem[] {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
-  } catch {
-    throw new Error("source is not valid JSON");
+  } catch (error) {
+    // Only the structural message reaches output; the cause stays for debugging.
+    throw new Error("source is not valid JSON", { cause: error });
   }
   if (!Array.isArray(raw)) throw new Error("source is not a JSON array");
   return raw.map((item: unknown) => {
