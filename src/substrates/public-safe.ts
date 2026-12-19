@@ -1,6 +1,6 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseDocument } from "yaml";
 import { isEnoent } from "../core";
 import { bundledSkillNames, readBundledSkill } from "./bundled-skill-source";
@@ -51,6 +51,12 @@ const WITHHELD_GOAL_WORDING = "Goal served by the active VSA; its wording stays 
 
 /** Shortest single-value marker; shorter values collide with ordinary words. */
 const MIN_MARKER_LENGTH = 3;
+/**
+ * Shortest identity name that counts as a marker. A name or preferred name is
+ * often two letters (`JC`, `Li`); the whole-token, case-sensitive match keeps
+ * it from hitting longer words.
+ */
+const MIN_NAME_MARKER_LENGTH = 2;
 /** Shortest line of a multi-line private body that counts as a marker; shorter lines are headings and list stubs. */
 const MIN_LINE_MARKER_LENGTH = 16;
 
@@ -144,7 +150,8 @@ function optional<T>(read: () => T): T | undefined {
 
 function isWithin(root: string, path: string): boolean {
   const rel = relative(root, path);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  // `..cache` is a child directory; only a `..` segment leaves the root.
+  return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
 function isOfficialPackRoot(root: string): boolean {
@@ -347,8 +354,9 @@ export function publicSafePrivateMarkers(input: ProjectionInput, context: Public
 
   pushMarkers(markers, "Soma home path", [resolve(context.somaHome)]);
   pushMarkers(markers, "home directory path", machineHomes(context));
-  pushMarkers(markers, "assistant identity", named([assistant.name, assistant.displayName, assistant.voiceId]));
-  pushMarkers(markers, "principal identity", named([principal.name, principal.preferredName]));
+  pushMarkers(markers, "assistant identity", named([assistant.name, assistant.displayName]), MIN_NAME_MARKER_LENGTH);
+  pushMarkers(markers, "assistant identity", named([assistant.voiceId]));
+  pushMarkers(markers, "principal identity", named([principal.name, principal.preferredName]), MIN_NAME_MARKER_LENGTH);
   pushMarkers(markers, "principal profile", profileValues(principal.profile));
   pushMarkers(markers, "purpose mission", [purpose.mission, ...purpose.missions]);
   pushMarkers(markers, "purpose principle", purpose.principles);

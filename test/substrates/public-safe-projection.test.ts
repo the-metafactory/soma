@@ -3,7 +3,7 @@ import { dirname, join, relative } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { runSomaCli } from "../../src/cli";
 import { INSTALL_SUBSTRATES, parseExportArgs, parseInstallArgs } from "../../src/cli/substrate-lifecycle";
-import { bootstrapSomaHome } from "../../src/flows/onboarding/index";
+import { bootstrapSomaHome, installSoma } from "../../src/flows/onboarding/index";
 import { loadSomaHome } from "../../src/home/index";
 import {
   PUBLIC_SAFE_SOMA_HOME,
@@ -240,6 +240,15 @@ describe("soma install --workspace --public-safe", () => {
     expect(parseInstallArgs(["install", "codex", "--workspace", "--public-safe"]).options.publicSafe).toBe(true);
     expect(parseExportArgs(["export", "codex", "--public-safe"]).options.publicSafe).toBe(true);
   });
+
+  test("a library install refuses publicSafe over the home install before writing anything", async () => {
+    await withTempHome(async (homeDir) => {
+      const refused = "publicSafe requires a workspace substrateHome";
+      await expect(installSoma("codex", { homeDir, publicSafe: true, ...STUB_RUNTIME })).rejects.toThrow(refused);
+      await expect(installSoma("codex", { homeDir, substrateHome: join(homeDir, ".codex"), publicSafe: true, workspace: true, ...STUB_RUNTIME })).rejects.toThrow(refused);
+      expect(await readdir(homeDir)).toEqual([]);
+    });
+  });
 });
 
 function refusal(files: readonly BundleFile[], markers: Parameters<typeof assertPublicSafeProjection>[1]): PublicSafeProjectionError {
@@ -274,6 +283,27 @@ describe("public-safe guard", () => {
       // A longer word that only contains the marker is not a hit.
       expect(() => {
         assertPublicSafeProjection([{ path: "rules/ok.md", content: `${CANARY.principal}son` }], markers);
+      }).not.toThrow();
+    });
+  });
+
+  test("a two-letter principal or assistant name is still a marker", async () => {
+    await withTempHome(async (homeDir) => {
+      const somaHome = await seedCanaryHome(homeDir);
+      const input = await loadSomaHome(somaHome);
+      const shortNames = {
+        ...input,
+        profile: {
+          ...input.profile,
+          principal: { ...input.profile.principal, preferredName: "JC" },
+          assistant: { ...input.profile.assistant, displayName: "Li" },
+        },
+      };
+      const markers = publicSafePrivateMarkers(shortNames, { somaHome, homeDir });
+      expect(refusal([{ path: "rules/leak.md", content: "Address me as JC." }], markers).message).toContain("principal identity");
+      expect(refusal([{ path: "rules/leak.md", content: "Ask Li before publishing" }], markers).message).toContain("assistant identity");
+      expect(() => {
+        assertPublicSafeProjection([{ path: "rules/ok.md", content: "JCB and Lint and jc" }], markers);
       }).not.toThrow();
     });
   });
@@ -356,6 +386,8 @@ describe("public-safe guard", () => {
       expect(kept(await writeOfficialPack(packs, "soma-personal", "notes", "x", "Somebody Else"))).toBe(false);
       expect(kept(await writeOfficialPack(packs, "my-pack", "notes", "x"))).toBe(false);
       expect(kept(await writeOfficialPack(root, "soma-home", "inside-home", "x"))).toBe(false);
+      // `..cache` is a child of the home, not a way out of it.
+      expect(kept(await writeOfficialPack(join(somaHome, "..cache"), "soma-example", "notes", "x"))).toBe(false);
       await writeFileAt(join(somaHome, "skills", "soma-notes", "SKILL.md"), "---\nname: soma-notes\n---\n");
       expect(kept(homeSkill("soma-notes"))).toBe(false);
     });

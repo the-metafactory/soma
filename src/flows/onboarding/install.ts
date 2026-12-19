@@ -174,6 +174,15 @@ export async function installSoma(
 ): Promise<SomaInstallResult> {
   const execution = new SomaInstallExecution(substrate);
   const spec = installSpecFor(substrate);
+  // A public-safe projection targets a workspace, named by `substrateHome` (the
+  // CLI's `--workspace` sets it). Over the default home it would replace the
+  // principal's own install with the scrubbed one. Checked before any write.
+  if (options.publicSafe === true) {
+    const homeInstall = resolve(options.homeDir ?? homedir(), spec.defaultHome);
+    if (options.substrateHome === undefined || resolve(options.substrateHome) === homeInstall) {
+      throw new Error("publicSafe requires a workspace substrateHome: a public-safe projection never replaces the home install.");
+    }
+  }
   // soma#73 pre-flight: every soma substrate hook now runs under Bun
   // (#!/usr/bin/env bun shebang). The adopter rejects loud + early
   // when bun is missing rather than producing a half-broken install
