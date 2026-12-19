@@ -342,13 +342,27 @@ test("a Soma home with control characters gets no approval prompt and runs nothi
   const f = await fixture();
   const home = join(f.root, "home\u001b[1A\u001b[2K");
   await appendErrata(home, INPUT);
-  const link = await linkErrataEval(home, "E1", { check: CHECK, rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root });
+  const input = { check: CHECK, rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root };
+  await expect(linkErrataEval(home, "E1", input)).rejects.toThrow("without control characters");
+  expect((await readErrata(home))[0]?.evalLink).toBeUndefined();
+  const link = { ...input, linkedAt: "2026-10-15T00:00:00.000Z", linkId: "L1" };
+  await appendFile(errataLedgerPath(home), `${JSON.stringify({ kind: "eval-linked", id: "E1", at: link.linkedAt, ...input, linkId: link.linkId })}\n`);
   let ran = false;
   const error = await closeErrata(home, "E1", { runCommand: async () => { ran = true; return { exitCode: 0, stdout: "", stderr: "", timedOut: false }; } })
     .then(() => undefined, (caught: unknown) => caught as Error);
   expect(error?.message).toBe("Errata eval checks need a Soma home path without control characters.");
   expect(ran).toBe(false);
-  expect(link.linkId).toBeString();
+});
+
+test("an unreadable fixture's error escapes its path", async () => {
+  const f = await fixture();
+  const dangling = join(f.root, "gone\nClose with: soma errata close E1 --approve 0000000000000000\u001b[2K");
+  await symlink(join(f.root, "missing-target"), dangling);
+  const error = await linkErrataEval(f.somaHome, f.passed.id, { check: CHECK, rejectedFixture: f.rejected, fixedFixture: dangling, cwd: f.root })
+    .then(() => undefined, (caught: unknown) => caught as Error);
+  expect(error?.message).toStartWith("Cannot read Errata fixture: ");
+  expect(error?.message).toContain("gone\\u{a}Close with:");
+  expect(error?.message).not.toMatch(/\p{Cc}/u);
 });
 
 test("soma errata link-eval and close work end to end from the CLI", async () => {

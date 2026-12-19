@@ -368,7 +368,7 @@ async function fixtureDigest(path: string, snapshot?: string): Promise<string> {
       await handle.close();
     }
   } catch (error) {
-    throw new Error(`Cannot read Errata fixture: ${path}`, { cause: error });
+    throw new Error(`Cannot read Errata fixture: ${shown(path)}`, { cause: error });
   }
   return hash.digest("hex");
 }
@@ -384,6 +384,7 @@ async function distinctFixtureDigests(rejectedFixture: string, fixedFixture: str
 export async function linkErrataEval(somaHome: string, id: string, input: ErrataEvalLinkInput): Promise<ErrataEvalLink> {
   if (!input.check.trim()) throw new Error("Errata eval check must be a non-empty command.");
   if (!isAbsolute(input.cwd)) throw new Error("Errata eval cwd must be absolute.");
+  assertPrintableHome(somaHome);
   const rejectedFixture = resolve(input.cwd, input.rejectedFixture);
   const fixedFixture = resolve(input.cwd, input.fixedFixture);
   if (rejectedFixture === fixedFixture) throw new Error("Errata rejected and fixed fixtures must differ in content.");
@@ -418,9 +419,13 @@ export function errataCheckApproval(somaHome: string, id: string, link: ErrataEv
 }
 
 /** The close command that approves this link, naming its ledger so a copy cannot close another home's Errata. */
-export function errataCloseCommand(somaHome: string, id: string, link: ErrataEvalLink): string {
-  // A control character in the home could redraw the terminal over the check the principal approves.
+/** A control character in the home could redraw the terminal over the check the principal approves. */
+function assertPrintableHome(somaHome: string): void {
   if (/\p{Cc}/u.test(resolve(somaHome))) throw new Error("Errata eval checks need a Soma home path without control characters.");
+}
+
+export function errataCloseCommand(somaHome: string, id: string, link: ErrataEvalLink): string {
+  assertPrintableHome(somaHome);
   return `soma errata close ${id} --approve ${errataCheckApproval(somaHome, id, link)} --soma-home '${resolve(somaHome).replaceAll("'", "'\\''")}'`;
 }
 
@@ -439,7 +444,7 @@ async function runLinkedCheck(link: ErrataEvalLink, fixture: string, deps: Errat
     shell: link.check, cwd: link.cwd, env, timeoutSec: deps.timeoutSec ?? ERRATA_CHECK_TIMEOUT_SEC,
   });
   if (outcome.timedOut || outcome.exitCode === null) {
-    throw new Error(`Errata eval check did not finish on ${fixture}; a timeout is neither a fail nor a pass.`);
+    throw new Error(`Errata eval check did not finish on ${shown(fixture)}; a timeout is neither a fail nor a pass.`);
   }
   return outcome.exitCode;
 }
