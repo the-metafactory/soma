@@ -514,6 +514,10 @@ function withAssignmentsExpanded(command) {
   }
   return expanded;
 }
+var REMOTE_SSH_COMMAND = /(?<=^|[;\n]|&&)([ \t]*ssh(?:[ \t]+-[46AaCfGgKkMNnqsTtVvXxYy]+|[ \t]+-[BbcDEeFIiJLlmOopQRSWw][ \t]*[^\s'"]+)*[ \t]+[^\s'"|;&<>-][^\s'"|;&<>]*[ \t]+)'[^']*'(?=(?:[ \t]+[12]?>(?:&[12]|[ \t]*\/dev\/null))*[ \t]*(?:$|[;\n]|&&|\|\|))/gu;
+function withRemoteCommandsHidden(command) {
+  return command.replace(REMOTE_SSH_COMMAND, (_match, head) => `${head}'remote-command'`);
+}
 var SED_ADDRESS = String.raw`(?:\d+|\$|\/(?:[^\/\\\n]|\\[^\n])*\/)`;
 var SED_PRINT_COMMAND = new RegExp(`^\\s*(?:${SED_ADDRESS}(?:,${SED_ADDRESS})?)?\\s*[pdq=]\\s*$`, "u");
 function isPrintOnlySed(args) {
@@ -938,7 +942,7 @@ function createShellPolicyExtractor(descriptor) {
     return targets;
   }
   return function extractShellTarget(config, context) {
-    const command = withAssignmentsExpanded(context.command);
+    const command = withRemoteCommandsHidden(withAssignmentsExpanded(context.command));
     const literal = isLiteralShellCommand(command);
     const tokens = tokenizeShellCommand(command, literal);
     const readersTrusted = literal && !tokens.some((token) => /^GIT_\w*=/u.test(token)) && keepsOutput(config, tokens, context.cwd);

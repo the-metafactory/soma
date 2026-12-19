@@ -797,6 +797,18 @@ function withAssignmentsExpanded(command: string): string {
   return expanded;
 }
 
+/**
+ * An `ssh` command with its remote command in single quotes, not fed by a pipe
+ * or a redirect: `ssh -o BatchMode=yes host 'ls ~/x'`. The quoted text runs on
+ * the other host, so its paths name nothing here. Options stay in the text and
+ * are checked like any other argument.
+ */
+const REMOTE_SSH_COMMAND = /(?<=^|[;\n]|&&)([ \t]*ssh(?:[ \t]+-[46AaCfGgKkMNnqsTtVvXxYy]+|[ \t]+-[BbcDEeFIiJLlmOopQRSWw][ \t]*[^\s'"]+)*[ \t]+[^\s'"|;&<>-][^\s'"|;&<>]*[ \t]+)'[^']*'(?=(?:[ \t]+[12]?>(?:&[12]|[ \t]*\/dev\/null))*[ \t]*(?:$|[;\n]|&&|\|\|))/gu;
+
+function withRemoteCommandsHidden(command: string): string {
+  return command.replace(REMOTE_SSH_COMMAND, (_match, head: string) => `${head}'remote-command'`);
+}
+
 /** Where a `sed` script may act: a line number, the last line, or a pattern. */
 const SED_ADDRESS = String.raw`(?:\d+|\$|\/(?:[^\/\\\n]|\\[^\n])*\/)`;
 const SED_PRINT_COMMAND = new RegExp(`^\\s*(?:${SED_ADDRESS}(?:,${SED_ADDRESS})?)?\\s*[pdq=]\\s*$`, "u");
@@ -1401,7 +1413,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
   }
 
   return function extractShellTarget(config: ShellPolicyTargetConfig, context: ShellPolicyCommandContext): SomaPolicyBatchTarget[] {
-    const command = withAssignmentsExpanded(context.command);
+    const command = withRemoteCommandsHidden(withAssignmentsExpanded(context.command));
     const literal = isLiteralShellCommand(command);
     const tokens = tokenizeShellCommand(command, literal);
     // A `GIT_*` variable can name a program that git runs.
