@@ -5,13 +5,9 @@ import { readAlgorithmRunById, writeAlgorithmRun } from "../../algorithm/algorit
 import { appendAlgorithmProvenance } from "../../algorithm/algorithm-provenance";
 import { appendSomaMemoryEvent } from "../../events/index";
 import { createPaths } from "../../core/index";
-import {
-  noteIdSlugSegment,
-  toNoteIdSlug,
-  writeMemoryNote,
-  SOMA_MEMORY_BACKFILL_TYPE_MAP,
-  type WritableNoteType,
-} from "../../memory/index";
+import { noteIdSlugSegment, toNoteIdSlug } from "../../memory/memory-note";
+import { writeMemoryNote } from "../../memory/memory-write";
+import { SOMA_MEMORY_BACKFILL_TYPE_MAP, type WritableNoteType } from "../../memory/types";
 import { getCriteria, getGoal } from "../../vsa/index";
 import { SOMA_MEMORY_PROMOTION_STORE_DIRS } from "../../core/index";
 import type { SubstrateId } from "../../core/types";

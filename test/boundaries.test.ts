@@ -574,11 +574,26 @@ describe("component boundaries on the repository", () => {
   }, { timeout: 30_000 });
 
 
-  test("another component may import memory's runtime and types entries, but no memory internal", async () => {
+  test("memory's category leaf reaches no other memory module", () => {
+    const report = checkBoundaries({ root: repoRoot });
+    expect([...reachableFrom(report, "src/memory/memory-readmes.ts")]).toEqual(["src/memory/memory-readmes.ts"]);
+  });
+
+  test("another component may import memory's public entries, but no memory internal", async () => {
+    const publicEntries = new Set<string>(components.memory.publicEntries);
+    expect(publicEntries).toEqual(new Set([
+      "src/memory/index.ts",
+      "src/memory/types.ts",
+      "src/memory/memory-readmes.ts",
+      "src/memory/memory-note.ts",
+      "src/memory/memory-episodic.ts",
+      "src/memory/memory-index.ts",
+      "src/memory/memory-write.ts",
+    ]));
     await withRepoFixture("soma-boundaries-memory-", async (root) => {
       const importer = join(root, "src/cli/memory-entry-fixture.ts");
       const internals = (await readdir(join(root, "src/memory")))
-        .filter((name) => name.endsWith(".ts") && name !== "index.ts" && name !== "types.ts" && name !== "vsa-project.ts");
+        .filter((name) => name.endsWith(".ts") && !publicEntries.has(`src/memory/${name}`) && name !== "vsa-project.ts");
       expect(internals.length).toBeGreaterThan(0);
       await writeFile(importer, internals.map((name) => `import "../memory/${name.slice(0, -3)}";\n`).join(""));
       const internal = checkBoundaries({ root, updateBaseline: true });
@@ -593,10 +608,7 @@ describe("component boundaries on the repository", () => {
         }));
       }
 
-      await writeFile(importer, [
-        'import { parseMemoryNote } from "../memory/index";',
-        'import { SOMA_MEMORY_NOTE_TYPES, type SomaMemoryNote } from "../memory/types";',
-      ].join("\n"));
+      await writeFile(importer, [...publicEntries].map((entry) => `import "../memory/${entry.slice("src/memory/".length, -3)}";`).join("\n"));
       const publicEntry = checkBoundaries({ root, updateBaseline: true });
       if (!publicEntry.ok) throw new Error(formatReport(publicEntry));
       expect(publicEntry.ok).toBe(true);
