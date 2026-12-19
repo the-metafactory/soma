@@ -1,5 +1,5 @@
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { dirname, join, relative } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { runSomaCli } from "../../src/cli";
 import { INSTALL_SUBSTRATES, parseExportArgs, parseInstallArgs } from "../../src/cli/substrate-lifecycle";
@@ -18,8 +18,9 @@ import { buildSubstrateHomeProjection, installBundledSkillsIntoHome } from "../.
 import { STUB_RUNTIME } from "../fixtures/stub-runtime";
 import { withTempHome } from "../fixtures/temp-home";
 
-// One canary per compartment the plan names. Each is a token no public text
-// contains, so a hit anywhere in the output is a leak.
+// One canary per compartment the plan names, plus each way a private skill
+// file could slip in. Each is a token no public text contains, so a hit
+// anywhere in the output is a leak.
 const CANARY = {
   principal: "CanaryPrincipalQuokka",
   principalProfile: "CanaryProfileWombat",
@@ -33,15 +34,26 @@ const CANARY = {
   relationship: "CanaryRelationshipCassowary",
   memoryIndex: "CanaryMemoryIndexPossum",
   privateSkill: "CanaryPrivateSkillTaipan",
+  prefixedSkill: "CanaryPrefixedSkillBandicoot",
   localOverlay: "CanaryLocalOverlayGalah",
+  multiExtensionOverlay: "CanaryOverlayBackupLyrebird",
 } as const;
 
 const PUBLIC_SKILL_TEXT = "PublicSkillBodyMarker";
 const OFFICIAL_SKILL_TEXT = "OfficialPackSkillMarker";
 
+interface BundleFile {
+  path: string;
+  content: string;
+}
+
+async function writeFileAt(path: string, content: string): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, content, "utf8");
+}
+
 async function writeHomeFile(somaHome: string, path: string, content: string): Promise<void> {
-  await mkdir(join(somaHome, path, ".."), { recursive: true });
-  await writeFile(join(somaHome, path), content, "utf8");
+  await writeFileAt(join(somaHome, path), content);
 }
 
 /** A Soma home with a canary in every private compartment, and one public skill of each kind. */
@@ -90,17 +102,23 @@ async function seedCanaryHome(homeDir: string): Promise<string> {
     "skills/private-notes/SKILL.md",
     `---\nname: private-notes\ndescription: ${CANARY.privateSkill}\n---\n\n# Private\n\n${CANARY.privateSkill}\n`,
   );
+  // A principal-authored skill that only borrows the official prefix.
+  await writeHomeFile(
+    somaHome,
+    "skills/soma-private-notes/SKILL.md",
+    `---\nname: soma-private-notes\ndescription: Mine.\n---\n\n# Mine\n\n${CANARY.prefixedSkill}\n`,
+  );
   await writeHomeFile(
     somaHome,
     "skills/shared-tool/SKILL.md",
     `---\nname: shared-tool\ndescription: A shared tool.\nvisibility: public\n---\n\n# Shared\n\n${PUBLIC_SKILL_TEXT}\n`,
   );
-  await writeHomeFile(
-    somaHome,
-    "skills/soma-example/SKILL.md",
-    `---\nname: soma-example\ndescription: An official pack skill.\n---\n\n# Example\n\n${OFFICIAL_SKILL_TEXT}\n`,
-  );
+  // An official pack skill reaches the home the way arc installs it: a symlink into the pack checkout.
+  const packSkill = join(homeDir, "packs", "soma-example-pack", "skills", "pack-tool");
+  await writeFileAt(join(packSkill, "SKILL.md"), `---\nname: pack-tool\ndescription: An official pack skill.\n---\n\n# Pack\n\n${OFFICIAL_SKILL_TEXT}\n`);
+  await symlink(packSkill, join(somaHome, "skills", "pack-tool"));
   await writeHomeFile(somaHome, "skills/the-algorithm/references/principles.local.md", `# Local\n\n${CANARY.localOverlay}\n`);
+  await writeHomeFile(somaHome, "skills/the-algorithm/references/notes.local.backup.md", `# Local\n\n${CANARY.multiExtensionOverlay}\n`);
   return somaHome;
 }
 
@@ -108,8 +126,16 @@ function canaryHits(text: string): string[] {
   return Object.entries(CANARY).filter(([, value]) => text.includes(value)).map(([key]) => key);
 }
 
-async function walkFiles(root: string): Promise<{ path: string; content: string }[]> {
-  const out: { path: string; content: string }[] = [];
+/** The one privacy check every output mode must pass: no canary and no home path, in any path or byte. */
+function expectPublicBundle(files: readonly BundleFile[], homeDir: string): void {
+  expect(files.length).toBeGreaterThan(0);
+  const all = files.map((file) => `${file.path}\n${file.content}`).join("\n");
+  expect(canaryHits(all)).toEqual([]);
+  expect(all).not.toContain(homeDir);
+}
+
+async function walkFiles(root: string): Promise<BundleFile[]> {
+  const out: BundleFile[] = [];
   async function recurse(dir: string): Promise<void> {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
       const abs = join(dir, entry.name);
@@ -125,7 +151,7 @@ describe("soma export --public-safe", () => {
   for (const substrate of INSTALL_SUBSTRATES) {
     test(`${substrate} bundle carries no private canary and no home path`, async () => {
       await withTempHome(async (homeDir) => {
-        const somaHome = await seedCanaryHome(homeDir);
+        await seedCanaryHome(homeDir);
 
         // Control: without the flag the same home does reach the bundle, so the
         // zero below is the scrubber's work, not an empty fixture.
@@ -133,12 +159,7 @@ describe("soma export --public-safe", () => {
         expect(canaryHits(plain).length).toBeGreaterThan(0);
 
         const output = await runSomaCli(["export", substrate, "--public-safe", "--home-dir", homeDir]);
-        const bundle = JSON.parse(output) as { path: string; content: string }[];
-        expect(bundle.length).toBeGreaterThan(0);
-        const all = bundle.map((file) => `${file.path}\n${file.content}`).join("\n");
-        expect(canaryHits(all)).toEqual([]);
-        expect(all).not.toContain(somaHome);
-        expect(all).not.toContain(homeDir);
+        expectPublicBundle(JSON.parse(output) as BundleFile[], homeDir);
       });
     });
   }
@@ -149,7 +170,7 @@ describe("soma export --public-safe", () => {
       await writeHomeFile(somaHome, "policy/behavior.md", "# Behavior\n\n## Verification\n\n- Probe before claiming done.\n");
       // codex projects skill files itself; claude-code takes skills through its
       // loader links, which a public-safe install does not create.
-      const bundle = JSON.parse(await runSomaCli(["export", "codex", "--public-safe", "--home-dir", homeDir])) as { path: string; content: string }[];
+      const bundle = JSON.parse(await runSomaCli(["export", "codex", "--public-safe", "--home-dir", homeDir])) as BundleFile[];
       const all = bundle.map((file) => file.content).join("\n");
       const paths = bundle.map((file) => file.path);
 
@@ -171,9 +192,7 @@ describe("soma export --public-safe", () => {
       const out = join(homeDir, "public-bundle");
       const output = await runSomaCli(["export", "codex", "--public-safe", "--out", out, "--home-dir", homeDir]);
       expect(output).toContain("Soma export applied");
-      const written = await walkFiles(out);
-      expect(written.length).toBeGreaterThan(0);
-      expect(canaryHits(written.map((file) => file.content).join("\n"))).toEqual([]);
+      expectPublicBundle(await walkFiles(out), homeDir);
     });
   });
 });
@@ -190,11 +209,7 @@ describe("soma install --workspace --public-safe", () => {
           STUB_RUNTIME,
         );
         expect(output).toContain("Soma install applied");
-        const written = await walkFiles(workspace);
-        expect(written.length).toBeGreaterThan(0);
-        const all = written.map((file) => `${file.path}\n${file.content}`).join("\n");
-        expect(canaryHits(all)).toEqual([]);
-        expect(all).not.toContain(homeDir);
+        expectPublicBundle(await walkFiles(workspace), homeDir);
       });
     });
   }
@@ -208,37 +223,58 @@ describe("soma install --workspace --public-safe", () => {
   });
 });
 
+function refusal(files: readonly BundleFile[], markers: Parameters<typeof assertPublicSafeProjection>[1]): PublicSafeProjectionError {
+  try {
+    assertPublicSafeProjection(files, markers);
+  } catch (error) {
+    if (error instanceof PublicSafeProjectionError) return error;
+    throw error;
+  }
+  throw new Error("expected the projection to be refused");
+}
+
 describe("public-safe guard", () => {
   test("fails closed before writing when a private marker survives the scrub", async () => {
     await withTempHome(async (homeDir) => {
       const somaHome = await seedCanaryHome(homeDir);
-      const input = await loadSomaHome(somaHome);
-      const markers = publicSafePrivateMarkers(input, { somaHome, homeDir });
-      const leaked = [{ path: "rules/leak.md", content: `owner: ${CANARY.principal}\nhome: ${somaHome}/memory` }];
+      const markers = publicSafePrivateMarkers(await loadSomaHome(somaHome), { somaHome, homeDir });
+      const message = refusal([{ path: "rules/leak.md", content: `home: ${somaHome}/memory` }], markers).message;
 
-      let caught: unknown;
-      try {
-        assertPublicSafeProjection(leaked, markers);
-      } catch (error) {
-        caught = error;
-      }
-      expect(caught).toBeInstanceOf(PublicSafeProjectionError);
-      const message = (caught as Error).message;
       expect(message).toContain("rules/leak.md: Soma home path");
-      expect(message).toContain("rules/leak.md: principal identity");
-      // The refusal names the compartment, never the private value it caught.
+      expect(message).not.toContain(somaHome);
+    });
+  });
+
+  test("a name at the end of a sentence still matches", async () => {
+    await withTempHome(async (homeDir) => {
+      const somaHome = await seedCanaryHome(homeDir);
+      const markers = publicSafePrivateMarkers(await loadSomaHome(somaHome), { somaHome, homeDir });
+      for (const content of [`Ask ${CANARY.principal}.`, `(${CANARY.principal})`, `${CANARY.principal}-approved`]) {
+        expect(refusal([{ path: "rules/leak.md", content }], markers).message).toContain("rules/leak.md: principal identity");
+      }
+      // A longer word that only contains the marker is not a hit.
+      expect(() => {
+        assertPublicSafeProjection([{ path: "rules/ok.md", content: `${CANARY.principal}son` }], markers);
+      }).not.toThrow();
+    });
+  });
+
+  test("a path that carries the private value is reported redacted", async () => {
+    await withTempHome(async (homeDir) => {
+      const somaHome = await seedCanaryHome(homeDir);
+      const markers = publicSafePrivateMarkers(await loadSomaHome(somaHome), { somaHome, homeDir });
+      const message = refusal([{ path: `skills/${CANARY.principal}/SKILL.md`, content: "clean" }], markers).message;
+
+      expect(message).toContain("skills/<redacted>/SKILL.md: principal identity");
       expect(message).not.toContain(CANARY.principal);
     });
   });
 
-  test("a projection that forgets to scrub is refused, not written", async () => {
+  test("a projection that skips the scrub is refused, not written", async () => {
     await withTempHome(async (homeDir) => {
       const somaHome = await seedCanaryHome(homeDir);
       const input = await loadSomaHome(somaHome);
-      // An input that claims to be scrubbed but is not: the guard reads the
-      // markers from the original, so the adapter output still fails.
-      const unscrubbed: ProjectionInput = { ...input, publicSafe: true };
-      const bundle = buildSubstrateHomeProjection("codex", unscrubbed, { homeDir, somaHome }).bundle.files;
+      const bundle = buildSubstrateHomeProjection("codex", input, { homeDir, somaHome }).bundle.files;
       expect(() => {
         assertPublicSafeProjection(bundle, publicSafePrivateMarkers(input, { somaHome, homeDir }));
       }).toThrow(PublicSafeProjectionError);
@@ -261,7 +297,7 @@ describe("public-safe guard", () => {
     });
   });
 
-  test("a skill is public when it is official, repo-bundled or marked visibility: public", () => {
+  test("a skill is public by its own visibility, or by repo or pack provenance", () => {
     const skill = (name: string, frontmatter = "") => ({
       name,
       path: `/home/x/.soma/skills/${name}`,
@@ -269,10 +305,16 @@ describe("public-safe guard", () => {
       triggers: [],
       files: [{ path: "SKILL.md", content: `---\nname: ${name}\n${frontmatter}---\n` }],
     });
-    expect(isPublicSkill(skill("soma-pack-tool"))).toBe(true);
-    expect(isPublicSkill(skill("the-algorithm"), ["the-algorithm"])).toBe(true);
-    expect(isPublicSkill(skill("mine", "visibility: public\n"))).toBe(true);
-    expect(isPublicSkill(skill("mine", "visibility: private\n"))).toBe(false);
-    expect(isPublicSkill(skill("mine"))).toBe(false);
+    const intoPack = (path: string) => path.replace("/home/x/.soma/skills/", "/repos/soma-pstack/skills/");
+    const unresolved = () => undefined;
+
+    expect(isPublicSkill(skill("mine", "visibility: public\n"), [], unresolved)).toBe(true);
+    expect(isPublicSkill(skill("mine"), [], unresolved)).toBe(false);
+    expect(isPublicSkill(skill("the-algorithm"), ["the-algorithm"], unresolved)).toBe(true);
+    expect(isPublicSkill(skill("playbooks"), [], intoPack)).toBe(true);
+    // The prefix alone proves nothing, and an explicit private visibility beats provenance.
+    expect(isPublicSkill(skill("soma-notes"), [], unresolved)).toBe(false);
+    expect(isPublicSkill(skill("playbooks", "visibility: private\n"), [], intoPack)).toBe(false);
+    expect(isPublicSkill(skill("the-algorithm", "visibility: private\n"), ["the-algorithm"], unresolved)).toBe(false);
   });
 });

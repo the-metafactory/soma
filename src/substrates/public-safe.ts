@@ -1,5 +1,7 @@
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
+import { isEnoent } from "../core";
 import type { GoalRecord } from "../goal-records";
 import type { ProjectionInput, SomaMemoryLayout, SomaSkill, WorkingMethod } from "../home/types";
 
@@ -32,7 +34,7 @@ export const PUBLIC_SAFE_SOMA_REPO = "/opt/soma";
 /** The bun hook commands name in public-safe output: whichever `bun` the session's PATH resolves. */
 export const PUBLIC_SAFE_BUN = "bun";
 
-/** Directory prefix of the official Soma pack skills; these are public by construction. */
+/** Name prefix of the official Soma pack repositories (`soma-pstack`); their skills are public by construction. */
 export const OFFICIAL_SKILL_PREFIX = "soma-";
 
 /** Frontmatter `visibility:` value that opts a principal-authored skill in. */
@@ -73,6 +75,7 @@ export interface PublicSafeFinding {
 export class PublicSafeProjectionError extends Error {
   readonly findings: readonly PublicSafeFinding[];
 
+  /** Each finding's `path` is already redacted: a path that itself carried a marker is never printed. */
   constructor(findings: readonly PublicSafeFinding[]) {
     const lines = findings.map((finding) => `- ${finding.path}: ${finding.label}`);
     super(["Public-safe projection refused: private content reached the output.", ...lines].join("\n"));
@@ -94,21 +97,46 @@ function skillVisibility(skill: SomaSkill): string | undefined {
   return block === undefined ? undefined : VISIBILITY_KEY.exec(block)?.[1];
 }
 
-/** Official `soma-*` pack skills, repo-bundled skills, and skills marked `visibility: public`. */
-export function isPublicSkill(skill: SomaSkill, officialSkillNames: readonly string[] = []): boolean {
-  const dir = skillDirName(skill);
-  if (dir.startsWith(OFFICIAL_SKILL_PREFIX) || officialSkillNames.includes(dir)) return true;
-  return skillVisibility(skill) === PUBLIC_SKILL_VISIBILITY;
+/** A skill directory inside a checkout of an official `soma-*` pack: `<…>/soma-<pack>/skills/<skill>`. */
+const OFFICIAL_PACK_SKILL = new RegExp(String.raw`[\\/]${OFFICIAL_SKILL_PREFIX}[^\\/]+[\\/]skills[\\/][^\\/]+$`);
+
+/** Where a skill directory really lives; pack skills reach the Soma home as symlinks. */
+export function realSkillPath(path: string): string | undefined {
+  try {
+    return realpathSync(path);
+  } catch (error) {
+    if (isEnoent(error)) return undefined;
+    throw error;
+  }
 }
 
 /**
- * A `*.local.*` file or a `*-local/` directory is the principal's own overlay
- * on a shipped skill (`principles.local.md`, `capabilities.local.md`), so it is
- * private even inside a public skill.
+ * A skill is public when its own frontmatter says `visibility: public`, or,
+ * when it declares no visibility, when its provenance is official: a skill
+ * shipped in the Soma repository, or a directory that resolves into a `soma-*`
+ * pack checkout. An explicit `visibility:` other than `public` always wins, and
+ * a directory name alone proves nothing.
+ */
+export function isPublicSkill(
+  skill: SomaSkill,
+  officialSkillNames: readonly string[] = [],
+  resolveSkillPath: (path: string) => string | undefined = realSkillPath,
+): boolean {
+  const visibility = skillVisibility(skill);
+  if (visibility !== undefined) return visibility === PUBLIC_SKILL_VISIBILITY;
+  if (officialSkillNames.includes(skillDirName(skill))) return true;
+  const real = resolveSkillPath(skill.path);
+  return real !== undefined && OFFICIAL_PACK_SKILL.test(real);
+}
+
+/**
+ * A `*.local*` file or a `*-local/` / `*.local/` directory is the principal's
+ * own overlay on a shipped skill (`principles.local.md`,
+ * `capabilities.local.md`), so it is private even inside a public skill.
  */
 function isLocalOverlayFile(path: string): boolean {
   return path.split(/[\\/]/).some((segment, index, segments) =>
-    index === segments.length - 1 ? /\.local\.[^.]+$/.test(segment) : segment.endsWith("-local"));
+    /\.local(\.|$)/.test(segment) || (index < segments.length - 1 && segment.endsWith("-local")));
 }
 
 /** The machine-local homes: the one the caller names and the process's own. */
@@ -185,7 +213,7 @@ function neutralWorkingMethod(
 /**
  * Strip private Identity, Purpose and Memory content from a projection input.
  *
- * Kept: the behavioral policy, the communication contract, the working method,
+ * Kept: the behavioral policy, the communication contract (verbatim), the working method,
  * the active project VSA, and public skills ({@link isPublicSkill}). Replaced
  * with neutral values: the assistant and principal identities, the memory
  * layout, and this machine's home paths wherever kept text names them.
@@ -210,14 +238,14 @@ export function scrubProjectionInputForPublicSafe(input: ProjectionInput, contex
       purpose: { missions: [], principles: [], commitments: [], ...(goals.length === 0 ? {} : { goals }) },
       memory: neutralMemoryLayout(),
       skills,
-      ...(communication === undefined ? {} : { communication: { content: neutral(communication.content) } }),
+      // Projected verbatim, as everywhere else; the output guard refuses it if it names private values.
+      ...(communication === undefined ? {} : { communication }),
       ...(workingMethod === undefined ? {} : { workingMethod: neutralWorkingMethod(workingMethod, somaHome, keptSkillDirs, neutral) }),
     },
     ...(input.activeVsa === undefined ? {} : { activeVsa: input.activeVsa }),
     ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
     ...(input.behavior === undefined ? {} : { behavior: input.behavior }),
     bundledSkillNames: [...keptSkillDirs],
-    publicSafe: true,
   };
 }
 
@@ -257,33 +285,53 @@ export function publicSafePrivateMarkers(input: ProjectionInput, context: Public
   return markers;
 }
 
-const NOT_WORD_CHAR = String.raw`[\p{L}\p{N}_.-]`;
+const WORD_CHAR = String.raw`[\p{L}\p{N}_]`;
+const REDACTED = "<redacted>";
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 }
 
+/** Every marker in one pattern, so each file is scanned once however many markers there are. */
+interface MarkerMatcher {
+  pattern: RegExp;
+  labelOf: ReadonlyMap<string, string>;
+}
+
 /**
  * Whole-token match: `/home/p` must not hit `/home/principal`, and a short name
- * must not hit a longer word that contains it.
+ * must not hit a longer word that contains it. Punctuation is a boundary, so a
+ * name at the end of a sentence still matches. Longest marker first, so a
+ * shorter one inside it cannot shadow it.
  */
-function markerPattern(value: string): RegExp {
-  return new RegExp(`(?<!${NOT_WORD_CHAR})${escapeRegExp(value)}(?!${NOT_WORD_CHAR})`, "u");
+function markerMatcher(markers: readonly PublicSafeMarker[]): MarkerMatcher | undefined {
+  const labelOf = new Map<string, string>();
+  for (const marker of markers) if (!labelOf.has(marker.value)) labelOf.set(marker.value, marker.label);
+  if (labelOf.size === 0) return undefined;
+  const alternatives = [...labelOf.keys()].sort((a, b) => b.length - a.length).map(escapeRegExp).join("|");
+  return { pattern: new RegExp(`(?<!${WORD_CHAR})(?:${alternatives})(?!${WORD_CHAR})`, "gu"), labelOf };
+}
+
+function matchedLabels(matcher: MarkerMatcher, text: string): string[] {
+  return [...text.matchAll(matcher.pattern)].map((match) => matcher.labelOf.get(match[0]) ?? "private value");
 }
 
 /**
  * Fail closed when any emitted file carries a private marker. Run on the built
- * projection, before anything is written.
+ * projection, before anything is written. A path that itself carries a marker
+ * is reported redacted, so the refusal never prints what it caught.
  */
 export function assertPublicSafeProjection(
   files: readonly { path: string; content: string }[],
   markers: readonly PublicSafeMarker[],
 ): void {
-  const patterns = markers.map((marker) => ({ label: marker.label, pattern: markerPattern(marker.value) }));
+  const matcher = markerMatcher(markers);
+  if (matcher === undefined) return;
   const findings: PublicSafeFinding[] = [];
   for (const file of files) {
-    const labels = new Set(patterns.filter(({ pattern }) => pattern.test(file.content) || pattern.test(file.path)).map(({ label }) => label));
-    for (const label of labels) findings.push({ path: file.path, label });
+    const labels = new Set([...matchedLabels(matcher, file.path), ...matchedLabels(matcher, file.content)]);
+    const path = file.path.replace(matcher.pattern, REDACTED);
+    for (const label of labels) findings.push({ path, label });
   }
   if (findings.length > 0) throw new PublicSafeProjectionError(findings);
 }
