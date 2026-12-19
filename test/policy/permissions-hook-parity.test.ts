@@ -25,7 +25,8 @@ const CASES = [
   { command: "ls -la", decision: "allow", reason: "" },
 ] as const;
 
-type Substrate = "claude-code" | "codex" | "grok" | "pi-dev";
+const SUBSTRATES = ["claude-code", "codex", "grok", "pi-dev"] as const;
+type Substrate = (typeof SUBSTRATES)[number];
 interface Verdict {
   decision: "allow" | "deny";
   reason: string;
@@ -104,7 +105,7 @@ async function verdict(substrate: Substrate, command: string): Promise<Verdict> 
   return runHook(substrate, command);
 }
 
-for (const substrate of ["claude-code", "codex", "grok", "pi-dev"] as const) {
+for (const substrate of SUBSTRATES) {
   test(`S8 parity: ${substrate} enforces the permissions table like Claude Code`, async () => {
     for (const { command, decision, reason } of CASES) {
       const result = await verdict(substrate, command);

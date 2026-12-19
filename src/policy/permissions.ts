@@ -10,7 +10,7 @@
  * is denied, "ask" needs a grant, "deny" is never granted.
  */
 import { readFileSync, statSync } from "node:fs";
-import { chmod, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { invocationCwd } from "../core/index";
@@ -249,6 +249,38 @@ export interface PermissionGrantRequest {
 /** Append a grant to the table. Refuses unless the table is valid and marks the action ask. */
 export async function grantPermission(somaHome: string, request: PermissionGrantRequest): Promise<{ path: string; grant: PermissionGrant }> {
   if (request.cwd !== undefined && !isAbsolute(request.cwd)) throw new Error(`A grant's cwd must be absolute (got "${request.cwd}").`);
+  return withTableEditLock(somaHome, () => appendGrant(somaHome, request));
+}
+
+const TABLE_EDIT_LOCK_TIMEOUT_MS = 10_000;
+
+/** Grant and revoke read, change and replace the whole table, so each holds this lock from the read to the rename: no edit is lost to a stale snapshot. */
+async function withTableEditLock<T>(somaHome: string, edit: () => Promise<T>): Promise<T> {
+  // Refuse an absent or broken table before taking the lock, whose directory sits beside the table; `edit` reads it again under the lock.
+  await readTableForEdit(somaHome);
+  const lockPath = `${permissionsTablePath(somaHome)}.lock`;
+  const started = Date.now();
+  // A plain mkdir lock: the shared lock module would pull ~190 lines into every closure that reads the table.
+  for (;;) {
+    try {
+      await mkdir(lockPath);
+      break;
+    } catch (error) {
+      if ((error as { code?: unknown }).code !== "EEXIST") throw error;
+      if (Date.now() - started >= TABLE_EDIT_LOCK_TIMEOUT_MS) {
+        throw new Error(`Another grant or revoke holds ${lockPath}. If none is running, remove that directory and retry.`, { cause: error });
+      }
+      await new Promise((settle) => setTimeout(settle, 20));
+    }
+  }
+  try {
+    return await edit();
+  } finally {
+    await rmdir(lockPath);
+  }
+}
+
+async function appendGrant(somaHome: string, request: PermissionGrantRequest): Promise<{ path: string; grant: PermissionGrant }> {
   const { path, raw, table } = await readTableForEdit(somaHome);
   const decision = table.actions[request.action];
   if (decision !== "ask") throw new Error(grantRefusal(request.action, decision));
@@ -278,6 +310,10 @@ export interface PermissionRevokeRequest {
 /** Remove the grants that match every given filter. Writes nothing when none matches. */
 export async function revokePermissionGrants(somaHome: string, request: PermissionRevokeRequest): Promise<{ path: string; removed: PermissionGrant[]; kept: number }> {
   if (request.action === undefined && request.expired !== true) throw new Error("Name an action to revoke, or pass --expired to remove every expired grant.");
+  return withTableEditLock(somaHome, () => removeGrants(somaHome, request));
+}
+
+async function removeGrants(somaHome: string, request: PermissionRevokeRequest): Promise<{ path: string; removed: PermissionGrant[]; kept: number }> {
   const { path, raw, table } = await readTableForEdit(somaHome);
   const now = (request.now ?? new Date()).getTime();
   const wantedCwd = request.cwd === undefined ? undefined : resolve(expandHome(request.cwd, request.homeDir));

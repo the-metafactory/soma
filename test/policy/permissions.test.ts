@@ -513,6 +513,21 @@ test("S8: soma policy revoke removes matching grants, --expired only the expired
   expect(await cli("revoke", "deploy", "--soma-home", ctx.somaHome)).toContain("Grants left: 0");
   expect((await storedTable(ctx.somaHome)).grants).toEqual([]);
   expect(() => parsePolicyArgs(["policy", "revoke"])).toThrow("Name an action");
+
+  // A revoke that names an action exits 1 when nothing matches, --expired or not; the bare --expired form does not.
+  await expect(cli("revoke", "push", "--expired", "--soma-home", ctx.somaHome)).rejects.toThrow("No grant matched");
+  expect(await cli("revoke", "--expired", "--soma-home", ctx.somaHome)).toContain("No grant matched");
+});
+
+test("S8: concurrent grants and revokes lose no edit", async () => {
+  const ctx = await home({ actions: ALL_ASK, grants: [{ action: "deploy", cwd: "/work/old" }] });
+  const dirs = Array.from({ length: 8 }, (_unused, index) => `/work/r${index}`);
+  await Promise.all([
+    ...dirs.map((dir) => cli("grant", "push", "--cwd", dir, "--soma-home", ctx.somaHome)),
+    cli("revoke", "deploy", "--soma-home", ctx.somaHome),
+  ]);
+  const grants = (await storedTable(ctx.somaHome)).grants;
+  expect(grants.map((grant) => grant.cwd).sort()).toEqual(dirs);
 });
 
 test("S8: permissions list prints the table alone; check-behavior checks behavior.md against it (ISC-11)", async () => {

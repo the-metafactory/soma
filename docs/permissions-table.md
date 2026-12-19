@@ -92,7 +92,12 @@ soma policy permissions list
   that matches all the given filters. `--cwd` matches a grant naming that
   directory exactly. `--expired` keeps only grants whose `until` has passed,
   and is the one form that needs no action. A revoke that names an action and
-  matches nothing exits 1 and leaves the file alone.
+  matches nothing exits 1 and leaves the file alone, with or without
+  `--expired`.
+- Grant and revoke each hold the directory lock `policy/permissions.json.lock`
+  from the read to the write, so two edits at once both land. A verb killed
+  while it holds the lock leaves the directory behind; the next one waits ten
+  seconds, then names it so the principal can remove it.
 
 Both verbs write through a temporary file and a rename, keep the file's mode,
 and leave the other keys as they were.

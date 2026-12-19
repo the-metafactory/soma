@@ -572,7 +572,7 @@ async function runPolicyRevoke(parsed: ParsedPolicyRevokeArgs): Promise<string> 
   const report = parsed.json
     ? `${JSON.stringify(result, null, 2)}\n`
     : [result.removed.length === 0 ? "No grant matched; the table is unchanged." : `Revoked ${result.removed.length}:`, ...result.removed.map((grant) => `- ${formatGrant(grant)}`), `Grants left: ${result.kept}`, `path: ${result.path}`].join("\n") + "\n";
-  if (result.removed.length === 0 && !expired) throw new SomaCliError(report.trimEnd(), 1);
+  if (result.removed.length === 0 && action !== undefined) throw new SomaCliError(report.trimEnd(), 1);
   return report;
 }
 
