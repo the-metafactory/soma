@@ -4,7 +4,7 @@
 // Codex hook policy-target extraction. Self-contained: the shared shell-policy core is bundled in, because codex ships its hook assets as inlined text.
 
 import { existsSync, realpathSync } from "node:fs";
-import { hostname } from "node:os";
+import { hostname, networkInterfaces } from "node:os";
 import { dirname, isAbsolute, resolve } from "node:path";
 
 var SOMA_POLICY_PATH_CONTINUATION_PATTERN = /[A-Za-z0-9._~%:@+-]/;
@@ -509,13 +509,32 @@ function withAssignmentsExpanded(command) {
   return expanded;
 }
 var REMOTE_SSH_COMMAND = /(?<=^|[;\n]|&&)([ \t]*ssh(?:[ \t]+-[46AaCfGgKkMNnqsTtVvXxYy]+|[ \t]+-[BbcDEeFIiJLlmOopQRSWw][ \t]*[^\s'"]+)*[ \t]+[^\s'"|;&<>-][^\s'"|;&<>]*[ \t]+)'[^']*'(?=(?:[ \t]+[12]?>(?:&[12]|[ \t]*\/dev\/null))*[ \t]*(?:$|[;\n]|&&|\|\|))/gu;
+var SAFE_SSH_SETTINGS = /^(?:BatchMode|ConnectTimeout|ConnectionAttempts|StrictHostKeyChecking|IdentitiesOnly|ServerAliveInterval|ServerAliveCountMax|LogLevel|UserKnownHostsFile)=/iu;
+function keepsDestination(options) {
+  for (let i = 0;i < options.length; i += 1) {
+    const option = options[i];
+    if (/^-[JF]/u.test(option))
+      return false;
+    if (option.startsWith("-o")) {
+      const setting = option.length > 2 ? option.slice(2) : options.at(i += 1);
+      if (!SAFE_SSH_SETTINGS.test(setting ?? ""))
+        return false;
+    }
+  }
+  return true;
+}
 function isThisMachine(destination) {
-  const host = destination.replace(/^.*@/u, "").replace(/^\[|\]$/gu, "").toLowerCase();
+  const host = destination.replace(/^ssh:\/\//iu, "").replace(/^.*@/u, "").replace(/^\[(.*)\](?::\d+)?$|^([^:]*):\d+$/u, "$1$2").toLowerCase();
   const self = hostname().toLowerCase();
-  return /^(?:localhost(?:\..*)?|127\.[\d.]+|::1|0\.0\.0\.0|0)$/u.test(host) || host === self || host === self.split(".")[0] || `${host}.local` === self;
+  const addresses = Object.values(networkInterfaces()).flatMap((entries) => (entries ?? []).map((entry) => entry.address.toLowerCase()));
+  return /^(?:localhost(?:\..*)?|127\.[\d.]+|::1|0\.0\.0\.0|0x[\da-f]+|\d+)$/u.test(host) || addresses.includes(host) || host === self || host === self.split(".")[0] || `${host}.local` === self;
 }
 function withRemoteCommandsHidden(command) {
-  return command.replace(REMOTE_SSH_COMMAND, (match, head) => isThisMachine(head.trim().split(/\s+/u).at(-1) ?? "") ? match : `${head}'remote-command'`);
+  return command.replace(REMOTE_SSH_COMMAND, (match, head) => {
+    const words = head.trim().split(/\s+/u);
+    const destination = words.at(-1) ?? "";
+    return keepsDestination(words.slice(1, -1)) && !isThisMachine(destination) ? `${head}'remote-command'` : match;
+  });
 }
 var SED_ADDRESS = String.raw`(?:\d+|\$|\/(?:[^\/\\\n]|\\[^\n])*\/)`;
 var SED_PRINT_COMMAND = new RegExp(`^\\s*(?:${SED_ADDRESS}(?:,${SED_ADDRESS})?)?\\s*[pdq=]\\s*$`, "u");
