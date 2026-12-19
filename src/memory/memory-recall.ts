@@ -168,6 +168,13 @@ interface LegacyScan {
  * also be the file at `expectedReal`, its canonical path inside the memory
  * root: an ancestor swapped for a symlink after the walk resolves elsewhere and
  * is refused as unreadable (ELOOP).
+ *
+ * Accepted residual (principal decision D4, 2026-12-19): `realpath` and
+ * `lstat` each resolve the ancestors again, so an attacker who can swap an
+ * ancestor directory three times, in step with open, realpath and lstat, can
+ * still get an outside inode accepted. Closing that needs descriptor-relative
+ * no-follow opens (`openat`) from a pinned root, which Bun does not offer. The
+ * same residual is accepted for `readSourceNoFollow` in memory-backfill.ts.
  */
 async function readLegacyFile(path: string, expectedReal: string): Promise<{ content: string; mtimeMs: number }> {
   const handle = await open(path, NOFOLLOW_READ);
