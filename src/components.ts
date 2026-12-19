@@ -51,6 +51,7 @@ export const componentNames = [
   "jobs",
   "skill-check",
   "ship",
+  "replicate",
   "cli",
 ] as const;
 
@@ -274,6 +275,12 @@ export const components: ComponentManifest<ComponentName> = {
     files: ["src/ship/**"],
     publicEntries: ["src/ship/index.ts"],
     mayImport: ["core", "graph", "policy"],
+  },
+  // Home replication, `soma replicate` (DD-11).
+  replicate: {
+    files: ["src/replicate/**"],
+    publicEntries: ["src/replicate/index.ts"],
+    mayImport: ["core", "events", "home"],
   },
   cli: {
     files: ["src/cli", "src/cli-launcher", "src/cli/**"],

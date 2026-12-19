@@ -75,7 +75,8 @@ snapshots track closed gzip mirrors while the live tail and plain archives stay
 local. A replication implementation must export the ordered closed segments
 **and** a bounded copy of the live tail, then merge by event id. Publishing
 only the tracked snapshot files would omit current events and does not satisfy
-this scope. No `soma replicate` command currently ships.
+this scope. `soma replicate` implements it: see
+[What ships](#what-ships) for the tree layout.
 
 | Scope | Default | Merge rule |
 | --- | --- | --- |
@@ -118,9 +119,11 @@ The first CLI surface should be:
 ```bash
 soma replicate init --remote <git-url>
 soma replicate status
+soma replicate plan
 soma replicate pull
 soma replicate push
 soma replicate exchange
+soma replicate resolve <path>... --keep local|remote
 ```
 
 `pull` and `exchange` must create a Soma snapshot before applying remote state.
@@ -209,3 +212,70 @@ attempting full durable-memory auto-merge:
 - Tests cover secret refusal, raw/security default refusal, event-log union,
   work-state keyed conflict reporting, snapshot-before-pull, and no projection
   refresh side effects.
+
+## What ships
+
+`soma replicate` (component `src/replicate/`) implements the first slice. The
+details below are the contract its tests hold.
+
+### Scope paths
+
+| Scope | Home paths |
+| --- | --- |
+| `identity` | `identity/`, `profile/` except the Purpose files |
+| `purpose` | `profile/purpose.md`, `profile/telos.md`, `profile/goals/` |
+| `skills` | `skills/` |
+| `policy` | `policy/`, except machine-local files |
+| `isa` | `vsa/`, `isa/` |
+| `state-events` | generated: `memory/STATE/events-replica/<YYYY-MM>.jsonl` |
+| `work-state` | `memory/STATE/work.json`, `memory/STATE/session-names.json`, `memory/STATE/current-work-*.json` |
+| `learning`, `knowledge`, `semantic`, `procedural` | `memory/LEARNING/`, `memory/KNOWLEDGE/`, `memory/semantic/`, `memory/procedural/` (opt-in with `init --enable <scope>`) |
+| `relationship`, `raw`, `security`, `runtime` | `memory/RELATIONSHIP/`, `memory/RAW/`, `memory/SECURITY/`, `runtime/` (off; `init --allow-private <scope>` binds an allow rule to the configured remote) |
+
+Machine-local files never replicate, even inside an eligible scope:
+`policy/permissions.json` (a remote must not widen what this machine grants),
+backup files (`*.bak`, `*.bak-*`), and temporary or lock files. A symlink is
+refused, not followed. `status` counts the files an inactive scope holds back
+without listing them.
+
+### Transport
+
+The remote branch holds only the replication tree: eligible files at their
+home paths plus the month files of the event stream. Replication state lives in
+the home's own `.git` under `refs/soma/replica/base` (the last tree this home
+exchanged) and `refs/soma/replica/remote` (the last fetch). The snapshot branch,
+its index and the working files are not used for transport. The machine-local
+`.soma-replica.json` at the home root stores the replica id, remote, branch and
+scope choices; it lies outside every scope.
+
+- `status` is offline: it compares the home with the last exchanged tree and
+  the last fetched remote.
+- `plan` fetches, then reports what `pull` and `push` would do without
+  applying either.
+- `pull` fetches, snapshots, then merges per path against the last exchanged
+  tree. A path changed on one side only takes that side. A path changed on both
+  sides is a conflict, except the work-state files, which merge by key. Remote
+  paths outside the enabled scopes, secret paths, machine-local files,
+  symlinks and other non-file modes are refused and listed. The pull records
+  conflicts in `memory/STATE/replication-conflicts.json` (paths and keys,
+  never contents) and advances the base only when none remain.
+- `push` snapshots, then publishes the local tree. It refuses while the remote
+  holds changes this home has not pulled or while conflicts remain. It never
+  forces.
+- `resolve <path>... --keep remote` takes the remote version (key-merged for
+  work-state files); `--keep local` keeps this home's file while the remote
+  still holds the version it overrides. The next `pull` finishes the exchange.
+
+A home that joins a remote with no shared history has no base, so any eligible
+file that differs from the remote is a conflict; `resolve --all --keep remote`
+adopts the remote version.
+
+### Events
+
+`push` reads the logical stream (closed segments, then the live tail), keeps
+the first valid event per id, and writes one file per month of event
+timestamp in the order given under [Append-Only State](#append-only-state);
+events whose timestamp does not parse go to `undated.jsonl` in source order.
+`pull` parses only the month files that changed since the last exchange and
+appends the events this home has not seen to its own log through the event
+log's lock. Malformed rows are reported by location and never appended.
