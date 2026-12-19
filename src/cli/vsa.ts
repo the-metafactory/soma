@@ -1,5 +1,5 @@
 import { mkdir, readFile, rename, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import {
   VSA_APPEND_FIELDS,
   VsaFileReadError,
@@ -26,7 +26,7 @@ import {
   type VsaReconcileReport,
 } from "../vsa/index";
 import { checkProjectVsa } from "../vsa/vsa-project";
-import { installVsaSkill } from "../substrates/index";
+import { evaluateVsaReadBeforeEditGate, SOMA_SESSION_ENV, vsaGateActorFromEnv, vsaGateCallFromToolInput } from "../policy/index";
 import { datePrefixSlug, isEnoent } from "../core/index";
 import { ALGORITHM_PHASES, type AlgorithmPhase } from "../core/types";
 
@@ -74,6 +74,8 @@ export async function runVsaCli(rawArgs: string[]): Promise<VsaCliResult> {
         return await runArchive(args);
       case "skill":
         return await runSkill(args);
+      case "gate":
+        return await runGate(args);
       default:
         return { exitCode: 2, text: `Unknown soma vsa action: '${action}'.\n\n${VSA_USAGE}` };
     }
@@ -99,6 +101,10 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--goal",
   "--phase",
   "--on-conflict",
+  "--cwd",
+  "--tool-name",
+  "--tool-input-env",
+  "--session-id",
   ...Object.values(VSA_APPEND_FIELDS).flat().map((field) => `--${field}`),
 ]);
 
@@ -150,7 +156,7 @@ function parseSlugAction(args: string[], action: string): { slug: string; parsed
  * cli.ts top-level help renderer can re-use it instead of duplicating
  * subcommand strings (Sage round-1 maintainability suggestion).
  */
-export const VSA_USAGE_HEADER = "Usage: soma vsa <list|show|active|use|scaffold|check|append|reconcile|archive|skill> [options]";
+export const VSA_USAGE_HEADER = "Usage: soma vsa <list|show|active|use|scaffold|check|append|reconcile|archive|skill|gate> [options]";
 
 export const VSA_SUBCOMMAND_HELP: Record<string, string> = {
   list: "Usage: soma vsa list [--phase <phase>] [--active-only] [--home-dir <dir>] [--soma-home <dir>]",
@@ -166,6 +172,7 @@ export const VSA_SUBCOMMAND_HELP: Record<string, string> = {
     "Usage: soma vsa reconcile <slug> <feature-vsa-path> [--on-conflict <error|prefer-master|prefer-feature>] [--dry-run] [--json]",
   archive: "Usage: soma vsa archive <slug> [--dry-run] [--home-dir <dir>] [--soma-home <dir>]",
   skill: "Usage: soma vsa skill upgrade [--dry-run] [--home-dir <dir>] [--soma-home <dir>]",
+  gate: "Usage: soma vsa gate --cwd <dir> --tool-name <name> --tool-input-env <name> [--session-id <id>] [--home-dir <dir>] [--soma-home <dir>] [--json]",
 };
 
 const VSA_USAGE = [
@@ -375,6 +382,8 @@ async function runSkill(args: string[]): Promise<VsaCliResult> {
   if (parsed.flags["dry-run"] === true) {
     return { exitCode: 0, text: `[dry-run] Would re-run VSA skill installer.\n` };
   }
+  // Loaded here, not at the top: `soma vsa gate` runs on every hooked edit and must not pay for the installers.
+  const { installVsaSkill } = await import("../substrates/index");
   const result = await installVsaSkill({ ...parsed.options, force: true });
   return {
     exitCode: 0,
@@ -479,4 +488,32 @@ function renderReconcile(
     }
   }
   return `${lines.join("\n")}\n`;
+}
+
+/** `soma vsa gate`: the read-the-VSA gate for hooks that shell out (Codex, Grok). Allow and deny exit 0; the hook denies on any other exit. */
+async function runGate(args: string[]): Promise<VsaCliResult> {
+  const { options, flags } = parseFlags(args);
+  const cwd = flags.cwd;
+  const toolName = flags["tool-name"];
+  const inputEnv = flags["tool-input-env"];
+  if (typeof cwd !== "string" || !isAbsolute(cwd) || typeof toolName !== "string" || typeof inputEnv !== "string") {
+    return { exitCode: 2, text: `soma vsa gate requires an absolute --cwd, --tool-name and --tool-input-env.\n${VSA_SUBCOMMAND_HELP.gate}\n` };
+  }
+
+  // The hook passes the tool input through an environment variable, so no shell quoting touches it.
+  const input: unknown = JSON.parse(process.env[inputEnv] ?? "null");
+  if (input === null || typeof input !== "object" || Array.isArray(input)) {
+    throw new Error(`Invalid --tool-input-env ${inputEnv}: requires a JSON object.`);
+  }
+
+  const sessionId = typeof flags["session-id"] === "string" ? flags["session-id"] : process.env[SOMA_SESSION_ENV];
+  const result = await evaluateVsaReadBeforeEditGate({
+    somaHome: resolveSomaHome(options),
+    sessionId,
+    actor: vsaGateActorFromEnv(process.env),
+    cwd,
+    toolName,
+    ...vsaGateCallFromToolInput(input as Record<string, unknown>),
+  });
+  return { exitCode: 0, text: flags.json === true ? `${JSON.stringify(result)}\n` : `${result.decision}: ${result.reason}\n` };
 }

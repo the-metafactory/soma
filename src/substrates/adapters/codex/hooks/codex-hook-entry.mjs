@@ -373,7 +373,49 @@ function handlePreToolUse(config, input) {
       denyPreToolUse(reason);
     }
   }
+  const vsaReason = vsaGateDenyReason(config, input);
+  if (vsaReason) denyPreToolUse(vsaReason);
   emitAndExit({ continue: true });
+}
+
+// Read-the-VSA gate (core: src/policy/vsa-read-gate.ts). Last, so a read of
+// VSA.md records its receipt only when every other check allowed it. Only a
+// file edit or a call that names VSA.md can change the gate's answer, so other
+// calls skip the spawn; the core decides the rest.
+const VSA_GATE_EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "apply_patch"]);
+
+function vsaGateDenyReason(config, input) {
+  const sessionId = typeof input.session_id === "string" && input.session_id.trim().length > 0 ? input.session_id : undefined;
+  if (!sessionId) return undefined;
+
+  const toolName = input.tool_name || input.toolName || "";
+  const toolInput = input.tool_input || input.toolInput || {};
+  const serialized = JSON.stringify(toolInput);
+  const mayChangeAnswer = VSA_GATE_EDIT_TOOLS.has(toolName) || serialized.includes("VSA.md");
+  if (!mayChangeAnswer) return undefined;
+
+  const cwd = typeof input.cwd === "string" && input.cwd.trim().length > 0 ? input.cwd : process.cwd();
+  const args = [
+    "run", "soma", "vsa", "gate",
+    "--soma-home", config.somaHome,
+    "--cwd", cwd,
+    "--tool-name", toolName,
+    "--tool-input-env", "SOMA_VSA_GATE_TOOL_INPUT",
+    "--session-id", sessionId,
+    "--json",
+  ];
+  const result = runSomaCommand(config, args, { SOMA_VSA_GATE_TOOL_INPUT: serialized });
+  const output = result.stdout || result.stderr || "";
+  if (result.status !== 0) return `Soma VSA gate failed closed: ${output || "unknown error"}`;
+
+  let gate;
+  try {
+    gate = JSON.parse(output);
+  } catch (error) {
+    return `Soma VSA gate returned invalid JSON (${error instanceof Error ? error.message : String(error)}): ${output || "empty output"}`;
+  }
+  if (!gate || (gate.decision !== "allow" && gate.decision !== "deny")) return `Soma VSA gate returned unexpected structure: ${output}`;
+  return gate.decision === "deny" ? gate.reason || "Soma VSA gate denied this edit." : undefined;
 }
 
 function handlePromptSubmit(config, input) {

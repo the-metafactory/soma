@@ -141,6 +141,8 @@ function runInspect(config, surface, payload) {
   } else {
     const input = payload.input && typeof payload.input === "object" && !Array.isArray(payload.input) ? payload.input : { raw: String(payload.input ?? "") };
     env.SOMA_RUNTIME_POLICY_TOOL_INPUT = JSON.stringify(withClaudeToolDefaults(payload.toolName, input));
+    // The read-the-VSA stage keys its receipt on the session (vsa-read-gate.ts).
+    if (payload.sessionId) env.SOMA_SESSION_ID = payload.sessionId;
     args = [
       "policy", "guard",
       "--soma-home", config.somaHome,
@@ -212,6 +214,7 @@ async function guard(input, surfaceEvent, deny) {
         toolName: input.tool_name || input.toolName,
         input: input.tool_input || input.toolInput || {},
         cwd: typeof input.cwd === "string" && input.cwd.trim().length > 0 ? input.cwd : undefined,
+        sessionId: typeof input.session_id === "string" && input.session_id.trim().length > 0 ? input.session_id : undefined,
       }));
 
   if (result.error !== undefined) {

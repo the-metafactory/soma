@@ -25,6 +25,7 @@ export {
   type ToolCallPolicyGuardResult,
   evaluateToolCallPolicyGuard,
 } from "./tool-policy-guard";
+export { SOMA_SESSION_ENV, evaluateVsaReadBeforeEditGate, vsaGateActorFromEnv, vsaGateCallFromToolInput } from "./vsa-read-gate";
 export {
   PERMISSION_ACTIONS,
   type PermissionAction,

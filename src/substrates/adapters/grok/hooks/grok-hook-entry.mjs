@@ -426,6 +426,46 @@ function writeTargetPolicyDenyReason(config, input) {
   return undefined;
 }
 
+// Read-the-VSA gate (core: src/policy/vsa-read-gate.ts). Last in the chain, so
+// a read of VSA.md records its receipt only when every other check allowed it.
+// Only a file edit or a call that names VSA.md can change the gate's answer, so
+// other calls skip the spawn; the core decides the rest.
+const VSA_GATE_EDIT_TOOLS = new Set(["Write", "StrReplace"]);
+
+function vsaGateDenyReason(config, input) {
+  const sessionId = hookSessionId(input);
+  if (!sessionId) return undefined;
+
+  const toolName = input.toolName || input.tool_name || "";
+  const toolInput = input.toolInput || input.tool_input || {};
+  const serialized = JSON.stringify(toolInput);
+  const mayChangeAnswer = VSA_GATE_EDIT_TOOLS.has(toolName) || serialized.includes("VSA.md");
+  if (!mayChangeAnswer) return undefined;
+
+  const cwd = typeof input.cwd === "string" && input.cwd.trim().length > 0 ? input.cwd : process.cwd();
+  const args = [
+    "vsa", "gate",
+    "--soma-home", config.somaHome,
+    "--cwd", cwd,
+    "--tool-name", toolName,
+    "--tool-input-env", "SOMA_VSA_GATE_TOOL_INPUT",
+    "--session-id", sessionId,
+    "--json",
+  ];
+  const result = runSomaCommand(config, args, { SOMA_VSA_GATE_TOOL_INPUT: serialized });
+  const output = policyCommandOutput(result);
+  if (result.status !== 0) return `Soma VSA gate failed closed: ${output || "unknown error"}`;
+
+  let gate;
+  try {
+    gate = JSON.parse(output);
+  } catch (error) {
+    return `Soma VSA gate returned invalid JSON (${error instanceof Error ? error.message : String(error)}): ${output || "empty output"}`;
+  }
+  if (!gate || (gate.decision !== "allow" && gate.decision !== "deny")) return `Soma VSA gate returned unexpected structure: ${output}`;
+  return gate.decision === "deny" ? gate.reason || "Soma VSA gate denied this edit." : undefined;
+}
+
 function handlePreToolUse(config, input) {
   if (input.__somaParseError) {
     denyPreToolUse(`Soma policy check failed closed: malformed hook input (${input.__somaParseError})`);
@@ -437,7 +477,8 @@ function handlePreToolUse(config, input) {
       input: input.toolInput || input.tool_input || {},
     }) ??
     inboundContentDenyReason(config, input) ??
-    writeTargetPolicyDenyReason(config, input);
+    writeTargetPolicyDenyReason(config, input) ??
+    vsaGateDenyReason(config, input);
   if (reason) {
     denyPreToolUse(reason);
     return;
