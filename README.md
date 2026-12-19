@@ -416,7 +416,9 @@ with exit 2. Paths are absolute or start with `~/` (expanded against
 `--home-dir`); relative paths and `..` segments are invalid config, so a
 declaration never resolves inside a workspace. Names are lowercase letters,
 digits and hyphens. A declared name never reaches output: a sensor reports
-`source items`, and an unknown name is refused with exit 2 without echoing it.
+`source items`, a config error shows it as `goals.sources.<name>`, and an
+unknown name is refused with exit 2 without echoing it. A declaration named
+`ranger-escalations` must keep the `ranger-escalations` type.
 `soma goal propose` measures queue and rate baselines against the relocated
 `ranger-escalations` journal too.
 A read failure, including a query that tries to write, publishes

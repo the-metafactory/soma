@@ -222,16 +222,18 @@ test("config.yaml may move the ranger-escalations preset, and ~/ expands against
 });
 
 test.each([
-  ["a relative path", "goals:\n  sources:\n    s:\n      type: json\n      path: secret-marker/s.json\n", "goals.sources.s.path"],
-  ["a parent segment", "goals:\n  sources:\n    s:\n      type: json\n      path: /srv/../secret-marker/s.json\n", "goals.sources.s.path"],
-  ["a SQLite source without queries", "goals:\n  sources:\n    s:\n      type: sqlite\n      path: /srv/secret-marker/s.sqlite\n", "goals.sources.s"],
-  ["an unknown type", "goals:\n  sources:\n    s:\n      type: http\n      path: /srv/secret-marker/s\n", "goals.sources.s.type"],
-  ["an uppercase name", "goals:\n  sources:\n    Private:\n      type: json\n      path: /srv/secret-marker/s.json\n", "goals.sources"],
-  ["an unknown key", "goals:\n  sources:\n    s:\n      type: json\n      path: /srv/secret-marker/s.json\n      query: x\n", "goals.sources.s"],
+  ["a relative path", "goals:\n  sources:\n    secret-name:\n      type: json\n      path: secret-marker/s.json\n", "goals.sources.<name>.path"],
+  ["a parent segment", "goals:\n  sources:\n    secret-name:\n      type: json\n      path: /srv/../secret-marker/s.json\n", "goals.sources.<name>.path"],
+  ["a SQLite source without queries", "goals:\n  sources:\n    secret-name:\n      type: sqlite\n      path: /srv/secret-marker/s.sqlite\n", "goals.sources.<name>"],
+  ["an unknown type", "goals:\n  sources:\n    secret-name:\n      type: http\n      path: /srv/secret-marker/s\n", "goals.sources.<name>.type"],
+  ["an uppercase name", "goals:\n  sources:\n    Secret-name:\n      type: json\n      path: /srv/secret-marker/s.json\n", "goals.sources"],
+  ["an unknown key", "goals:\n  sources:\n    secret-name:\n      type: json\n      path: /srv/secret-marker/s.json\n      query: x\n", "goals.sources.<name>"],
+  ["the preset name with another type", "goals:\n  sources:\n    ranger-escalations:\n      type: json\n      path: /srv/secret-marker/s.json\n", "goals.sources.<name>.type"],
 ])("config.yaml refuses %s without echoing values", async (_label, config, field) => {
   const h = await home(config);
   const error = await loadSomaConfig({ somaHome: h.somaHome }).catch((failure: unknown) => failure);
   expect(error).toBeInstanceOf(Error);
   expect((error as Error).message).toContain(field);
   expect((error as Error).message).not.toContain("secret-marker");
+  expect((error as Error).message.toLowerCase()).not.toContain("secret-name");
 });

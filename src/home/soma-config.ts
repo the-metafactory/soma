@@ -83,7 +83,11 @@ export async function loadSomaConfig(options: SomaPathsOptions = {}): Promise<So
     timezone: z.string().refine(isIanaTimezone).optional(),
     goals: z.object({
       activations_dir: z.string().refine((value) => value.trim().length > 0).optional(),
-      sources: z.record(z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/), source).optional(),
+      // The preset's name keeps its meaning: queue and rate baselines and --route read it as a Ranger journal.
+      sources: z.record(z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/), source)
+        .refine((sources) => !Object.hasOwn(sources, GOAL_SOURCE_TYPES[0]) || sources[GOAL_SOURCE_TYPES[0]].type === GOAL_SOURCE_TYPES[0],
+          { path: [GOAL_SOURCE_TYPES[0], "type"] })
+        .optional(),
     }).optional(),
     errata: z.object({
       landing: z.record(z.string().refine((value) => value.trim().length > 0), z.number().int().positive()).optional(),
@@ -91,7 +95,10 @@ export async function loadSomaConfig(options: SomaPathsOptions = {}): Promise<So
   }).safeParse(raw);
   if (!result.success) {
     // Config values may be private; report field paths without their contents.
-    const fields = result.error.issues.map((issue) => issue.path.join(".") || "root").join(", ");
+    // A declared source name can describe private work too, so it is redacted.
+    const fields = result.error.issues.map((issue) => issue.path
+      .map((segment, index) => index === 2 && issue.path[0] === "goals" && issue.path[1] === "sources" ? "<name>" : String(segment))
+      .join(".") || "root").join(", ");
     throw new Error(`Invalid Soma config (${fields}): ${path}`);
   }
   return result.data;
