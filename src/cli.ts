@@ -204,7 +204,7 @@ const CORE_COMMANDS = [
 
 /** Listed in this order under Inspection & Maintenance. */
 const INSPECTION_COMMANDS = [
-  "export", "snapshot", "telemetry", "errata", "feedback", "migrate", "uninstall", "upgrade", "jobs",
+  "export", "snapshot", "telemetry", "errata", "feedback", "migrate", "uninstall", "upgrade", "jobs", "replicate",
 ] as const satisfies readonly TopLevelCommand[];
 
 /** Each deprecated spelling keeps working and names its replacement. */
