@@ -359,7 +359,8 @@ test("resolve applies the remote revision the conflict was reported against", as
 });
 
 test("a case alias of the grants file and a symlinked scope ancestor are refused", async () => {
-  await withReplicas(async ({ dir, b, remote }) => {
+  await withReplicas(async ({ dir, a, b, remote }) => {
+    await replicaPush({ somaHome: a });
     const seed = join(dir, "seed");
     git(dir, ["clone", "-q", remote, seed]);
     await mkdir(join(seed, "policy"), { recursive: true });
@@ -378,8 +379,60 @@ test("a case alias of the grants file and a symlinked scope ancestor are refused
     await symlink(outside, join(b, "profile"));
     const status = await replicaStatus({ somaHome: b });
     expect(status.refused.filter((entry) => entry.path === "profile").map((entry) => entry.reason)).toEqual(["symlink"]);
+    const profileBefore = remoteFiles(remote).filter((path) => path.startsWith("profile/"));
+    expect(profileBefore.length).toBeGreaterThan(0);
+    await writeFile(join(b, "skills", "README.md"), "changed on b\n");
+    const pushed = await replicaPush({ somaHome: b });
+    expect(pushed.changedPaths).toEqual(["skills/README.md"]);
+    expect(remoteFiles(remote).filter((path) => path.startsWith("profile/"))).toEqual(profileBefore);
+    expect(remoteFile(remote, "profile/purpose.md")).not.toContain("outside the home");
+  });
+});
+
+test("a scope enabled after the last exchange is pulled before it is pushed", async () => {
+  await withReplicas(async ({ a, b, remote }) => {
+    await initReplica({ somaHome: a, remote, enable: ["knowledge"] });
+    await writeFile(join(a, "memory", "KNOWLEDGE", "fact.md"), "known on a\n");
+    await replicaPush({ somaHome: a });
+    await replicaPull({ somaHome: b });
+    await initReplica({ somaHome: b, remote, enable: ["knowledge"] });
+    await expect(replicaPush({ somaHome: b })).rejects.toThrow(/knowledge were enabled since the last exchange/);
+    const pulled = await replicaPull({ somaHome: b });
+    expect(pulled.applied.map((step) => `${step.action} ${step.path}`)).toContain("write memory/KNOWLEDGE/fact.md");
+    await writeFile(join(b, "skills", "README.md"), "changed on b\n");
     await replicaPush({ somaHome: b });
-    expect(remoteFiles(remote).filter((path) => path.startsWith("profile/"))).toEqual([]);
+    expect(remoteFile(remote, "memory/KNOWLEDGE/fact.md")).toBe("known on a");
+  });
+});
+
+test("pull keeps a file's own permissions and writes new files owner-only", async () => {
+  await withReplicas(async ({ a, b }) => {
+    await replicaPush({ somaHome: a });
+    await replicaPull({ somaHome: b });
+    await chmod(join(b, "skills", "README.md"), 0o640);
+    await writeFile(join(a, "skills", "README.md"), "changed\n");
+    await writeFile(join(a, "skills", "NEW.md"), "new\n");
+    await replicaPush({ somaHome: a });
+    await replicaPull({ somaHome: b });
+    expect((await stat(join(b, "skills", "README.md"))).mode & 0o777).toBe(0o640);
+    expect((await stat(join(b, "skills", "NEW.md"))).mode & 0o777).toBe(0o600);
+  });
+});
+
+test("resolve refuses a conflict report made for another remote", async () => {
+  await withReplicas(async ({ dir, a, b }) => {
+    const purpose = (home: string) => join(home, "profile", "purpose.md");
+    await replicaPush({ somaHome: a });
+    await replicaPull({ somaHome: b });
+    await writeFile(purpose(a), "from a\n");
+    await replicaPush({ somaHome: a });
+    await writeFile(purpose(b), "from b\n");
+    expect((await replicaPull({ somaHome: b })).conflicts).toHaveLength(1);
+    const second = join(dir, "second.git");
+    git(dir, ["init", "-q", "--bare", "-b", "main", second]);
+    await initReplica({ somaHome: b, remote: second });
+    await expect(replicaResolve({ somaHome: b, paths: [], all: true, keep: "remote" })).rejects.toThrow(/another remote or branch/);
+    expect(await readFile(purpose(b), "utf8")).toBe("from b\n");
   });
 });
 

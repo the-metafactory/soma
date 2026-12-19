@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isEnoent } from "../core/index";
 import {
@@ -125,10 +125,12 @@ export async function writeReplicaConfig(somaHome: string, config: ReplicaConfig
   await writeFileAtomic(replicaConfigPath(somaHome), `${JSON.stringify(config, null, 2)}\n`);
 }
 
-export async function writeFileAtomic(path: string, content: string | Uint8Array): Promise<void> {
+/** Writes through a temporary sibling and a rename; `mode` applies from creation, so the content is never more readable than intended. */
+export async function writeFileAtomic(path: string, content: string | Uint8Array, mode = 0o600): Promise<void> {
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {
-    await writeFile(temporary, content);
+    await writeFile(temporary, content, { mode });
+    await chmod(temporary, mode);
     await rename(temporary, path);
   } finally {
     await rm(temporary, { force: true });

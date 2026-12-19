@@ -11,6 +11,8 @@ import { isEnoent } from "../core/index";
  * the snapshot branch, its index and the working files are left alone.
  */
 export interface ReplicaRefs {
+  /** Short hash naming the destination (remote and branch). */
+  key: string;
   /** The last tree this home exchanged with the destination. */
   base: string;
   /** The destination branch as last fetched. */
@@ -24,7 +26,7 @@ export interface ReplicaRefs {
  */
 export function replicaRefs(remote: string, branch: string): ReplicaRefs {
   const key = createHash("sha256").update(`${remote}\n${branch}`).digest("hex").slice(0, 16);
-  return { base: `refs/soma/replica/${key}/base`, remote: `refs/soma/replica/${key}/remote` };
+  return { key, base: `refs/soma/replica/${key}/base`, remote: `refs/soma/replica/${key}/remote` };
 }
 
 const GIT_TIMEOUT_MS = 120_000;
@@ -121,10 +123,35 @@ export class ReplicaGit {
   }
 
   readBlob(oid: string): Buffer {
-    const result = spawnSync("git", [`--git-dir=${this.gitDir}`, "cat-file", "blob", oid], { cwd: this.somaHome, maxBuffer: MAX_BUFFER, timeout: GIT_TIMEOUT_MS });
-    if (result.error !== undefined) throw new Error(`git cat-file could not run`, { cause: result.error });
-    if (result.status !== 0) throw new Error(`git cat-file failed for ${oid}: ${result.stderr.toString().trim()}`);
-    return result.stdout;
+    const blob = this.readBlobs([oid]).get(oid);
+    if (blob === undefined) throw new Error(`git cat-file: ${oid} is not a stored blob`);
+    return blob;
+  }
+
+  /** Reads many blobs through one `cat-file --batch` process. */
+  readBlobs(oids: readonly string[]): Map<string, Buffer> {
+    const unique = [...new Set(oids)];
+    const blobs = new Map<string, Buffer>();
+    if (unique.length === 0) return blobs;
+    const result = spawnSync("git", [`--git-dir=${this.gitDir}`, "cat-file", "--batch"], {
+      cwd: this.somaHome,
+      input: `${unique.join("\n")}\n`,
+      maxBuffer: MAX_BUFFER,
+      timeout: GIT_TIMEOUT_MS,
+    });
+    if (result.error !== undefined) throw new Error("git cat-file --batch could not run", { cause: result.error });
+    if (result.status !== 0) throw new Error(`git cat-file --batch failed: ${result.stderr.toString().trim()}`);
+    const output = result.stdout;
+    let offset = 0;
+    for (const oid of unique) {
+      const newline = output.indexOf(10, offset);
+      const header = output.subarray(offset, newline).toString("utf8").split(" ");
+      if (header[0] !== oid || header[1] !== "blob") throw new Error(`git cat-file --batch: ${oid} is not a stored blob`);
+      const size = Number(header[2]);
+      blobs.set(oid, Buffer.from(output.subarray(newline + 1, newline + 1 + size)));
+      offset = newline + 1 + size + 1;
+    }
+    return blobs;
   }
 
   writeBlob(content: Uint8Array): string {

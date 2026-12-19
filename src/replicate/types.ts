@@ -26,6 +26,8 @@ export interface ReplicaConflictReport {
   version: 1;
   generatedAt: string;
   replicaId: string;
+  /** The destination (remote and branch) the report was made against; a report for another destination is stale. */
+  destination: string;
   remoteCommit: string | null;
   conflicts: ReplicaConflict[];
   resolutions: ReplicaResolution[];
