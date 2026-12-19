@@ -26,7 +26,7 @@
  * directory — only when a payload omits `cwd`.
  */
 import { existsSync, realpathSync } from "node:fs";
-import { hostname, networkInterfaces } from "node:os";
+import { hostname } from "node:os";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { hasSomaPolicyPrivateMarker } from "./policy-marker";
 import type { SomaPolicyTargetConfig } from "./policy-targets";
@@ -817,29 +817,29 @@ function keepsDestination(options: readonly string[]): boolean {
   return true;
 }
 
-/** Whether an ssh destination is this machine, where the remote command runs as a local one. */
-function isThisMachine(destination: string): boolean {
+/**
+ * Whether an ssh destination is a plain host name of another machine. An
+ * address in any spelling (octal, hex, IPv6, a bare number) can be this
+ * machine, so only a name whose last label has a letter no number can carry
+ * qualifies, and never `localhost` or this machine's own name.
+ */
+function isOtherNamedHost(destination: string): boolean {
   const host = destination
     .replace(/^ssh:\/\//iu, "")
     .replace(/^.*@/u, "")
-    .replace(/^\[(.*)\](?::\d+)?$|^([^:]*):\d+$/u, "$1$2")
+    .replace(/:\d+$/u, "")
     .toLowerCase();
+  if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/u.test(host) || !/[g-z]/u.test(host.split(".").at(-1) ?? "")) return false;
   const self = hostname().toLowerCase();
-  const addresses = Object.values(networkInterfaces()).flatMap((entries) => (entries ?? []).map((entry) => entry.address.toLowerCase()));
-  return (
-    /^(?:localhost(?:\..*)?|127\.[\d.]+|::1|0\.0\.0\.0|0x[\da-f]+|\d+)$/u.test(host) ||
-    addresses.includes(host) ||
-    host === self ||
-    host === self.split(".")[0] ||
-    `${host}.local` === self
-  );
+  const short = (name: string): string => name.replace(/\.local$/u, "").split(".")[0];
+  return !/^localhost(?:\.|$)/u.test(host) && host !== self && short(host) !== short(self);
 }
 
 function withRemoteCommandsHidden(command: string): string {
   return command.replace(REMOTE_SSH_COMMAND, (match, head: string) => {
     const words = head.trim().split(/\s+/u);
     const destination = words.at(-1) ?? "";
-    return keepsDestination(words.slice(1, -1)) && !isThisMachine(destination) ? `${head}'remote-command'` : match;
+    return keepsDestination(words.slice(1, -1)) && isOtherNamedHost(destination) ? `${head}'remote-command'` : match;
   });
 }
 

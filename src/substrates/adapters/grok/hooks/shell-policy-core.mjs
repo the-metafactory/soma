@@ -5,7 +5,7 @@
 // Soma ownership marker: soma:grok:shell-policy-core
 
 import { existsSync, realpathSync } from "node:fs";
-import { hostname, networkInterfaces } from "node:os";
+import { hostname } from "node:os";
 import { dirname, isAbsolute, resolve } from "node:path";
 
 var SOMA_POLICY_PATH_CONTINUATION_PATTERN = /[A-Za-z0-9._~%:@+-]/;
@@ -525,17 +525,19 @@ function keepsDestination(options) {
   }
   return true;
 }
-function isThisMachine(destination) {
-  const host = destination.replace(/^ssh:\/\//iu, "").replace(/^.*@/u, "").replace(/^\[(.*)\](?::\d+)?$|^([^:]*):\d+$/u, "$1$2").toLowerCase();
+function isOtherNamedHost(destination) {
+  const host = destination.replace(/^ssh:\/\//iu, "").replace(/^.*@/u, "").replace(/:\d+$/u, "").toLowerCase();
+  if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/u.test(host) || !/[g-z]/u.test(host.split(".").at(-1) ?? ""))
+    return false;
   const self = hostname().toLowerCase();
-  const addresses = Object.values(networkInterfaces()).flatMap((entries) => (entries ?? []).map((entry) => entry.address.toLowerCase()));
-  return /^(?:localhost(?:\..*)?|127\.[\d.]+|::1|0\.0\.0\.0|0x[\da-f]+|\d+)$/u.test(host) || addresses.includes(host) || host === self || host === self.split(".")[0] || `${host}.local` === self;
+  const short = (name) => name.replace(/\.local$/u, "").split(".")[0];
+  return !/^localhost(?:\.|$)/u.test(host) && host !== self && short(host) !== short(self);
 }
 function withRemoteCommandsHidden(command) {
   return command.replace(REMOTE_SSH_COMMAND, (match, head) => {
     const words = head.trim().split(/\s+/u);
     const destination = words.at(-1) ?? "";
-    return keepsDestination(words.slice(1, -1)) && !isThisMachine(destination) ? `${head}'remote-command'` : match;
+    return keepsDestination(words.slice(1, -1)) && isOtherNamedHost(destination) ? `${head}'remote-command'` : match;
   });
 }
 var SED_ADDRESS = String.raw`(?:\d+|\$|\/(?:[^\/\\\n]|\\[^\n])*\/)`;
