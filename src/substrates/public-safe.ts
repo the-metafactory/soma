@@ -122,9 +122,10 @@ type DeclaredVisibility = "public" | "private" | "undeclared";
 
 function declaredVisibility(skill: SomaSkill): DeclaredVisibility {
   const content = skill.files?.find((file) => file.path === "SKILL.md")?.content;
-  const block = content === undefined ? undefined : FRONTMATTER.exec(content)?.[1];
-  if (block === undefined) return "undeclared";
-  const frontmatter = yamlMapping(block);
+  if (content === undefined || !/^\uFEFF?---/.test(content)) return "undeclared";
+  // An opened frontmatter block that never closes is malformed, not absent.
+  const block = FRONTMATTER.exec(content.replace(/^\uFEFF/, ""))?.[1];
+  const frontmatter = block === undefined ? undefined : yamlMapping(block);
   if (frontmatter === undefined) return "private";
   if (!("visibility" in frontmatter)) return "undeclared";
   return frontmatter.visibility === PUBLIC_SKILL_VISIBILITY ? "public" : "private";
