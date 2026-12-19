@@ -208,7 +208,10 @@ test.each(["empty", "missing", "old"] as const)("executable CLI on %s journal", 
 
 test("rate kind owns strict public params, defaults, catalog and CLI round trip", async () => {
   const params = rateParams.parse(options);
-  expect(params).toEqual({ ...options, timezone: "Europe/Zurich", route: "escalate-hitl" });
+  expect(params).toEqual({ ...options, route: "escalate-hitl" });
+  expect(rateKind.argv(params)).not.toContain("--timezone");
+  expect(parseGoalArgs([...rateKind.command.slice(1), ...rateKind.argv(params)]).options.rate).toEqual(params);
+  expect(rateKind.stateRule(params)).toContain("in the configured timezone");
   expect(goalKinds.rate).toBe(rateKind);
   expect(rateKind).toMatchObject({
     private: {}, role: "sensor", target: "@jc/goal-sense-rate",
@@ -231,10 +234,11 @@ test("rate kind owns strict public params, defaults, catalog and CLI round trip"
       properties: {
         source: { enum: ["ranger-escalations"] }, min: { type: "integer", minimum: 0 },
         window_workdays: { type: "integer", exclusiveMinimum: 0 },
-        timezone: { default: "Europe/Zurich" }, route: { default: "escalate-hitl" },
+        route: { default: "escalate-hitl" },
       },
     },
   });
+  expect(catalog.find((kind: { id: string }) => kind.id === "rate").params.properties.timezone).not.toHaveProperty("default");
   expect(await runSomaCli(["goal", "kinds"])).toContain("rate\tsensor\t");
   expect(await runSomaCli(["goal", "sense", "--help"])).toContain("--window-workdays <n>");
 });

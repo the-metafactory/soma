@@ -439,7 +439,10 @@ export async function runGoalCli(
       const { proposeGoal, formatGoalProposal, formatGoalProposalJson } = await import("../flows/goals/index");
       const result = await proposeGoal({
         ...dependencies.propose, ...options.propose, somaHome: defaultSomaHome(options),
-        baselineDeps: { homeDir: options.homeDir, ...dependencies.propose?.baselineDeps },
+        baselineDeps: {
+          homeDir: options.homeDir, timezone: (await loadSomaConfig(options)).timezone,
+          ...dependencies.propose?.baselineDeps,
+        },
       });
       const output = options.json ? formatGoalProposalJson(result) : formatGoalProposal(result);
       if (result.outcome === "validation_failed") throw new SomaCliError(output, 1);

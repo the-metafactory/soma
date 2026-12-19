@@ -431,8 +431,9 @@ The preset opens the same journal read-only and counts rows whose `status` is
 shared workday module starts the window at local midnight on the Nth most
 recent Monday–Friday date, including today when it is a weekday. `--timezone`
 accepts an IANA zone; without it the command uses `timezone` from
-`<soma-home>/config.yaml`, then the system zone, then UTC. A rate sensor that a
-goal proposal schedules still passes `--timezone` explicitly. For example,
+`<soma-home>/config.yaml`, then the system zone, then UTC. The `rate` goal kind
+has no default timezone: a proposal passes `--timezone` only when its params
+name one, and its baseline uses the same fallback order. For example,
 on Wednesday, three workdays start on Monday at 00:00. Weekends inside the
 window count; holidays are ordinary weekdays. A weekend run anchors its
 window on the preceding Friday.

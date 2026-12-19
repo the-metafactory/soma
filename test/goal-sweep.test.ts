@@ -109,9 +109,18 @@ test.each([
 });
 
 test.each(["2026-10-14T22:30:00Z", "2026-01-14T23:30:00Z"])("review uses Zurich's date at UTC %s", async (time) => {
-  const h = await harness({ now: () => new Date(time), goals: [{ ...goal, reviewBy: time.slice(0, 10) }] });
+  const h = await harness({ now: () => new Date(time), timezone: "Europe/Zurich", goals: [{ ...goal, reviewBy: time.slice(0, 10) }] });
   await runGoalSweep(h.deps);
   expect(h.events[1].input.payload.state?.value).toBe("regressed");
+});
+
+test("review without a configured timezone falls back to the system zone", async () => {
+  const time = "2026-10-14T22:30:00Z";
+  const h = await harness({ now: () => new Date(time), goals: [{ ...goal, reviewBy: time.slice(0, 10) }] });
+  await runGoalSweep(h.deps);
+  const systemDate = new Intl.DateTimeFormat("en-CA", { timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone })
+    .format(new Date(time));
+  expect(h.events[1].input.payload.state?.value).toBe(systemDate > time.slice(0, 10) ? "regressed" : "ok");
 });
 
 test("sensor existence includes disabled blueprints and ignores unrelated IDs", async () => {

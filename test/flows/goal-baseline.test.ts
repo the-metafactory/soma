@@ -35,11 +35,13 @@ test("queue and rate baselines read counts without ledger, state or bus writes",
   const before = await readFile(f.path);
   const queue = queueParams.parse({ goal: "G0", source: "ranger-escalations", max: 0 });
   const rate = rateParams.parse({ goal: "G0", source: "ranger-escalations", min: 2, window_workdays: 3 });
-  const deps = { homeDir: f.root, now: () => now };
+  const deps = { homeDir: f.root, now: () => now, timezone: "Europe/Zurich" };
   expect(await queueKind.baseline(queue, deps)).toEqual({ state: "off-track", summary: "1 open escalate-hitl escalations, max 0" });
   expect(await queueKind.baseline({ ...queue, max: 1 }, deps)).toMatchObject({ state: "on-track" });
   expect(await rateKind.baseline(rate, deps)).toEqual({ state: "off-track",
     summary: "1 closed escalate-hitl escalations, min 2 in 3 workdays (Europe/Zurich)" });
+  expect(await rateKind.baseline({ ...rate, timezone: "UTC" }, deps)).toMatchObject({
+    summary: "1 closed escalate-hitl escalations, min 2 in 3 workdays (UTC)" });
   expect(await rateKind.baseline({ ...rate, min: 1 }, deps)).toMatchObject({ state: "on-track" });
   expect(await readFile(f.path)).toEqual(before);
   expect(await readdir(f.dir)).toEqual(["state.sqlite"]);
