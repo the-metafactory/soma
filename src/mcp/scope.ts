@@ -59,7 +59,8 @@ export async function resolveScopedFile(root: string, requested: string, allowed
  * file replaced at the scoped path before the open is read, since it is in
  * scope. Residual: without openat, a writer who swaps a parent directory for a
  * symlink and back at the right moments in both resolutions can still pass the
- * inode check with a file outside the scope.
+ * inode check with a file outside the scope. The principal accepted this
+ * residual (D8, 2026-12-19), as for readSourceNoFollow in memory-backfill.ts.
  */
 export async function openScopedFile(root: string, requested: string, allowed: ScopePredicate = () => true): Promise<FileHandle> {
   const label = clip(requested, 200);

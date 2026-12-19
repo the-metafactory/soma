@@ -163,7 +163,10 @@ What the first slice enforces:
   `memory/SECURITY`), `profile/` and `identity/`, by a home-relative path or a
   durable note ID. `soma_skill_load` reads only inside the selected skill's
   directory. Both check the lexical path and the real path, so `..`, an
-  absolute path or a symlink cannot leave the scope. A refusal names the
+  absolute path or a symlink cannot leave the scope. One residual is accepted:
+  a local writer who swaps a parent directory for a symlink and back at the
+  right moments during a read can still reach a file outside the scope, since
+  the read does not walk the path with `openat`. A refusal names the
   requested path and carries no content. Unknown arguments are refused, and an
   unexpected failure returns the tool name and error code, never its message.
 - **No writes.** The read tools write no memory note, VSA, skill or identity
