@@ -1382,10 +1382,15 @@ export async function listQuarantinedNotes(options: SomaMemoryQuarantineListOpti
   return { somaHome, total: ranked.length, notes: ranked.slice(0, limit), unreadable };
 }
 
-/** The default replacement id: `<id>-approved`, trimmed so the whole id stays within the id length cap. */
+/**
+ * The default replacement id: `<id>-approved`, trimmed so the whole id stays within the id length cap.
+ * A capped id that already ends in `-approved` would trim back to itself, so the base loses one more character.
+ */
 export function defaultApprovedNoteId(id: string): string {
-  const base = id.slice(0, NOTE_ID_MAX_LEN - APPROVED_ID_SUFFIX.length).replace(/-+$/g, "");
-  return `${base}${APPROVED_ID_SUFFIX}`;
+  const keep = NOTE_ID_MAX_LEN - APPROVED_ID_SUFFIX.length;
+  const candidate = `${id.slice(0, keep).replace(/-+$/g, "")}${APPROVED_ID_SUFFIX}`;
+  if (candidate !== id) return candidate;
+  return `${id.slice(0, keep - 1).replace(/-+$/g, "")}${APPROVED_ID_SUFFIX}`;
 }
 
 /** Load `id` and refuse unless it is an active quarantined note. */
