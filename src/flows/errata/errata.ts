@@ -474,6 +474,10 @@ export async function closeErrata(somaHome: string, id: string, deps: ErrataClos
       if (await fixtureDigest(rejected) !== rejectedHash || await fixtureDigest(fixed) !== fixedHash) {
         throw new Error(`Errata ${id} stays open: a fixture snapshot changed while the check ran.`);
       }
+      // The digest names the linked paths, so they must still hold the bytes the check ran on.
+      if (await fixtureDigest(link.rejectedFixture) !== rejectedHash || await fixtureDigest(link.fixedFixture) !== fixedHash) {
+        throw new Error(`Errata ${id} stays open: a linked fixture changed while the check ran.`);
+      }
     } finally {
       await rm(snapshots, { recursive: true, force: true });
     }

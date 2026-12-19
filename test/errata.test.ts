@@ -126,6 +126,15 @@ test("the check runs on private snapshots: a swapped original never reaches it, 
   expect(seen).toEqual([await readFile(f.rejected, "utf8"), original]);
   expect(swapped.status).toBe("closed");
 
+  const kept = await fixture();
+  const keptLink = await linkErrataEval(kept.somaHome, kept.passed.id, { check: CHECK, rejectedFixture: kept.rejected, fixedFixture: kept.fixed, cwd: kept.root });
+  const replacesForGood = async (request: { env?: Record<string, string> }) => {
+    const passes = (await readFile(request.env?.SOMA_ERRATA_FIXTURE ?? "", "utf8")).includes("fixed");
+    if (passes) await writeFile(kept.fixed, "broken again\n");
+    return { exitCode: passes ? 0 : 3, stdout: "", stderr: "", timedOut: false };
+  };
+  await expect(closeErrata(kept.somaHome, kept.passed.id, { ...approve(kept, keptLink), runCommand: replacesForGood })).rejects.toThrow("linked fixture changed");
+
   const g = await fixture();
   const gLink = await linkErrataEval(g.somaHome, g.passed.id, { check: CHECK, rejectedFixture: g.rejected, fixedFixture: g.fixed, cwd: g.root });
   const editsSnapshot = async (request: { env?: Record<string, string> }) => {
@@ -274,10 +283,13 @@ test("a closed Errata still counts as a complaint in the landed measurement", ()
   expect(measure()).toBe(2);
 });
 
-test("a closed or eval-linked event with an invalid shape fails the ledger read", async () => {
+test.each([
+  ["closed", { kind: "closed", at: "2026-10-15T00:00:00Z", verification: { digest: "nope", rejectedExitCode: 1, fixedExitCode: 0 } }, "Invalid Errata verification digest"],
+  ["eval-linked", { kind: "eval-linked", at: "2026-10-15T00:00:00Z", check: "true", cwd: "relative/dir", rejectedFixture: "/a", fixedFixture: "/b", linkId: "L1" }, "Invalid Errata cwd"],
+])("a %s event with an invalid shape fails the ledger read", async (_kind, event, message) => {
   const f = await fixture();
-  await appendFile(errataLedgerPath(f.somaHome), `${JSON.stringify({ kind: "closed", id: f.passed.id, at: "2026-10-15T00:00:00Z", verification: { digest: "nope", rejectedExitCode: 1, fixedExitCode: 0 } })}\n`);
-  await expect(readErrata(f.somaHome)).rejects.toThrow("Invalid Errata verification digest");
+  await appendFile(errataLedgerPath(f.somaHome), `${JSON.stringify({ ...event, id: f.passed.id })}\n`);
+  await expect(readErrata(f.somaHome)).rejects.toThrow(message);
 });
 
 test("a hand-written closure that skips the ISC-9 gate fails the ledger read", async () => {

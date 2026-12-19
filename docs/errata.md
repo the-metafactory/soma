@@ -39,9 +39,9 @@ fixture's file name. The check must exit non-zero on the rejected fixture and
 zero on the fixed one; a check that does not finish within 300 seconds is
 neither and refuses the close. The close then appends a `closed` event with a
 verification digest: SHA-256 over the check, its directory, both fixture paths,
-their content hashes and both exit codes. A snapshot that differs from its hash
-after the checks ran, or a link that changes before the close is written,
-refuses the close. The approved check itself decides its exit codes, so the
+their content hashes and both exit codes. A snapshot or a linked fixture that
+differs from its hash after the checks ran, or a link that changes before the
+close is written, refuses the close. The approved check itself decides its exit codes, so the
 gate shows that the principal's check tells the fixtures apart, not that the
 check is honest. The checks run outside the ledger lock.
 
