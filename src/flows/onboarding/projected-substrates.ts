@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { lstat, readdir } from "node:fs/promises";
 import { isEnoent } from "../../core/index";
-import { allInstallSpecs } from "../../substrates/index";
+import { allInstallSpecs, type SubstrateInstallSpec } from "../../substrates/index";
 import type { InstallSubstrate } from "../../policy/types";
 
 /** A substrate whose default home holds a Soma projection, or could not be read. */
@@ -16,11 +16,13 @@ export type ProjectedSubstrate = {
 );
 
 /**
- * Soma-owned home files only. Shared files such as `settings.json`, `AGENTS.md`
- * or `config.toml` can exist without Soma, so they never count as a projection.
+ * The home files under a root the adapter declares as Soma's: an owned subtree
+ * or an uninstall target. Shared files such as `settings.json`, `AGENTS.md` or
+ * `config.toml` can exist without Soma, so they never count as a projection.
  */
-function somaOwnedHomeFiles(homeFiles: readonly string[]): string[] {
-  return homeFiles.filter((path) => path.toLowerCase().includes("soma"));
+function somaOwnedHomeFiles(spec: SubstrateInstallSpec): string[] {
+  const roots = [...(spec.ownedSubtrees ?? []), ...(spec.uninstall.kind === "implemented" ? spec.uninstall.remove : [])];
+  return spec.homeFiles.filter((path) => roots.some((root) => path === root || path.startsWith(`${root}/`)));
 }
 
 async function modifiedAt(path: string): Promise<Date | undefined> {
@@ -32,8 +34,8 @@ async function modifiedAt(path: string): Promise<Date | undefined> {
   }
 }
 
-async function projectionTimes(substrateHome: string, homeFiles: readonly string[]): Promise<Date[]> {
-  const times = await Promise.all(somaOwnedHomeFiles(homeFiles).map((path) => modifiedAt(join(substrateHome, path))));
+async function projectionTimes(substrateHome: string, spec: SubstrateInstallSpec): Promise<Date[]> {
+  const times = await Promise.all(somaOwnedHomeFiles(spec).map((path) => modifiedAt(join(substrateHome, path))));
   return times.filter((time): time is Date => time !== undefined);
 }
 
@@ -50,7 +52,7 @@ export async function detectProjectedSubstrates(options: { homeDir?: string } = 
     const substrateHome = resolve(homeDir, spec.defaultHome);
     let times: Date[];
     try {
-      times = await projectionTimes(substrateHome, spec.homeFiles);
+      times = await projectionTimes(substrateHome, spec);
     } catch (error) {
       if (!(error instanceof Error)) throw error;
       detected.push({ substrate: spec.substrate, substrateHome, error });

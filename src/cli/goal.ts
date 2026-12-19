@@ -126,18 +126,23 @@ function parseProjectSetArgs(rest: string[], options: ParsedGoalArgs["options"])
   let confirmed = false;
   for (let index = 0; index < rest.length; index++) {
     const arg = rest[index];
-    if (arg === "--confirm") { confirmed = true; continue; }
-    if (arg === "--upgrade") { set.upgrade = true; continue; }
-    if (!["--id", "--title", "--lifecycle", "--parent", "--add-goal", "--home-dir", "--soma-home"].includes(arg)) throw usage("unsupported argument");
-    const value = rest[++index];
-    if (!value || value.startsWith("--")) throw usage(`${arg} requires a value`);
-    if (arg === "--id") set.id = value;
-    if (arg === "--title") set.title = value;
-    if (arg === "--lifecycle") set.lifecycle = value;
-    if (arg === "--parent") set.parent = value;
-    if (arg === "--add-goal") set.addGoals.push(value);
-    if (arg === "--home-dir") options.homeDir = value;
-    if (arg === "--soma-home") options.somaHome = value;
+    const value = () => {
+      const next = rest[++index];
+      if (!next || next.startsWith("--")) throw usage(`${arg} requires a value`);
+      return next;
+    };
+    switch (arg) {
+      case "--confirm": confirmed = true; break;
+      case "--upgrade": set.upgrade = true; break;
+      case "--id": set.id = value(); break;
+      case "--title": set.title = value(); break;
+      case "--lifecycle": set.lifecycle = value(); break;
+      case "--parent": set.parent = value(); break;
+      case "--add-goal": set.addGoals.push(value()); break;
+      case "--home-dir": options.homeDir = value(); break;
+      case "--soma-home": options.somaHome = value(); break;
+      default: throw usage("unsupported argument");
+    }
   }
   if (set.id === undefined) throw usage("--id is required");
   // The JSON contract carries `confirmed: true`; the terminal spelling is --confirm.
