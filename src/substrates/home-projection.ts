@@ -46,7 +46,7 @@ function buildHomeProjectionFor<S extends InstallSubstrate>(
   const paths = resolveHomeProjectionPaths(substrate, options);
   const homeDir = resolve(options.homeDir ?? homedir());
   const spec = installSpecFor(substrate);
-  const publicSafe = options.publicSafe === true ? { somaHome: paths.somaHome, homeDir } : undefined;
+  const publicSafe = options.publicSafe === true ? { somaHome: paths.somaHome, homeDir, officialSkills: options.officialSkills } : undefined;
   // Public-safe output must not name this machine's paths, so the adapter
   // builds against placeholders; the returned paths still say where to write.
   const context: HomeProjectionBuildContext<S> = publicSafe === undefined

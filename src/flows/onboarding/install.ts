@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import { installSubstrateHomeProjection, type ClaudeCodeInstallOptions, pruneLegacyVsaSkill, installBundledSkillsIntoHome, installVsaSkillProjection, isUnderOrEqual, reconcileOwnedDir, isGuardedRuntimeSubstrate, prepareRuntimeSource, type RuntimeArtifactTarget, stageRuntimeArtifacts, SomaInstallExecution, type ImplementedUninstallSpec, type LifecycleProjectionSpec, type SubstrateInstallSpec, type UninstallContext, allInstallSpecs, defaultSubstrateHome, installSpecFor, projectSkills, scanRegistrySkills, type InstalledSkill, type SomaInstallOptions, type SomaInstallResult, type UninstallableSkillReport } from "../../substrates/index";
+import { installSubstrateHomeProjection, type ClaudeCodeInstallOptions, pruneLegacyVsaSkill, installBundledSkillsIntoHome, installVsaSkillProjection, isUnderOrEqual, reconcileOwnedDir, isGuardedRuntimeSubstrate, prepareRuntimeSource, type RuntimeArtifactTarget, stageRuntimeArtifacts, SomaInstallExecution, type ImplementedUninstallSpec, type LifecycleProjectionSpec, type SubstrateInstallSpec, type UninstallContext, allInstallSpecs, defaultSubstrateHome, installSpecFor, loadOfficialSkillFiles, projectSkills, scanRegistrySkills, type InstalledSkill, type SomaInstallOptions, type SomaInstallResult, type UninstallableSkillReport } from "../../substrates/index";
 import { type InstallSubstrate } from "../../policy/types";
 import { buildSomaStartupContext, runSomaLifecycleAlgorithmUpdated } from "../lifecycle/lifecycle";
 import { SOMA_MEMORY_CATEGORIES } from "../../memory/index";
@@ -225,6 +225,7 @@ export async function installSoma(
     codeOnly,
     workspace: workspaceOverlay,
     publicSafe,
+    officialSkills: publicSafe ? await loadOfficialSkillFiles(somaRepoPath) : undefined,
   };
   // Per-substrate skill projection (#37 AC-3). Each substrate gets the
   // versioned VSA skill under its native skills dir, with independent

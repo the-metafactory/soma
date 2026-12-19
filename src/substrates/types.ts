@@ -2,6 +2,7 @@ import type { SubstrateId, ProjectionSubstrate } from "../core/types";
 import type { ShippedSubstrate } from "../policy/types";
 import type { ProjectionInput } from "../home/types";
 import type { InstallSubstrate } from "../policy/types";
+import type { OfficialSkillFiles } from "./public-safe";
 
 export interface Projection {
   substrate: ProjectionSubstrate;
@@ -38,6 +39,8 @@ export interface SomaHomeProjectionOptions {
    * refuse the bundle if any private marker of the unscrubbed input remains.
    */
   publicSafe?: boolean;
+  /** Public-safe only: the repo-bundled skills to trust (`loadOfficialSkillFiles`); omitted → none. */
+  officialSkills?: OfficialSkillFiles;
 }
 
 export interface SomaHomeProjection {
