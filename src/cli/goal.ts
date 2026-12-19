@@ -437,10 +437,13 @@ export async function runGoalCli(
     case "propose": {
       if (!options.propose) throw new SomaCliError(GOAL_COMMAND_HELP.subcommands.propose, 2);
       const { proposeGoal, formatGoalProposal, formatGoalProposalJson } = await import("../flows/goals/index");
+      const config = await loadSomaConfig(options);
+      // Baselines read the journal the scheduled sensor will read, relocated or not.
+      const journal = resolveGoalSensorSource("ranger-escalations", { homeDir: options.homeDir, sources: config.goals?.sources });
       const result = await proposeGoal({
         ...dependencies.propose, ...options.propose, somaHome: defaultSomaHome(options),
         baselineDeps: {
-          homeDir: options.homeDir, timezone: (await loadSomaConfig(options)).timezone,
+          homeDir: options.homeDir, journalPath: journal?.path, timezone: config.timezone,
           ...dependencies.propose?.baselineDeps,
         },
       });

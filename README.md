@@ -405,8 +405,8 @@ goals:
       path: /srv/queues/inbox.json
 ```
 
-A `sqlite` source opens its file read-only and runs `open_count` (one row with
-a nonnegative integer `count` column) for `queue` and `closed_at` (rows with a
+A `sqlite` source opens its file read-only and runs `open_count` (exactly one
+row with a nonnegative integer `count` column; more rows fail the read) for `queue` and `closed_at` (rows with a
 `closed_at` ISO instant; null rows are skipped) for `rate`; a sensor whose query
 is not declared is refused with exit 2. A `json` source is an array of objects
 with a string `status`: `queue` counts `open` items, and `rate` counts `closed`
@@ -415,7 +415,10 @@ a Ranger journal and is the only type that takes `--route`; the others refuse it
 with exit 2. Paths are absolute or start with `~/` (expanded against
 `--home-dir`); relative paths and `..` segments are invalid config, so a
 declaration never resolves inside a workspace. Names are lowercase letters,
-digits and hyphens. An unknown name is refused with exit 2 and is not echoed.
+digits and hyphens. A declared name never reaches output: a sensor reports
+`source items`, and an unknown name is refused with exit 2 without echoing it.
+`soma goal propose` measures queue and rate baselines against the relocated
+`ranger-escalations` journal too.
 A read failure, including a query that tries to write, publishes
 `outcome: failed` and exits 1 without quoting the file's contents.
 

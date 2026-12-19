@@ -55,11 +55,13 @@ export function countOpenEscalations(journalPath: string, route: QueueParams["ro
 export function countOpenItems(source: GoalSensorSource, route: QueueParams["route"]): number {
   if (source.type === "ranger-escalations") return countOpenEscalations(source.path, route);
   if (source.type === "json") return readJsonSourceItems(source.path).filter((item) => item.status === "open").length;
-  if (source.open_count === undefined) throw new Error(`source ${source.name} declares no open_count query`);
+  if (source.open_count === undefined) throw new Error("source declares no open_count query");
   const database = openReadOnlySource(source.path);
   try {
-    const row = database.query<{ count?: unknown }, []>(source.open_count).get();
-    if (row === null || typeof row.count !== "number" || !Number.isSafeInteger(row.count) || row.count < 0) {
+    const rows = database.query<{ count?: unknown }, []>(source.open_count).all();
+    if (rows.length !== 1) throw new Error("open_count did not return exactly one row");
+    const row = rows[0];
+    if (typeof row.count !== "number" || !Number.isSafeInteger(row.count) || row.count < 0) {
       throw new Error("open_count did not return a nonnegative integer count column");
     }
     return row.count;

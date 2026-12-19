@@ -7,6 +7,7 @@ import type { ExecutionRunFinishedEvent } from "@the-metafactory/myelin";
 import { parseGoalArgs, runGoalCli } from "../src/cli/goal";
 import { SomaCliError } from "../src/cli/errors";
 import { loadSomaConfig } from "../src/home/index";
+import { goalKinds } from "../src/flows/goals/goal-kinds/registry";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -70,10 +71,14 @@ test("a declared SQLite source measures queue and rate read-only, without leakin
   const path = join(h.data, "tickets.sqlite");
   await tickets(path);
   const before = await readFile(path);
-  expect(await runGoalCli(queue(h.root, "--source", "tickets"), { queueSensor: h.deps }))
-    .toStartWith("G9: off-track (3 open tickets items, max 2; run ledger:");
-  expect(await runGoalCli(rate(h.root, "--source", "tickets"), { rateSensor: h.deps }))
-    .toStartWith("G9: on-track (1 closed tickets items, min 1 in 3 workdays (UTC); run ledger:");
+  const outputs = [
+    await runGoalCli(queue(h.root, "--source", "tickets"), { queueSensor: h.deps }),
+    await runGoalCli(rate(h.root, "--source", "tickets"), { rateSensor: h.deps }),
+  ];
+  expect(outputs[0]).toStartWith("G9: off-track (3 open source items, max 2; run ledger:");
+  expect(outputs[1]).toStartWith("G9: on-track (1 closed source items, min 1 in 3 workdays (UTC); run ledger:");
+  // The declared name can describe private work; it never reaches output or the ledger.
+  for (const text of [...outputs, JSON.stringify(h.events)]) expect(text).not.toContain("tickets");
   expect(h.events.map((event) => event.input.payload.state)).toEqual([
     { subject: "G9", value: "off-track" }, { subject: "G9", value: "on-track" },
   ]);
@@ -103,6 +108,51 @@ test("a declared query that writes fails as a read, and the source is unchanged"
   expect(await readFile(path)).toEqual(before);
 });
 
+test("an open_count query that returns more than one row fails the read instead of taking the first", async () => {
+  const h = await home(`goals:
+  sources:
+    tickets:
+      type: sqlite
+      path: <data>/tickets.sqlite
+      open_count: "SELECT COUNT(*) AS count FROM tickets GROUP BY state ORDER BY count"
+`);
+  await tickets(join(h.data, "tickets.sqlite"));
+  const error = await refusal(runGoalCli(queue(h.root, "--source", "tickets"), { queueSensor: h.deps }));
+  expect(error.exitCode).toBe(1);
+  expect(error.message).toContain("source read failed");
+  expect(h.events[0].input.payload).not.toHaveProperty("state");
+});
+
+test("goal propose measures a queue baseline against the relocated ranger-escalations journal", async () => {
+  const h = await home(`goals:
+  sources:
+    ranger-escalations:
+      type: ranger-escalations
+      path: ~/elsewhere/state.sqlite
+`);
+  await mkdir(join(h.root, "elsewhere"));
+  const db = new Database(join(h.root, "elsewhere", "state.sqlite"), { create: true });
+  try {
+    db.run("CREATE TABLE escalations (status TEXT, route TEXT, closed_at TEXT)");
+    db.run("INSERT INTO escalations VALUES ('open', 'escalate-hitl', NULL)");
+    db.run("INSERT INTO escalations VALUES ('open', 'escalate-hitl', NULL)");
+  } finally { db.close(); }
+  const reply = {
+    outcome: "fit", supports: ["M0"], drop: "Review whether this remains useful", rationale: "The catalog fits",
+    sensor: { kind: "queue", params: { goal: "G0", source: "ranger-escalations", max: 3 } }, mechanisms: [], overlaps: [],
+  };
+  const backend = {
+    kind: "anthropic-api" as const, resolveModel: () => "fixture", invoke: () => Promise.resolve(JSON.stringify(reply)),
+  };
+  const output = await runGoalCli(parseGoalArgs([
+    "goal", "propose", "--wording", "A private fixture outcome", "--soma-home", h.somaHome, "--home-dir", h.root,
+  ]), { propose: {
+    somaHome: h.somaHome, wording: "A private fixture outcome", backend, baselineReaders: {}, clock: () => NOW,
+    registry: goalKinds, resources: [], missions: ["M0 — Create useful things"], goals: [],
+  } });
+  expect(output).toContain("2 open escalate-hitl escalations, max 3");
+});
+
 test("a declared JSON source counts open and closed items and never echoes unparseable contents", async () => {
   const h = await home(`goals:
   sources:
@@ -117,9 +167,9 @@ test("a declared JSON source counts open and closed items and never echoes unpar
     { status: "closed", closed_at: "2026-10-01T08:00:00Z" }, { status: "closed", closed_at: null },
   ]));
   expect(await runGoalCli(queue(h.root, "--source", "inbox"), { queueSensor: h.deps }))
-    .toStartWith("G9: on-track (2 open inbox items, max 2;");
+    .toStartWith("G9: on-track (2 open source items, max 2;");
   expect(await runGoalCli(rate(h.root, "--source", "inbox"), { rateSensor: h.deps }))
-    .toStartWith("G9: on-track (1 closed inbox items, min 1 in 3 workdays (UTC);");
+    .toStartWith("G9: on-track (1 closed source items, min 1 in 3 workdays (UTC);");
 
   await writeFile(path, `{ "secret": ${JSON.stringify(PRIVATE)}, broken`);
   const error = await refusal(runGoalCli(queue(h.root, "--source", "inbox"), { queueSensor: h.deps }));
@@ -148,6 +198,7 @@ test("unknown sources, a sensor query the source lacks, and --route on a routele
     expect(error.exitCode).toBe(2);
     expect(error.message).toContain(message);
     expect(error.message).not.toContain("private-name");
+    expect(error.message).not.toContain("counts");
   }
   expect(h.events).toEqual([]);
   expect(await readdir(h.data)).toEqual([]);

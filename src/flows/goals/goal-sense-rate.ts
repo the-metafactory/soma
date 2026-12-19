@@ -66,7 +66,7 @@ export function countClosedItems(source: GoalSensorSource, route: RateParams["ro
     return readJsonSourceItems(source.path).filter((item) =>
       item.status === "closed" && item.closed_at !== undefined && closedInWindow(item.closed_at, start, end)).length;
   }
-  if (source.closed_at === undefined) throw new Error(`source ${source.name} declares no closed_at query`);
+  if (source.closed_at === undefined) throw new Error("source declares no closed_at query");
   const database = openReadOnlySource(source.path);
   try {
     let count = 0;

@@ -38,14 +38,14 @@ export function resolveGoalSensorSource(
 /** A refusal before any read: the source has no query for this sensor. */
 export function unsupportedSourceReason(source: GoalSensorSource, sensor: "queue" | "rate"): string | undefined {
   if (source.type !== "sqlite") return undefined;
-  if (sensor === "queue" && source.open_count === undefined) return `source ${source.name} declares no open_count query`;
-  if (sensor === "rate" && source.closed_at === undefined) return `source ${source.name} declares no closed_at query`;
+  if (sensor === "queue" && source.open_count === undefined) return "source declares no open_count query";
+  if (sensor === "rate" && source.closed_at === undefined) return "source declares no closed_at query";
   return undefined;
 }
 
-/** What a source counts, for the sensor's one-line report. */
+/** What a source counts, for the sensor's one-line report. A declared name never reaches output: it can describe private work. */
 export function sourceItems(source: GoalSensorSource, route: QueueParams["route"]): string {
-  return source.type === "ranger-escalations" ? `${route} escalations` : `${source.name} items`;
+  return source.type === "ranger-escalations" ? `${route} escalations` : "source items";
 }
 
 /** The redacted noun for a failed read: the path itself never reaches output. */
