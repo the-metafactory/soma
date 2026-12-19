@@ -212,14 +212,19 @@ async function readLocalState(context: Context, countHeldBack: boolean): Promise
   return { entries, scan, locallyRefused: new Set(scan.refused.map((entry) => entry.path)), eventRows, malformed, malformedTotal };
 }
 
-/** True for a refused path and for anything beneath a refused directory, such as a symlinked `profile/`. */
-function isLocallyRefused(local: LocalState, path: string): boolean {
-  if (local.locallyRefused.has(path)) return true;
+/** True when `path` or one of its ancestor directories is in `paths`. */
+function isAtOrUnder(paths: ReadonlySet<string>, path: string): boolean {
+  if (paths.has(path)) return true;
   const segments = path.split("/");
   for (let depth = 1; depth < segments.length; depth += 1) {
-    if (local.locallyRefused.has(segments.slice(0, depth).join("/"))) return true;
+    if (paths.has(segments.slice(0, depth).join("/"))) return true;
   }
   return false;
+}
+
+/** True for a refused path and for anything beneath a refused directory, such as a symlinked `profile/`. */
+function isLocallyRefused(local: LocalState, path: string): boolean {
+  return isAtOrUnder(local.locallyRefused, path);
 }
 
 /** Splits a tree into entries this replica may apply and entries it refuses, by reason. */
@@ -310,13 +315,13 @@ function planPull(context: Context, trees: Trees, local: LocalState, resolutions
   const steps: ReplicaPullStep[] = [];
   const conflicts: ReplicaConflict[] = [];
   // A path the remote holds in a form this home refuses (a symlink, a
-  // submodule) is reported as refused; reading it as absent would delete the
-  // local file.
+  // submodule), and every path beneath it, is reported as refused; reading
+  // it as absent would delete the local files.
   const refusedRemote = new Set(trees.refusedRemote.map((entry) => entry.path));
   const paths = new Set([...base.keys(), ...remote.keys(), ...local.entries.keys()]);
   for (const path of [...paths].sort(comparePaths)) {
     const scope = scopeForPath(path);
-    if (scope === undefined || scope === "state-events" || !context.active.includes(scope) || refusedRemote.has(path)) continue;
+    if (scope === undefined || scope === "state-events" || !context.active.includes(scope) || isAtOrUnder(refusedRemote, path)) continue;
     const b = versionOf(baseFor(context, base, path, scope));
     const r = versionOf(remote.get(path));
     if (isLocallyRefused(local, path)) {
@@ -378,11 +383,7 @@ async function previewKeyConflicts(context: Context, trees: Trees, steps: readon
     const base = baseFor(context, trees.base, step.path, step.scope);
     const remote = trees.remote.get(step.path);
     const prefer = resolutionFor(resolutions, step.path, remote) === undefined ? undefined : "local";
-    const result = mergeKeyedWorkState(step.path, {
-      base: base === undefined ? undefined : context.git.readBlob(base.oid).toString("utf8"),
-      local: await readText(homePath(context.somaHome, step.path)),
-      remote: remote === undefined ? undefined : context.git.readBlob(remote.oid).toString("utf8"),
-    }, prefer);
+    const result = evaluateKeyMerge(context, step.path, base, remote, await readText(homePath(context.somaHome, step.path)), prefer);
     if (result.conflictingKeys.length > 0) conflicts.push({ path: step.path, scope: step.scope, kind: "work-state-keys", keys: result.conflictingKeys });
   }
   return conflicts;
@@ -458,6 +459,22 @@ async function readText(path: string): Promise<string | undefined> {
   }
 }
 
+/** The one keyed-merge evaluation plan and pull share; the caller supplies the local text it read. */
+function evaluateKeyMerge(
+  context: Context,
+  path: string,
+  base: TreeEntry | undefined,
+  remote: TreeEntry | undefined,
+  local: string | undefined,
+  prefer: KeyedMergePreference | undefined,
+): ReturnType<typeof mergeKeyedWorkState> {
+  return mergeKeyedWorkState(path, {
+    base: base === undefined ? undefined : context.git.readBlob(base.oid).toString("utf8"),
+    local,
+    remote: remote === undefined ? undefined : context.git.readBlob(remote.oid).toString("utf8"),
+  }, prefer);
+}
+
 /** Key-merges one work-state file against the local file as it is under the lock. */
 async function mergeWorkStateFile(
   context: Context,
@@ -469,11 +486,7 @@ async function mergeWorkStateFile(
   const absolute = homePath(context.somaHome, path);
   return withWorkStateLock(context, async () => {
     const local = await readText(absolute);
-    const result = mergeKeyedWorkState(path, {
-      base: base === undefined ? undefined : context.git.readBlob(base.oid).toString("utf8"),
-      local,
-      remote: remote === undefined ? undefined : context.git.readBlob(remote.oid).toString("utf8"),
-    }, prefer);
+    const result = evaluateKeyMerge(context, path, base, remote, local, prefer);
     if (result.merged === undefined) return { conflictingKeys: result.conflictingKeys, unsafe: false };
     if (result.merged === local) return { conflictingKeys: [], unsafe: false };
     const ok = await writeHomeFile(context.somaHome, path, Buffer.from(result.merged, "utf8"), "100644");
@@ -483,10 +496,8 @@ async function mergeWorkStateFile(
 
 async function buildStatus(context: Context, local: LocalState, current: Trees): Promise<ReplicaStatus> {
   const { report } = await readConflictReport(context);
-  const refused = [
-    ...[...local.entries.keys(), ...current.base.keys()].filter((path) => isLocallyRefused(local, path)),
-    ...current.refusedRemote.map((entry) => entry.path),
-  ];
+  const refusedRemote = new Set(current.refusedRemote.map((entry) => entry.path));
+  const refused = [...local.entries.keys(), ...current.base.keys()].filter((path) => isLocallyRefused(local, path) || isAtOrUnder(refusedRemote, path));
   return {
     somaHome: context.somaHome,
     replicaId: context.config.replicaId,
@@ -674,18 +685,28 @@ async function pushLocked(context: Context): Promise<ReplicaPushResult> {
   const { report } = await readConflictReport(context);
   const blocked = pushBlocker(context, baseCommit, remoteCommit, report?.conflicts ?? []);
   if (blocked !== null) throw new ReplicaRefusedError(`soma replicate push refused: ${blocked}.`);
+  // An allow rule binds a private scope to the configured remote; a git URL
+  // rewrite would send the push somewhere the rule never named.
+  const privateActive = context.active.filter((scope) => (REPLICATION_PRIVATE_SCOPES as readonly ReplicationScope[]).includes(scope));
+  const rewrites = privateActive.length === 0 ? 0 : context.git.urlRewriteCount(context.config.remote);
+  if (rewrites > 0) {
+    throw new ReplicaRefusedError(
+      `soma replicate push refused: ${rewrites} git url.<base>.insteadOf/pushInsteadOf rule(s) rewrite the replication remote, and private scope(s) ${privateActive.join(", ")} replicate only to the remote their allow rule names. Remove the rewrite or the private scope.`,
+    );
+  }
 
   const snapshotId = (await createSomaSnapshot({ somaHome: context.somaHome, name: "replicate-push", trigger: "replicate" })).id;
   const local = await readLocalState(context, false);
   const parentTree = context.git.listTree(remoteCommit);
   const owned = admitTree(parentTree, context.active).admitted;
   keepPublishedEvents(context, local, owned);
-  const outgoing = new Map<string, TreeEntry>(local.entries);
+  // A path this replica does not replicate (another replica's opt-in or
+  // private scope, a refused mode) passes through, even over local files at
+  // or beneath it; so does a file at or under a locally refused path.
+  const passThrough = new Set([...parentTree.keys()].filter((path) => !owned.has(path)));
+  const outgoing = new Map<string, TreeEntry>([...local.entries].filter(([path]) => !isAtOrUnder(passThrough, path)));
   for (const entry of parentTree.values()) {
-    // A path this replica does not replicate (another replica's opt-in or
-    // private scope, a refused mode) passes through, even over a local file
-    // at the same path; so does a file at or under a locally refused path.
-    if (!owned.has(entry.path) || (isLocallyRefused(local, entry.path) && !outgoing.has(entry.path))) outgoing.set(entry.path, entry);
+    if (passThrough.has(entry.path) || (isLocallyRefused(local, entry.path) && !outgoing.has(entry.path))) outgoing.set(entry.path, entry);
   }
   const changed = changedPaths(parentTree, outgoing);
   if (changed.length === 0) {
@@ -722,18 +743,19 @@ async function pushLocked(context: Context): Promise<ReplicaPushResult> {
  */
 function keepPublishedEvents(context: Context, local: LocalState, owned: ReadonlyMap<string, TreeEntry>): void {
   if (!context.active.includes("state-events")) return;
-  const months = [...owned.values()].filter((entry) => scopeForPath(entry.path) === "state-events");
+  // A month whose local file is the published blob holds no event the local log lacks.
+  const months = [...owned.values()].filter((entry) => scopeForPath(entry.path) === "state-events" && local.entries.get(entry.path)?.oid !== entry.oid);
+  if (months.length === 0) return;
   const blobs = context.git.readBlobs(months.map((entry) => entry.oid));
-  const union = new Map(local.eventRows);
-  let missing = 0;
+  let union: Map<string, EventRow> | undefined;
   for (const entry of months) {
     for (const row of parseReplicaEvents(`remote:${entry.path}`, (blobs.get(entry.oid) ?? Buffer.alloc(0)).toString("utf8")).rows) {
-      if (union.has(row.id)) continue;
+      if ((union ?? local.eventRows).has(row.id)) continue;
+      union ??= new Map(local.eventRows);
       union.set(row.id, row);
-      missing += 1;
     }
   }
-  if (missing === 0) return;
+  if (union === undefined) return;
   for (const [path, entry] of local.entries) {
     if (entry.scope === "state-events") local.entries.delete(path);
   }

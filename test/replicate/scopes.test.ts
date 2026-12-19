@@ -75,14 +75,20 @@ test("a remote must name its destination and carry no credentials", () => {
   for (const alias of ["origin", "backup/home", "relative/repo.git"]) {
     expect(() => assertSafeRemote(alias)).toThrow(/not a git remote name/);
   }
-  for (const secret of ["https://me:s3cret@example.com/home.git", "https://t0ken@example.com/home.git", "me:s3cret@example.com:home.git"]) {
+  for (const secret of [
+    "https://me:s3cret@example.com/home.git",
+    "https://t0ken@example.com/home.git",
+    "me:s3cret@example.com:home.git",
+    "https://example.com/home.git?access_token=s3cret",
+    "https://me:s3cret@example.com/home.git\n",
+  ]) {
     let message = "";
     try {
       assertSafeRemote(secret);
     } catch (error) {
       message = (error as Error).message;
     }
-    expect(message).toMatch(/embeds credentials/);
+    expect(message).toMatch(/^Refusing replication remote: /);
     expect(message).not.toMatch(/s3cret|t0ken/);
   }
   for (const destination of ["ssh://git@example.com/me/home.git", "https://example.com/me/home.git", "git@example.com:me/home.git", "/srv/git/home.git"]) {

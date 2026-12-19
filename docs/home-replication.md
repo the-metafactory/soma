@@ -253,7 +253,9 @@ scope choices; it lies outside every scope. The remote must name the
 destination itself: a URL, an scp-style address or an absolute repository
 path. A git remote name such as `origin` is refused, because its URL can change
 under a private-scope allow rule bound to it, and so is a remote that embeds a
-password or an HTTP(S) token.
+password, an HTTP(S) token, a query or a fragment. While a private scope is
+active, `push` also refuses when a git `url.<base>.insteadOf` or
+`pushInsteadOf` rule rewrites the remote.
 
 - `status` is offline: it compares the home with the last exchanged tree and
   the last fetched remote.
@@ -264,7 +266,8 @@ password or an HTTP(S) token.
   sides is a conflict, except the work-state files, which merge by key. Remote
   paths outside the enabled scopes, secret paths, machine-local files,
   symlinks and other non-file modes are refused and listed; a refused remote
-  entry leaves the local file at that path untouched. The pull records
+  entry leaves the local files at and beneath that path untouched, and the
+  next `push` passes the remote entry through. The pull records
   conflicts in `memory/STATE/replication-conflicts.json` (paths and keys,
   never contents) and advances the base only when none remain.
 - `push` snapshots, then publishes the local tree. It refuses while the remote

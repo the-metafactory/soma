@@ -501,6 +501,41 @@ test("a remote symlink over a replicated file leaves the local file in place and
   });
 });
 
+test("a remote symlink over a replicated directory leaves the local files beneath it in place", async () => {
+  await withReplicas(async ({ dir, a, b, remote }) => {
+    await mkdir(join(a, "skills", "demo"), { recursive: true });
+    await writeFile(join(a, "skills", "demo", "SKILL.md"), "# demo\n");
+    await replicaPush({ somaHome: a });
+    await replicaPull({ somaHome: b });
+    const seed = join(dir, "seed");
+    git(dir, ["clone", "-q", remote, seed]);
+    await rm(join(seed, "skills", "demo"), { recursive: true });
+    await symlink("/etc", join(seed, "skills", "demo"));
+    commitAndPush(seed, "replace a directory with a symlink");
+
+    const pulled = await replicaPull({ somaHome: b });
+    expect(pulled.conflicts).toEqual([]);
+    expect(pulled.applied.map((step) => step.path)).not.toContain("skills/demo/SKILL.md");
+    expect(await readFile(join(b, "skills", "demo", "SKILL.md"), "utf8")).toBe("# demo\n");
+    expect((await replicaStatus({ somaHome: b })).localChanges).not.toContain("skills/demo/SKILL.md");
+
+    await writeFile(join(b, "skills", "other.md"), "from b\n");
+    await replicaPush({ somaHome: b });
+    expect(git(remote, ["ls-tree", "main", "skills/demo"])).toStartWith("120000 ");
+    expect(remoteFiles(remote)).not.toContain("skills/demo/SKILL.md");
+  });
+});
+
+test("a push of a private scope refuses while a git url rewrite applies to the remote", async () => {
+  await withReplicas(async ({ dir, a, remote }) => {
+    await initReplica({ somaHome: a, remote, allowPrivate: ["relationship"] });
+    git(a, ["config", `url.${join(dir, "elsewhere.git")}.pushInsteadOf`, remote]);
+    await expect(replicaPush({ somaHome: a })).rejects.toThrow(/1 git url.*rewrite the replication remote.*relationship/);
+    git(a, ["config", "--unset", `url.${join(dir, "elsewhere.git")}.pushInsteadOf`]);
+    await replicaPush({ somaHome: a });
+  });
+});
+
 test("a push keeps the events the remote holds when this home's log lost them", async () => {
   await withReplicas(async ({ a, remote }) => {
     await appendEvents(a, [event("e-1", "2026-11-02T10:00:00.000Z"), event("e-2", "2026-11-03T10:00:00.000Z")]);

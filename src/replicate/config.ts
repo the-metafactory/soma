@@ -46,7 +46,7 @@ function carriesCredentials(remote: string): boolean {
     } catch (error) {
       throw new Error("Refusing replication remote: it is not a parseable URL.", { cause: error });
     }
-    if (url.password !== "") return true;
+    if (url.password !== "" || url.search !== "" || url.hash !== "") return true;
     return /^https?:$/iu.test(url.protocol) && url.username !== "";
   }
   return SCP_USERINFO_WITH_SECRET.test(remote);
@@ -58,18 +58,20 @@ function carriesCredentials(remote: string): boolean {
  * destination. A bare name such as `origin` is a git remote alias whose URL
  * can change under the configuration, so a private-scope allow rule bound to
  * it would bind to nothing; only a URL, an scp-style address or an absolute
- * path names the destination itself.
+ * path names the destination itself. Git's `url.<base>.insteadOf` and
+ * `pushInsteadOf` can still rewrite such a remote: `replicaPush` refuses to
+ * push a private scope while any rewrite applies to it.
  */
 export function assertSafeRemote(remote: string): void {
+  // No message repeats the remote: a rejected remote may carry a credential.
   if (remote.trim() === "" || remote.startsWith("-") || /^ext::/iu.test(remote) || /[\0\n\r]/u.test(remote)) {
-    throw new Error(`Refusing replication remote ${JSON.stringify(remote)}: use a git URL or a local repository path.`);
+    throw new Error("Refusing replication remote: it is empty, option-shaped, an ext:: transport or holds a control character. Use a git URL or a local repository path.");
   }
-  // The message never repeats the remote: it would print the credential.
   if (carriesCredentials(remote)) {
-    throw new Error("Refusing replication remote: it embeds credentials. Use an SSH remote or a git credential helper instead.");
+    throw new Error("Refusing replication remote: it embeds credentials, a query or a fragment. Use an SSH remote or a git credential helper instead.");
   }
   if (!URL_REMOTE.test(remote) && !SCP_REMOTE.test(remote) && !isAbsolute(remote) && !win32.isAbsolute(remote)) {
-    throw new Error(`Refusing replication remote ${JSON.stringify(remote)}: name a git URL, an scp-style address or an absolute repository path, not a git remote name or a relative path.`);
+    throw new Error("Refusing replication remote: name a git URL, an scp-style address or an absolute repository path, not a git remote name or a relative path.");
   }
 }
 

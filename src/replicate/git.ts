@@ -104,6 +104,22 @@ export class ReplicaGit {
     return new Set(output.split("\n").filter((line) => line !== "" && !line.endsWith(" missing")).map((line) => line.split(" ")[0] ?? ""));
   }
 
+  /**
+   * How many `url.<base>.insteadOf` / `pushInsteadOf` rules in any git config
+   * this home sees would rewrite `remote`, so that git sends somewhere else.
+   * Only the count leaves here: a rule's base may itself carry a credential.
+   */
+  urlRewriteCount(remote: string): number {
+    const result = this.run(["config", "--get-regexp", "^url\\..*\\.(pushinsteadof|insteadof)$"], { allowFailure: true });
+    // Exit 1 means no key matched; anything else is a real failure.
+    if (result.status === 1) return 0;
+    if (result.status !== 0) throw new Error(`git config failed: ${result.stderr.trim()}`);
+    return result.stdout.split("\n").filter((line) => {
+      const space = line.indexOf(" ");
+      return space > 0 && remote.startsWith(line.slice(space + 1));
+    }).length;
+  }
+
   /** Pushes without force: a remote that moved since the fetch rejects the push. */
   push(remote: string, branch: string, commit: string): void {
     this.run(["push", "--quiet", "--no-verify", remote, `${commit}:refs/heads/${branch}`]);
