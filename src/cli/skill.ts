@@ -16,7 +16,7 @@ import { SomaCliError } from "./errors";
 import { readOption } from "./parse-utils";
 
 export const SKILL_COMMAND_HELP = {
-  usage: "Usage: soma skill check <dir> [--dead-paths] [--only <kind>] [--json] [--home-dir <path>] [--baseline <file> [--check | --write-baseline]]",
+  usage: "Usage: soma skill <check|project|unproject> ...  (soma skill <verb> --help for its flags)",
   subcommands: {
     check:
       "Usage: soma skill check <dir> [--dead-paths] [--only <kind>] [--json] [--home-dir <path>] [--baseline <file> [--check | --write-baseline]]\n" +
