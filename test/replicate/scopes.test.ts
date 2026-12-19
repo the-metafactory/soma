@@ -62,3 +62,37 @@ test("work-state merge takes one-sided key changes and reports keys both sides c
   const preferRemote = mergeKeyedWorkState("memory/STATE/session-names.json", { base: "{\"k\":\"0\"}", local: "{\"k\":\"1\"}", remote: "{\"k\":\"2\"}" }, "remote");
   expect(JSON.parse(preferRemote.merged ?? "{}")).toEqual({ k: "2" });
 });
+
+test("scope roots match their canonical spelling only, while the guards ignore case", () => {
+  expect(scopeForPath("MEMORY/semantic/note.md")).toBeUndefined();
+  expect(scopeForPath("memory/state/work.json")).toBeUndefined();
+  expect(scopeForPath("Profile/principal.md")).toBeUndefined();
+  expect(scopeForPath("memory/STATE/current-work-Abc-12.json")).toBe("work-state");
+  expect(refusalFor("POLICY/Permissions.json")).toBe("machine-local");
+});
+
+test("a remote must name its destination and carry no credentials", () => {
+  for (const alias of ["origin", "backup/home", "relative/repo.git"]) {
+    expect(() => assertSafeRemote(alias)).toThrow(/not a git remote name/);
+  }
+  for (const secret of ["https://me:s3cret@example.com/home.git", "https://t0ken@example.com/home.git", "me:s3cret@example.com:home.git"]) {
+    let message = "";
+    try {
+      assertSafeRemote(secret);
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toMatch(/embeds credentials/);
+    expect(message).not.toMatch(/s3cret|t0ken/);
+  }
+  for (const destination of ["ssh://git@example.com/me/home.git", "https://example.com/me/home.git", "git@example.com:me/home.git", "/srv/git/home.git"]) {
+    expect(() => assertSafeRemote(destination)).not.toThrow();
+  }
+});
+
+test("a work registry whose sessions are not an object is refused, not read as empty", () => {
+  const local = JSON.stringify({ sessions: { s1: { phase: "a" } } });
+  expect(() => mergeKeyedWorkState("memory/STATE/work.json", { base: local, local, remote: JSON.stringify({ sessions: null }) }))
+    .toThrow(/remote memory\/STATE\/work\.json: sessions is not a JSON object/);
+  expect(JSON.parse(mergeKeyedWorkState("memory/STATE/work.json", { base: local, local, remote: "{}" }).merged ?? "{}")).toEqual({ sessions: {} });
+});

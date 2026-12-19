@@ -66,7 +66,7 @@ export const SCOPE_ROOTS: Readonly<Record<Exclude<ReplicationScope, "state-event
 
 /** Session-keyed work-state files merged by key (DD-5, DD-6). */
 export const WORK_STATE_KEYED_FILES = ["memory/STATE/work.json", "memory/STATE/session-names.json"] as const;
-const CURRENT_WORK_POINTER = /^memory\/state\/current-work-[a-z0-9._-]+\.json$/u;
+const CURRENT_WORK_POINTER = /^memory\/STATE\/current-work-[A-Za-z0-9._-]+\.json$/u;
 
 /** The lock every work-state writer takes: the work registry holds it for `work.json`, `session-names.json` and pointers alike. */
 export const WORK_STATE_LOCK = "memory/STATE/work.json.lock";
@@ -77,8 +77,8 @@ export const EVENTS_REPLICA_DIR = "memory/STATE/events-replica";
 const PURPOSE_PATHS = SCOPE_ROOTS.purpose;
 
 /**
- * Snapshot safety ignores, applied to every path segment. Every guard and
- * scope match is case-insensitive: on a case-insensitive file system
+ * Snapshot safety ignores, applied to every path segment. Every guard is
+ * case-insensitive: on a case-insensitive file system
  * `policy/Permissions.json` is the same file as `policy/permissions.json`.
  */
 const SECRET_SEGMENT_PATTERNS: readonly RegExp[] = [
@@ -120,24 +120,27 @@ export function refusalFor(path: string): ReplicationRefusal | undefined {
 }
 
 function underRoot(path: string, root: string): boolean {
-  const lowerRoot = root.toLowerCase();
-  return path === lowerRoot || path.startsWith(`${lowerRoot}/`);
+  return path === root || path.startsWith(`${root}/`);
 }
 
-/** The scope a home-relative path belongs to, or `undefined` when no scope claims it. Matching ignores case. */
+/**
+ * The scope a home-relative path belongs to, or `undefined` when no scope
+ * claims it. Scope roots match their canonical spelling only: `MEMORY/semantic`
+ * would be a second store no reader of the lowercase `memory/` root sees, so
+ * it belongs to no scope and is refused. The guards in `refusalFor` still
+ * ignore case.
+ */
 export function scopeForPath(path: string): ReplicationScope | undefined {
-  const lower = path.toLowerCase();
-  if (underRoot(lower, EVENTS_REPLICA_DIR)) return "state-events";
-  if (isKeyedWorkStateFile(path) || CURRENT_WORK_POINTER.test(lower)) return "work-state";
-  if (PURPOSE_PATHS.some((root) => underRoot(lower, root))) return "purpose";
+  if (underRoot(path, EVENTS_REPLICA_DIR)) return "state-events";
+  if (isKeyedWorkStateFile(path) || CURRENT_WORK_POINTER.test(path)) return "work-state";
+  if (PURPOSE_PATHS.some((root) => underRoot(path, root))) return "purpose";
   for (const [scope, roots] of Object.entries(SCOPE_ROOTS) as [ReplicationScope, readonly string[]][]) {
     if (scope === "purpose") continue;
-    if (roots.some((root) => underRoot(lower, root))) return scope;
+    if (roots.some((root) => underRoot(path, root))) return scope;
   }
   return undefined;
 }
 
 export function isKeyedWorkStateFile(path: string): boolean {
-  const lower = path.toLowerCase();
-  return WORK_STATE_KEYED_FILES.some((file) => file.toLowerCase() === lower);
+  return (WORK_STATE_KEYED_FILES as readonly string[]).includes(path);
 }

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { chmod, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join, win32 } from "node:path";
 import { isEnoent } from "../core/index";
 import {
   REPLICATION_PRIVATE_SCOPES,
@@ -33,10 +33,43 @@ export function replicaConfigPath(somaHome: string): string {
   return join(somaHome, REPLICA_CONFIG_FILE);
 }
 
-/** Refuses option-shaped remotes and git's `ext::` transport, which runs a command. */
+const URL_REMOTE = /^[a-z][a-z0-9+.-]*:\/\//iu;
+const SCP_REMOTE = /^(?:[^@/:\s]+@)?[^@/:\s]+:/u;
+const SCP_USERINFO_WITH_SECRET = /^[^/@]*:[^/@]*@/u;
+
+/** True when a URL-form or scp-form remote carries a password or an HTTP(S) token in its user part. */
+function carriesCredentials(remote: string): boolean {
+  if (URL_REMOTE.test(remote)) {
+    let url: URL;
+    try {
+      url = new URL(remote);
+    } catch (error) {
+      throw new Error("Refusing replication remote: it is not a parseable URL.", { cause: error });
+    }
+    if (url.password !== "") return true;
+    return /^https?:$/iu.test(url.protocol) && url.username !== "";
+  }
+  return SCP_USERINFO_WITH_SECRET.test(remote);
+}
+
+/**
+ * Refuses option-shaped remotes, git's `ext::` transport (it runs a command),
+ * remotes that carry credentials, and anything that is not a literal
+ * destination. A bare name such as `origin` is a git remote alias whose URL
+ * can change under the configuration, so a private-scope allow rule bound to
+ * it would bind to nothing; only a URL, an scp-style address or an absolute
+ * path names the destination itself.
+ */
 export function assertSafeRemote(remote: string): void {
   if (remote.trim() === "" || remote.startsWith("-") || /^ext::/iu.test(remote) || /[\0\n\r]/u.test(remote)) {
     throw new Error(`Refusing replication remote ${JSON.stringify(remote)}: use a git URL or a local repository path.`);
+  }
+  // The message never repeats the remote: it would print the credential.
+  if (carriesCredentials(remote)) {
+    throw new Error("Refusing replication remote: it embeds credentials. Use an SSH remote or a git credential helper instead.");
+  }
+  if (!URL_REMOTE.test(remote) && !SCP_REMOTE.test(remote) && !isAbsolute(remote) && !win32.isAbsolute(remote)) {
+    throw new Error(`Refusing replication remote ${JSON.stringify(remote)}: name a git URL, an scp-style address or an absolute repository path, not a git remote name or a relative path.`);
   }
 }
 

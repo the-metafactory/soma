@@ -179,6 +179,8 @@ test("session-keyed work state merges disjoint keys and reports a key both sides
     await replicaPush({ somaHome: a });
     await write(b, { ...current.sessions, s1: { phase: "learn" } });
     const before = await readFile(workPath(b), "utf8");
+    const preview = await replicaPlan({ somaHome: b });
+    expect(preview.conflicts).toEqual([{ path: "memory/STATE/work.json", scope: "work-state", kind: "work-state-keys", keys: ["sessions.s1"] }]);
     const clash = await replicaPull({ somaHome: b });
     expect(clash.conflicts).toEqual([{ path: "memory/STATE/work.json", scope: "work-state", kind: "work-state-keys", keys: ["sessions.s1"] }]);
     expect(await readFile(workPath(b), "utf8")).toBe(before);
@@ -466,5 +468,58 @@ test("a remote change under a locally refused directory is a conflict, not a sil
     expect(pulled.conflicts).toEqual([{ path: "profile/purpose.md", scope: "purpose", kind: "refused-local" }]);
     expect(await readdir(outside)).toEqual([]);
     await expect(replicaPush({ somaHome: b })).rejects.toThrow(/has not pulled/);
+  });
+});
+
+function commitAndPush(seed: string, message: string): void {
+  git(seed, ["add", "-A"]);
+  git(seed, ["-c", "user.name=t", "-c", "user.email=t@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", message]);
+  git(seed, ["push", "-q", "origin", "HEAD:main"]);
+}
+
+test("a remote symlink over a replicated file leaves the local file in place and passes through a push", async () => {
+  await withReplicas(async ({ dir, a, b, remote }) => {
+    await writeFile(join(a, "skills", "shared.md"), "shared\n");
+    await replicaPush({ somaHome: a });
+    await replicaPull({ somaHome: b });
+    const seed = join(dir, "seed");
+    git(dir, ["clone", "-q", remote, seed]);
+    await rm(join(seed, "skills", "shared.md"));
+    await symlink("/etc/hosts", join(seed, "skills", "shared.md"));
+    commitAndPush(seed, "replace with a symlink");
+
+    const pulled = await replicaPull({ somaHome: b });
+    expect(pulled.conflicts).toEqual([]);
+    expect(pulled.applied.map((step) => step.path)).not.toContain("skills/shared.md");
+    expect(pulled.refusedRemote.map((entry) => `${entry.path}:${entry.reason}`)).toContain("skills/shared.md:unsupported-mode");
+    expect(await readFile(join(b, "skills", "shared.md"), "utf8")).toBe("shared\n");
+    expect((await replicaStatus({ somaHome: b })).localChanges).not.toContain("skills/shared.md");
+
+    await writeFile(join(b, "skills", "other.md"), "from b\n");
+    await replicaPush({ somaHome: b });
+    expect(git(remote, ["ls-tree", "main", "skills/shared.md"])).toStartWith("120000 ");
+  });
+});
+
+test("a push keeps the events the remote holds when this home's log lost them", async () => {
+  await withReplicas(async ({ a, remote }) => {
+    await appendEvents(a, [event("e-1", "2026-11-02T10:00:00.000Z"), event("e-2", "2026-11-03T10:00:00.000Z")]);
+    await replicaPush({ somaHome: a });
+    await writeFile(join(a, "memory", "STATE", "events.jsonl"), `${event("e-3", "2026-11-04T10:00:00.000Z")}\n`);
+    await replicaPush({ somaHome: a });
+    const november = remoteFile(remote, "memory/STATE/events-replica/2026-11.jsonl").split("\n").map((line) => (JSON.parse(line) as { id: string }).id);
+    expect(november).toEqual(["e-1", "e-2", "e-3"]);
+  });
+});
+
+test("replication refuses to run while memory/STATE is a symlink", async () => {
+  await withReplicas(async ({ dir, b }) => {
+    const outside = join(dir, "outside-state");
+    await mkdir(outside, { recursive: true });
+    await rm(join(b, "memory", "STATE"), { recursive: true, force: true });
+    await symlink(outside, join(b, "memory", "STATE"));
+    await expect(replicaStatus({ somaHome: b })).rejects.toThrow(/memory\/STATE is a symlink/);
+    await expect(replicaPull({ somaHome: b })).rejects.toThrow(/memory\/STATE is a symlink/);
+    expect(await readdir(outside)).toEqual([]);
   });
 });

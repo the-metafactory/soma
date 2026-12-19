@@ -235,8 +235,11 @@ details below are the contract its tests hold.
 Machine-local files never replicate, even inside an eligible scope:
 `policy/permissions.json` (a remote must not widen what this machine grants),
 backup files (`*.bak`, `*.bak-*`), and temporary or lock files. A symlink is
-refused, not followed. `status` counts the files an inactive scope holds back
-without listing them.
+refused, not followed; replication refuses to run while `memory/`,
+`memory/STATE/`, the event log or its archive is a symlink. Scope roots match
+their canonical spelling only: `MEMORY/semantic/` belongs to no scope and is
+refused, while the secret and machine-local guards ignore case. `status`
+counts the files an inactive scope holds back without listing them.
 
 ### Transport
 
@@ -246,7 +249,11 @@ the home's own `.git` under `refs/soma/replica/base` (the last tree this home
 exchanged) and `refs/soma/replica/remote` (the last fetch). The snapshot branch,
 its index and the working files are not used for transport. The machine-local
 `.soma-replica.json` at the home root stores the replica id, remote, branch and
-scope choices; it lies outside every scope.
+scope choices; it lies outside every scope. The remote must name the
+destination itself: a URL, an scp-style address or an absolute repository
+path. A git remote name such as `origin` is refused, because its URL can change
+under a private-scope allow rule bound to it, and so is a remote that embeds a
+password or an HTTP(S) token.
 
 - `status` is offline: it compares the home with the last exchanged tree and
   the last fetched remote.
@@ -256,7 +263,8 @@ scope choices; it lies outside every scope.
   tree. A path changed on one side only takes that side. A path changed on both
   sides is a conflict, except the work-state files, which merge by key. Remote
   paths outside the enabled scopes, secret paths, machine-local files,
-  symlinks and other non-file modes are refused and listed. The pull records
+  symlinks and other non-file modes are refused and listed; a refused remote
+  entry leaves the local file at that path untouched. The pull records
   conflicts in `memory/STATE/replication-conflicts.json` (paths and keys,
   never contents) and advances the base only when none remain.
 - `push` snapshots, then publishes the local tree. It refuses while the remote
@@ -279,3 +287,6 @@ events whose timestamp does not parse go to `undated.jsonl` in source order.
 `pull` parses only the month files that changed since the last exchange and
 appends the events this home has not seen to its own log through the event
 log's lock. Malformed rows are reported by location and never appended.
+`push` never drops an event the remote already holds: when this home's log
+lost events since the last exchange, the remote's rows join the local ones in
+the published month files.

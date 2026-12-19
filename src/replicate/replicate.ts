@@ -1,7 +1,8 @@
-import { lstat, mkdir, readFile, rm, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
+import { join, relative } from "node:path";
 import { createPaths, isEnoent, pathExists } from "../core/index";
 import { withDirectoryLock } from "../core/portable-directory-lock";
+import { eventArchiveDir } from "../events/index";
 import { createSomaSnapshot } from "../home/index";
 import {
   activeScopes,
@@ -106,6 +107,7 @@ async function openContext(options: ReplicaOptions): Promise<Context> {
   if (!(await pathExists(join(somaHome, ".git")))) {
     throw new Error(`${somaHome} has no git repository: run 'soma replicate init --remote <git-url>' again.`);
   }
+  await assertStateTreeIsLocal(somaHome);
   const git = new ReplicaGit(somaHome);
   const refs = replicaRefs(config.remote, config.branch);
   return {
@@ -119,22 +121,55 @@ async function openContext(options: ReplicaOptions): Promise<Context> {
   };
 }
 
-function syncedScopesPath(git: ReplicaGit, refs: ReplicaRefs): string {
+/**
+ * The event stream and the conflict report live under `memory/STATE`. A
+ * symlink on that path, or in the event archive, would read another tree's
+ * events into this replica and write the report outside this home, so
+ * replication refuses to run until it is a plain directory again.
+ */
+async function assertStateTreeIsLocal(somaHome: string): Promise<void> {
+  const events = createPaths(somaHome).events();
+  const archive = eventArchiveDir(events);
+  const directories = [join(somaHome, "memory"), join(somaHome, "memory", "STATE"), archive];
+  const refuse = (path: string): never => {
+    throw new ReplicaRefusedError(`${relative(somaHome, path)} is a symlink or not a plain directory or file: home replication reads and writes memory/STATE only inside this home.`);
+  };
+  /** True when the path is absent, a plain directory, or (with `fileAllowed`) a regular file. */
+  const isLocal = async (path: string, fileAllowed: boolean): Promise<boolean> => {
+    try {
+      const info = await lstat(path);
+      return info.isDirectory() || (fileAllowed && info.isFile());
+    } catch (error) {
+      if (isEnoent(error)) return true;
+      throw error;
+    }
+  };
+  for (const directory of directories) {
+    if (!(await isLocal(directory, false))) refuse(directory);
+  }
+  const files = [events];
+  if (await pathExists(archive)) files.push(...(await readdir(archive)).map((name) => join(archive, name)));
+  for (const file of files) {
+    if (!(await isLocal(file, true))) refuse(file);
+  }
+}
+
+function replicatedScopesPath(git: ReplicaGit, refs: ReplicaRefs): string {
   return join(git.gitDir, "soma-replica", `${refs.key}.json`);
 }
 
 async function readSyncedScopes(git: ReplicaGit, refs: ReplicaRefs): Promise<Set<ReplicationScope>> {
-  const raw = await readText(syncedScopesPath(git, refs));
+  const raw = await readText(replicatedScopesPath(git, refs));
   if (raw === undefined) return new Set();
-  const value = JSON.parse(raw) as { syncedScopes?: unknown } | null;
-  const scopes = Array.isArray(value?.syncedScopes) ? value.syncedScopes : [];
+  const value = JSON.parse(raw) as { replicatedScopes?: unknown } | null;
+  const scopes = Array.isArray(value?.replicatedScopes) ? value.replicatedScopes : [];
   return new Set(scopes.filter((scope): scope is ReplicationScope => typeof scope === "string" && (REPLICATION_SCOPES as readonly string[]).includes(scope)));
 }
 
 /** Records the scopes a base advance covered; a scope off at that moment must be pulled fresh before it is pushed. */
 async function advanceBase(context: Context, commit: string): Promise<void> {
   await mkdir(join(context.git.gitDir, "soma-replica"), { recursive: true });
-  await writeFileAtomic(syncedScopesPath(context.git, context.refs), `${JSON.stringify({ syncedScopes: context.active }, null, 2)}\n`);
+  await writeFileAtomic(replicatedScopesPath(context.git, context.refs), `${JSON.stringify({ replicatedScopes: context.active }, null, 2)}\n`);
   context.git.updateRef(context.refs.base, commit);
   context.synced = new Set(context.active);
 }
@@ -256,7 +291,9 @@ interface PullPlan {
   steps: ReplicaPullStep[];
   conflicts: ReplicaConflict[];
   incomingEvents: EventRow[];
+  /** A capped sample of malformed remote rows; `malformedRemoteTotal` counts them all. */
   malformedRemote: MalformedEventRow[];
+  malformedRemoteTotal: number;
 }
 
 /**
@@ -272,10 +309,14 @@ function planPull(context: Context, trees: Trees, local: LocalState, resolutions
   const { base, remote } = trees;
   const steps: ReplicaPullStep[] = [];
   const conflicts: ReplicaConflict[] = [];
+  // A path the remote holds in a form this home refuses (a symlink, a
+  // submodule) is reported as refused; reading it as absent would delete the
+  // local file.
+  const refusedRemote = new Set(trees.refusedRemote.map((entry) => entry.path));
   const paths = new Set([...base.keys(), ...remote.keys(), ...local.entries.keys()]);
   for (const path of [...paths].sort(comparePaths)) {
     const scope = scopeForPath(path);
-    if (scope === undefined || scope === "state-events" || !context.active.includes(scope)) continue;
+    if (scope === undefined || scope === "state-events" || !context.active.includes(scope) || refusedRemote.has(path)) continue;
     const b = versionOf(baseFor(context, base, path, scope));
     const r = versionOf(remote.get(path));
     if (isLocallyRefused(local, path)) {
@@ -305,17 +346,46 @@ function planPull(context: Context, trees: Trees, local: LocalState, resolutions
   }
   const incomingEvents: EventRow[] = [];
   const malformedRemote: MalformedEventRow[] = [];
+  let malformedRemoteTotal = 0;
   if (context.active.includes("state-events")) {
     const changedMonths = [...remote.values()].filter((entry) =>
       scopeForPath(entry.path) === "state-events" && baseFor(context, base, entry.path, "state-events")?.oid !== entry.oid);
     const blobs = context.git.readBlobs(changedMonths.map((entry) => entry.oid));
     for (const entry of changedMonths) {
       const parsed = parseReplicaEvents(`remote:${entry.path}`, (blobs.get(entry.oid) ?? Buffer.alloc(0)).toString("utf8"));
-      incomingEvents.push(...parsed.rows.filter((row) => !local.eventRows.has(row.id)));
-      malformedRemote.push(...parsed.malformed);
+      // One push per row, not a spread: a month can hold more rows than a call takes arguments.
+      for (const row of parsed.rows) {
+        if (!local.eventRows.has(row.id)) incomingEvents.push(row);
+      }
+      malformedRemoteTotal += parsed.malformed.length;
+      for (const row of parsed.malformed) {
+        if (malformedRemote.length >= MALFORMED_REPORT_LIMIT) break;
+        malformedRemote.push(row);
+      }
     }
   }
-  return { steps, conflicts, incomingEvents, malformedRemote };
+  return { steps, conflicts, incomingEvents, malformedRemote, malformedRemoteTotal };
+}
+
+/**
+ * The keyed merges a pull would run, evaluated without writing: plan must
+ * name the session keys both sides changed, as the pull that follows will.
+ */
+async function previewKeyConflicts(context: Context, trees: Trees, steps: readonly ReplicaPullStep[], resolutions: readonly ReplicaResolution[]): Promise<ReplicaConflict[]> {
+  const conflicts: ReplicaConflict[] = [];
+  for (const step of steps) {
+    if (step.action !== "merge-keys") continue;
+    const base = baseFor(context, trees.base, step.path, step.scope);
+    const remote = trees.remote.get(step.path);
+    const prefer = resolutionFor(resolutions, step.path, remote) === undefined ? undefined : "local";
+    const result = mergeKeyedWorkState(step.path, {
+      base: base === undefined ? undefined : context.git.readBlob(base.oid).toString("utf8"),
+      local: await readText(homePath(context.somaHome, step.path)),
+      remote: remote === undefined ? undefined : context.git.readBlob(remote.oid).toString("utf8"),
+    }, prefer);
+    if (result.conflictingKeys.length > 0) conflicts.push({ path: step.path, scope: step.scope, kind: "work-state-keys", keys: result.conflictingKeys });
+  }
+  return conflicts;
 }
 
 /** Creates missing parent directories, refusing any parent that is a symlink or not a directory, and a target that is not a regular file. */
@@ -413,7 +483,10 @@ async function mergeWorkStateFile(
 
 async function buildStatus(context: Context, local: LocalState, current: Trees): Promise<ReplicaStatus> {
   const { report } = await readConflictReport(context);
-  const refused = [...local.entries.keys(), ...current.base.keys()].filter((path) => isLocallyRefused(local, path));
+  const refused = [
+    ...[...local.entries.keys(), ...current.base.keys()].filter((path) => isLocallyRefused(local, path)),
+    ...current.refusedRemote.map((entry) => entry.path),
+  ];
   return {
     somaHome: context.somaHome,
     replicaId: context.config.replicaId,
@@ -485,12 +558,14 @@ export async function replicaPlan(options: ReplicaOptions = {}): Promise<Replica
     const status = await buildStatus(context, local, current);
     const { report } = await readConflictReport(context);
     const upToDate = isPullUpToDate(context, current.baseCommit, current.remoteCommit);
-    const pull = upToDate
-      ? { steps: [], conflicts: [], incomingEvents: [], malformedRemote: [] }
-      : planPull(context, current, local, report?.resolutions ?? []);
+    const resolutions = report?.resolutions ?? [];
+    const pull: PullPlan = upToDate
+      ? { steps: [], conflicts: [], incomingEvents: [], malformedRemote: [], malformedRemoteTotal: 0 }
+      : planPull(context, current, local, resolutions);
+    const keyConflicts = upToDate ? [] : await previewKeyConflicts(context, current, pull.steps, resolutions);
     return {
       ...status,
-      conflicts: upToDate ? status.conflicts : pull.conflicts,
+      conflicts: upToDate ? status.conflicts : [...pull.conflicts, ...keyConflicts].sort((left, right) => comparePaths(left.path, right.path)),
       pull: pull.steps,
       eventsToAppend: new Set(pull.incomingEvents.map((row) => row.id)).size,
       pushBlocked: pushBlocker(context, current.baseCommit, current.remoteCommit, status.conflicts),
@@ -573,7 +648,7 @@ async function pullLocked(context: Context): Promise<ReplicaPullResult> {
   if (plan.incomingEvents.length > 0) {
     result.eventsAppended = await appendMissingEvents(createPaths(context.somaHome).events(), new Set(local.eventRows.keys()), plan.incomingEvents);
   }
-  result.malformedEventsTotal = local.malformedTotal + plan.malformedRemote.length;
+  result.malformedEventsTotal = local.malformedTotal + plan.malformedRemoteTotal;
   result.conflicts = conflicts;
 
   await writeConflictReport(context, {
@@ -604,12 +679,13 @@ async function pushLocked(context: Context): Promise<ReplicaPushResult> {
   const local = await readLocalState(context, false);
   const parentTree = context.git.listTree(remoteCommit);
   const owned = admitTree(parentTree, context.active).admitted;
+  keepPublishedEvents(context, local, owned);
   const outgoing = new Map<string, TreeEntry>(local.entries);
   for (const entry of parentTree.values()) {
     // A path this replica does not replicate (another replica's opt-in or
-    // private scope, a refused mode, a file at or under a locally refused
-    // path) passes through.
-    if (!outgoing.has(entry.path) && (!owned.has(entry.path) || isLocallyRefused(local, entry.path))) outgoing.set(entry.path, entry);
+    // private scope, a refused mode) passes through, even over a local file
+    // at the same path; so does a file at or under a locally refused path.
+    if (!owned.has(entry.path) || (isLocallyRefused(local, entry.path) && !outgoing.has(entry.path))) outgoing.set(entry.path, entry);
   }
   const changed = changedPaths(parentTree, outgoing);
   if (changed.length === 0) {
@@ -636,6 +712,35 @@ async function pushLocked(context: Context): Promise<ReplicaPushResult> {
   context.git.updateRef(context.refs.remote, commit);
   await advanceBase(context, commit);
   return { somaHome: context.somaHome, commit, snapshotId, changedPaths: changed, upToDate: false };
+}
+
+/**
+ * The event stream is an append-only union: a push never drops an event the
+ * remote already holds. When this home's log lost or truncated events since
+ * the last exchange, the remote's rows join the local ones before the month
+ * files are rebuilt. The local log itself is not changed here.
+ */
+function keepPublishedEvents(context: Context, local: LocalState, owned: ReadonlyMap<string, TreeEntry>): void {
+  if (!context.active.includes("state-events")) return;
+  const months = [...owned.values()].filter((entry) => scopeForPath(entry.path) === "state-events");
+  const blobs = context.git.readBlobs(months.map((entry) => entry.oid));
+  const union = new Map(local.eventRows);
+  let missing = 0;
+  for (const entry of months) {
+    for (const row of parseReplicaEvents(`remote:${entry.path}`, (blobs.get(entry.oid) ?? Buffer.alloc(0)).toString("utf8")).rows) {
+      if (union.has(row.id)) continue;
+      union.set(row.id, row);
+      missing += 1;
+    }
+  }
+  if (missing === 0) return;
+  for (const [path, entry] of local.entries) {
+    if (entry.scope === "state-events") local.entries.delete(path);
+  }
+  for (const [path, text] of eventReplicaFiles(union.values())) {
+    const content = Buffer.from(text, "utf8");
+    local.entries.set(path, { path, scope: "state-events", mode: "100644", oid: blobOid(content, context.format), content });
+  }
 }
 
 /** Pull, then push when the pull left no conflict. */
@@ -674,6 +779,11 @@ export async function replicaResolve(options: ReplicaResolveOptions): Promise<{ 
       }
     }
     const resolutions = report.resolutions.filter((entry) => !targets.some((conflict) => conflict.path === entry.path));
+    // One batched read for every remote blob a plain file takes; keyed merges read their own.
+    const blobs = options.keep === "local" ? new Map<string, Buffer>() : context.git.readBlobs(targets.flatMap((conflict) => {
+      const entry = isKeyedWorkStateFile(conflict.path) ? undefined : reported.remote.get(conflict.path);
+      return entry === undefined ? [] : [entry.oid];
+    }));
     for (const conflict of targets) {
       const remoteEntry = reported.remote.get(conflict.path);
       if (options.keep === "local") {
@@ -683,7 +793,7 @@ export async function replicaResolve(options: ReplicaResolveOptions): Promise<{ 
       if (isKeyedWorkStateFile(conflict.path)) {
         const merged = await mergeWorkStateFile(context, conflict.path, baseFor(context, reported.base, conflict.path, "work-state"), remoteEntry, "remote");
         if (merged.unsafe) throw new Error(`Refusing to write ${conflict.path}: a parent directory is a symlink or not a directory.`);
-      } else if (!(await applyRemoteEntry(context, conflict.path, remoteEntry))) {
+      } else if (!(await applyRemoteEntry(context, conflict.path, remoteEntry, remoteEntry === undefined ? undefined : blobs.get(remoteEntry.oid)))) {
         throw new Error(`Refusing to write ${conflict.path}: a parent directory is a symlink or not a directory.`);
       }
     }

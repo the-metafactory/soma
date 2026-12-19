@@ -76,12 +76,19 @@ export function mergeKeyedWorkState(
   const r = parseObject(sides.remote, `remote ${path}`);
   const context: MergeContext = { conflicts: [], prefer };
   let merged: JsonObject;
-  if (path.toLowerCase().endsWith("/work.json")) {
-    const sessions = (value: JsonObject): JsonObject => (isObject(value.sessions) ? value.sessions : {});
+  if (path.endsWith("/work.json")) {
+    // An absent registry is empty; a present one that is not an object is
+    // corrupt, and reading it as empty would delete every local session.
+    const sessions = (value: JsonObject, label: string): JsonObject => {
+      if (!Object.hasOwn(value, "sessions")) return {};
+      const inner = value.sessions;
+      if (!isObject(inner)) throw new Error(`${label} ${path}: sessions is not a JSON object`);
+      return inner;
+    };
     const rest = (value: JsonObject): JsonObject => Object.fromEntries(Object.entries(value).filter(([key]) => key !== "sessions"));
     merged = {
       ...mergeMaps(rest(b), rest(l), rest(r), "", context),
-      sessions: mergeMaps(sessions(b), sessions(l), sessions(r), "sessions.", context),
+      sessions: mergeMaps(sessions(b, "base"), sessions(l, "local"), sessions(r, "remote"), "sessions.", context),
     };
   } else {
     merged = mergeMaps(b, l, r, "", context);
