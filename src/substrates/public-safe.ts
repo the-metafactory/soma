@@ -1,8 +1,8 @@
 import { lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { parseDocument } from "yaml";
-import { isEnoent } from "../core";
+import { invocationCwd, isEnoent } from "../core";
 import { bundledSkillNames, readBundledSkill } from "./bundled-skill-source";
 import type { GoalRecord } from "../goal-records";
 import type { ProjectionInput, SomaMemoryLayout, SomaSkill, WorkingMethod } from "../home/types";
@@ -157,23 +157,42 @@ function isWithin(root: string, path: string): boolean {
 /** More links than this in one path is a loop. */
 const MAX_LINK_HOPS = 40;
 
+/** The components below the path's root (`/` or a drive), without `.`. */
+function pathSegments(path: string): string[] {
+  return path.slice(parse(path).root.length).split(/[\\/]+/).filter((segment) => segment !== "" && segment !== ".");
+}
+
 /**
- * The path with every symbolic link resolved. A target that does not exist yet
- * resolves through its nearest existing ancestor, so a link anywhere above it
- * still counts, and a dangling link resolves to where it points.
+ * The path with every symbolic link resolved, walked one component at a time
+ * the way the filesystem does: a link is followed before any `..` after it is
+ * applied, a dangling link resolves to where it points, and the part of the
+ * path that does not exist yet is kept as written.
  */
-export function canonicalPath(path: string, hops = 0): string {
-  const absolute = resolve(path);
-  const real = optional(() => realpathSync(absolute));
-  if (real !== undefined) return real;
-  const parent = dirname(absolute);
-  if (parent === absolute) return absolute;
-  const target = optional(() => (lstatSync(absolute).isSymbolicLink() ? readlinkSync(absolute) : undefined));
-  if (target !== undefined) {
-    if (hops >= MAX_LINK_HOPS) throw new Error(`Too many symbolic links resolving ${absolute}.`);
-    return canonicalPath(resolve(canonicalPath(parent, hops), target), hops + 1);
+export function canonicalPath(path: string): string {
+  const absolute = isAbsolute(path) ? path : `${invocationCwd()}${sep}${path}`;
+  let pending = pathSegments(absolute);
+  let current = parse(absolute).root;
+  let hops = 0;
+  while (pending.length > 0) {
+    const [segment, ...rest] = pending;
+    pending = rest;
+    if (segment === "..") {
+      current = dirname(current);
+      continue;
+    }
+    const next = join(current, segment);
+    const target = optional(() => (lstatSync(next).isSymbolicLink() ? readlinkSync(next) : undefined));
+    if (target === undefined) {
+      current = next;
+      continue;
+    }
+    hops += 1;
+    if (hops > MAX_LINK_HOPS) throw new Error(`Too many symbolic links resolving ${path}.`);
+    // `current` holds no link, so a relative target starts from it as it stands.
+    if (isAbsolute(target)) current = parse(target).root;
+    pending = [...pathSegments(target), ...pending];
   }
-  return join(canonicalPath(parent, hops), basename(absolute));
+  return current;
 }
 
 /**

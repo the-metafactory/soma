@@ -15,6 +15,7 @@ import {
   scrubProjectionInputForPublicSafe,
 } from "../../src/substrates/public-safe";
 import type { ProjectionInput } from "../../src/home/types";
+import type { VerificationStateArtifact } from "../../src/vsa/types";
 import { buildSubstrateHomeProjection, installBundledSkillsIntoHome } from "../../src/substrates/index";
 import { STUB_RUNTIME } from "../fixtures/stub-runtime";
 import { withTempHome } from "../fixtures/temp-home";
@@ -267,7 +268,22 @@ describe("soma install --workspace --public-safe", () => {
       // A link loop fails closed instead of hanging.
       await symlink(join(homeDir, "loop-b"), join(homeDir, "loop-a"));
       await symlink(join(homeDir, "loop-a"), join(homeDir, "loop-b"));
-      expect(() => canonicalPath(join(homeDir, "loop-a", "workspace"))).toThrow();
+      expect(() => canonicalPath(join(homeDir, "loop-a", "workspace"))).toThrow("Too many symbolic links");
+    });
+  });
+
+  test("a link inside a dangling home link is followed before the `..` after it", async () => {
+    await withTempHome(async (homeDir) => {
+      // `.codex` → `alias/../workspace`, `alias` → `other/subdir`: the filesystem
+      // lands on `other/workspace`, not `<home>/workspace`.
+      await mkdir(join(homeDir, "other", "subdir"), { recursive: true });
+      await symlink(join("other", "subdir"), join(homeDir, "alias"));
+      // A literal target: `join` would collapse the `..` before the link is read.
+      await symlink("alias/../workspace", join(homeDir, ".codex"));
+      const workspace = join(homeDir, "other", "workspace");
+      await expect(installSoma("codex", { homeDir, substrateHome: workspace, publicSafe: true, workspace: true, ...STUB_RUNTIME }))
+        .rejects.toThrow("publicSafe requires a workspace substrateHome");
+      expect(await readdir(join(homeDir, "other"))).toEqual(["subdir"]);
     });
   });
 });
@@ -355,10 +371,12 @@ describe("public-safe guard", () => {
     await withTempHome(async (homeDir) => {
       const somaHome = await seedCanaryHome(homeDir);
       const input = await loadSomaHome(somaHome);
-      const withVsa = {
-        ...input,
-        activeVsa: { slug: "demo", frontmatter: { task: "demo", effort: "standard", serves: "G5", phase: "observe", progress: "0/0", verified: false, updated: "2026-01-01" }, sections: [] },
-      } as unknown as ProjectionInput;
+      const activeVsa: VerificationStateArtifact = {
+        slug: "demo",
+        frontmatter: { task: "demo", effort: "E2", mode: "algorithm", serves: "G5", phase: "observe", progress: "0/0", verified: false, updated: "2026-01-01" },
+        sections: [],
+      };
+      const withVsa: ProjectionInput = { ...input, activeVsa };
 
       const served = scrubProjectionInputForPublicSafe(withVsa, { somaHome, homeDir }).profile.purpose.goals ?? [];
       expect(served.map((goal) => goal.id)).toEqual(["G5"]);
