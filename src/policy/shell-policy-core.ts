@@ -26,6 +26,7 @@
  * directory — only when a payload omits `cwd`.
  */
 import { existsSync, realpathSync } from "node:fs";
+import { hostname } from "node:os";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { hasSomaPolicyPrivateMarker } from "./policy-marker";
 import type { SomaPolicyTargetConfig } from "./policy-targets";
@@ -689,17 +690,16 @@ const DIALECT_READ_ONLY_COMMANDS = [
 const READ_ONLY_VERBS: ReadonlySet<string> = new Set(DIALECT_READ_ONLY_COMMANDS);
 
 /** Verbs the POSIX passes already own, so the fail-closed-unknown branch skips them. */
+// literal-set-allow: importing the path guard's list would pull src/core into the standalone hook bundles
+/** POSIX verbs that delete their path arguments. */
+const DELETE_VERBS: ReadonlySet<string> = new Set(["rm", "rmdir", "trash", "trash-put", "gtrash", "unlink"]);
+
 const POSIX_HANDLED_VERBS: ReadonlySet<string> = new Set([
+  ...DELETE_VERBS,
   "cp",
   "mv",
   "rsync",
   "tee",
-  "rm",
-  "rmdir",
-  "trash",
-  "trash-put",
-  "gtrash",
-  "unlink",
   "find",
   "bash",
   "sh",
@@ -708,10 +708,6 @@ const POSIX_HANDLED_VERBS: ReadonlySet<string> = new Set([
   "scp",
   "sftp",
 ]);
-
-// literal-set-allow: importing the path guard's list would pull src/core into the standalone hook bundles
-/** POSIX verbs that delete their path arguments. */
-const DELETE_VERBS: ReadonlySet<string> = new Set(["rm", "rmdir", "trash", "trash-put", "gtrash", "unlink"]);
 
 /** `find` with `-delete`, or running anything but a reader on what it finds. */
 function isDestructiveFind(segment: readonly string[]): boolean {
@@ -805,8 +801,17 @@ function withAssignmentsExpanded(command: string): string {
  */
 const REMOTE_SSH_COMMAND = /(?<=^|[;\n]|&&)([ \t]*ssh(?:[ \t]+-[46AaCfGgKkMNnqsTtVvXxYy]+|[ \t]+-[BbcDEeFIiJLlmOopQRSWw][ \t]*[^\s'"]+)*[ \t]+[^\s'"|;&<>-][^\s'"|;&<>]*[ \t]+)'[^']*'(?=(?:[ \t]+[12]?>(?:&[12]|[ \t]*\/dev\/null))*[ \t]*(?:$|[;\n]|&&|\|\|))/gu;
 
+/** Whether an ssh destination is this machine, where the remote command runs as a local one. */
+function isThisMachine(destination: string): boolean {
+  const host = destination.replace(/^.*@/u, "").replace(/^\[|\]$/gu, "").toLowerCase();
+  const self = hostname().toLowerCase();
+  return /^(?:localhost(?:\..*)?|127\.[\d.]+|::1|0\.0\.0\.0|0)$/u.test(host) || host === self || host === self.split(".")[0] || `${host}.local` === self;
+}
+
 function withRemoteCommandsHidden(command: string): string {
-  return command.replace(REMOTE_SSH_COMMAND, (_match, head: string) => `${head}'remote-command'`);
+  return command.replace(REMOTE_SSH_COMMAND, (match, head: string) =>
+    isThisMachine(head.trim().split(/\s+/u).at(-1) ?? "") ? match : `${head}'remote-command'`,
+  );
 }
 
 /** Where a `sed` script may act: a line number, the last line, or a pattern. */

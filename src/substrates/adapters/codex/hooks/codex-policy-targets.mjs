@@ -4,6 +4,7 @@
 // Codex hook policy-target extraction. Self-contained: the shared shell-policy core is bundled in, because codex ships its hook assets as inlined text.
 
 import { existsSync, realpathSync } from "node:fs";
+import { hostname } from "node:os";
 import { dirname, isAbsolute, resolve } from "node:path";
 
 var SOMA_POLICY_PATH_CONTINUATION_PATTERN = /[A-Za-z0-9._~%:@+-]/;
@@ -446,17 +447,13 @@ var DIALECT_READ_ONLY_COMMANDS = [
   "compare-object"
 ];
 var READ_ONLY_VERBS = new Set(DIALECT_READ_ONLY_COMMANDS);
+var DELETE_VERBS = new Set(["rm", "rmdir", "trash", "trash-put", "gtrash", "unlink"]);
 var POSIX_HANDLED_VERBS = new Set([
+  ...DELETE_VERBS,
   "cp",
   "mv",
   "rsync",
   "tee",
-  "rm",
-  "rmdir",
-  "trash",
-  "trash-put",
-  "gtrash",
-  "unlink",
   "find",
   "bash",
   "sh",
@@ -465,7 +462,6 @@ var POSIX_HANDLED_VERBS = new Set([
   "scp",
   "sftp"
 ]);
-var DELETE_VERBS = new Set(["rm", "rmdir", "trash", "trash-put", "gtrash", "unlink"]);
 function isDestructiveFind(segment) {
   return segment.some((token, index) => token === "-delete" || /^-(?:exec|ok)(?:dir)?$/u.test(token) && !READ_ONLY_VERBS.has(dialectVerb(segment[index + 1])));
 }
@@ -513,8 +509,13 @@ function withAssignmentsExpanded(command) {
   return expanded;
 }
 var REMOTE_SSH_COMMAND = /(?<=^|[;\n]|&&)([ \t]*ssh(?:[ \t]+-[46AaCfGgKkMNnqsTtVvXxYy]+|[ \t]+-[BbcDEeFIiJLlmOopQRSWw][ \t]*[^\s'"]+)*[ \t]+[^\s'"|;&<>-][^\s'"|;&<>]*[ \t]+)'[^']*'(?=(?:[ \t]+[12]?>(?:&[12]|[ \t]*\/dev\/null))*[ \t]*(?:$|[;\n]|&&|\|\|))/gu;
+function isThisMachine(destination) {
+  const host = destination.replace(/^.*@/u, "").replace(/^\[|\]$/gu, "").toLowerCase();
+  const self = hostname().toLowerCase();
+  return /^(?:localhost(?:\..*)?|127\.[\d.]+|::1|0\.0\.0\.0|0)$/u.test(host) || host === self || host === self.split(".")[0] || `${host}.local` === self;
+}
 function withRemoteCommandsHidden(command) {
-  return command.replace(REMOTE_SSH_COMMAND, (_match, head) => `${head}'remote-command'`);
+  return command.replace(REMOTE_SSH_COMMAND, (match, head) => isThisMachine(head.trim().split(/\s+/u).at(-1) ?? "") ? match : `${head}'remote-command'`);
 }
 var SED_ADDRESS = String.raw`(?:\d+|\$|\/(?:[^\/\\\n]|\\[^\n])*\/)`;
 var SED_PRINT_COMMAND = new RegExp(`^\\s*(?:${SED_ADDRESS}(?:,${SED_ADDRESS})?)?\\s*[pdq=]\\s*$`, "u");

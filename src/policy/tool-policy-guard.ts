@@ -198,7 +198,7 @@ export async function evaluateToolCallPolicyGuard(options: ToolCallPolicyGuardOp
   const normalizedToolName = options.toolName.toLowerCase();
   const action = toolActionFor(normalizedToolName);
   const markers = somaPolicyPrivateMarkers(runtime.somaHome, options.homeDir, options.privateRoots ?? []);
-  const inbound = defaultInboundContentSecurityConfig({ somaHome: options.somaHome, homeDir: options.homeDir });
+  const inbound = defaultInboundContentSecurityConfig({ somaHome: runtime.somaHome, homeDir: options.homeDir });
   const targetConfig: SomaPolicyTargetConfig = {
     somaHome: runtime.somaHome,
     policyMarkers: markers,
