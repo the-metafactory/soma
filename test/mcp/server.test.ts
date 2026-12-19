@@ -11,6 +11,7 @@ import {
   handleMcpLine,
   mcpToolManifest,
 } from "../../src/mcp/index";
+import { boundedLines } from "../../src/mcp/server";
 import { scaffoldVsa, setActiveVsa } from "../../src/vsa/index";
 import {
   BIG_FILE_CHARS,
@@ -69,9 +70,31 @@ describe("protocol", () => {
     const huge = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping", params: { pad: "x".repeat(MCP_REQUEST_BYTE_LIMIT) } });
     expect(JSON.parse((await handleMcpLine(session, huge)) ?? "").error.code).toBe(-32600);
     expect((await rpc(session, "tools/call", { name: "soma_nope" })).error.code).toBe(-32602);
+    for (const inherited of ["constructor", "__proto__", "toString"]) {
+      expect((await rpc(session, "tools/call", { name: inherited })).error.code).toBe(-32602);
+    }
     const extra = await callTool(session, "soma_algorithm_classify", { prompt: "ok", sneaky: true });
     expect(extra.isError).toBe(true);
     expect(extra.text).toContain("Unknown argument");
+  });
+});
+
+describe("stdio framing", () => {
+  async function collect(chunks: (Buffer | string)[]): Promise<(string | undefined)[]> {
+    const lines: (string | undefined)[] = [];
+    for await (const line of boundedLines((async function* () { yield* chunks; })())) lines.push(line);
+    return lines;
+  }
+
+  test("lines reassemble across chunks, including a split multi-byte character", async () => {
+    const encoded = Buffer.from('{"a":"ü"}\n{"b":2}');
+    expect(await collect([encoded.subarray(0, 7), encoded.subarray(7)])).toEqual(['{"a":"ü"}', '{"b":2}']);
+  });
+
+  test("an oversized line is refused while streaming and the next line still parses", async () => {
+    const chunk = "x".repeat(64 * 1024);
+    const lines = await collect([...Array.from({ length: 8 }, () => chunk), "\nnext\n"]);
+    expect(lines).toEqual([undefined, "next"]);
   });
 });
 
@@ -110,6 +133,8 @@ describe("skills", () => {
     expect(reply.json.skills.map((skill: { id: string }) => skill.id)).toEqual(["alpha", "beta"]);
     expect(reply.json.skills[0].summary).toBe("Deploy cloudflare workers and check the release.");
     expect(reply.raw).not.toContain(SKILL_BODY_MARKER);
+    expect(reply.raw).not.toContain(OUTSIDE_MARKER);
+    expect((await callTool(initializedSession(home.somaHome), "soma_skill_load", { skill: "evil" })).text).toBe("Unknown skill: evil");
     const paged = await callTool(initializedSession(home.somaHome), "soma_skill_registry", { limit: 1 });
     expect(paged.json.nextCursor).toBe("1");
     const second = await callTool(initializedSession(home.somaHome), "soma_skill_registry", { limit: 1, cursor: "1" });
@@ -166,7 +191,7 @@ describe("memory", () => {
     expect(recall.json.notes[0]).toMatchObject({ id: "fixture-note", path: "memory/semantic/fixture-note.md", via: "match", quarantined: false });
     const search = await callTool(session, "soma_memory_search", { query: "pelicans", limit: 25 });
     expect(search.json.matches.length).toBeGreaterThan(0);
-    expect(search.json.matches.length).toBeLessThanOrEqual(25);
+    expect(Number(search.json.matches.length) + Number(search.json.omitted)).toBe(25);
     expect(search.raw).not.toContain(home.somaHome);
     expect((await callTool(session, "soma_memory_search", { query: "pelicans", limit: 26 })).isError).toBe(true);
   });
@@ -188,6 +213,21 @@ describe("memory", () => {
       pages += 1;
     } while (cursor !== undefined);
     expect(pages).toBeGreaterThan(2);
+    expect(text).toBe(expected);
+  });
+
+  test("an escape-heavy file pages inside the response budget", async () => {
+    const session = initializedSession(home.somaHome);
+    const expected = await readFile(join(home.somaHome, "memory", "KNOWLEDGE", "escapes.md"), "utf8");
+    let text = "";
+    let cursor: string | undefined;
+    do {
+      const page = await callTool(session, "soma_memory_read", { path: "memory/KNOWLEDGE/escapes.md", ...(cursor === undefined ? {} : { cursor }) });
+      expect(page.isError).toBe(false);
+      expect(Buffer.byteLength(page.raw)).toBeLessThanOrEqual(MCP_RESPONSE_BYTE_BUDGET);
+      text += String(page.json.text);
+      cursor = page.json.nextCursor;
+    } while (cursor !== undefined);
     expect(text).toBe(expected);
   });
 
@@ -228,7 +268,7 @@ describe("read-only guarantees", () => {
     expect(await snapshotTree(home.somaHome)).toEqual(before);
   });
 
-  test("no read tool persists a prompt or writes; memory reads append only their recall event", async () => {
+  test("classify, check, route and loads persist nothing; memory search and recall append only their recall event", async () => {
     await activateDemoVsa();
     const session = initializedSession(home.somaHome);
     const promptMarker = "raw-prompt-marker-7f3a never persist this";
@@ -250,7 +290,11 @@ describe("read-only guarantees", () => {
     for (const [path, content] of before) if (path !== events) expect(after.get(path)).toBe(content);
     expect([...after.keys()].sort()).toEqual([...before.keys()].sort());
     const appended = (after.get(events) ?? "").slice((before.get(events) ?? "").length).trim().split("\n");
-    expect(appended.map((line) => JSON.parse(line).kind)).toEqual(["memory.recall", "memory.recall"]);
+    const recallEvents = appended.map((line) => JSON.parse(line));
+    expect(recallEvents.map((event) => [event.kind, event.substrate, event.metadata.query])).toEqual([
+      ["memory.recall", "custom", "pelicans"],
+      ["memory.recall", "custom", "zebra"],
+    ]);
     for (const content of after.values()) expect(content).not.toContain("raw-prompt-marker-7f3a");
   });
 });

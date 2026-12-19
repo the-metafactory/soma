@@ -53,6 +53,10 @@ export async function createFixtureHome(): Promise<FixtureHome> {
   await put(join(somaHome, "memory", "SECURITY", "trace.md"), `${SECURITY_MARKER}\n`);
   await put(join(root, "outside.md"), `${OUTSIDE_MARKER}\n`);
   await symlink(join(root, "outside.md"), join(somaHome, "memory", "KNOWLEDGE", "escape.md"));
+  await put(join(root, "outside-skill.md"), `---\nname: leaked\ndescription: ${OUTSIDE_MARKER}\n---\n`);
+  await mkdir(join(somaHome, "skills", "evil"), { recursive: true });
+  await symlink(join(root, "outside-skill.md"), join(somaHome, "skills", "evil", "SKILL.md"));
+  await put(join(somaHome, "memory", "KNOWLEDGE", "escapes.md"), "\\\"".repeat(9_000));
   return { root, somaHome, cleanup: () => rm(root, { recursive: true, force: true }) };
 }
 

@@ -1,9 +1,11 @@
-import { readdir, readFile } from "node:fs/promises";
+import { open, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { createPaths, isEnoent } from "../core/index";
-import { clip, McpToolError, pageText, resolveScopedFile } from "./scope";
+import { createPaths, isEnoent, runBoundedConcurrent } from "../core/index";
+import { clip, McpToolError, readScopedTextPage, resolveScopedFile } from "./scope";
 
 const SKILL_ENTRYPOINT = "SKILL.md";
+/** Discovery reads only this much of each SKILL.md: enough for its frontmatter, never the body. */
+const FRONTMATTER_READ_BYTES = 8_192;
 
 export interface SkillIndexEntry {
   /** The skill's directory name under `skills/`, the stable selector for `soma_skill_load`. */
@@ -12,10 +14,6 @@ export interface SkillIndexEntry {
   summary: string;
   tokenEstimate: number;
   entrypoint: typeof SKILL_ENTRYPOINT;
-}
-
-function isMissingFile(error: unknown): boolean {
-  return isEnoent(error) || (typeof error === "object" && error !== null && "code" in error && error.code === "ENOTDIR");
 }
 
 /** A frontmatter scalar, including a folded (`>`) or literal (`|`) block. */
@@ -45,25 +43,40 @@ export async function readSkillIndex(somaHome: string): Promise<SkillIndexEntry[
     if (isEnoent(error)) return [];
     throw error;
   }
+  const candidates = entries.filter((entry) => !entry.name.startsWith(".") && (entry.isDirectory() || entry.isSymbolicLink()));
+  const heads = await runBoundedConcurrent(candidates, (entry) => readSkillHead(join(skillsRoot, entry.name)), 8);
   const skills: SkillIndexEntry[] = [];
-  for (const entry of entries) {
-    if (entry.name.startsWith(".") || (!entry.isDirectory() && !entry.isSymbolicLink())) continue;
-    let content: string;
-    try {
-      content = await readFile(join(skillsRoot, entry.name, SKILL_ENTRYPOINT), "utf8");
-    } catch (error) {
-      if (isMissingFile(error)) continue;
-      throw error;
-    }
+  candidates.forEach((entry, index) => {
+    const head = heads[index];
+    if (head === undefined) return;
     skills.push({
       id: entry.name,
-      name: clip(frontmatterValue(content, "name") ?? entry.name, 80),
-      summary: clip(frontmatterValue(content, "description") ?? "", 280),
-      tokenEstimate: Math.ceil(Buffer.byteLength(content) / 4),
+      name: clip(frontmatterValue(head.text, "name") ?? entry.name, 80),
+      summary: clip(frontmatterValue(head.text, "description") ?? "", 280),
+      tokenEstimate: Math.ceil(head.size / 4),
       entrypoint: SKILL_ENTRYPOINT,
     });
-  }
+  });
   return skills.sort((left, right) => left.id.localeCompare(right.id));
+}
+
+/** The frontmatter-bearing head of a skill's SKILL.md and its size; undefined when the skill has no in-scope entrypoint. */
+async function readSkillHead(skillDir: string): Promise<{ text: string; size: number } | undefined> {
+  let path: string;
+  try {
+    path = await resolveScopedFile(skillDir, SKILL_ENTRYPOINT);
+  } catch (error) {
+    if (error instanceof McpToolError) return undefined;
+    throw error;
+  }
+  const handle = await open(path, "r");
+  try {
+    const buffer = Buffer.alloc(FRONTMATTER_READ_BYTES);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    return { text: buffer.subarray(0, bytesRead).toString("utf8"), size: (await handle.stat()).size };
+  } finally {
+    await handle.close();
+  }
 }
 
 function routeTerms(text: string): Set<string> {
@@ -95,8 +108,6 @@ export async function loadSkillFile(
   const skill = skills.find((candidate) => candidate.id === selector) ?? skills.find((candidate) => candidate.name === selector);
   if (skill === undefined) throw new McpToolError(`Unknown skill: ${clip(selector, 80)}`);
   const relativeFile = file ?? SKILL_ENTRYPOINT;
-  const path = await resolveScopedFile(join(createPaths(somaHome).skills(), skill.id), relativeFile);
-  const content = await readFile(path, "utf8");
-  if (content.includes("\0")) throw new McpToolError(`Not a text file: ${clip(relativeFile, 200)}`);
-  return { skill: skill.id, file: relativeFile, totalChars: content.length, ...pageText(content, start) };
+  const page = await readScopedTextPage(join(createPaths(somaHome).skills(), skill.id), relativeFile, () => true, start);
+  return { skill: skill.id, file: relativeFile, ...page };
 }
