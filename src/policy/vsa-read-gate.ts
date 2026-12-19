@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import { mkdir, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isEnoent } from "../core/index";
+import { shellSegments, tokenizeCommand } from "./runtime-policy";
 
 export const VSA_FILE_NAME = "VSA.md";
 export const SOMA_SESSION_ENV = "SOMA_SESSION_ID";
@@ -125,12 +126,11 @@ export async function findGoverningVsa(cwd: string): Promise<string | undefined>
  * (`false && cat VSA.md`), and the gate does not evaluate the shell.
  */
 async function shellCommandReads(command: string, cwd: string, vsaPath: string): Promise<boolean> {
-  const firstCommand = command.split(/[;&|\n]/)[0] ?? "";
-  const rawWords = firstCommand.trim().split(/\s+/);
+  // Quote-aware words of the first simple command, so `cat "other VSA.md"` names one file.
+  const firstCommand = shellSegments(tokenizeCommand(command, { newlineAsSeparator: true }))[0]?.tokens ?? [];
   // A word starting with `#` opens a comment; the shell runs nothing after it.
-  const commentAt = rawWords.findIndex((word) => word.startsWith("#"));
-  const codeWords = commentAt === -1 ? rawWords : rawWords.slice(0, commentAt);
-  const words = codeWords.map((word) => word.replace(/^['"]|['"]$/g, ""));
+  const commentAt = firstCommand.findIndex((word) => word.startsWith("#"));
+  const words = commentAt === -1 ? firstCommand : firstCommand.slice(0, commentAt);
   const [verb = "", ...args] = words;
   const program = verb.split("/").pop() ?? "";
   if (!isOneOf(SHELL_READERS, program)) return false;
