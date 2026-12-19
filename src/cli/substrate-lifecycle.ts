@@ -547,7 +547,8 @@ async function runInstall(substrate: InstallSubstrate, options: SomaInstallOptio
 
 /**
  * Reproject each substrate found in its default home, one after another. A
- * failure is reported and the rest still run; any failure exits 1.
+ * home that cannot be read or reprojected is reported and the rest still run;
+ * any failure exits 1.
  */
 async function runReprojectAll(parsed: ParsedReprojectAllArgs, internals: SubstrateLifecycleCliInternals): Promise<string> {
   const homeDir = parsed.options.homeDir ?? homedir();
@@ -557,7 +558,12 @@ async function runReprojectAll(parsed: ParsedReprojectAllArgs, internals: Substr
   }
   const lines = ["soma reproject --all"];
   let failed = 0;
-  for (const { substrate, substrateHome } of detected) {
+  for (const { substrate, substrateHome, error: unreadable } of detected) {
+    if (unreadable !== undefined) {
+      failed += 1;
+      lines.push(`- ${substrate}: failed at ${substrateHome}: ${unreadable.message}`);
+      continue;
+    }
     if (!isShippedSubstrate(substrate)) {
       lines.push(`- ${substrate}: skipped (not reprojectable; run soma install ${substrate} --apply)`);
       continue;

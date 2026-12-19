@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
@@ -88,7 +89,7 @@ export const GOAL_COMMAND_HELP = {
     activate: `Usage: soma goal activate G<n> [--home-dir <dir>] [--soma-home <dir>] ${ACTIVATIONS_DIRECTORY_HELP}`,
     "set-status": "Usage: soma goal set-status G<n> <paused|achieved|dropped|draft> [--home-dir <dir>] [--soma-home <dir>]",
     "project-edit": "Usage: soma goal project-edit --wording --soma-home <canonical-absolute-directory> (private JSON on stdin)",
-    project: "Usage: soma goal project set --id P<id> [--title <text>] [--lifecycle <draft|active|paused|completed|archived>] [--parent P<id>] [--add-goal G<n>]... [--upgrade] --confirm [--home-dir <dir>] [--soma-home <dir>]  (a new project needs --title and --lifecycle; --upgrade rewrites a version-1 projects.yaml as version 2)",
+    project: "Usage: soma goal project set --id P<id> [--title <text>] [--lifecycle <draft|active|paused|completed|archived>] [--parent P<id>] [--add-goal G<n>]... [--upgrade] --confirm [--home-dir <dir>] [--soma-home <dir>]  (a new project needs --title and --lifecycle; --title - reads the title from stdin, out of shell history and process listings; --upgrade rewrites a version-1 projects.yaml as version 2)",
     projects: "Usage: soma goal projects --wording --soma-home <canonical-absolute-directory> (private JSON)",
     catalog: "Usage: soma goal catalog --wording --soma-home <canonical-absolute-directory> (private JSON)",
     list: "Usage: soma goal list [--wording] [--home-dir <dir>] [--soma-home <dir>]",
@@ -572,6 +573,7 @@ const PROJECT_EDIT_FAILURES: Partial<Record<string, string>> = {
 
 async function setProject(somaHome: string, set: ProjectSetOptions): Promise<string> {
   const failed = (status: string, code: 1 | 2 = 1) => new SomaCliError(`soma goal project set ${set.id}: ${status}`, code);
+  const title = set.title === "-" ? readFileSync(0, "utf8").replace(/\r?\n$/, "") : set.title;
   const current = callProjectEdit(somaHome, { version: 1, op: "read" });
   if ((current.status !== "missing" && current.status !== "ready") || current.revision === undefined) {
     throw failed(PROJECT_EDIT_FAILURES[current.status] ?? current.status);
@@ -580,13 +582,13 @@ async function setProject(somaHome: string, set: ProjectSetOptions): Promise<str
     throw failed("projects.yaml is version 1; pass --upgrade to rewrite it as version 2", 2);
   }
   const existing = current.projects?.find((row) => row.id === set.id);
-  if (existing === undefined && (set.title === undefined || set.lifecycle === undefined)) {
+  if (existing === undefined && (title === undefined || set.lifecycle === undefined)) {
     throw failed("a new project needs --title and --lifecycle", 2);
   }
   const { effectiveGoals: _effective, ...base } = existing ?? { id: set.id, parent: null, contributesTo: [], addGoals: [], excludeGoals: [] };
   const project = {
     ...base,
-    ...(set.title === undefined ? {} : { title: set.title }),
+    ...(title === undefined ? {} : { title }),
     ...(set.lifecycle === undefined ? {} : { lifecycle: set.lifecycle }),
     ...(set.parent === undefined ? {} : { parent: set.parent }),
     addGoals: [...new Set([...(base.addGoals as string[]), ...set.addGoals])].sort(),
