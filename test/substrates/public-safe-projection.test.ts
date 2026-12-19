@@ -126,8 +126,10 @@ async function seedCanaryHome(homeDir: string): Promise<string> {
   // An official pack skill reaches the home the way arc installs it: a symlink into the pack checkout.
   const packSkill = await writeOfficialPack(join(homeDir, "packs"), "soma-example-pack", "pack-tool", OFFICIAL_SKILL_TEXT);
   await symlink(packSkill, join(somaHome, "skills", "pack-tool"));
-  await writeHomeFile(somaHome, "skills/the-algorithm/references/principles.local.md", `# Local\n\n${CANARY.localOverlay}\n`);
-  await writeHomeFile(somaHome, "skills/the-algorithm/references/notes.local.backup.md", `# Local\n\n${CANARY.multiExtensionOverlay}\n`);
+  // Overlays inside a skill that is itself public, so only the overlay filter keeps them out.
+  await writeHomeFile(somaHome, "skills/shared-tool/references/principles.local.md", `# Local\n\n${CANARY.localOverlay}\n`);
+  await writeHomeFile(somaHome, "skills/shared-tool/references/notes.local.backup.md", `# Local\n\n${CANARY.multiExtensionOverlay}\n`);
+  await writeHomeFile(somaHome, "skills/shared-tool/principles-local/extra.md", `# Local\n\n${CANARY.localOverlay}\n`);
   // A principal's edit to the home copy of a repo-bundled skill.
   const algorithmSkill = join(somaHome, "skills", "the-algorithm", "SKILL.md");
   await writeFile(algorithmSkill, `${await readFile(algorithmSkill, "utf8")}\n${CANARY.editedBundledSkill}\n`, "utf8");
@@ -193,7 +195,8 @@ describe("soma export --public-safe", () => {
       expect(all).toContain(PUBLIC_SKILL_TEXT);
       expect(all).toContain(OFFICIAL_SKILL_TEXT);
       expect(paths).toContain("skills/the-algorithm/SKILL.md");
-      expect(paths).not.toContain("skills/the-algorithm/references/principles.local.md");
+      expect(paths).toContain("skills/shared-tool/SKILL.md");
+      expect(paths.filter((path) => path.startsWith("skills/shared-tool/"))).toEqual(["skills/shared-tool/SKILL.md"]);
       expect(paths.some((path) => path.includes("private-notes"))).toBe(false);
     });
   });
@@ -324,21 +327,26 @@ describe("public-safe guard", () => {
       const homeSkill = (name: string) => join(somaHome, "skills", name);
 
       expect(kept(homeSkill("mine"), "visibility: public\n")).toBe(true);
-      expect(kept(homeSkill("mine"))).toBe(false);
-      // An inline comment or quotes do not turn an explicit private visibility into none.
-      expect(kept(homeSkill("mine"), "visibility: private # personal\n")).toBe(false);
       expect(kept(homeSkill("mine"), "visibility: \"public\" # shared\n")).toBe(true);
+      expect(kept(homeSkill("mine"))).toBe(false);
 
       // A repo-bundled skill projects the repository's files, not the home copy.
       const official = new Map([["the-algorithm", [{ path: "SKILL.md", content: "repo copy" }]]]);
       const bundled = publicSkillVersion(skill(homeSkill("the-algorithm")), { somaHome, officialSkills: official });
       expect(bundled?.files).toEqual([{ path: "SKILL.md", content: "repo copy" }]);
-      expect(kept(homeSkill("the-algorithm"), "visibility: private\n", official)).toBe(false);
 
       // A pack skill counts only inside an official pack checkout outside the Soma home.
       const packs = join(root, "packs");
       await mkdir(somaHome, { recursive: true });
-      expect(kept(await writeOfficialPack(packs, "soma-pstack", "playbooks", "x"))).toBe(true);
+      const playbooks = await writeOfficialPack(packs, "soma-pstack", "playbooks", "x");
+      expect(kept(playbooks)).toBe(true);
+
+      // An explicit private declaration beats official provenance however the
+      // YAML spells it, and frontmatter that does not parse counts as private.
+      for (const frontmatter of ["visibility: private\n", "visibility: private # personal\n", "\"visibility\": private\n", "visibility: [unclosed\n"]) {
+        expect(kept(playbooks, frontmatter)).toBe(false);
+        expect(kept(homeSkill("the-algorithm"), frontmatter, official)).toBe(false);
+      }
       expect(kept(await writeOfficialPack(packs, "soma-personal", "notes", "x", "Somebody Else"))).toBe(false);
       expect(kept(await writeOfficialPack(packs, "my-pack", "notes", "x"))).toBe(false);
       expect(kept(await writeOfficialPack(root, "soma-home", "inside-home", "x"))).toBe(false);
