@@ -251,8 +251,8 @@ function foldLedger(events: readonly ErrataEvent[]): FoldedLedger {
       continue;
     }
     if (event.kind === "closed") {
-      // Replay checks the closure's shape against the gate. The digest is not authenticated:
-      // anyone who can write this private ledger can also write a passing verification.
+      // Replay checks the closure's shape against the gate, not its authenticity: a hand-forged passing
+      // verification replays. Accepted residual (D3): whoever can write this 0700 ledger can write anything.
       const gated = record.evalLink !== undefined || isRejectedAfterPassing(record);
       const proven = event.verification !== undefined && catchesTheMiss(event.verification.rejectedExitCode) && passesTheFix(event.verification.fixedExitCode);
       if (gated ? !(record.evalLink !== undefined && proven) : event.verification !== undefined) {

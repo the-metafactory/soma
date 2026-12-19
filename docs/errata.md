@@ -53,6 +53,12 @@ with the same check and paths. The printed command names the ledger with
 `--soma-home`. An `--approve` on an Errata with no linked check is refused and
 closes nothing. The check runs with the principal's environment.
 
+Replay checks each `closed` event against the gate: a gated Errata needs a
+link and a verification with the right exit codes. Replay does not
+authenticate the digest, so a hand-written `closed` event with a made-up
+passing verification is accepted. This residual is accepted: anyone who can
+write the private (0700) ledger can already write any record in it.
+
 An Errata with `passedBy: null` closes without a check, and runs its check the
 same way when one is linked. A dropped Errata does not close. A closed Errata
 still joins a cluster at triage, so the landed fix measurement counts its
