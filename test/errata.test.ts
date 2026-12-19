@@ -3,7 +3,7 @@ import { appendFile, link as hardLink, mkdtemp, readFile, rm, symlink, writeFile
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { appendErrata, closeErrata, clusterErrata, errataCheckApproval, errataLedgerPath, linkErrataEval, measureErrataLanded, readErrata, readErrataClusters } from "../src/flows/errata/errata";
+import { appendErrata, closeErrata, clusterErrata, dropErrata, errataCheckApproval, errataLedgerPath, linkErrataEval, measureErrataLanded, readErrata, readErrataClusters } from "../src/flows/errata/errata";
 import type { ErrataEvalLink, ErrataEvent } from "../src/flows/errata/types";
 import type { ErrataInput } from "../src/flows/errata/types";
 
@@ -173,6 +173,8 @@ test("link-eval refuses unreadable or identical fixtures, unknown ids and closed
   await expect(linkErrataEval(f.somaHome, "E99", base)).rejects.toThrow("Unknown Errata id");
   await closeErrata(f.somaHome, f.unlinked.id);
   await expect(linkErrataEval(f.somaHome, f.unlinked.id, base)).rejects.toThrow("is closed");
+  await dropErrata(f.somaHome, f.passed.id);
+  await expect(linkErrataEval(f.somaHome, f.passed.id, base)).rejects.toThrow("is dropped");
 });
 
 test("link-eval refuses a fixture that is a device or a FIFO instead of reading it forever", async () => {
@@ -266,6 +268,26 @@ test("an Errata closed before triage still clusters, so the landed measurement c
   expect(records.every((record) => record.status === "closed" && record.clusterId !== undefined)).toBe(true);
   // A cluster of closed members only is not reported as open or ripe.
   expect(await readErrataClusters(f.somaHome)).toEqual([]);
+});
+
+test("a repeat complaint joins the artifact cluster whose members all closed", async () => {
+  const f = await fixture();
+  const shared = { ...INPUT, artifacts: ["src/b.ts"], passedBy: null };
+  const deps = {
+    somaHome: f.somaHome,
+    classifyTheme: async () => ({ theme: "Missed constraint", reason: "r", backendVersion: "1" }),
+    recordJudgment: async () => true,
+  };
+  const first = await appendErrata(f.somaHome, { ...shared, rejectedTurnUuid: "U3" });
+  const second = await appendErrata(f.somaHome, { ...shared, rejectedTurnUuid: "U4" });
+  await clusterErrata(deps);
+  await closeErrata(f.somaHome, first.id);
+  await closeErrata(f.somaHome, second.id);
+  const repeat = await appendErrata(f.somaHome, { ...shared, rejectedTurnUuid: "U5" });
+  await clusterErrata(deps);
+  const clusterOf = new Map((await readErrata(f.somaHome)).map((record) => [record.id, record.clusterId]));
+  expect(clusterOf.get(first.id)).toBeDefined();
+  expect(clusterOf.get(repeat.id)).toBe(clusterOf.get(first.id));
 });
 
 test("a closed Errata still counts as a complaint in the landed measurement", () => {

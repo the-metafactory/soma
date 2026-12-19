@@ -695,7 +695,8 @@ function snapshotClusters(events: readonly ErrataEvent[], now: () => Date) {
     if (cluster.key.kind === "theme") byTheme.set(themeKey(cluster.key.label), cluster.id);
     for (const id of cluster.memberIds) {
       const member = records.get(id);
-      if (member?.status !== "active" || member.passedBy !== null) continue;
+      // A closed member still keys its paths, so a later repeat joins the cluster it measures.
+      if (member === undefined || member.status === "dropped" || member.passedBy !== null) continue;
       for (const path of member.artifacts) if (!byArtifact.has(path)) byArtifact.set(path, cluster.id);
     }
   }
