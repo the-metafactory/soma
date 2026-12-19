@@ -26,6 +26,7 @@
  * directory — only when a payload omits `cwd`.
  */
 import { existsSync, realpathSync } from "node:fs";
+import { hostname } from "node:os";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { hasSomaPolicyPrivateMarker } from "./policy-marker";
 import type { SomaPolicyTargetConfig } from "./policy-targets";
@@ -286,11 +287,12 @@ function cleanShellToken(token: string): string {
 
 /**
  * Operators that may be glued to an adjacent token. `>` / `>>` are
- * within-statement redirects (recovered by redirectionTarget); `;` / `&&` /
- * `||` / `|` are statement/pipeline separators that shellSegments treats as
- * segment boundaries. Kept verbatim as standalone tokens.
+ * within-statement redirects (recovered by redirectionTarget), and `<` stands
+ * for every input redirect, so its operand is never read as a path argument;
+ * `;` / `&&` / `||` / `|` are statement/pipeline separators that shellSegments
+ * treats as segment boundaries. Kept verbatim as standalone tokens.
  */
-const SHELL_OPERATORS = new Set(["&&", "||", ";", "|", ">>", ">"]);
+const SHELL_OPERATORS = new Set(["&&", "||", ";", "|", ">>", ">", "<"]);
 
 /**
  * An unquoted operator glued to a token must be split out so the structure is
@@ -306,7 +308,7 @@ function splitOperatorToken(token: string): string[] {
   if (!token) return [token];
   // The capturing group keeps the operators as tokens; two-char operators
   // (`&&` / `||` / `>>`) precede their single-char forms so they win.
-  return token.replace(/>\|/gu, ">").split(/(&&|\|\||>>|;|\||>)/u).filter((piece) => piece !== "");
+  return token.replace(/>\|/gu, ">").replace(/<+/gu, "<").split(/(&&|\|\||>>|;|\||>|<)/u).filter((piece) => piece !== "");
 }
 
 /** A capture group that did not participate reads as undefined, not empty. */
@@ -450,6 +452,10 @@ function skipShellPrefixes(tokens: readonly string[]): number {
       index += 1;
       continue;
     }
+    if (token === "rtk") {
+      index += tokens[index + 1] === "proxy" ? 2 : 1;
+      continue;
+    }
     if (token === "sudo") {
       index += 1;
       while (index < tokens.length && tokens[index].startsWith("-")) {
@@ -508,7 +514,7 @@ function shellPathArguments(tokens: readonly string[], startIndex: number): stri
       }
       continue;
     }
-    if (token === ">" || token === ">>") {
+    if (token === ">" || token === ">>" || token === "<") {
       i += 1;
       continue;
     }
@@ -636,6 +642,8 @@ const DIALECT_READ_ONLY_COMMANDS = [
   "cmp",
   "od",
   "hexdump",
+  // `rtk read`, and the shell builtin
+  "read",
   // PowerShell cmdlets + aliases
   "get-childitem",
   "gci",
@@ -681,17 +689,17 @@ const DIALECT_READ_ONLY_COMMANDS = [
 
 const READ_ONLY_VERBS: ReadonlySet<string> = new Set(DIALECT_READ_ONLY_COMMANDS);
 
+// literal-set-allow: importing the path guard's list would pull src/core into the standalone hook bundles
+/** POSIX verbs that delete their path arguments. */
+const DELETE_VERBS: ReadonlySet<string> = new Set(["rm", "rmdir", "trash", "trash-put", "gtrash", "unlink"]);
+
 /** Verbs the POSIX passes already own, so the fail-closed-unknown branch skips them. */
 const POSIX_HANDLED_VERBS: ReadonlySet<string> = new Set([
+  ...DELETE_VERBS,
   "cp",
   "mv",
   "rsync",
   "tee",
-  "rm",
-  "rmdir",
-  "trash",
-  "trash-put",
-  "gtrash",
   "find",
   "bash",
   "sh",
@@ -700,6 +708,11 @@ const POSIX_HANDLED_VERBS: ReadonlySet<string> = new Set([
   "scp",
   "sftp",
 ]);
+
+/** `find` with `-delete`, or running anything but a reader on what it finds. */
+function isDestructiveFind(segment: readonly string[]): boolean {
+  return segment.some((token, index) => token === "-delete" || (/^-(?:exec|ok)(?:dir)?$/u.test(token) && !READ_ONLY_VERBS.has(dialectVerb(segment[index + 1]))));
+}
 
 /** pwsh + cmd transfer verbs (source path → destination). */
 const TRANSFER_VERBS: ReadonlySet<string> = new Set([
@@ -759,6 +772,78 @@ function isLiteralShellCommand(command: string): boolean {
   return !/[^\p{L}\p{M}\p{N}_\s./~:=+,@%>|;&-]|\r|(?<!&)&(?!&)/u.test(unquoted);
 }
 
+const PLAIN_ASSIGNMENT = /(?<=^|[;\n]|&&)[ \t]*([A-Za-z_]\w*)=("?)((?:\$HOME\/)?[\p{L}\p{N}_./~:@%+-]+)\2[ \t]*(?=$|[;\n]|&&)/gu;
+
+/**
+ * The command with `NAME=path; … $NAME` written out, so every pass sees the
+ * path the shell will use. Only a name assigned once, on its own, to a plain
+ * path counts; a name that occurs anywhere else as a bare word (`read NAME`,
+ * `for NAME in`) keeps its `$`, and so the command stays untrusted.
+ */
+function withAssignmentsExpanded(command: string): string {
+  let expanded = command.replace(/(?<!\\)\\\n/gu, " ");
+  for (const match of [...expanded.matchAll(PLAIN_ASSIGNMENT)]) {
+    const [assignment, name, , value] = match;
+    if ([...expanded.matchAll(new RegExp(`(?<![\\w$]|\\$\\{)${name}(?!\\w)`, "gu"))].length !== 1) continue;
+    const start = expanded.indexOf(assignment);
+    const uses = new RegExp(`\\$(?:${name}(?!\\w)|\\{${name}\\})`, "gu");
+    const rest = expanded.slice(start + assignment.length).replace(uses, () => value);
+    expanded = `${expanded.slice(0, start)} ${name}=${value}${rest}`;
+  }
+  return expanded;
+}
+
+/**
+ * An `ssh` command with its remote command in single quotes, not fed by a pipe
+ * or a redirect: `ssh -o BatchMode=yes host 'ls ~/x'`. The quoted text runs on
+ * the other host, so its paths name nothing here. Options stay in the text and
+ * are checked like any other argument.
+ */
+const REMOTE_SSH_COMMAND = /(?<=^|[;\n]|&&)([ \t]*ssh(?:[ \t]+-[46AaCfGgKkMNnqsTtVvXxYy]+|[ \t]+-[BbcDEeFIiJLlmOopQRSWw][ \t]*[^\s'"]+)*[ \t]+[^\s'"|;&<>-][^\s'"|;&<>]*[ \t]+)'[^']*'(?=(?:[ \t]+[12]?>(?:&[12]|[ \t]*\/dev\/null))*[ \t]*(?:$|[;\n]|&&|\|\|))/gu;
+
+/** `-o` settings that cannot change which machine ssh connects to or what runs here. */
+const SAFE_SSH_SETTINGS = /^(?:BatchMode|ConnectTimeout|ConnectionAttempts|StrictHostKeyChecking|IdentitiesOnly|ServerAliveInterval|ServerAliveCountMax|LogLevel|UserKnownHostsFile)=/iu;
+
+/** Whether ssh options leave the destination word as the machine it reaches: no jump host, config file or unlisted `-o`. */
+function keepsDestination(options: readonly string[]): boolean {
+  for (let i = 0; i < options.length; i += 1) {
+    const option = options[i];
+    if (/^-[JF]/u.test(option)) return false;
+    if (option.startsWith("-o")) {
+      const setting: string | undefined = option.length > 2 ? option.slice(2) : options.at((i += 1));
+      if (!SAFE_SSH_SETTINGS.test(setting ?? "")) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Whether an ssh destination is a plain host name of another machine. An
+ * address in any spelling (octal, hex, IPv6, a bare number) can be this
+ * machine, so only a name whose last label has a letter no number can carry
+ * (outside a `0x` prefix) qualifies, and never `localhost` or this machine's own name.
+ */
+function isOtherNamedHost(destination: string): boolean {
+  const host = destination
+    .replace(/^ssh:\/\//iu, "")
+    .replace(/^.*@/u, "")
+    .replace(/:\d+$/u, "")
+    .toLowerCase();
+  const last = host.split(".").at(-1) ?? "";
+  if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/u.test(host) || last.startsWith("0x") || !/[g-z]/u.test(last)) return false;
+  const self = hostname().toLowerCase();
+  const short = (name: string): string => name.replace(/\.local$/u, "").split(".")[0];
+  return !/^localhost(?:\.|$)/u.test(host) && host !== self && short(host) !== short(self);
+}
+
+function withRemoteCommandsHidden(command: string): string {
+  return command.replace(REMOTE_SSH_COMMAND, (match, head: string) => {
+    const words = head.trim().split(/\s+/u);
+    const destination = words.at(-1) ?? "";
+    return keepsDestination(words.slice(1, -1)) && isOtherNamedHost(destination) ? `${head}'remote-command'` : match;
+  });
+}
+
 /** Where a `sed` script may act: a line number, the last line, or a pattern. */
 const SED_ADDRESS = String.raw`(?:\d+|\$|\/(?:[^\/\\\n]|\\[^\n])*\/)`;
 const SED_PRINT_COMMAND = new RegExp(`^\\s*(?:${SED_ADDRESS}(?:,${SED_ADDRESS})?)?\\s*[pdq=]\\s*$`, "u");
@@ -791,10 +876,56 @@ function isListOnlyFind(args: readonly string[]): boolean {
   return !args.some((arg) => /^-(?:exec|ok|delete|fprint|fls)/u.test(arg));
 }
 
+const GIT_READING_SUBCOMMANDS: ReadonlySet<string> = new Set([
+  "blame",
+  "cat-file",
+  "check-ignore",
+  "diff",
+  "grep",
+  "log",
+  "ls-files",
+  "ls-tree",
+  "merge-base",
+  "rev-list",
+  "rev-parse",
+  "shortlog",
+  "show",
+  "status",
+]);
+
+/** `git` limited to subcommands that only print, without an option that writes a file or opens a pager. */
+function isReadOnlyGit(args: readonly string[]): boolean {
+  const start = args[0] === "-C" ? 2 : 0;
+  const options = args.slice(start + 1);
+  switch (args[start]) {
+    case "branch":
+      return options.every((arg) => /^(?:-[arv]+|--all|--list|--show-current)$/u.test(arg));
+    case "remote":
+      return options.every((arg) => arg === "-v");
+    default:
+      return GIT_READING_SUBCOMMANDS.has(args[start] ?? "") && !options.some((arg) => /^(?:-O|--ou|--op|--ext-diff)/u.test(arg));
+  }
+}
+
+/** `soma algorithm` and `soma memory` keep what they are told in the Soma home, unless an option names another place. */
+function staysInSomaHome(args: readonly string[]): boolean {
+  return (args[0] === "algorithm" || args[0] === "memory") && !args.some((arg) => /^--(?:out|sync|home-dir|[a-z]+-home)/u.test(arg));
+}
+
 /** Readers trusted only in a literal command that pipes into nothing but readers. */
 const CONDITIONAL_READERS: Readonly<Record<string, (args: readonly string[]) => boolean>> = {
+  cut: () => true,
   jq: () => true,
+  md5: () => true,
+  md5sum: () => true,
   nl: () => true,
+  sha256sum: () => true,
+  shasum: () => true,
+  tr: () => true,
+  git: isReadOnlyGit,
+  soma: staysInSomaHome,
+  // A second operand is the file `uniq` writes.
+  uniq: (args) => args.filter((arg) => !arg.startsWith("-")).length <= 1,
   sed: isPrintOnlySed,
   awk: isPrintOnlyAwk,
   gawk: isPrintOnlyAwk,
@@ -802,6 +933,11 @@ const CONDITIONAL_READERS: Readonly<Record<string, (args: readonly string[]) => 
   nawk: isPrintOnlyAwk,
   find: isListOnlyFind,
 };
+
+function isReaderVerb(segment: readonly string[]): boolean {
+  const verb = dialectVerb(segment[skipShellPrefixes(segment)]);
+  return READ_ONLY_VERBS.has(verb) || Object.hasOwn(CONDITIONAL_READERS, verb);
+}
 
 const SCRIPT_RUNNERS: ReadonlySet<string> = new Set(["bun", "node", "bash", "sh", "zsh", "python", "python3"]);
 const SCRIPT_FILE = /^[^-].*\.(?:[cm]?[jt]s|sh|bash|zsh|py)$/u;
@@ -900,7 +1036,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
         continue;
       }
 
-      if (command === "rm" || command === "rmdir" || command === "trash" || command === "trash-put" || command === "gtrash") {
+      if (DELETE_VERBS.has(command)) {
         destructiveTargets.push(
           ...protectedPathTokens(config, shellPathArguments(segment, commandIndex + 1), cwd).map((token) => ({
             action: "delete" as const,
@@ -909,7 +1045,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
           })),
         );
       }
-      if (command === "find" && segment.includes("-delete")) {
+      if (command === "find" && isDestructiveFind(segment)) {
         destructiveTargets.push(
           ...[
             ...protectedPathTokens(config, shellPathArguments(segment, commandIndex + 1), cwd).map((token) => resolveShellPath(config, token, cwd)),
@@ -969,7 +1105,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
       }
 
       if (POSIX_DESTINATION_VERBS.has(command)) {
-        const destination = lastPathToken(segment.slice(commandIndex + 1));
+        const destination = lastPathToken(shellPathArguments(withoutDiscardedOutput(segment), commandIndex + 1));
         if (destination && destination !== privateSource) transferTargets.push(transferTarget(config, destination, privateSource, cwd));
       }
     }
@@ -1122,7 +1258,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
 
       // Read-only allowlist and POSIX-owned verbs never fail closed here.
       if (POSIX_HANDLED_VERBS.has(verb) || isReadingSegment(config, segment, cwd, readersTrusted)) continue;
-      if (readsFromSkillDirectory(config, tokens, segment, cwd, readersTrusted)) continue;
+      if (readsFromSomaDirectory(config, tokens, segment, cwd, readersTrusted)) continue;
 
       const pathArgs = shellPathArguments(segment, commandIndex + 1);
 
@@ -1167,6 +1303,13 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
         // root, so the emitted target was a no-op deny AND it preempted the
         // marker backstop below — a fail-open.
         const resolvedSource = matchedPrivateMarkerSource(config, segment, cwd) ?? resolveShellPath(config, privateToken, cwd);
+        if (verb === "cd" || verb === "pushd") {
+          // The commands after it use paths relative to the private directory,
+          // which no pass resolves: the home directory stands in for wherever
+          // they write.
+          targets.push({ filePath: somaHomeParent(config) || cwd, sourcePath: resolvedSource, content: "" });
+          continue;
+        }
         const destination =
           pathArgs.find((arg) => !hasPrivatePathReference(config, arg, cwd) && !isUnderRoot(resolveShellPath(config, arg, cwd), config.somaHome)) ??
           pathArgs.find((arg) => resolveShellPath(config, arg, cwd) !== resolvedSource);
@@ -1175,6 +1318,14 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
       }
     }
     return targets;
+  }
+
+  /** Whether a token is `NAME=path` for a path in the skills directory, under a name the shell itself does not read. */
+  function namesSkillPath(config: ShellPolicyTargetConfig, token: string, cwd: string): boolean {
+    const separator = token.indexOf("=");
+    const name = token.slice(0, Math.max(separator, 0));
+    if (!/^[A-Za-z_]\w*$/u.test(name) || /^(?:HOME|PATH|CDPATH|PWD|OLDPWD|IFS|ENV|ZDOTDIR|BASH_\w*|\w+_(?:PATH|OPTIONS))$/iu.test(name)) return false;
+    return isUnderRoot(resolve(resolveShellPath(config, token.slice(separator + 1), cwd)), resolve(config.somaHome, "skills"));
   }
 
   /** Whether a segment only runs a script from the skills directory, with no private path among the script's arguments. */
@@ -1196,6 +1347,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
     const args = withoutDiscardedOutput(segment.slice(commandIndex + 1));
     if (!readersTrusted || args.some((arg) => arg === ">" || arg === ">>")) return false;
     if (Object.hasOwn(CONDITIONAL_READERS, verb)) return CONDITIONAL_READERS[verb](args);
+    if (segment.every((token) => namesSkillPath(config, token, cwd))) return true;
     return runsSkillScript(config, segment[commandIndex] ?? "", args, cwd);
   }
 
@@ -1211,37 +1363,41 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
     return segments.every(({ tokens: segment }, index) => {
       if (index === 0 || segments[index - 1].operatorAfter !== "|") return true;
       if (!isReadingSegment(config, segment, cwd, true)) return false;
-      const verb = dialectVerb(segment[skipShellPrefixes(segment)]);
-      if (READ_ONLY_VERBS.has(verb) || Object.hasOwn(CONDITIONAL_READERS, verb)) return true;
+      if (isReaderVerb(segment)) return true;
       const upstream = segments.slice(0, index).flatMap((earlier) => earlier.tokens);
       return matchedPrivateMarkerSource(config, upstream, cwd) === undefined;
     });
   }
 
-  /** The skill directory a `cd` segment enters, or undefined for any other segment. */
-  function enteredSkillDirectory(config: ShellPolicyTargetConfig, segment: readonly string[], cwd: string): string | undefined {
+  /** The directory inside the Soma home a `cd` segment enters, or undefined for any other segment. */
+  function enteredSomaDirectory(config: ShellPolicyTargetConfig, segment: readonly string[], cwd: string): string | undefined {
     const args = withoutDiscardedOutput(segment.slice(1));
     if (segment[0] !== "cd" || args.length !== 1) return undefined;
     const directory = resolve(resolveShellPath(config, args[0], cwd));
-    return isUnderRoot(directory, resolve(config.somaHome, "skills")) ? directory : undefined;
+    return isUnderRoot(directory, resolve(config.somaHome)) ? directory : undefined;
   }
 
   /**
-   * Whether a command enters one skill directory and from there only reads or
-   * runs that skill's scripts. Relative paths after a `cd` are invisible to the
-   * other passes, so anything else, a second `cd` included, keeps it denied.
+   * Whether a command enters one directory of the Soma home and from there only
+   * reads or, inside the skills directory, runs that skill's scripts. Relative
+   * paths after a `cd` are invisible to the other passes, so anything else, a
+   * second `cd` included, keeps it denied.
    */
-  function readsFromSkillDirectory(
+  function readsFromSomaDirectory(
     config: ShellPolicyTargetConfig,
     tokens: readonly string[],
     segment: readonly string[],
     cwd: string,
     readersTrusted: boolean,
   ): boolean {
-    const directory = enteredSkillDirectory(config, segment, cwd);
+    const directory = enteredSomaDirectory(config, segment, cwd);
     if (!readersTrusted || directory === undefined) return false;
     const others = shellSegments(tokens).filter((other) => other[0] !== "cd");
-    return others.length === shellSegments(tokens).length - 1 && others.every((other) => isReadingSegment(config, other, directory, readersTrusted));
+    const scriptsTrusted = isUnderRoot(directory, resolve(config.somaHome, "skills"));
+    return (
+      others.length === shellSegments(tokens).length - 1 &&
+      others.every((other) => isReadingSegment(config, other, directory, readersTrusted) && (scriptsTrusted || isReaderVerb(other)))
+    );
   }
 
   /**
@@ -1250,7 +1406,8 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
    * the last argument is certainly the destination and nothing private remains
    * without it; any doubt leaves the segment to the fail-closed backstop.
    */
-  function writesIntoPrivateRoot(config: ShellPolicyTargetConfig, { tokens, commandIndex, verb }: ParsedShellSegment, cwd: string): boolean {
+  function writesIntoPrivateRoot(config: ShellPolicyTargetConfig, { tokens: segment, commandIndex, verb }: ParsedShellSegment, cwd: string): boolean {
+    const tokens = withoutDiscardedOutput(segment);
     if (!POSIX_DESTINATION_VERBS.has(verb) || namesTargetDirectory(verb, tokens)) return false;
     const destination = lastPathToken(tokens.slice(commandIndex + 1));
     if (destination === undefined) return false;
@@ -1281,7 +1438,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
       const sourcePath = matchedPrivateMarkerSource(config, segment, cwd);
       if (!sourcePath) continue;
       if (literal && writesIntoPrivateRoot(config, { tokens: segment, commandIndex, verb }, cwd)) continue;
-      if (readsFromSkillDirectory(config, tokens, segment, cwd, readersTrusted)) continue;
+      if (readsFromSomaDirectory(config, tokens, segment, cwd, readersTrusted)) continue;
       // sourcePath is a private root; the working dir is the best-effort public
       // destination. A distinct destination keeps no explicit action so the
       // engine runs the private-source -> public-dest leak check.
@@ -1291,9 +1448,11 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
   }
 
   return function extractShellTarget(config: ShellPolicyTargetConfig, context: ShellPolicyCommandContext): SomaPolicyBatchTarget[] {
-    const literal = isLiteralShellCommand(context.command);
-    const tokens = tokenizeShellCommand(context.command, literal);
-    const readersTrusted = literal && keepsOutput(config, tokens, context.cwd);
+    const command = withRemoteCommandsHidden(withAssignmentsExpanded(context.command));
+    const literal = isLiteralShellCommand(command);
+    const tokens = tokenizeShellCommand(command, literal);
+    // A `GIT_*` variable can name a program that git runs.
+    const readersTrusted = literal && !tokens.some((token) => /^GIT_\w*=/u.test(token)) && keepsOutput(config, tokens, context.cwd);
     const destructiveTargets = extractDestructiveShellTargets(config, tokens, context.cwd);
     const transferTargets = extractPrivateShellTransferTargets(config, tokens, context.cwd);
     const pipedTransferTargets = extractPipedPrivateShellTransferTargets(config, tokens, context.cwd);
