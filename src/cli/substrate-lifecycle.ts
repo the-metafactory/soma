@@ -13,7 +13,7 @@ import {
   type SomaInstallOptions,
   type SomaInstallResult,
 } from "../substrates/index";
-import { installSoma, planSomaInstall, uninstallSoma, type UninstallClaudeCodeOptions, type UninstallClaudeCodeResult } from "../flows/onboarding/index";
+import { detectProjectedSubstrates, installSoma, planSomaInstall, uninstallSoma, type UninstallClaudeCodeOptions, type UninstallClaudeCodeResult } from "../flows/onboarding/index";
 import { invocationCwd } from "../core/index";
 import { loadSomaHome } from "../home/index";
 import { SHIPPED_SUBSTRATES, type ShippedSubstrate } from "../policy/types";
@@ -49,6 +49,12 @@ export interface ParsedReprojectArgs {
   options: SomaInstallOptions;
 }
 
+/** `soma reproject --all`: every substrate with a projection in its default home. */
+export interface ParsedReprojectAllArgs {
+  command: "reproject-all";
+  options: Pick<SomaInstallOptions, "homeDir" | "somaHome" | "codeOnly">;
+}
+
 export interface ParsedUpgradeArgs {
   command: "upgrade";
   substrate: ShippedSubstrate;
@@ -71,6 +77,7 @@ export type ParsedSubstrateLifecycleArgs =
   | ParsedInstallArgs
   | ParsedUninstallArgs
   | ParsedReprojectArgs
+  | ParsedReprojectAllArgs
   | ParsedUpgradeArgs
   | ParsedExportArgs
   | ParsedDaemonArgs;
@@ -85,6 +92,7 @@ const installOptions = "[--dry-run] [--apply] [--workspace] [--code-only] [--no-
 const workspaceVerbOptions = "[--workspace] [--home-dir <dir>] [--soma-home <dir>] [--substrate-home <dir>]";
 const projectionVerbOptions = "[--workspace] [--code-only] [--home-dir <dir>] [--soma-home <dir>] [--substrate-home <dir>]";
 const uninstallOptions = workspaceVerbOptions;
+const REPROJECT_ALL_USAGE = "Usage: soma reproject --all [--code-only] [--home-dir <dir>] [--soma-home <dir>]  (every substrate projected in its default home)";
 
 function lifecycleUsage(command: string, target: string, options: string): string {
   return `Usage: soma ${command} ${target} ${options}`;
@@ -116,7 +124,8 @@ export const SUBSTRATE_LIFECYCLE_COMMAND_HELP: Record<
     subcommands: lifecycleSubcommandUsage("uninstall", uninstallOptions),
   },
   reproject: {
-    usage: lifecycleUsage("reproject", `<${projectionLifecycleSubstrateList}>`, projectionVerbOptions),
+    usage: `${lifecycleUsage("reproject", `<${projectionLifecycleSubstrateList}>`, projectionVerbOptions)} | soma reproject --all`,
+    subcommands: { "--all": REPROJECT_ALL_USAGE },
   },
   upgrade: {
     usage: lifecycleUsage("upgrade", `<${projectionLifecycleSubstrateList}>`, projectionVerbOptions),
@@ -355,6 +364,25 @@ export function parseReprojectArgs(args: string[]): ParsedReprojectArgs {
   return { command: "reproject", substrate, workspace, options };
 }
 
+/** `soma reproject <substrate>` or `soma reproject --all`. */
+export function parseReprojectCommandArgs(args: string[]): ParsedReprojectArgs | ParsedReprojectAllArgs {
+  const [command, first, ...rest] = args;
+  if (command !== "reproject" || first !== "--all") return parseReprojectArgs(args);
+  const options: ParsedReprojectAllArgs["options"] = {};
+  for (let index = 0; index < rest.length; index += 1) {
+    const arg = rest[index];
+    if (arg === "--code-only") options.codeOnly = true;
+    else if (arg === "--home-dir" || arg === "--soma-home") {
+      options[arg === "--home-dir" ? "homeDir" : "somaHome"] = readOption(rest, index, arg);
+      index += 1;
+    } else {
+      // --workspace and --substrate-home name one substrate's home; --all covers many.
+      throw new Error(`Unknown option for reproject --all: ${arg}\n${REPROJECT_ALL_USAGE}`);
+    }
+  }
+  return { command: "reproject-all", options };
+}
+
 export function parseUpgradeArgs(args: string[]): ParsedUpgradeArgs {
   const { substrate, workspace, options } = parseLifecycleVerbArgs("upgrade", args);
   return { command: "upgrade", substrate, workspace, options };
@@ -421,6 +449,10 @@ export async function runSubstrateLifecycleCli(parsed: ParsedSubstrateLifecycleA
 
   if (parsed.command === "uninstall") {
     return runUninstall(parsed);
+  }
+
+  if (parsed.command === "reproject-all") {
+    return runReprojectAll(parsed, internals);
   }
 
   if (parsed.command === "reproject" || parsed.command === "upgrade") {
@@ -511,6 +543,43 @@ function formatUnprojectable(rows: UnprojectableRegistrySkill[]): string {
 
 async function runInstall(substrate: InstallSubstrate, options: SomaInstallOptions, internals: SubstrateLifecycleCliInternals): Promise<SomaInstallResult> {
   return installSoma(substrate, internals.runtimeSourceRoot === undefined ? options : { ...options, runtimeSourceRoot: internals.runtimeSourceRoot });
+}
+
+/**
+ * Reproject each substrate found in its default home, one after another. A
+ * home that cannot be read or reprojected is reported and the rest still run;
+ * any failure exits 1.
+ */
+async function runReprojectAll(parsed: ParsedReprojectAllArgs, internals: SubstrateLifecycleCliInternals): Promise<string> {
+  const homeDir = parsed.options.homeDir ?? homedir();
+  const detected = await detectProjectedSubstrates({ homeDir });
+  if (detected.length === 0) {
+    return `soma reproject --all: no substrate has a Soma projection under ${homeDir}. Run soma install <substrate> --apply first.`;
+  }
+  const lines = ["soma reproject --all"];
+  let failed = 0;
+  for (const { substrate, substrateHome, error: unreadable } of detected) {
+    if (unreadable !== undefined) {
+      failed += 1;
+      lines.push(`- ${substrate}: failed at ${substrateHome}: ${unreadable.message}`);
+      continue;
+    }
+    if (!isShippedSubstrate(substrate)) {
+      lines.push(`- ${substrate}: skipped (not reprojectable; run soma install ${substrate} --apply)`);
+      continue;
+    }
+    try {
+      const result = await runInstall(substrate, parsed.options, internals);
+      lines.push(`- ${substrate}: reprojected ${String(result.substrateHome.files.length)} files at ${result.substrateHome.rootDir}`);
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      failed += 1;
+      lines.push(`- ${substrate}: failed at ${substrateHome}: ${error.message}`);
+    }
+  }
+  const text = lines.join("\n");
+  if (failed > 0) throw new SomaCliError(text, 1);
+  return text;
 }
 
 async function runUninstall(parsed: ParsedUninstallArgs): Promise<string> {

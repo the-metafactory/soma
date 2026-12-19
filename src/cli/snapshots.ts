@@ -17,8 +17,11 @@ export const HISTORY_USAGE =
 export const ROLLBACK_USAGE =
   "Usage: soma rollback <snapshot> [--home-dir <dir>] [--soma-home <dir>]";
 
+const SNAPSHOT_HISTORY_USAGE = HISTORY_USAGE.replace("soma history", "soma snapshot history");
+const SNAPSHOT_ROLLBACK_USAGE = ROLLBACK_USAGE.replace("soma rollback", "soma snapshot rollback");
+
 export const SNAPSHOT_COMMAND_HELP = {
-  snapshot: { usage: SNAPSHOT_USAGE },
+  snapshot: { usage: `${SNAPSHOT_USAGE} | soma snapshot <history|rollback> ...`, subcommands: { history: SNAPSHOT_HISTORY_USAGE, rollback: SNAPSHOT_ROLLBACK_USAGE } },
   history: { usage: HISTORY_USAGE },
   rollback: { usage: ROLLBACK_USAGE },
 } as const;
@@ -39,6 +42,23 @@ export interface ParsedRollbackArgs {
 }
 
 export type ParsedSnapshotCommandArgs = ParsedSnapshotArgs | ParsedHistoryArgs | ParsedRollbackArgs;
+
+/**
+ * `soma snapshot [create flags]`, `soma snapshot history` or `soma snapshot
+ * rollback <snapshot>`. The top-level `history` and `rollback` stay as aliases.
+ */
+export function parseSnapshotCommandArgs(args: string[]): ParsedSnapshotCommandArgs {
+  const [, subcommand, ...rest] = args;
+  if (subcommand === "history") return parseHistoryArgs(["history", ...rest]);
+  if (subcommand !== "rollback") return parseSnapshotArgs(args);
+  try {
+    return parseRollbackArgs(["rollback", ...rest]);
+  } catch (error) {
+    // Name the spelling the principal typed in the usage error, not the alias.
+    if (error instanceof Error && error.message === ROLLBACK_USAGE) throw new Error(SNAPSHOT_ROLLBACK_USAGE, { cause: error });
+    throw error;
+  }
+}
 
 export function parseSnapshotArgs(args: string[]): ParsedSnapshotArgs {
   const [, ...rest] = args;

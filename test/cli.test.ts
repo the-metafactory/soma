@@ -130,7 +130,8 @@ test("cli shows no-argument usage as normal help", async () => {
   expect(output).toContain(`soma reproject <${PROJECTION_LIFECYCLE_SUBSTRATE_USAGE}>`);
   expect(output).toContain(`soma upgrade <${PROJECTION_LIFECYCLE_SUBSTRATE_USAGE}>`);
   expect(output).toContain(`soma export <${INSTALL_SUBSTRATE_USAGE}>`);
-  expect(output).toContain("soma daemon");
+  expect(output).not.toContain("soma daemon");
+  expect(await runSomaCli(["--help", "--all"])).toContain("soma daemon");
 
   const result = spawnSync(process.execPath, ["run", "soma"], {
     cwd: join(import.meta.dir, ".."),
@@ -172,6 +173,86 @@ test("cli supports explicit main help as normal help", async () => {
   expect(result.stdout).toContain("Usage:");
   expect(result.stderr).not.toContain("Unknown command: --help");
   expect(result.stderr).not.toContain("error: script");
+});
+
+test("default help lists core and inspection commands, and --help --all adds plumbing and deprecated aliases", async () => {
+  const short = await runSomaCli(["--help"]);
+  const all = await runSomaCli(["--help", "--all"]);
+  const lines = (text: string) => text.split("\n");
+
+  expect(await runSomaCli([])).toBe(short);
+  expect(lines(short)).toContain("Core Commands:");
+  expect(lines(short)).toContain("Inspection & Maintenance:");
+  expect(short).toContain("Run 'soma --help --all' to include hook/daemon plumbing commands.");
+  expect(short).not.toContain("Plumbing");
+  expect(short).not.toContain("soma algorithm");
+  expect(short).not.toContain("soma project-skill");
+  const core = ["init", "install", "reproject", "status", "doctor", "vsa", "goal", "memory", "skill", "policy", "graph", "ship"];
+  const firstLine = (command: string) => lines(short).findIndex((line) => line.startsWith(`  soma ${command} `));
+  expect(core.map(firstLine)).toEqual([...core.map(firstLine)].sort((left, right) => left - right));
+  expect(core.map(firstLine).every((index) => index > 0 && index < lines(short).indexOf("Inspection & Maintenance:"))).toBe(true);
+  for (const command of ["export", "snapshot", "telemetry", "errata", "feedback", "migrate", "uninstall", "upgrade"]) {
+    expect(firstLine(command)).toBeGreaterThan(lines(short).indexOf("Inspection & Maintenance:"));
+  }
+
+  expect(lines(all)).toContain("Plumbing (hooks, daemons, scripts):");
+  expect(lines(all)).toContain("Deprecated & Compatibility Aliases:");
+  expect(all).toContain("soma project-skill  (use soma skill project)");
+  expect(all).toContain("soma history  (use soma snapshot history)");
+  expect(all).not.toContain("Run 'soma --help --all'");
+  for (const command of ["algorithm", "policy", "lifecycle", "precompact", "router", "writeback", "daemon", "run", "runtime"]) {
+    expect(all).toContain(`  soma ${command}`);
+  }
+  expect(await runSomaCli(["--all", "--help"])).toBe(all);
+});
+
+test("split verbs answer as subcommands and keep their top-level aliases", async () => {
+  await expect(runSomaCli(["skill", "project", "--help"])).resolves.toStartWith("Usage: soma skill project <skill-dir>");
+  await expect(runSomaCli(["skill", "unproject", "--help"])).resolves.toStartWith("Usage: soma skill unproject <skill-dir|name>");
+  await expect(runSomaCli(["snapshot", "history", "--help"])).resolves.toStartWith("Usage: soma snapshot history");
+  await expect(runSomaCli(["snapshot", "rollback", "--help"])).resolves.toStartWith("Usage: soma snapshot rollback <snapshot>");
+  await expect(runSomaCli(["skill", "project"])).rejects.toThrow("Usage: soma skill project <skill-dir>");
+  await expect(runSomaCli(["snapshot", "rollback"])).rejects.toThrow("Usage: soma snapshot rollback <snapshot>");
+
+  await withTempHome(async (homeDir) => {
+    const skillDir = join(homeDir, "skills-src", "sample-skill");
+    await mkdir(skillDir, { recursive: true });
+    await writeFile(join(skillDir, "SKILL.md"), "---\nname: sample-skill\ndescription: A sample skill.\n---\n\nBody.\n", "utf8");
+    const args = [skillDir, "--home-dir", homeDir];
+    await expect(runSomaCli(["skill", "project", ...args])).resolves.toBe(await runSomaCli(["project-skill", ...args]));
+    await expect(runSomaCli(["skill", "unproject", ...args])).resolves.toBe(await runSomaCli(["unproject-skill", ...args]));
+  });
+
+  const snapshotHome = await mkdtemp(join(tmpdir(), "soma-snapshot-"));
+  try {
+    await bootstrapSomaHome({ homeDir: snapshotHome });
+    await runSomaCli(["snapshot", "--name", "baseline", "--home-dir", snapshotHome]);
+    const viaSubcommand = await runSomaCli(["snapshot", "history", "--home-dir", snapshotHome]);
+    expect(viaSubcommand).toContain("baseline");
+    await expect(runSomaCli(["history", "--home-dir", snapshotHome])).resolves.toBe(viaSubcommand);
+  } finally {
+    await rm(snapshotHome, { recursive: true, force: true });
+  }
+});
+
+test("soma reproject --all reprojects every substrate projected in its default home", async () => {
+  await withTempHome(async (homeDir) => {
+    await expect(runSomaCli(["reproject", "--all", "--home-dir", homeDir])).resolves.toContain("no substrate has a Soma projection");
+    await runSomaCli(["install", "codex", "--apply", "--home-dir", homeDir], STUB_RUNTIME);
+    await runSomaCli(["install", "claude-code", "--apply", "--home-dir", homeDir], STUB_RUNTIME);
+    const owned = join(homeDir, ".codex", "rules", "soma.rules");
+    await rm(owned);
+
+    const output = await runSomaCli(["reproject", "--all", "--code-only", "--home-dir", homeDir], STUB_RUNTIME);
+
+    expect(output.split("\n")[0]).toBe("soma reproject --all");
+    expect(output).toMatch(/^- codex: reprojected \d+ files at .*\.codex$/m);
+    expect(output).toMatch(/^- claude-code: reprojected \d+ files at .*\.claude$/m);
+    expect(output).not.toContain("- grok:");
+    await expect(stat(owned)).resolves.toBeDefined();
+  });
+  await expect(runSomaCli(["reproject", "--all", "--workspace"])).rejects.toThrow("Unknown option for reproject --all: --workspace");
+  await expect(runSomaCli(["reproject", "--all", "--help"])).resolves.toStartWith("Usage: soma reproject --all");
 });
 
 test("soma#329: `soma vsa` is canonical and `soma isa` is a working deprecated alias", async () => {
