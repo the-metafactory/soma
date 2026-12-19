@@ -219,11 +219,8 @@ function commandCategory(command: TopLevelCommand): CommandCategory {
   return command in DEPRECATED_COMMANDS ? "deprecated" : "plumbing";
 }
 
-function commandsIn(category: CommandCategory): readonly TopLevelCommand[] {
-  if (category === "core") return CORE_COMMANDS;
-  if (category === "inspection") return INSPECTION_COMMANDS;
-  return TOP_LEVEL_COMMANDS.filter((command) => commandCategory(command) === category);
-}
+/** Core and inspection commands in their declared order, then the rest as registered. */
+const HELP_ORDER: readonly TopLevelCommand[] = [...new Set([...CORE_COMMANDS, ...INSPECTION_COMMANDS, ...TOP_LEVEL_COMMANDS])];
 
 async function loadToolCommand(): Promise<CommandRunner> {
   const { parseToolArgs, runToolCli } = await import("./cli/tools");
@@ -373,9 +370,10 @@ function usageLines(help: CommandHelp | undefined, command: TopLevelCommand, all
 }
 
 function renderCategory(commandHelp: Partial<Record<TopLevelCommand, CommandHelp>>, category: CommandCategory, all: boolean): string[] {
+  const commands = HELP_ORDER.filter((command) => (commandHelp[command]?.category ?? commandCategory(command)) === category);
   const lines = category === "deprecated"
-    ? commandsIn(category).map((command) => `  soma ${command}  (use soma ${DEPRECATED_COMMANDS[command] ?? command})`)
-    : [...new Set(commandsIn(category).flatMap((command) => usageLines(commandHelp[command], command, all)))];
+    ? commands.map((command) => `  soma ${command}  (use soma ${DEPRECATED_COMMANDS[command] ?? command})`)
+    : [...new Set(commands.flatMap((command) => usageLines(commandHelp[command], command, all)))];
   return [`${CATEGORY_TITLES[category]}:`, ...lines, ""];
 }
 

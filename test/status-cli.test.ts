@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
@@ -70,6 +70,8 @@ test("an unreadable substrate home is reported by status and reproject --all, an
     const codexRules = join(homeDir, ".codex", "rules");
     await chmod(codexRules, 0o000);
     try {
+      // A privileged runner reads through mode 000, so there is no unreadable home to report.
+      if (await readdir(codexRules).then(() => true, () => false)) return;
       expect(substrateLine(await runSomaCli(["status", "--home-dir", homeDir]), "codex")).toContain("unreadable at");
       const failure = await runSomaCli(["reproject", "--all", "--code-only", "--home-dir", homeDir], STUB_RUNTIME).then(
         () => undefined,
