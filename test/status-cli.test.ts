@@ -1,8 +1,9 @@
-import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { runSomaCli } from "../src/cli";
+import { SomaCliError } from "../src/cli/errors";
 import { parseStatusArgs, runStatusCli } from "../src/cli/status";
 import { upsertSomaWorkRegistryEntry } from "../src/home/index";
 import { setActiveVsa } from "../src/vsa/index";
@@ -55,6 +56,32 @@ test("status marks a projection stale once a profile, policy or principal skill 
     expect(substrateLine(stale, "claude-code")).toEndWith("(stale: sources changed since; run soma reproject --all)");
     expect(stale).toContain(`sources changed: ${inFuture.toISOString()}`);
     expect(substrateLine(stale, "codex")).toBeUndefined();
+
+    // Touching one projected file is not a reprojection: the oldest owned file dates it.
+    await utimes(join(homeDir, ".claude", "rules", "soma", "CONTEXT.md"), inFuture, inFuture);
+    expect(substrateLine(await runSomaCli(["status", "--home-dir", homeDir]), "claude-code")).toContain("(stale:");
+  });
+});
+
+test("an unreadable substrate home is reported by status and reproject --all, and the others still run", async () => {
+  await withTempHome(async (homeDir) => {
+    await runSomaCli(["install", "codex", "--apply", "--home-dir", homeDir], STUB_RUNTIME);
+    await runSomaCli(["install", "claude-code", "--apply", "--home-dir", homeDir], STUB_RUNTIME);
+    const codexRules = join(homeDir, ".codex", "rules");
+    await chmod(codexRules, 0o000);
+    try {
+      expect(substrateLine(await runSomaCli(["status", "--home-dir", homeDir]), "codex")).toContain("unreadable at");
+      const failure = await runSomaCli(["reproject", "--all", "--code-only", "--home-dir", homeDir], STUB_RUNTIME).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      expect(failure).toBeInstanceOf(SomaCliError);
+      expect((failure as SomaCliError).exitCode).toBe(1);
+      expect((failure as SomaCliError).message).toMatch(/^- codex: failed at .*\.codex: /m);
+      expect((failure as SomaCliError).message).toMatch(/^- claude-code: reprojected \d+ files/m);
+    } finally {
+      await chmod(codexRules, 0o755);
+    }
   });
 });
 

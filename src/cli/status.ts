@@ -1,7 +1,6 @@
-import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import { defaultSomaHome, isEnoent, type SomaPathsOptions } from "../core/index";
-import { detectProjectedSubstrates, newestModification, type ProjectedSubstrate } from "../flows/onboarding/index";
+import { detectProjectedSubstrates, listFilesUnder, newestModification, type ProjectedSubstrate } from "../flows/onboarding/index";
 import { listSomaWorkRegistryEntries } from "../home/index";
 import { SHIPPED_SUBSTRATES } from "../policy/types";
 import { getActiveVsa, readVsa } from "../vsa/index";
@@ -39,20 +38,23 @@ export function parseStatusArgs(args: string[]): ParsedStatusArgs {
  * into the Soma home, so their copies are install output, not a principal's
  * source edit: counting them would mark every projection but the newest stale.
  */
-function isBundledSkillCopy(skillsRoot: string): (path: string) => boolean {
-  const bundledRoot = join(import.meta.dir, "..", "skills");
-  return (path) => existsSync(join(bundledRoot, relative(skillsRoot, path)));
+async function isBundledSkillCopy(skillsRoot: string): Promise<(path: string) => boolean> {
+  const bundled = await listFilesUnder(join(import.meta.dir, "..", "skills"));
+  return (path) => bundled.has(relative(skillsRoot, path));
 }
 
 async function newestSourceChange(somaHome: string): Promise<Date | undefined> {
-  const times = await Promise.all(PROJECTION_SOURCE_DIRS.map((dir) => {
+  const times = await Promise.all(PROJECTION_SOURCE_DIRS.map(async (dir) => {
     const root = join(somaHome, dir);
-    return newestModification(root, dir === "skills" ? isBundledSkillCopy(root) : undefined);
+    return newestModification(root, dir === "skills" ? await isBundledSkillCopy(root) : undefined);
   }));
   return times.reduce<Date | undefined>((newest, time) => (time !== undefined && (newest === undefined || time > newest) ? time : newest), undefined);
 }
 
 function substrateLine(projection: ProjectedSubstrate, sourcesChanged: Date | undefined): string {
+  if (projection.error !== undefined) {
+    return `- ${projection.substrate}: unreadable at ${projection.substrateHome}: ${projection.error.message}`;
+  }
   const stale = sourcesChanged !== undefined && sourcesChanged > projection.projectedAt;
   const refresh = (SHIPPED_SUBSTRATES as readonly string[]).includes(projection.substrate)
     ? "soma reproject --all"

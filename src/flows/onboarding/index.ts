@@ -1,5 +1,5 @@
 export { bootstrapSomaHome } from "./home-bootstrap";
-export { detectProjectedSubstrates, newestModification, type ProjectedSubstrate } from "./projected-substrates";
+export { detectProjectedSubstrates, listFilesUnder, newestModification, type ProjectedSubstrate } from "./projected-substrates";
 export {
   installSoma,
   installSomaForAnthropicCowork,

@@ -5,13 +5,15 @@ import { isEnoent } from "../../core/index";
 import { allInstallSpecs } from "../../substrates/index";
 import type { InstallSubstrate } from "../../policy/types";
 
-/** A substrate whose default home holds a Soma projection. */
-export interface ProjectedSubstrate {
+/** A substrate whose default home holds a Soma projection, or could not be read. */
+export type ProjectedSubstrate = {
   substrate: InstallSubstrate;
   substrateHome: string;
-  /** Newest modification time among the Soma-owned projected files. */
-  projectedAt: Date;
-}
+} & (
+  /** Oldest modification time among the Soma-owned projected files: every install rewrites all of them. */
+  | { projectedAt: Date; error?: undefined }
+  | { projectedAt?: undefined; error: Error }
+);
 
 /**
  * Soma-owned home files only. Shared files such as `settings.json`, `AGENTS.md`
@@ -30,21 +32,32 @@ async function modifiedAt(path: string): Promise<Date | undefined> {
   }
 }
 
+async function projectionTimes(substrateHome: string, homeFiles: readonly string[]): Promise<Date[]> {
+  const times = await Promise.all(somaOwnedHomeFiles(homeFiles).map((path) => modifiedAt(join(substrateHome, path))));
+  return times.filter((time): time is Date => time !== undefined);
+}
+
 /**
  * Every registered substrate with a Soma projection in its default substrate
  * home under `homeDir`. A projection installed with `--substrate-home` or
- * `--workspace` lives elsewhere and is not reported.
+ * `--workspace` lives elsewhere and is not reported. A home that cannot be
+ * read is reported with its error, so one substrate never hides the others.
  */
 export async function detectProjectedSubstrates(options: { homeDir?: string } = {}): Promise<ProjectedSubstrate[]> {
   const homeDir = resolve(options.homeDir ?? homedir());
   const detected: ProjectedSubstrate[] = [];
   for (const spec of allInstallSpecs()) {
     const substrateHome = resolve(homeDir, spec.defaultHome);
-    const times = await Promise.all(somaOwnedHomeFiles(spec.homeFiles).map((path) => modifiedAt(join(substrateHome, path))));
-    const present = times.filter((time): time is Date => time !== undefined);
-    if (present.length === 0) continue;
-    const projectedAt = new Date(Math.max(...present.map((time) => time.getTime())));
-    detected.push({ substrate: spec.substrate, substrateHome, projectedAt });
+    let times: Date[];
+    try {
+      times = await projectionTimes(substrateHome, spec.homeFiles);
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      detected.push({ substrate: spec.substrate, substrateHome, error });
+      continue;
+    }
+    if (times.length === 0) continue;
+    detected.push({ substrate: spec.substrate, substrateHome, projectedAt: new Date(Math.min(...times.map((time) => time.getTime()))) });
   }
   return detected;
 }
@@ -70,4 +83,15 @@ export async function newestModification(root: string, exclude: (path: string) =
     if (time !== undefined && (newest === undefined || time > newest)) newest = time;
   }
   return newest;
+}
+
+/** Paths of every file under `root`, relative to it; empty when `root` does not exist. */
+export async function listFilesUnder(root: string): Promise<Set<string>> {
+  try {
+    const entries = await readdir(root, { recursive: true, withFileTypes: true });
+    return new Set(entries.filter((entry) => !entry.isDirectory()).map((entry) => join(entry.parentPath, entry.name).slice(root.length + 1)));
+  } catch (error) {
+    if (isEnoent(error)) return new Set();
+    throw error;
+  }
 }

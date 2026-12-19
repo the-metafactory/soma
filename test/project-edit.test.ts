@@ -272,3 +272,12 @@ local("goal project set upgrades a version-1 projects.yaml only with --upgrade",
   expect(setProject("--id", "P1", "--title", "Sample", "--lifecycle", "active", "--upgrade", "--confirm").status).toBe(0);
   expect(parse(readFileSync(file, "utf8")).version).toBe(2);
 });
+
+local("goal project set --title - reads the title from stdin", () => {
+  const result = spawnSync(process.execPath, ["src/cli.ts", "goal", "project", "set", "--id", "P1", "--title", "-", "--lifecycle", "active", "--confirm", "--soma-home", home], {
+    input: "From stdin\n", encoding: "utf8",
+  });
+  expect(result.stderr).toBe("");
+  expect(result.status).toBe(0);
+  expect(issue(read).projects[0].title).toBe("From stdin");
+});
