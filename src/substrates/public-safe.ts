@@ -154,6 +154,30 @@ function isWithin(root: string, path: string): boolean {
   return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
+/**
+ * The path with every symbolic link resolved. A target that does not exist yet
+ * resolves through its nearest existing ancestor, so a link anywhere above it
+ * still counts.
+ */
+export function canonicalPath(path: string): string {
+  const absolute = resolve(path);
+  const real = optional(() => realpathSync(absolute));
+  if (real !== undefined) return real;
+  const parent = dirname(absolute);
+  return parent === absolute ? absolute : join(canonicalPath(parent), basename(absolute));
+}
+
+/**
+ * Refuse a public-safe install whose target is the principal's home install or
+ * lies inside it, however a symbolic link spells the path: the scrubbed
+ * projection would overwrite the principal's own.
+ */
+export function assertPublicSafeInstallTarget(substrateHome: string | undefined, homeInstall: string): void {
+  if (substrateHome === undefined || isWithin(canonicalPath(homeInstall), canonicalPath(substrateHome))) {
+    throw new Error("publicSafe requires a workspace substrateHome: a public-safe projection never replaces the home install.");
+  }
+}
+
 function isOfficialPackRoot(root: string): boolean {
   const text = optional(() => readFileSync(join(root, "arc-manifest.yaml"), "utf8"));
   const manifest = text === undefined ? undefined : yamlMapping(text);

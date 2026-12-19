@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import { installSubstrateHomeProjection, type ClaudeCodeInstallOptions, pruneLegacyVsaSkill, installBundledSkillsIntoHome, installVsaSkillProjection, isUnderOrEqual, reconcileOwnedDir, isGuardedRuntimeSubstrate, prepareRuntimeSource, type RuntimeArtifactTarget, stageRuntimeArtifacts, SomaInstallExecution, type ImplementedUninstallSpec, type LifecycleProjectionSpec, type SubstrateInstallSpec, type UninstallContext, allInstallSpecs, defaultSubstrateHome, installSpecFor, loadOfficialSkillFiles, projectSkills, scanRegistrySkills, type InstalledSkill, type SomaInstallOptions, type SomaInstallResult, type UninstallableSkillReport } from "../../substrates/index";
+import { assertPublicSafeInstallTarget, installSubstrateHomeProjection, type ClaudeCodeInstallOptions, pruneLegacyVsaSkill, installBundledSkillsIntoHome, installVsaSkillProjection, isUnderOrEqual, reconcileOwnedDir, isGuardedRuntimeSubstrate, prepareRuntimeSource, type RuntimeArtifactTarget, stageRuntimeArtifacts, SomaInstallExecution, type ImplementedUninstallSpec, type LifecycleProjectionSpec, type SubstrateInstallSpec, type UninstallContext, allInstallSpecs, defaultSubstrateHome, installSpecFor, loadOfficialSkillFiles, projectSkills, scanRegistrySkills, type InstalledSkill, type SomaInstallOptions, type SomaInstallResult, type UninstallableSkillReport } from "../../substrates/index";
 import { type InstallSubstrate } from "../../policy/types";
 import { buildSomaStartupContext, runSomaLifecycleAlgorithmUpdated } from "../lifecycle/lifecycle";
 import { SOMA_MEMORY_CATEGORIES } from "../../memory/memory-readmes";
@@ -178,10 +178,7 @@ export async function installSoma(
   // CLI's `--workspace` sets it). Over the default home it would replace the
   // principal's own install with the scrubbed one. Checked before any write.
   if (options.publicSafe === true) {
-    const homeInstall = resolve(options.homeDir ?? homedir(), spec.defaultHome);
-    if (options.substrateHome === undefined || resolve(options.substrateHome) === homeInstall) {
-      throw new Error("publicSafe requires a workspace substrateHome: a public-safe projection never replaces the home install.");
-    }
+    assertPublicSafeInstallTarget(options.substrateHome, resolve(options.homeDir ?? homedir(), spec.defaultHome));
   }
   // soma#73 pre-flight: every soma substrate hook now runs under Bun
   // (#!/usr/bin/env bun shebang). The adopter rejects loud + early

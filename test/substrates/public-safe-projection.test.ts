@@ -246,7 +246,14 @@ describe("soma install --workspace --public-safe", () => {
       const refused = "publicSafe requires a workspace substrateHome";
       await expect(installSoma("codex", { homeDir, publicSafe: true, ...STUB_RUNTIME })).rejects.toThrow(refused);
       await expect(installSoma("codex", { homeDir, substrateHome: join(homeDir, ".codex"), publicSafe: true, workspace: true, ...STUB_RUNTIME })).rejects.toThrow(refused);
-      expect(await readdir(homeDir)).toEqual([]);
+      // A workspace that is the home install, or inside it, through a symbolic link.
+      await mkdir(join(homeDir, ".codex"));
+      await symlink(join(homeDir, ".codex"), join(homeDir, "workspace"));
+      for (const substrateHome of [join(homeDir, "workspace"), join(homeDir, "workspace", "nested", "deeper")]) {
+        await expect(installSoma("codex", { homeDir, substrateHome, publicSafe: true, workspace: true, ...STUB_RUNTIME })).rejects.toThrow(refused);
+      }
+      expect((await readdir(homeDir)).sort()).toEqual([".codex", "workspace"]);
+      expect(await readdir(join(homeDir, ".codex"))).toEqual([]);
     });
   });
 });

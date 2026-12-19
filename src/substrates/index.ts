@@ -20,7 +20,7 @@ export { EDITOR_CONFIG_DIRS } from "./skill-content-noise";
 export type { ExecutionReadiness } from "./adapters/doctor";
 export type { ImplementedUninstallSpec, LifecycleProjectionSpec, SubstrateInstallSpec, UninstallContext } from "./install-spec";
 export { installBundledSkillsIntoHome } from "./bundled-skills";
-export { loadOfficialSkillFiles } from "./public-safe";
+export { assertPublicSafeInstallTarget, loadOfficialSkillFiles } from "./public-safe";
 export type { InstalledSkill, Projection, SkillNormalizationAction, SkillNormalizationWarning, SomaAdapter, SomaDoctorFinding, SomaDoctorFindingId, SomaDoctorProjectionFindingId, SomaDoctorSubstrate, SomaHomeBootstrapResult, SomaHomeProjection, SomaHomeProjectionOptions, SomaInstallOptions, SomaInstallResult, SomaLifecycleOptions, SomaSkillBaseline, SomaSkillBaselines, UninstallableSkillReport, VsaSkillInstallAction, VsaSkillInstallOptions, VsaSkillInstallResult, WrittenProjection } from "./types";
 export { installVsaSkill, installVsaSkillProjection, projectVsaSkillBundleFiles } from "./vsa-skill-installer";
 export { isUnderOrEqual, reconcileOwnedDir } from "./projection-reconcile";
