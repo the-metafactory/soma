@@ -423,10 +423,35 @@ test("S8: a tool call that runs soma policy grant or revoke is denied, with or w
     "bun src/cli.ts policy grant push",
     "cd /tmp && soma policy grant push",
     "SOMA_HOME=/x soma policy revoke --expired",
+    "soma --soma-home /x policy grant push",
+    "soma policy --json grant push",
+    "x=$(soma policy grant push)",
+    "(soma policy grant push)",
+    "`soma policy grant push`",
+    "bash -c 'soma policy grant push'",
+    "nohup sh -lc \"soma policy revoke push\"",
+    "eval 'soma policy grant push'",
+    "printf 'soma policy grant push' | sh",
+    "echo policy grant push | xargs soma",
+    "bash <<EOF\nsoma policy grant push\nEOF",
+    'f() { soma "$@"; }; f policy grant push',
+    'g() { soma policy "$@"; }; g grant push',
+    "s=soma; $s policy grant push",
+    "${a}${b} policy grant push",
+    "alias s=soma; s policy grant push",
   ]) {
     expect([command, (await evaluatePermissionGate({ ...ctx, ...bash(command), cwd: ctx.homeDir })).decision]).toEqual([command, "deny"]);
   }
-  for (const benign of ["soma policy permissions list", "soma policy permissions check-behavior", "git commit -m 'soma policy grant send'", "echo policy grant"]) {
+  for (const benign of [
+    "soma policy permissions list",
+    "soma policy permissions check-behavior",
+    "git commit -m 'soma policy grant send'",
+    "gh pr create --body 'run soma policy grant send'",
+    "echo policy grant",
+    'soma memory search --query "$Q"',
+    'soma --soma-home "$H" policy permissions list',
+    'soma status --soma-home "$(mktemp -d)"',
+  ]) {
     expect([benign, (await evaluatePermissionGate({ ...ctx, ...bash(benign), cwd: ctx.homeDir })).decision]).toEqual([benign, "allow"]);
   }
 });

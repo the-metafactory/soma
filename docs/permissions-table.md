@@ -24,10 +24,18 @@ An `mv` or `rm` of the file or of any directory that holds it is denied too,
 since a missing table turns the gate off. Relative paths resolve against the
 call's directory after any `cd` earlier in the command.
 
-This protection is a pattern check like the rest of the gate. A write through
-an interpreter (`python -c`, `node -e`), a grant verb run from inside a script
-or `bash -c '…'`, `dd of=`, a symlink that points at the file, or a path or
-command assembled from variables is not caught. Keep the file writable only by
+The verb check also catches options before either word (`soma --soma-home x
+policy grant`), the verb inside `( )`, `$( )` or backticks, text a shell runs
+(`bash -c '…'`, `eval '…'`, `printf '…' | sh`, a heredoc fed to `bash`,
+`… | xargs soma`), a shell function or alias defined in the same command
+(`f() { soma "$@"; }; f policy grant push`), and a variable standing in for
+`soma` or for its subcommand or verb.
+
+This protection is a pattern check like the rest of the gate, not a sandbox.
+It does not catch a write through an interpreter (`python -c`, `node -e`), a
+grant verb run from a script file or from an alias or function defined before
+the command, a command word assembled from parts (`so""ma`),
+`dd of=`, or a symlink that points at the file. Keep the file writable only by
 the principal's account if a session runs under another, and read `soma policy
 permissions list` after a session that had shell access.
 

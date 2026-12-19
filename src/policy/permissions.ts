@@ -600,17 +600,111 @@ function touchesTable(target: ShellWriteTarget, tablePath: string, cwd: string, 
 
 const TABLE_WRITE_VERBS = new Set(["grant", "revoke"]);
 const SOMA_ENTRYPOINT = /(?:^|\/)cli\.[cm]?[jt]s$/u;
+/** Commands that run a string argument as shell code. */
+const SHELL_STRING_RUNNERS = ["bash", "sh", "zsh", "dash", "ksh", "fish", "eval"] as const;
+const SHELL_STRING_RUNNER_SET: ReadonlySet<string> = new Set(SHELL_STRING_RUNNERS);
+const NESTED_SHELL_DEPTH = 4;
+
+/** A token without the grouping the tokenizer leaves on it: `(soma`, `$(soma`, `x=$(soma`, a backtick, `{`, a closing `)`. */
+function bareWord(token: string): string {
+  return token.replace(/^.*(?:[(`]|(?:^|[^$])\{)/u, "").replace(/[)`};]+$/u, "");
+}
+
+/** The index of the next token after `start` that is not an option or an option's value. */
+function skipOptions(tokens: string[], start: number): number {
+  let index = start;
+  while (index < tokens.length && tokens[index].startsWith("-")) {
+    const takesValue = tokens[index].startsWith("--") && !tokens[index].includes("=");
+    index += takesValue && index + 1 < tokens.length && !tokens[index + 1].startsWith("-") && bareWord(tokens[index + 1]) !== "policy" ? 2 : 1;
+  }
+  return index;
+}
+
+/** A word whose value the guard cannot know: it expands a variable, `"$@"` or `$*`. */
+function isDynamicWord(word: string): boolean {
+  return word.includes("$");
+}
+
+function isSomaWord(word: string): boolean {
+  return shellCommandName(word) === "soma" || SOMA_ENTRYPOINT.test(word);
+}
+
+/**
+ * From `tokens[index]`: `soma … policy … grant|revoke`; a soma call whose
+ * subcommand or verb expands a variable or `"$@"` (`f() { soma "$@"; }`); or
+ * `policy grant|revoke` after a variable (`$s policy grant`) or, when the
+ * command is `indirect`, after any word (`f policy grant send`).
+ */
+function runsTableWriteVerb(tokens: string[], index: number, indirect: boolean): boolean {
+  const word = bareWord(tokens[index]);
+  if (word === "policy") {
+    const standIn = indirect || isDynamicWord(bareWord(tokens[index - 1] ?? ""));
+    return standIn && TABLE_WRITE_VERBS.has(bareWord(tokens[skipOptions(tokens, index + 1)] ?? ""));
+  }
+  if (!isSomaWord(word)) return false;
+  const policy = wordsThroughOptions(tokens, index + 1);
+  if (expandsUnknownWord(policy)) return true;
+  const policyAt = policy.indexOf("policy");
+  if (policyAt === -1) return false;
+  const verb = wordsThroughOptions(tokens, index + 2 + policyAt);
+  return expandsUnknownWord(verb) || verb.some((word) => TABLE_WRITE_VERBS.has(word));
+}
+
+const POSITIONAL_PARAMETER = /^\$(?:[@*\d]|\{[@*\d])/u;
+
+/**
+ * The subcommand or verb slot may hold a word the guard cannot know: a
+ * function's `"$@"`, `$*` or `$1` anywhere in the run, or any variable in the
+ * slot itself. A variable as an option's value (`--soma-home "$H"`) is not one.
+ */
+function expandsUnknownWord(run: string[]): boolean {
+  return run.some((word) => POSITIONAL_PARAMETER.test(word)) || isDynamicWord(run[run.length - 1] ?? "");
+}
+
+/**
+ * The words from `start` through the first one `skipOptions` lands on. A word
+ * after an option is in the list either way, since the guard cannot tell a
+ * flag (`--json grant`) from an option and its value (`--soma-home /x`).
+ */
+function wordsThroughOptions(tokens: string[], start: number): string[] {
+  return tokens.slice(start, skipOptions(tokens, start) + 1).map(bareWord);
+}
+
+const FUNCTION_DEFINITION = /^[A-Za-z_][\w-]*\(\)/u;
+
+/**
+ * Whether the command may run a word other than its own command words: it runs
+ * text as shell code (`bash -c`, `eval`, `… | sh`), passes words to `xargs`, or
+ * defines a shell function or alias.
+ */
+function commandIsIndirect(tokens: string[]): boolean {
+  return tokens.some((token, index) => {
+    const name = shellCommandName(bareWord(token));
+    return SHELL_STRING_RUNNER_SET.has(name) || name === "xargs" || name === "alias" || (token === "function" && index + 1 < tokens.length) || FUNCTION_DEFINITION.test(token);
+  });
+}
 
 /**
  * The segment runs `soma policy grant` or `soma policy revoke`: directly,
- * through `rtk` or a package runner, or as `bun run soma`, `arc run soma` or
- * `bun src/cli.ts`. A quoted string (a commit message, `bash -c '…'`) is one
- * token, so it is not read as the verb.
+ * through `rtk` or a package runner, as `bun run soma`, `arc run soma` or
+ * `bun src/cli.ts`, with options before either word, in `( )`, `$( )` or
+ * backticks, through a shell function or variable as `runsTableWriteVerb`
+ * describes, or as text a shell runs (`bash -c '…'`, `eval '…'`, `printf '…' |
+ * sh`, `… | xargs soma`) when the command is `indirect`. A quoted string in a
+ * command that is not (a commit message) is one token, so it is not read as
+ * the verb. A verb reached through an alias or function defined outside the
+ * command, a script file or a word assembled from parts is not seen;
+ * docs/permissions-table.md lists these.
  */
-function invokesTableWriteVerb(tokens: string[]): boolean {
+function invokesTableWriteVerb(tokens: string[], indirect: boolean, depth = 0): boolean {
+  if (tokens.some((_token, index) => runsTableWriteVerb(tokens, index, indirect))) return true;
+  if (indirect && tokens.some((token) => shellCommandName(bareWord(token)) === "xargs") && tokens.some((token) => isSomaWord(bareWord(token)))) return true;
+  if (depth >= NESTED_SHELL_DEPTH) return false;
   return tokens.some(
     (token, index) =>
-      (shellCommandName(token) === "soma" || SOMA_ENTRYPOINT.test(token)) && tokens[index + 1] === "policy" && TABLE_WRITE_VERBS.has(tokens[index + 2] ?? ""),
+      /\s/u.test(token) &&
+      (indirect || tokens[index - 1] === "-c") &&
+      shellSegments(tokenizeCommand(token, { newlineAsSeparator: true })).some((segment) => invokesTableWriteVerb(segment.tokens, indirect, depth + 1)),
   );
 }
 
@@ -666,7 +760,9 @@ export function classifyPermissionActions(options: PermissionGateOptions, table?
   let segmentIndex = -1;
   // Set once a segment other than a directory change has run before the current one: it may have moved HEAD.
   let ranCommand = false;
-  for (const segment of shellSegments(tokenizeCommand(stripDataHeredocBodies(command), { newlineAsSeparator: true, keepRedirects: true }))) {
+  const commandTokens = tokenizeCommand(stripDataHeredocBodies(command), { newlineAsSeparator: true, keepRedirects: true });
+  const indirect = commandIsIndirect(commandTokens);
+  for (const segment of shellSegments(commandTokens)) {
     segmentIndex += 1;
     const tokens = stripRedirectTokens(segment.tokens);
     const text = segment.tokens.join(" ");
@@ -693,7 +789,7 @@ export function classifyPermissionActions(options: PermissionGateOptions, table?
     }
     if (isRawMerge(verb, args)) matches.push({ action: "merge", detail: text, rawMerge: true, ...at(grantCwd) });
     for (const [action, rule] of CATALOG) if (rule(verb, args)) matches.push({ action, detail: text, ...at(grantCwd) });
-    if (invokesTableWriteVerb(tokens)) matches.push({ action: "permissions-table-edit", detail: text, ...at(grantCwd) });
+    if (invokesTableWriteVerb(tokens, indirect)) matches.push({ action: "permissions-table-edit", detail: text, ...at(grantCwd) });
     for (const target of shellWriteTargets(segment.tokens)) {
       if (touchesTable(target, tablePath, pathCwd, options.homeDir)) matches.push({ action: "permissions-table-edit", detail: text, ...at(grantCwd) });
       if (ENV_FILE.test(target.path)) matches.push({ action: "env-edit", detail: text, ...at(grantCwd) });
