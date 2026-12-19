@@ -244,6 +244,20 @@ test.each([
   expect(await readdir(f.goalsDir)).toEqual([]);
 });
 
+test.each([
+  ["Sensor", "--sensor"],
+  ["Mechanism", "--mechanism"],
+  ["First move", "--first-move"],
+])("add with an empty %s value exits 2 naming the field", async (label, flag) => {
+  const f = await fixture();
+  const args = [...ACTIONABLE];
+  args[args.indexOf(flag) + 1] = "";
+  const result = f.invoke("add", "--wording", PRIVATE_WORDING, ...args);
+  expect(result.code).toBe(2);
+  expect(result.err).toContain(`soma goal add: Missing ${label} (${flag}). Usage:`);
+  expect(await readdir(f.goalsDir)).toEqual([]);
+});
+
 test("add with only --wording exits 2 naming all three missing fields", async () => {
   const f = await fixture();
   const result = f.invoke("add", "--wording", PRIVATE_WORDING);

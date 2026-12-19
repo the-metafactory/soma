@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFile, link as hardLink, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, link as hardLink, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { appendErrata, closeErrata, clusterErrata, errataCheckApproval, errataLedgerPath, linkErrataEval, measureErrataLanded, readErrata, readErrataClusters } from "../src/flows/errata/errata";
@@ -124,6 +124,17 @@ test("link-eval refuses unreadable or identical fixtures, unknown ids and closed
   await expect(linkErrataEval(f.somaHome, "E99", base)).rejects.toThrow("Unknown Errata id");
   await closeErrata(f.somaHome, f.unlinked.id);
   await expect(linkErrataEval(f.somaHome, f.unlinked.id, base)).rejects.toThrow("is closed");
+});
+
+test("link-eval refuses a fixture that is a device or a FIFO instead of reading it forever", async () => {
+  const f = await fixture();
+  const base = { check: CHECK, rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root };
+  const device = join(f.root, "zero-link");
+  await symlink("/dev/zero", device);
+  await expect(linkErrataEval(f.somaHome, f.passed.id, { ...base, fixedFixture: device })).rejects.toThrow("Cannot read Errata fixture");
+  const fifo = join(f.root, "fixture.fifo");
+  expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
+  await expect(linkErrataEval(f.somaHome, f.passed.id, { ...base, rejectedFixture: fifo })).rejects.toThrow("Cannot read Errata fixture");
 });
 
 test("a linked check never runs without the principal's approval token for that exact link", async () => {

@@ -1,4 +1,4 @@
-import { createReadStream } from "node:fs";
+import { constants } from "node:fs";
 import { mkdir, open, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, join, normalize, relative, isAbsolute, resolve } from "node:path";
@@ -346,11 +346,17 @@ export const isRejectedAfterPassing = (record: Pick<ErrataRecord, "passedBy">): 
 /** `cwd` is where the check runs and relative fixtures resolve. */
 export type ErrataEvalLinkInput = Pick<ErrataEvalLink, "check" | "rejectedFixture" | "fixedFixture" | "cwd">;
 
-/** Streamed SHA-256 of a fixture's bytes, so a large artifact is never buffered whole. */
+/** Streamed SHA-256 of a regular fixture file; a device or FIFO, which may never reach EOF, is refused. */
 async function fixtureDigest(path: string): Promise<string> {
   const hash = createHash("sha256");
   try {
-    for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+    const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    try {
+      if (!(await handle.stat()).isFile()) throw new Error("not a regular file");
+      for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk as Buffer);
+    } finally {
+      await handle.close();
+    }
   } catch (error) {
     throw new Error(`Cannot read Errata fixture: ${path}`, { cause: error });
   }
