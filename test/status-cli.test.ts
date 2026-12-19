@@ -67,11 +67,11 @@ test("an unreadable substrate home is reported by status and reproject --all, an
   await withTempHome(async (homeDir) => {
     await runSomaCli(["install", "codex", "--apply", "--home-dir", homeDir], STUB_RUNTIME);
     await runSomaCli(["install", "claude-code", "--apply", "--home-dir", homeDir], STUB_RUNTIME);
-    const codexRules = join(homeDir, ".codex", "rules");
-    await chmod(codexRules, 0o000);
+    const codexMemories = join(homeDir, ".codex", "memories");
+    await chmod(codexMemories, 0o000);
     try {
       // A privileged runner reads through mode 000, so there is no unreadable home to report.
-      if (await readdir(codexRules).then(() => true, () => false)) return;
+      if (await readdir(codexMemories).then(() => true, () => false)) return;
       expect(substrateLine(await runSomaCli(["status", "--home-dir", homeDir]), "codex")).toContain("unreadable at");
       const failure = await runSomaCli(["reproject", "--all", "--code-only", "--home-dir", homeDir], STUB_RUNTIME).then(
         () => undefined,
@@ -82,7 +82,7 @@ test("an unreadable substrate home is reported by status and reproject --all, an
       expect((failure as SomaCliError).message).toMatch(/^- codex: failed at .*\.codex: /m);
       expect((failure as SomaCliError).message).toMatch(/^- claude-code: reprojected \d+ files/m);
     } finally {
-      await chmod(codexRules, 0o755);
+      await chmod(codexMemories, 0o755);
     }
   });
 });
