@@ -92,7 +92,7 @@ export const antigravityInstallSpec: SubstrateInstallSpec<"antigravity"> = {
   defaultHome: ANTIGRAVITY_DEFAULT_HOME,
   homeFiles: ANTIGRAVITY_HOME_FILES,
   homeProjection: {
-    build: (input, context) => projectAntigravityHome(input, context.somaHome, context.homeDir, context.somaRepoPath),
+    build: (input, context) => projectAntigravityHome(input, context.somaHome, context.homeDir, context.somaRepoPath, context.bunPath),
     isSkillProjectionPath: isAntigravitySkillProjectionPath,
   },
   workspaceProjection: {

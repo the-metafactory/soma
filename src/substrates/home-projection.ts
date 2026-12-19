@@ -7,6 +7,7 @@ import { defaultSomaRepoPath } from "../core";
 import type { Projection, SomaHomeProjection, SomaHomeProjectionOptions, WrittenProjection } from "./types";
 import type { ProjectionSubstrate } from "../core/types";
 import type { ProjectionInput } from "../home/types";
+import { assertPublicSafeProjection, PUBLIC_SAFE_BUN, PUBLIC_SAFE_HOME, PUBLIC_SAFE_SOMA_HOME, PUBLIC_SAFE_SOMA_REPO, publicSafePrivateMarkers, scrubProjectionInputForPublicSafe } from "./public-safe";
 import type { InstallSubstrate } from "../policy/types";
 
 export function resolveHomeProjectionPaths(
@@ -44,22 +45,34 @@ function buildHomeProjectionFor<S extends InstallSubstrate>(
 ): SomaHomeProjection {
   const paths = resolveHomeProjectionPaths(substrate, options);
   const homeDir = resolve(options.homeDir ?? homedir());
-  const context: HomeProjectionBuildContext<S> = {
-    substrate,
-    homeDir,
-    somaHome: paths.somaHome,
-    substrateHome: paths.substrateHome,
-    somaRepoPath: resolve(options.somaRepoPath ?? defaultSomaRepoPath()),
-  };
   const spec = installSpecFor(substrate);
+  const publicSafe = options.publicSafe === true ? { somaHome: paths.somaHome, homeDir } : undefined;
+  // Public-safe output must not name this machine's paths, so the adapter
+  // builds against placeholders; the returned paths still say where to write.
+  const context: HomeProjectionBuildContext<S> = publicSafe === undefined
+    ? {
+        substrate,
+        homeDir,
+        somaHome: paths.somaHome,
+        substrateHome: paths.substrateHome,
+        somaRepoPath: resolve(options.somaRepoPath ?? defaultSomaRepoPath()),
+      }
+    : {
+        substrate,
+        homeDir: PUBLIC_SAFE_HOME,
+        somaHome: PUBLIC_SAFE_SOMA_HOME,
+        substrateHome: join(PUBLIC_SAFE_HOME, spec.defaultHome),
+        somaRepoPath: PUBLIC_SAFE_SOMA_REPO,
+        bunPath: PUBLIC_SAFE_BUN,
+      };
+  const projectionInput = publicSafe === undefined ? input : scrubProjectionInputForPublicSafe(input, publicSafe);
   const projection = options.workspace === true && spec.workspaceProjection
-    ? spec.workspaceProjection.build(input)
-    : spec.homeProjection.build(input, context);
+    ? spec.workspaceProjection.build(projectionInput)
+    : spec.homeProjection.build(projectionInput, context);
+  const bundle = maybeCodeOnlyProjection(projection, options, spec.homeProjection.isSkillProjectionPath);
+  if (publicSafe !== undefined) assertPublicSafeProjection(bundle.files, publicSafePrivateMarkers(input, publicSafe));
 
-  return {
-    ...paths,
-    bundle: maybeCodeOnlyProjection(projection, options, spec.homeProjection.isSkillProjectionPath),
-  };
+  return { ...paths, bundle };
 }
 
 // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- S ties the substrate to its install spec in the body

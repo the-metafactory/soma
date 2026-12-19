@@ -37,6 +37,8 @@ export interface HomeProjectionBuildContext<S extends InstallSubstrate = Install
   somaHome: string;
   substrateHome: string;
   somaRepoPath: string;
+  /** The bun hook commands run; omitted → the validated bun on this machine. */
+  bunPath?: string;
 }
 
 /**
