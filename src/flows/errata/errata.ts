@@ -393,8 +393,8 @@ export function errataCheckApproval(somaHome: string, id: string, link: ErrataEv
 export const errataCloseCommand = (somaHome: string, id: string, link: ErrataEvalLink): string =>
   `soma errata close ${id} --approve ${errataCheckApproval(somaHome, id, link)} --soma-home '${resolve(somaHome).replaceAll("'", "'\\''")}'`;
 
-/** Ledger text as shown for approval: backslash, control, format (bidi, zero-width, BOM) and line-separator characters escaped. */
-const shown = (text: string) => text.replace(/[\\\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (char) => `\\u{${(char.codePointAt(0) ?? 0).toString(16)}}`);
+/** Ledger text as shown for approval: only printable ASCII other than backslash is shown as itself; all else is `\u{..}`. */
+const shown = (text: string) => text.replace(/[^\x20-\x5b\x5d-\x7e]/gu, (char) => `\\u{${(char.codePointAt(0) ?? 0).toString(16)}}`);
 
 const approvalRequired = (somaHome: string, id: string, link: ErrataEvalLink) => new Error(`Errata ${id} closes by running its linked check:\n`
   + `  check: ${shown(link.check)}\n  cwd: ${shown(link.cwd)}\n  rejected fixture: ${shown(link.rejectedFixture)}\n  fixed fixture: ${shown(link.fixedFixture)}\n`

@@ -38,6 +38,13 @@ async function fixture() {
 /** The principal's approval of exactly this link. */
 const approve = (f: { somaHome: string; passed: { id: string } }, link: ErrataEvalLink) => ({ approval: errataCheckApproval(f.somaHome, f.passed.id, link) });
 
+/** The approval prompt a close without a token refuses with; any other rejection fails the test. */
+async function approvalPrompt(f: { somaHome: string; passed: { id: string } }): Promise<string> {
+  const error = await closeErrata(f.somaHome, f.passed.id).then(() => undefined, (caught: unknown) => caught as Error);
+  expect(error?.message).toStartWith(`Errata ${f.passed.id} closes by running its linked check:\n`);
+  return error?.message ?? "";
+}
+
 async function cli(args: string[], cwd: string) {
   const child = Bun.spawn([process.execPath, CLI, ...args], { cwd, stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, exit] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
@@ -158,7 +165,7 @@ test("the approval prompt escapes control and bidi characters from the ledger", 
   const f = await fixture();
   const disguised = "echo hidden \u001b[2K\rtrue \u202e";
   await linkErrataEval(f.somaHome, f.passed.id, { check: disguised, rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root });
-  const message = await closeErrata(f.somaHome, f.passed.id).then(() => "", (caught: unknown) => (caught as Error).message);
+  const message = await approvalPrompt(f);
   expect(message).toContain("check: echo hidden \\u{1b}[2K\\u{d}true \\u{202e}");
   expect(message).not.toContain("\u001b");
   expect(message).not.toContain("\u202e");
@@ -168,19 +175,20 @@ test("the approval prompt escapes control and bidi characters from the ledger", 
 test("a literal backslash in the check cannot pass for an escaped newline", async () => {
   const f = await fixture();
   const literal = await linkErrataEval(f.somaHome, f.passed.id, { check: "true # safe\\u{a}touch x", rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root });
-  const shownLiteral = await closeErrata(f.somaHome, f.passed.id).then(() => "", (caught: unknown) => (caught as Error).message);
+  const shownLiteral = await approvalPrompt(f);
   await linkErrataEval(f.somaHome, f.passed.id, { ...literal, check: "true # safe\ntouch x" });
-  const shownNewline = await closeErrata(f.somaHome, f.passed.id).then(() => "", (caught: unknown) => (caught as Error).message);
+  const shownNewline = await approvalPrompt(f);
   expect(shownLiteral).toContain("check: true # safe\\u{5c}u{a}touch x");
   expect(shownNewline).toContain("check: true # safe\\u{a}touch x");
 });
 
-test("a byte order mark or other format character before a comment marker is shown escaped", async () => {
+test("every character outside printable ASCII is shown escaped, so none can disguise the check", async () => {
   const f = await fixture();
-  await linkErrataEval(f.somaHome, f.passed.id, { check: "true \ufeff# x; touch y\u2028z\u2060", rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root });
-  const message = await closeErrata(f.somaHome, f.passed.id).then(() => "", (caught: unknown) => (caught as Error).message);
-  expect(message).toContain("check: true \\u{feff}# x; touch y\\u{2028}z\\u{2060}");
-  for (const hidden of ["\ufeff", "\u2028", "\u2060"]) expect(message).not.toContain(hidden);
+  await linkErrataEval(f.somaHome, f.passed.id, { check: "true \u00a0# x; \ufeff# y\u2028z\u2060\u3000é", rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root });
+  const message = await approvalPrompt(f);
+  expect(message).toContain("check: true \\u{a0}# x; \\u{feff}# y\\u{2028}z\\u{2060}\\u{3000}\\u{e9}\n");
+  const checkLine = message.split("\n").find((line) => line.startsWith("  check: ")) ?? "";
+  expect(checkLine).toMatch(/^[\x20-\x7e]+$/u);
 });
 
 test("an Errata closed before triage still clusters, so the landed measurement counts its complaint", async () => {
