@@ -38,6 +38,6 @@ export function evaluateProjectCompleteness(isa: VerificationStateArtifact): Com
 
 /** Checks a product's root `VSA.md` by path, under the rules of `evaluateProjectCompleteness`. */
 export async function checkProjectVsa(path: string): Promise<CompletenessReport> {
-  const markdown = (await readFile(path, "utf8")).replaceAll("\r\n", "\n");
+  const markdown = await readFile(path, "utf8");
   return evaluateProjectCompleteness(parseVsa(markdown, path));
 }

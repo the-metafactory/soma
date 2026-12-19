@@ -39,11 +39,6 @@
       "count": 1
     }
   },
-  "src/events/event-log.ts": {
-    "soma/no-discarded-error": {
-      "count": 8
-    }
-  },
   "src/execution/claude-code-executor.ts": {
     "soma/no-discarded-error": {
       "count": 1
@@ -62,16 +57,6 @@
   "src/execution/kernel.ts": {
     "soma/no-discarded-error": {
       "count": 1
-    }
-  },
-  "src/flows/lifecycle/algorithm-vsa-bridge.ts": {
-    "soma/no-discarded-error": {
-      "count": 2
-    }
-  },
-  "src/flows/lifecycle/algorithm-vsa-sync.ts": {
-    "soma/no-discarded-error": {
-      "count": 2
     }
   },
   "src/flows/errata/errata.ts": {
@@ -99,19 +84,19 @@
       "count": 4
     }
   },
-  "src/flows/onboarding/home-migration.ts": {
+  "src/flows/goals/run-ledger.ts": {
+    "soma/no-discarded-error": {
+      "count": 3
+    }
+  },
+  "src/flows/lifecycle/algorithm-vsa-bridge.ts": {
     "soma/no-discarded-error": {
       "count": 2
     }
   },
-  "src/flows/lifecycle/learning-readback.ts": {
+  "src/flows/lifecycle/algorithm-vsa-sync.ts": {
     "soma/no-discarded-error": {
-      "count": 12
-    }
-  },
-  "src/flows/lifecycle/lifecycle.ts": {
-    "soma/no-discarded-error": {
-      "count": 6
+      "count": 2
     }
   },
   "src/flows/lifecycle/memory-projection-reproject.ts": {
@@ -129,14 +114,14 @@
       "count": 1
     }
   },
-  "src/flows/goals/run-ledger.ts": {
-    "soma/no-discarded-error": {
-      "count": 3
-    }
-  },
   "src/flows/lifecycle/session-harvester.ts": {
     "soma/no-discarded-error": {
       "count": 6
+    }
+  },
+  "src/flows/onboarding/home-migration.ts": {
+    "soma/no-discarded-error": {
+      "count": 2
     }
   },
   "src/goal-records.ts": {
@@ -209,11 +194,6 @@
       "count": 1
     }
   },
-  "src/memory/memory-consolidate.ts": {
-    "soma/no-discarded-error": {
-      "count": 10
-    }
-  },
   "src/memory/memory-index.ts": {
     "soma/no-discarded-error": {
       "count": 1
@@ -222,11 +202,6 @@
   "src/memory/memory-journal.ts": {
     "soma/no-discarded-error": {
       "count": 1
-    }
-  },
-  "src/memory/memory-write.ts": {
-    "soma/no-discarded-error": {
-      "count": 5
     }
   },
   "src/memory/memory.ts": {

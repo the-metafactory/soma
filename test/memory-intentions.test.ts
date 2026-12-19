@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
@@ -195,3 +195,24 @@ test("a symlinked intention root is refused without following it", async () => {
   await expect(listMemoryIntentions({ somaHome })).rejects.toThrow("real directory");
   expect(await readdir(outside)).toEqual([]);
 });
+
+test("competing intention writers recover a dead writer's lock and preserve every entry", async () => {
+  const lock = join(store(), ".mutation-lock");
+  await mkdir(store(), { recursive: true });
+  const child = Bun.spawn([process.execPath, "-e", `
+    import { withDirectoryLock } from "./src/core/portable-directory-lock";
+    await withDirectoryLock(process.argv[1], { timeout: 5000 }, async () => process.exit(17));
+  `, lock], { stderr: "inherit" });
+  expect(await child.exited).toBe(17);
+  const stale = new Date(Date.now() - 60_000);
+  await utimes(lock, stale, stale);
+  const writers = Array.from({ length: 4 }, (_, i) => Bun.spawn([process.execPath, "-e", `
+    import { writeMemoryIntention } from "./src/memory/index";
+    const options = JSON.parse(process.argv[1]);
+    await writeMemoryIntention({ ...options, now: new Date(options.now) });
+  `, JSON.stringify({ ...options, body: `writer ${i}` })], { stderr: "inherit" }));
+  expect(await Promise.all(writers.map(writer => writer.exited))).toEqual([0, 0, 0, 0]);
+  const entries = await listMemoryIntentions({ somaHome, now: NOW });
+  expect(entries.map(entry => entry.body).sort()).toEqual(["writer 0", "writer 1", "writer 2", "writer 3"]);
+  expect((await live()).map((entry: { id: string }) => entry.id).sort()).toEqual(entries.map(entry => entry.id).sort());
+}, 15_000);

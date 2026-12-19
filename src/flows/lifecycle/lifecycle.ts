@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import type { Dirent } from "node:fs";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -113,7 +114,40 @@ export function deriveSessionName(input: DeriveSessionNameInput): DerivedSession
   };
 }
 
-/** Best-effort git branch detection for `cwd`. Never throws. */
+/** A lifecycle note for the event summary: empty when there is nothing to report. */
+function lifecycleNote(failure: string | undefined): string {
+  return failure === undefined ? "" : ` | ${failure}`;
+}
+
+/**
+ * A short description of a failure for a lifecycle note: the errno code when
+ * there is one (it carries the meaning without a machine path), else the capped
+ * message.
+ */
+function failureSummary(error: unknown): string {
+  const code = error instanceof Error && "code" in error ? error.code : undefined;
+  if (typeof code === "string" && code !== "") return code;
+  const message = error instanceof Error ? error.message : String(error);
+  return message.length > 120 ? `${message.slice(0, 120)}…` : message;
+}
+
+/**
+ * The ordinary "no branch here" outcomes of the git probe: `git` is not on PATH
+ * (ENOENT), git itself refused (a numeric exit status: not a repository, no
+ * commits yet), or the probe hit its timeout (killed).
+ */
+function isGitProbeNonAnswer(error: unknown): boolean {
+  if (isEnoent(error)) return true;
+  const code = error instanceof Error && "code" in error ? error.code : undefined;
+  const killed = error instanceof Error && "killed" in error && error.killed === true;
+  return typeof code === "number" || killed;
+}
+
+/**
+ * Best-effort git branch detection for `cwd`. A non-answer yields undefined. A
+ * probe that could not run at all is reported rather than hidden — the session
+ * name still falls back, because the branch is decoration, not a decision.
+ */
 async function detectGitBranch(cwd: string | undefined): Promise<string | undefined> {
   if (cwd === undefined || cwd.trim().length === 0) return undefined;
   try {
@@ -123,7 +157,10 @@ async function detectGitBranch(cwd: string | undefined): Promise<string | undefi
     });
     const branch = stdout.trim();
     return branch.length > 0 && branch !== "HEAD" ? branch : undefined;
-  } catch {
+  } catch (error) {
+    if (!isGitProbeNonAnswer(error)) {
+      console.warn(`Soma lifecycle: the git branch probe could not run, so the session name has no branch: ${failureSummary(error)}`);
+    }
     return undefined;
   }
 }
@@ -143,8 +180,19 @@ async function resolveSessionName(
   });
 }
 
-async function readRecentMarkdown(root: string, limit: number): Promise<string[]> {
-  const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
+/**
+ * Recent markdown notes from `root`, newest first. A tree that does not exist yet
+ * is the ordinary "no notes" case. Any other failure leaves that section unread,
+ * and the section says so instead of reading as an empty one.
+ */
+async function readRecentMarkdown(root: string, limit: number, label: string): Promise<string[]> {
+  let entries: Dirent[];
+  try {
+    entries = await readdir(root, { withFileTypes: true });
+  } catch (error) {
+    if (isEnoent(error)) return [];
+    return [`(unreadable: ${label} could not be listed — ${failureSummary(error)}; this is not an empty section)`];
+  }
   const files = await Promise.all(
     entries
       .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
@@ -214,8 +262,8 @@ export async function buildSomaStartupContext(options: SomaLifecycleOptions = {}
   const profile = await loadSomaProfile(somaHome);
   const summaries = await listIndexedAlgorithmRunSummaries({ somaHome });
   const activeRuns = summaries.filter((run) => run.phase !== "complete").slice(0, 8);
-  const recentLearnings = await readRecentMarkdown(join(somaHome, "memory/LEARNING"), 8);
-  const relationshipNotes = await readRecentMarkdown(join(somaHome, "memory/RELATIONSHIP"), 8);
+  const recentLearnings = await readRecentMarkdown(join(somaHome, "memory/LEARNING"), 8, "memory/LEARNING");
+  const relationshipNotes = await readRecentMarkdown(join(somaHome, "memory/RELATIONSHIP"), 8, "memory/RELATIONSHIP");
   const context = renderStartupContext({
     assistantName: profile.assistant.displayName ?? profile.assistant.name,
     principalName: profile.principal.preferredName ?? profile.principal.name,
@@ -337,26 +385,56 @@ async function captureCompletedLearningsFromSummaries(summaries: AlgorithmRunSum
   return written;
 }
 
-async function loadActiveVsaForLifecycle(somaHome: string): Promise<{ slug: string; isa: VerificationStateArtifact } | null> {
+interface ActiveVsaLoad {
+  active: { slug: string; isa: VerificationStateArtifact } | null;
+  /** Set when an active slug is recorded but its VSA could not be read. */
+  failure?: string;
+}
+
+async function loadActiveVsaForLifecycle(somaHome: string): Promise<ActiveVsaLoad> {
   const state = await getActiveVsa({ somaHome });
-  if (state?.activeSlug == null) return null;
+  if (state?.activeSlug == null) return { active: null };
   try {
     const isa = await readVsa(state.activeSlug, { somaHome });
-    return { slug: state.activeSlug, isa };
-  } catch {
-    // Active state points at a missing/unreadable VSA — treat as no
-    // active VSA. Caller's events.jsonl will pick up an isa.missing
-    // warning if we choose to emit one; for now lifecycle stays silent
-    // and non-blocking per #38 spec ("never halt").
-    return null;
+    return { active: { slug: state.activeSlug, isa } };
+  } catch (error) {
+    // The pointer outliving its file (ENOENT) is the ordinary "no active VSA"
+    // case. A VSA that exists but cannot be read or parsed is NOT that fact:
+    // lifecycle still runs without it (#38 — never halt), and the degradation is
+    // named in the lifecycle record instead of reading as "no VSA is active".
+    if (isEnoent(error)) return { active: null };
+    return {
+      active: null,
+      failure: `active VSA ${state.activeSlug} could not be read (${failureSummary(error)})`,
+    };
   }
+}
+
+/** Metadata of the `lifecycle.session_start` record: what the session opened with. */
+function sessionStartMetadata(
+  startup: SomaStartupContext,
+  activeLoad: ActiveVsaLoad,
+  learningReadbackChars: number,
+): Record<string, unknown> {
+  return {
+    sessionId: startup.sessionId,
+    activeRuns: startup.activeRuns.map((run) => run.id),
+    activeVsaSlug: activeLoad.active?.slug ?? null,
+    activeVsaFailure: activeLoad.failure ?? null,
+    // Observability only — records the digest SIZE, not its content, and writes
+    // no new artifact (this event.jsonl append happens at session start
+    // regardless). 0 when the readback was a clean no-op.
+    learningReadbackChars,
+  };
 }
 
 export async function runSomaLifecycleSessionStart(options: SomaLifecycleOptions = {}): Promise<SomaLifecycleResult> {
   const startup = await buildSomaStartupContext(options);
   const homeDir = resolveLifecycleHomeDir(options);
-  const active = await loadActiveVsaForLifecycle(startup.somaHome);
+  const activeLoad = await loadActiveVsaForLifecycle(startup.somaHome);
+  const active = activeLoad.active;
   const activeNote = active === null ? "" : ` | active VSA: ${active.slug} (${active.isa.frontmatter.phase})`;
+  const activeFailureNote = lifecycleNote(activeLoad.failure);
   const eventsPath = join(startup.somaHome, "memory/STATE/events.jsonl");
   let registryFiles: string[] = [];
   if (startup.sessionId !== undefined) {
@@ -461,17 +539,9 @@ export async function runSomaLifecycleSessionStart(options: SomaLifecycleOptions
   await appendSomaMemoryEvent(startup.somaHome, {
     substrate: startup.substrate,
     kind: "lifecycle.session_start",
-    summary: `Session started${startup.sessionId ? `: ${startup.sessionId}` : ""}${activeNote}`,
+    summary: `Session started${startup.sessionId ? `: ${startup.sessionId}` : ""}${activeNote}${activeFailureNote}`,
     timestamp: startup.timestamp,
-    metadata: {
-      sessionId: startup.sessionId,
-      activeRuns: startup.activeRuns.map((run) => run.id),
-      activeVsaSlug: active?.slug ?? null,
-      // Observability only — records the digest SIZE, not its content, and writes
-      // no new artifact (this event.jsonl append happens at session start
-      // regardless). 0 when the readback was a clean no-op.
-      learningReadbackChars: learningReadback.length,
-    },
+    metadata: sessionStartMetadata(startup, activeLoad, learningReadback.length),
   });
 
   return {
@@ -865,8 +935,11 @@ async function repairProjectionAtSessionStart(
           error: lifecycleErrorMessage(error, startup.somaHome, homeDir),
         },
       });
-    } catch {
-      // best-effort: never halt the session.
+    } catch (reportError) {
+      // Even failure reporting must never halt session start — but the reporting
+      // failure itself is named on stderr instead of disappearing, so a
+      // projection failure that could not be recorded is still visible.
+      console.warn(`Soma lifecycle: the projection-repair failure could not be recorded: ${failureSummary(reportError)}`);
     }
     return [];
   }
@@ -878,7 +951,9 @@ export async function runSomaLifecycleSessionEnd(options: SomaLifecycleOptions =
   const timestamp = options.timestamp ?? new Date().toISOString();
   const index = await writeAlgorithmWorkIndex({ ...options, somaHome, timestamp });
   const learningFiles = await captureCompletedLearningsFromSummaries(index.index.runs, { ...options, somaHome, timestamp });
-  const activeForName = await loadActiveVsaForLifecycle(somaHome);
+  const activeLoad = await loadActiveVsaForLifecycle(somaHome);
+  const activeForName = activeLoad.active;
+  const activeFailureNote = lifecycleNote(activeLoad.failure);
   const registryFiles = await writeSessionEndWorkRegistry({
     somaHome,
     options,
@@ -910,9 +985,11 @@ export async function runSomaLifecycleSessionEnd(options: SomaLifecycleOptions =
         });
         tierGateNote = ` | tier-gate-unmet: ${active.activeSlug} (${report.gaps.length} gap(s))`;
       }
-    } catch {
-      // checkCompleteness can fail if the VSA file was removed; ignore
-      // — session end stays non-blocking.
+    } catch (error) {
+      // checkCompleteness can fail if the VSA file was removed or is unreadable;
+      // session end stays non-blocking, but the session_end record names the fact
+      // that the gate could not be checked rather than reading as a clean end.
+      tierGateNote = ` | tier-gate-check-failed: ${active.activeSlug} (${failureSummary(error)})`;
     }
   }
 
@@ -942,15 +1019,17 @@ export async function runSomaLifecycleSessionEnd(options: SomaLifecycleOptions =
       });
       digestNote = ` | digest: ${fallback.outcome}`;
       digestPath = fallback.path; // so lifecycle reports the written digest file below
-    } catch {
-      // A fallback failure must never block session end.
+    } catch (error) {
+      // A fallback failure must never block session end, but the session_end
+      // record must not read as "no digest was needed".
+      digestNote = ` | digest: failed (${failureSummary(error)})`;
     }
   }
 
   await appendSomaMemoryEvent(somaHome, {
     substrate: substrate(options),
     kind: "lifecycle.session_end",
-    summary: `Session ended; captured ${learningFiles.length} Algorithm learning artifact(s).${tierGateNote}${digestNote}`,
+    summary: `Session ended; captured ${learningFiles.length} Algorithm learning artifact(s).${activeFailureNote}${tierGateNote}${digestNote}`,
     timestamp,
     artifactPaths: normalizeLifecycleArtifactPaths(somaHome, [index.path, index.activePath, ...learningFiles, ...registryFiles]),
     metadata: {

@@ -110,3 +110,12 @@ test("an unreadable second body does not discard the first fired block", async (
   expect(text).not.toContain(`id="${second.id}"`);
   expect((await fired()).map((event) => event.id)).toEqual([first.id]);
 });
+
+test("competing prompts deliver and record the same intention only once", async () => {
+  const intention = await writeMemoryIntention(base);
+  const results = await Promise.all(Array.from({ length: 6 }, (_, index) =>
+    fireMemoryIntentions({ somaHome, now: NOW, prompt: "station refactor", project: "soma", actor: "interactive", sessionId: String(index) }),
+  ));
+  expect(results.filter(Boolean)).toHaveLength(1);
+  expect(await fired()).toEqual([expect.objectContaining({ id: intention.id, event: "fired" })]);
+});
