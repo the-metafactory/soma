@@ -347,6 +347,8 @@ describe("public-safe guard", () => {
         expect(kept(playbooks, frontmatter)).toBe(false);
         expect(kept(homeSkill("the-algorithm"), frontmatter, official)).toBe(false);
       }
+      const unclosed = { ...skill(playbooks), files: [{ path: "SKILL.md", content: "---\nvisibility: private\n\n# Playbooks\n" }] };
+      expect(publicSkillVersion(unclosed, { somaHome })).toBeUndefined();
       expect(kept(await writeOfficialPack(packs, "soma-personal", "notes", "x", "Somebody Else"))).toBe(false);
       expect(kept(await writeOfficialPack(packs, "my-pack", "notes", "x"))).toBe(false);
       expect(kept(await writeOfficialPack(root, "soma-home", "inside-home", "x"))).toBe(false);
