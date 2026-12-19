@@ -16,7 +16,7 @@ import {
 } from "../../src/substrates/public-safe";
 import type { ProjectionInput } from "../../src/home/types";
 import type { VerificationStateArtifact } from "../../src/vsa/types";
-import { buildSubstrateHomeProjection, installBundledSkillsIntoHome } from "../../src/substrates/index";
+import { buildSubstrateHomeProjection, installBundledSkillsIntoHome, installSubstrateHomeProjection } from "../../src/substrates/index";
 import { STUB_RUNTIME } from "../fixtures/stub-runtime";
 import { withTempHome } from "../fixtures/temp-home";
 
@@ -260,6 +260,16 @@ describe("soma install --workspace --public-safe", () => {
       }
       expect((await readdir(homeDir)).sort()).toEqual([".codex", "workspace"]);
       expect(await readdir(join(homeDir, ".codex"))).toEqual([]);
+    });
+  });
+
+  test("the library projection installer refuses publicSafe over the home install before writing anything", async () => {
+    await withTempHome(async (homeDir) => {
+      const refused = "publicSafe requires a workspace substrateHome";
+      const { context: input } = await bootstrapSomaHome({ homeDir });
+      await expect(installSubstrateHomeProjection("codex", input, { homeDir, publicSafe: true })).rejects.toThrow(refused);
+      await expect(installSubstrateHomeProjection("codex", input, { homeDir, substrateHome: join(homeDir, ".codex", "nested"), publicSafe: true })).rejects.toThrow(refused);
+      expect(await readdir(homeDir)).not.toContain(".codex");
     });
   });
 

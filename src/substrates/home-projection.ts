@@ -8,7 +8,7 @@ import { defaultSomaRepoPath } from "../core";
 import type { Projection, SomaHomeProjection, SomaHomeProjectionOptions, WrittenProjection } from "./types";
 import type { ProjectionSubstrate } from "../core/types";
 import type { ProjectionInput } from "../home/types";
-import { assertPublicSafeProjection, PUBLIC_SAFE_BUN, PUBLIC_SAFE_HOME, PUBLIC_SAFE_SOMA_HOME, PUBLIC_SAFE_SOMA_REPO, publicSafePrivateMarkers, scrubProjectionInputForPublicSafe } from "./public-safe";
+import { assertPublicSafeInstallTarget, assertPublicSafeProjection, PUBLIC_SAFE_BUN, PUBLIC_SAFE_HOME, PUBLIC_SAFE_SOMA_HOME, PUBLIC_SAFE_SOMA_REPO, publicSafePrivateMarkers, scrubProjectionInputForPublicSafe } from "./public-safe";
 import type { InstallSubstrate } from "../policy/types";
 
 export function resolveHomeProjectionPaths(
@@ -82,6 +82,12 @@ async function installHomeProjectionFor<S extends InstallSubstrate>(
   input: ProjectionInput,
   options: SomaHomeProjectionOptions = {},
 ): Promise<WrittenProjection> {
+  // Every exported installer writes through here, so the guard installSoma
+  // applies also holds for a library caller: a scrubbed projection never
+  // replaces the home install.
+  if (options.publicSafe === true) {
+    assertPublicSafeInstallTarget(options.substrateHome, join(resolve(options.homeDir ?? homedir()), installSpecFor(substrate).defaultHome));
+  }
   const projection = buildHomeProjectionFor(substrate, input, options);
   return (await installSpecWithHooksFor(substrate).homeProjection.write?.(projection, options)) ?? writeProjection(projection.bundle, projection.substrateHome);
 }
