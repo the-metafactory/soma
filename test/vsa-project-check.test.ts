@@ -99,3 +99,17 @@ test("a CRLF file keeps its declared tier, so an E4 VSA missing E4 sections stil
     expect(run.text).toContain("Principles: missing");
   });
 });
+
+test("a product VSA whose Vision lacks Level 2 fails and names Level 2 (ISC-4)", async () => {
+  const withoutSystem = THREE_LEVELS.split("\n").filter((line) => !line.includes("Level 2")).join("\n");
+  await inRepo(projectVsa(withoutSystem), async (repo) => {
+    const run = await runVsaCli(["check", "--project", repo]);
+    expect(run.exitCode).toBe(1);
+    expect(run.text).toContain("Vision Level 2: missing");
+  });
+});
+
+test("Soma's own root VSA.md passes the project check (ISC-1)", async () => {
+  const run = await runVsaCli(["check", "--project", join(import.meta.dir, "..")]);
+  expect(run.exitCode).toBe(0);
+});

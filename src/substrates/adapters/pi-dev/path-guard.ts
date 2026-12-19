@@ -4,13 +4,15 @@ import { defaultSomaRepoPath } from "../../../core/index";
 
 /**
  * Render a pi.dev extension that enforces the Soma runtime policy on tool
- * calls. Two layers, both fail-closed:
+ * calls. Three layers, all fail-closed:
  *
  *   1. Runtime-policy inspection (parity with codex/claude-code) — dangerous
  *      commands, outbound exfiltration, credential-path access, and prompt
  *      injection are denied via the portable `inspectRuntimePolicy` engine.
  *   2. Destructive path guard — overwrites/deletes of protected roots (Soma
  *      home private roots, PAI home, Pi home) are blocked.
+ *   3. Read-the-VSA gate — in a project with a `VSA.md`, the session's first
+ *      file edit is blocked until the session has read it (`vsa-read-gate.ts`).
  *
  * SUBSTRATE-SPECIFIC: this renders pi.dev extension code. All decision logic is
  * imported from the portable runtime (`runtime-policy.ts`, `policy-path-guard.ts`)
@@ -31,6 +33,7 @@ export function renderPathGuardExtension(
 ): string {
   const runtimeModuleSpecifier = pathToFileURL(join(somaRepoPath, "src/policy/policy-path-guard.ts")).href;
   const runtimePolicyModuleSpecifier = pathToFileURL(join(somaRepoPath, "src/policy/runtime-policy.ts")).href;
+  const vsaGateModuleSpecifier = pathToFileURL(join(somaRepoPath, "src/policy/vsa-read-gate.ts")).href;
   return `import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
 import { resolve } from "node:path";
 import {
@@ -41,6 +44,7 @@ import {
   SOMA_HOME_ALLOWED_MODIFY_SUBPATHS,
 } from ${JSON.stringify(runtimeModuleSpecifier)};
 import { inspectRuntimePolicy } from ${JSON.stringify(runtimePolicyModuleSpecifier)};
+import { evaluateVsaReadBeforeEditGate, vsaGateActorFromEnv, vsaGateCallFromToolInput } from ${JSON.stringify(vsaGateModuleSpecifier)};
 
 const SOMA_HOME = ${JSON.stringify(somaHome)};
 
@@ -114,6 +118,18 @@ const PROTECTED_PATHS = [
   { path: SOMA_HOME, description: "Soma private root", allowedSubpaths: [...SOMA_HOME_ALLOWED_MODIFY_SUBPATHS] },
 ];
 
+// Layer 3: the read-the-VSA gate, FAIL-CLOSED. Pi's session id is its session file.
+async function vsaGateVerdict(toolName: string, input: unknown, cwd: string, sessionId: string | undefined): Promise<{ block: true; reason: string } | undefined> {
+  try {
+    const toolInput = (input && typeof input === "object" && !Array.isArray(input) ? input : {}) as Record<string, unknown>;
+    const gate = { somaHome: SOMA_HOME, sessionId, actor: vsaGateActorFromEnv(process.env), cwd, toolName };
+    const result = await evaluateVsaReadBeforeEditGate({ ...gate, ...vsaGateCallFromToolInput(toolInput) });
+    return result.decision === "deny" ? { block: true, reason: result.reason } : undefined;
+  } catch (error) {
+    return { block: true, reason: "Soma VSA gate failed closed: " + (error instanceof Error ? error.message : String(error)) };
+  }
+}
+
 function blockedTargets(targets: string[], cwd: string, action: "delete" | "modify"): string[] {
   const result = evaluatePathGuard({
     targetPaths: targets,
@@ -171,6 +187,14 @@ export default function (pi: ExtensionAPI) {
         ctx.ui?.notify?.(msg, "error");
         return { block: true, reason: msg };
       }
+    }
+
+    // Last, so a read of VSA.md records its receipt only when no layer above blocked it.
+    const sessionFile = (ctx as { sessionManager?: { getSessionFile?: () => string | undefined } }).sessionManager?.getSessionFile?.();
+    const vsaVerdict = await vsaGateVerdict(event.toolName, (event as { input?: unknown }).input, cwd, sessionFile);
+    if (vsaVerdict) {
+      ctx.ui?.notify?.(vsaVerdict.reason, "error");
+      return vsaVerdict;
     }
   });
 }
