@@ -1,8 +1,18 @@
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import { rateParams, type RateParams } from "./goal-kinds/rate";
-import { workdayWindowStart } from "./workdays";
+import { rateSensorParams, type RateParams, type RateSensorParams } from "./goal-kinds/rate";
+import { resolveTimezone, workdayWindowStart } from "./workdays";
 import type { GoalSenseValue } from "./goal-sense";
+import {
+  closedInWindow,
+  openReadOnlySource,
+  readJsonSourceItems,
+  sourceItems,
+  sourceLabel,
+  sourceReadFailureReason,
+  unsupportedSourceReason,
+  type GoalSensorSource,
+} from "./goal-sources";
 import {
   publishRunFinished,
   type RunFinishedPublisher,
@@ -10,7 +20,7 @@ import {
   type RunLedgerEnv,
 } from "./run-ledger";
 
-export type RateSensorOptions = Omit<RateParams, "route" | "timezone"> & Partial<Pick<RateParams, "route" | "timezone">>;
+export type RateSensorOptions = Omit<RateSensorParams, "route"> & Partial<Pick<RateSensorParams, "route">>;
 
 export interface RateSensorDeps {
   somaHome: string;
@@ -22,7 +32,7 @@ export interface RateSensorDeps {
 }
 
 export interface RateSensorResult {
-  /** 0 measured, 1 journal unreadable, 2 refused before opening the journal. */
+  /** 0 measured, 1 source unreadable, 2 refused before opening the source. */
   exitCode: 0 | 1 | 2;
   value?: GoalSenseValue;
   count?: number;
@@ -50,30 +60,55 @@ export function countClosedEscalations(journalPath: string, route: RateParams["r
   }
 }
 
+/** Closures between start and end, inclusive. Ranger escalations filter by route; declared sources have no route. */
+export function countClosedItems(source: GoalSensorSource, route: RateParams["route"], start: Date, end: Date): number {
+  if (source.type === "ranger-escalations") return countClosedEscalations(source.path, route, start, end);
+  if (source.type === "json") {
+    return readJsonSourceItems(source.path).filter((item) =>
+      item.status === "closed" && item.closed_at !== undefined && closedInWindow(item.closed_at, start, end)).length;
+  }
+  if (source.closed_at === undefined) throw new Error("source declares no closed_at query");
+  const database = openReadOnlySource(source.path);
+  try {
+    const statement = database.query<Record<string, unknown>, []>(source.closed_at);
+    // Check the columns, not a row: an empty result must not hide a misnamed column.
+    if (!statement.columnNames.includes("closed_at")) throw new Error("closed_at query returned no closed_at column");
+    let count = 0;
+    for (const row of statement.iterate()) {
+      if (row.closed_at !== null && closedInWindow(row.closed_at, start, end)) count++;
+    }
+    return count;
+  } finally {
+    database.close();
+  }
+}
+
 /** Closed events against min; unavailable evidence fails without a goal state. */
 export async function runRateSensor(
   options: RateSensorOptions,
-  journalPath: string,
+  source: GoalSensorSource,
   deps: RateSensorDeps,
 ): Promise<RateSensorResult> {
-  const parsed = rateParams.safeParse(options);
+  const parsed = rateSensorParams.safeParse(options);
   if (!parsed.success) {
     const fields = [...new Set(parsed.error.issues.map((issue) => issue.path[0] ?? "params"))];
-    return { exitCode: 2, error: `soma goal sense rate: invalid ${fields.join(", ")}; journal not read` };
+    return { exitCode: 2, error: `soma goal sense rate: invalid ${fields.join(", ")}; ${sourceLabel(source)} not read` };
   }
   const p = parsed.data;
+  const unsupported = unsupportedSourceReason(source, "rate");
+  if (unsupported !== undefined) return { exitCode: 2, error: `soma goal sense rate: ${unsupported}; source not read` };
+  const timezone = resolveTimezone(p.timezone);
   const now = deps.now ?? (() => new Date());
   const instant = now();
   const startedAt = instant.toISOString();
   let measured: { count: number; value: GoalSenseValue } | undefined;
   let error: string | undefined;
   try {
-    const start = workdayWindowStart(p.window_workdays, p.timezone, instant);
-    const count = countClosedEscalations(journalPath, p.route, start, instant);
+    const start = workdayWindowStart(p.window_workdays, timezone, instant);
+    const count = countClosedItems(source, p.route, start, instant);
     measured = { count, value: count >= p.min ? "on-track" : "off-track" };
   } catch (failure) {
-    const reason = failure instanceof Error ? failure.message : String(failure);
-    error = `soma goal sense rate: journal read failed: ${reason.replaceAll(journalPath, "<journal>")}`;
+    error = `soma goal sense rate: ${sourceLabel(source)} read failed: ${sourceReadFailureReason(failure, source)}`;
   }
   const ledger = await publishRunFinished({
     kind: "job",
@@ -88,6 +123,6 @@ export async function runRateSensor(
 
   if (measured === undefined) return { exitCode: 1, ledger, error };
   const stdout = deps.stdout ?? ((line: string) => process.stdout.write(`${line}\n`));
-  stdout(`${p.goal}: ${measured.value} (${measured.count} closed ${p.route} escalations, min ${p.min} in ${p.window_workdays} workdays (${p.timezone}); run ledger: ${ledger})`);
+  stdout(`${p.goal}: ${measured.value} (${measured.count} closed ${sourceItems(source, p.route)}, min ${p.min} in ${p.window_workdays} workdays (${timezone}); run ledger: ${ledger})`);
   return { exitCode: 0, ...measured, ledger };
 }

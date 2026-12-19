@@ -1,12 +1,19 @@
 import { claudeCodeSessionId } from "./claude-code/session-env";
+import { codexSessionId } from "./codex/session-env";
+import { grokSessionId } from "./grok/session-env";
+import { piDevSessionId } from "./pi-dev/session-env";
 import type { SubstrateId } from "../../core/types";
 
 type SessionEnv = Readonly<Record<string, string | undefined>>;
 
 // Only substrates with a verified session environment primitive belong here.
-// Codex and pi-dev currently provide none; never invent an ID for them.
+// dsh exposes none (its host plugin passes --session-id instead); a substrate
+// missing here has no verified primitive, and Soma never invents an ID for it.
 const SESSION_RESOLVERS: Partial<Record<SubstrateId, (env: SessionEnv) => string | undefined>> = {
   "claude-code": claudeCodeSessionId,
+  codex: codexSessionId,
+  grok: grokSessionId,
+  "pi-dev": piDevSessionId,
 };
 
 /**

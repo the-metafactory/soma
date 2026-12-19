@@ -8,6 +8,7 @@ import { parseGoalArgs, runGoalCli } from "../src/cli/goal";
 import { runSomaCli } from "../src/cli";
 import { SomaCliError } from "../src/cli/errors";
 import { runRateSensor, type RateSensorDeps } from "../src/flows/goals/goal-sense-rate";
+import { rangerEscalationsSource } from "../src/flows/goals/goal-sources";
 import { rateKind, rateParams } from "../src/flows/goals/goal-kinds/rate";
 import { goalKinds } from "../src/flows/goals/goal-kinds/registry";
 import { buildRunFinishedEnvelope } from "../src/flows/goals/run-ledger";
@@ -18,6 +19,8 @@ afterEach(async () => {
 });
 
 const options = { goal: "G8", source: "ranger-escalations", min: 2, window_workdays: 3 } as const;
+// The fixture rows are dated in Zurich; bun test runs in UTC, the sensor's own fallback.
+const zurich = { ...options, timezone: "Europe/Zurich" } as const;
 const NOW = new Date("2026-10-14T10:00:00Z"); // Wednesday, noon in Zurich.
 type Row = [string, string, string | null];
 
@@ -64,7 +67,7 @@ test.each([{ min: 2, value: "on-track" }, { min: 3, value: "off-track" }])(
   "Wednesday window counts only two closed HITL rows against min=$min", async ({ min, value }) => {
     const h = await fixture("empty", mixed);
     const before = await readFile(h.journal);
-    expect(await runRateSensor({ ...options, min }, h.journal, h.deps)).toMatchObject({ exitCode: 0, count: 2, value });
+    expect(await runRateSensor({ ...zurich, min }, rangerEscalationsSource(h.journal), h.deps)).toMatchObject({ exitCode: 0, count: 2, value });
     expect(h.events).toHaveLength(1);
     expect(h.events[0].input.payload).toMatchObject({
       producer: "soma", ran: { kind: "job", ref: "goal-sense/G8" }, serves: { goal: "G8" },
@@ -83,18 +86,18 @@ test.each([{ min: 2, value: "on-track" }, { min: 3, value: "off-track" }])(
 
 test("route filter counts provisioning independently", async () => {
   const h = await fixture("empty", mixed);
-  expect(await runRateSensor({ ...options, route: "provisioning" }, h.journal, h.deps))
+  expect(await runRateSensor({ ...zurich, route: "provisioning" }, rangerEscalationsSource(h.journal), h.deps))
     .toMatchObject({ count: 1, value: "off-track", exitCode: 0 });
 });
 
 test.each([{ min: 0, value: "on-track" }, { min: 1, value: "off-track" }])("empty journal against min=$min", async ({ min, value }) => {
   const h = await fixture();
-  expect(await runRateSensor({ ...options, min }, h.journal, h.deps)).toMatchObject({ count: 0, value, exitCode: 0 });
+  expect(await runRateSensor({ ...zurich, min }, rangerEscalationsSource(h.journal), h.deps)).toMatchObject({ count: 0, value, exitCode: 0 });
 });
 
 test("Saturday closures count when the workday window spans them", async () => {
   const h = await fixture("empty", [["closed", "escalate-hitl", "2026-10-10T10:00:00Z"]]);
-  expect(await runRateSensor({ ...options, window_workdays: 4, min: 1 }, h.journal, h.deps))
+  expect(await runRateSensor({ ...zurich, window_workdays: 4, min: 1 }, rangerEscalationsSource(h.journal), h.deps))
     .toMatchObject({ count: 1, value: "on-track", exitCode: 0 });
 });
 
@@ -103,14 +106,14 @@ test("New York starts at Monday local midnight rather than Zurich midnight", asy
     ["closed", "escalate-hitl", "2026-10-12T03:59:59.999Z"],
     ["closed", "escalate-hitl", "2026-10-12T04:00:00Z"],
   ]);
-  expect(await runRateSensor({ ...options, timezone: "America/New_York" }, h.journal, h.deps))
+  expect(await runRateSensor({ ...zurich, timezone: "America/New_York" }, rangerEscalationsSource(h.journal), h.deps))
     .toMatchObject({ count: 1, value: "off-track", exitCode: 0 });
 });
 
 test.each(["missing", "no-table", "old", "corrupt"] as const)("%s journal fails without state, creation or mutation", async (mode) => {
   const h = await fixture(mode);
   const before = mode === "missing" ? undefined : await readFile(h.journal);
-  const result = await runRateSensor(options, h.journal, h.deps);
+  const result = await runRateSensor(zurich, rangerEscalationsSource(h.journal), h.deps);
   expect(result.exitCode).toBe(1);
   expect(result.error).toContain("journal read failed");
   expect(result.error).not.toContain(h.journal);
@@ -132,7 +135,7 @@ test("live WAL closures count without changing journal or WAL bytes", async () =
     writer.run("INSERT INTO escalations VALUES ('closed', 'escalate-hitl', ?, 'private')", [NOW.toISOString()]);
     const before = await readFile(h.journal);
     const wal = await readFile(`${h.journal}-wal`);
-    expect(await runRateSensor(options, h.journal, h.deps)).toMatchObject({ count: 1, exitCode: 0 });
+    expect(await runRateSensor(zurich, rangerEscalationsSource(h.journal), h.deps)).toMatchObject({ count: 1, exitCode: 0 });
     expect(await readFile(h.journal)).toEqual(before);
     expect(await readFile(`${h.journal}-wal`)).toEqual(wal);
   } finally { writer.close(); }
@@ -141,7 +144,7 @@ test("live WAL closures count without changing journal or WAL bytes", async () =
 test("an unreadable closure instant fails without leaking row data or mutating the journal", async () => {
   const h = await fixture("empty", [["closed", "escalate-hitl", "private invalid date"]]);
   const before = await readFile(h.journal);
-  const result = await runRateSensor(options, h.journal, h.deps);
+  const result = await runRateSensor(zurich, rangerEscalationsSource(h.journal), h.deps);
   expect(result.exitCode).toBe(1);
   expect(result.error).not.toContain("private invalid date");
   expect(h.events[0].input.payload.outcome).toBe("failed");
@@ -150,14 +153,14 @@ test("an unreadable closure instant fails without leaking row data or mutating t
 });
 
 const invalid = [
-  { source: "github" }, { min: -1 }, { min: 0.5 }, { min: NaN }, { min: "2" },
+  { source: "Not a source" }, { min: -1 }, { min: 0.5 }, { min: NaN }, { min: "2" },
   { window_workdays: 0 }, { window_workdays: -1 }, { window_workdays: 1.5 },
   { window_workdays: Number.MAX_SAFE_INTEGER + 1 }, { timezone: "Unknown/Zone" },
   { timezone: "" }, { goal: "private wording" }, { route: "other" }, { path: "/private/journal" },
 ];
 test.each(invalid)("invalid sensor params %j refuse before clock, journal or publication", async (bad) => {
   const h = await fixture("missing");
-  const result = await runRateSensor({ ...options, ...bad } as never, h.journal, {
+  const result = await runRateSensor({ ...zurich, ...bad } as never, rangerEscalationsSource(h.journal), {
     ...h.deps, now: () => { throw new Error("must refuse before starting a run"); },
   });
   expect(result.exitCode).toBe(2);
@@ -165,9 +168,9 @@ test.each(invalid)("invalid sensor params %j refuse before clock, journal or pub
   expect(await readdir(h.journalDir)).toEqual([]);
 });
 
-const flags = ["goal", "sense", "rate", "--goal", "G8", "--source", "ranger-escalations", "--min", "2", "--window-workdays", "3"];
+const flags = ["goal", "sense", "rate", "--goal", "G8", "--source", "ranger-escalations", "--min", "2", "--window-workdays", "3", "--timezone", "Europe/Zurich"];
 test.each([
-  ["--source", "github"], ["--min", "-1"], ["--min", "1.5"], ["--min", "NaN"],
+  ["--source", "Not a source"], ["--min", "-1"], ["--min", "1.5"], ["--min", "NaN"],
   ["--window-workdays", "0"], ["--window-workdays", "-1"], ["--window-workdays", "1.5"],
   ["--timezone", "Unknown/Zone"], ["--route", "other"], ["--path", "/private/journal"],
 ].map((extra) => ({ extra })))("CLI refuses invalid rate flags $extra during parsing", ({ extra }) => {
@@ -180,7 +183,7 @@ test.each([
   }
 });
 
-test("CLI dispatch uses Ranger's fixed journal path and preserves failure exit 1", async () => {
+test("CLI dispatch uses Ranger's default journal path and preserves failure exit 1", async () => {
   const h = await fixture("empty", mixed);
   const parsed = parseGoalArgs([...flags, "--home-dir", h.root]);
   expect(await runGoalCli(parsed, { rateSensor: h.deps })).toContain("G8: on-track (2 closed escalate-hitl");
@@ -205,7 +208,10 @@ test.each(["empty", "missing", "old"] as const)("executable CLI on %s journal", 
 
 test("rate kind owns strict public params, defaults, catalog and CLI round trip", async () => {
   const params = rateParams.parse(options);
-  expect(params).toEqual({ ...options, timezone: "Europe/Zurich", route: "escalate-hitl" });
+  expect(params).toEqual({ ...options, route: "escalate-hitl" });
+  expect(rateKind.argv(params)).not.toContain("--timezone");
+  expect(parseGoalArgs([...rateKind.command.slice(1), ...rateKind.argv(params)]).options.rate).toEqual(params);
+  expect(rateKind.stateRule(params)).toContain("in the configured timezone");
   expect(goalKinds.rate).toBe(rateKind);
   expect(rateKind).toMatchObject({
     private: {}, role: "sensor", target: "@jc/goal-sense-rate",
@@ -228,10 +234,11 @@ test("rate kind owns strict public params, defaults, catalog and CLI round trip"
       properties: {
         source: { enum: ["ranger-escalations"] }, min: { type: "integer", minimum: 0 },
         window_workdays: { type: "integer", exclusiveMinimum: 0 },
-        timezone: { default: "Europe/Zurich" }, route: { default: "escalate-hitl" },
+        route: { default: "escalate-hitl" },
       },
     },
   });
+  expect(catalog.find((kind: { id: string }) => kind.id === "rate").params.properties.timezone).not.toHaveProperty("default");
   expect(await runSomaCli(["goal", "kinds"])).toContain("rate\tsensor\t");
   expect(await runSomaCli(["goal", "sense", "--help"])).toContain("--window-workdays <n>");
 });

@@ -12,8 +12,20 @@ export const queueParams = z.strictObject({
 
 export type QueueParams = z.output<typeof queueParams>;
 
+/** A `--source` names the built-in preset or a `goals.sources` declaration in config.yaml. */
+export const goalSourceName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
+
+/** The command's params: the catalog lists only the preset, the command also reads declared sources. */
+export const queueSensorParams = queueParams.extend({ source: goalSourceName });
+export type QueueSensorParams = z.output<typeof queueSensorParams>;
+
+/** The preset's journal when config.yaml does not redeclare `ranger-escalations`. */
+export function defaultRangerJournalPath(homeDir?: string): string {
+  return join(homeDir ?? homedir(), ".config", "ranger", "state.sqlite");
+}
+
 export function rangerJournalPath(deps: GoalBaselineDeps): string {
-  return deps.journalPath ?? join(deps.homeDir ?? homedir(), ".config", "ranger", "state.sqlite");
+  return deps.journalPath ?? defaultRangerJournalPath(deps.homeDir);
 }
 
 export const queueKind = {

@@ -12,8 +12,10 @@ import {
   announceRefusal,
   FEED_SENSOR_DEFAULTS,
   isProposalHash,
-  queueParams,
-  rateParams,
+  queueSensorParams,
+  rateSensorParams,
+  resolveGoalSensorSource,
+  resolveTimezone,
   runActiveItemLimitSensor,
   runFeedSensor,
   runGoalAnnounce,
@@ -34,6 +36,7 @@ import {
   type GoalOutlineOptions,
   type GoalProposeDeps,
   type GoalProposeOptions,
+  type GoalSensorSource,
   type GoalSweepDeps,
   type QueueSensorDeps,
   type QueueSensorOptions,
@@ -64,6 +67,8 @@ export interface ParsedGoalArgs {
   options: SomaPathsOptions & {
     id?: string;
     status?: InactiveGoalStatus;
+    /** `goal sweep --timezone`; unset falls back to config.yaml, then the system zone. */
+    timezone?: string;
     add: AddGoalOptions;
     includeWording: boolean;
     json?: boolean;
@@ -94,8 +99,8 @@ export const GOAL_COMMAND_HELP = {
     catalog: "Usage: soma goal catalog --wording --soma-home <canonical-absolute-directory> (private JSON)",
     list: "Usage: soma goal list [--wording] [--home-dir <dir>] [--soma-home <dir>]",
     kinds: "Usage: soma goal kinds [--json] [--home-dir <dir>] [--soma-home <dir>]",
-    sweep: `Usage: soma goal sweep [--home-dir <dir>] [--soma-home <dir>] ${ACTIVATIONS_DIRECTORY_HELP} (SOMA_PRINCIPAL unset: print checks without publishing)`,
-    sense: `Usage: soma goal sense feed --goal G<n> --url <https-url> [--window-days ${FEED_SENSOR_DEFAULTS.windowDays}] [--min ${FEED_SENSOR_DEFAULTS.min}] [--link-match <substring>] [--home-dir <dir>] [--soma-home <dir>]\n       soma goal sense queue --goal G<n> --source ranger-escalations --max <n> [--route escalate-hitl|provisioning] [--home-dir <dir>] [--soma-home <dir>]\n       soma goal sense rate --goal G<n> --source ranger-escalations --min <n> --window-workdays <n> [--timezone <iana>] [--route escalate-hitl|provisioning] [--home-dir <dir>] [--soma-home <dir>]\n       soma goal sense active-item-limit --goal G<n> --max <n> [--snapshot-weekday <0-6>] [--home-dir <dir>] [--soma-home <dir>] (SOMA_PRINCIPAL unset: nothing is published)`,
+    sweep: `Usage: soma goal sweep [--timezone <iana>] [--home-dir <dir>] [--soma-home <dir>] ${ACTIVATIONS_DIRECTORY_HELP} (SOMA_PRINCIPAL unset: print checks without publishing)`,
+    sense: `Usage: soma goal sense feed --goal G<n> --url <https-url> [--window-days ${FEED_SENSOR_DEFAULTS.windowDays}] [--min ${FEED_SENSOR_DEFAULTS.min}] [--link-match <substring>] [--home-dir <dir>] [--soma-home <dir>]\n       soma goal sense queue --goal G<n> --source ranger-escalations --max <n> [--route escalate-hitl|provisioning] [--home-dir <dir>] [--soma-home <dir>]\n       soma goal sense rate --goal G<n> --source ranger-escalations --min <n> --window-workdays <n> [--timezone <iana>] [--route escalate-hitl|provisioning] [--home-dir <dir>] [--soma-home <dir>]\n       soma goal sense active-item-limit --goal G<n> --max <n> [--snapshot-weekday <0-6>] [--home-dir <dir>] [--soma-home <dir>] (SOMA_PRINCIPAL unset: nothing is published)\n       queue and rate --source also accepts a goals.sources name from <soma-home>/config.yaml; rate --timezone defaults to its timezone key, then the system zone`,
     outline: "Usage: soma goal outline --goal G<n> --tana-tag <tag> --drafts-dir <dir> [--days 7] [--slot-minutes <n>] [--home-dir <dir>] [--soma-home <dir>] (SOMA_PRINCIPAL unset: nothing is published)",
     announce: "Usage: soma goal announce --goal G<n> --url <https-url> --channels <a,b,...> [--home-dir <dir>] [--soma-home <dir>] (drafts only; SOMA_PRINCIPAL unset: no ledger publication)",
   },
@@ -242,12 +247,13 @@ function parseQueueArgs(rest: string[], options: ParsedGoalArgs["options"]): voi
     else if (arg === "--soma-home") options.somaHome = value;
     else queue[arg.slice(2)] = arg === "--max" ? Number(value) : value;
   }
-  const parsed = queueParams.safeParse(queue);
+  const parsed = queueSensorParams.safeParse(queue);
   if (!parsed.success) {
     const fields = [...new Set(parsed.error.issues.map((issue) => issue.path[0] ?? "params"))];
     throw usage(`invalid or missing ${fields.map((field) => `--${String(field)}`).join(", ")}`);
   }
-  options.queue = parsed.data;
+  // Keep an omitted --route unset, so a declared source without routes can refuse an explicit one.
+  options.queue = "route" in queue ? parsed.data : { ...parsed.data, route: undefined };
 }
 
 /** Usage errors exit 2, like the sensor's own refusals. */
@@ -263,12 +269,12 @@ function parseRateArgs(rest: string[], options: ParsedGoalArgs["options"]): void
     else if (arg === "--soma-home") options.somaHome = value;
     else rate[arg.slice(2).replaceAll("-", "_")] = arg === "--min" || arg === "--window-workdays" ? Number(value) : value;
   }
-  const parsed = rateParams.safeParse(rate);
+  const parsed = rateSensorParams.safeParse(rate);
   if (!parsed.success) {
     const fields = [...new Set(parsed.error.issues.map((issue) => issue.path[0] ?? "params"))];
     throw usage(`invalid or missing ${fields.map((field) => `--${String(field).replaceAll("_", "-")}`).join(", ")}`);
   }
-  options.rate = parsed.data;
+  options.rate = "route" in rate ? parsed.data : { ...parsed.data, route: undefined };
 }
 
 function parseSenseArgs(rest: string[], options: ParsedGoalArgs["options"]): void {
@@ -383,6 +389,12 @@ export function parseGoalArgs(args: string[]): ParsedGoalArgs {
       options.includeWording = true;
     } else if (arg === "--json" && action === "kinds") {
       options.json = true;
+    } else if (arg === "--timezone" && action === "sweep") {
+      const value = readOption(rest, index++, arg);
+      if (!rateSensorParams.shape.timezone.safeParse(value).success) {
+        throw new SomaCliError(`soma goal sweep: invalid --timezone. ${GOAL_COMMAND_HELP.subcommands.sweep}`, 2);
+      }
+      options.timezone = value;
     } else if (action === "add" && ["--wording", "--supports", "--sensor", "--review-by"].includes(arg)) {
       const value = readOption(rest, index++, arg);
       if (arg === "--wording") options.add.wording = value;
@@ -425,9 +437,15 @@ export async function runGoalCli(
     case "propose": {
       if (!options.propose) throw new SomaCliError(GOAL_COMMAND_HELP.subcommands.propose, 2);
       const { proposeGoal, formatGoalProposal, formatGoalProposalJson } = await import("../flows/goals/index");
+      const config = await loadSomaConfig(options);
+      // Baselines read the journal the scheduled sensor will read, relocated or not.
+      const journal = resolveGoalSensorSource("ranger-escalations", { homeDir: options.homeDir, sources: config.goals?.sources });
       const result = await proposeGoal({
         ...dependencies.propose, ...options.propose, somaHome: defaultSomaHome(options),
-        baselineDeps: { homeDir: options.homeDir, ...dependencies.propose?.baselineDeps },
+        baselineDeps: {
+          homeDir: options.homeDir, journalPath: journal?.path, timezone: config.timezone,
+          ...dependencies.propose?.baselineDeps,
+        },
       });
       const output = options.json ? formatGoalProposalJson(result) : formatGoalProposal(result);
       if (result.outcome === "validation_failed") throw new SomaCliError(output, 1);
@@ -437,6 +455,7 @@ export async function runGoalCli(
       const lines: string[] = [];
       const result = await runGoalSweep({
         somaHome: defaultSomaHome(options), env: dependencies.env,
+        timezone: resolveTimezone(options.timezone, options.timezone === undefined ? (await loadSomaConfig(options)).timezone : undefined),
         activationsDir: dependencies.activationsDir ?? (dependencies.env ?? process.env).REFLEX_ACTIVATIONS_DIR
           ?? await goalActivationsDir(options),
         ...dependencies.sweep, stdout: (line) => lines.push(line),
@@ -489,7 +508,10 @@ export async function runGoalCli(
       }
       if (options.rate) {
         const lines: string[] = [];
-        const result = await runRateSensor(options.rate, join(options.homeDir ?? homedir(), ".config", "ranger", "state.sqlite"), {
+        const config = await loadSomaConfig(options);
+        const source = goalSensorSource("rate", options.rate.source, options.rate.route, config, options);
+        const timezone = resolveTimezone(options.rate.timezone, config.timezone);
+        const result = await runRateSensor({ ...options.rate, timezone }, source, {
           somaHome: defaultSomaHome(options),
           ...dependencies.rateSensor,
           stdout: (line) => lines.push(line),
@@ -499,7 +521,9 @@ export async function runGoalCli(
       }
       if (options.queue) {
         const lines: string[] = [];
-        const result = await runQueueSensor(options.queue, join(options.homeDir ?? homedir(), ".config", "ranger", "state.sqlite"), {
+        const config = await loadSomaConfig(options);
+        const source = goalSensorSource("queue", options.queue.source, options.queue.route, config, options);
+        const result = await runQueueSensor(options.queue, source, {
           somaHome: defaultSomaHome(options),
           ...dependencies.queueSensor,
           stdout: (line) => lines.push(line),
@@ -625,6 +649,25 @@ async function setProject(somaHome: string, set: ProjectSetOptions): Promise<str
   });
   if (written.status !== "applied" || written.revision === undefined) throw failed(PROJECT_EDIT_FAILURES[written.status] ?? written.status);
   return `${set.id}: ${existing === undefined ? "created" : "updated"} (revision ${written.revision})`;
+}
+
+/** Unknown names and a --route on a source without routes are refused before any read, with exit 2. */
+function goalSensorSource(
+  sensor: "queue" | "rate",
+  name: string,
+  route: string | undefined,
+  config: Awaited<ReturnType<typeof loadSomaConfig>>,
+  options: SomaPathsOptions,
+): GoalSensorSource {
+  const source = resolveGoalSensorSource(name, { homeDir: options.homeDir, sources: config.goals?.sources });
+  // Do not echo the name: a source name can describe private work.
+  if (source === undefined) {
+    throw new SomaCliError(`soma goal sense ${sensor}: unknown --source; declare it under goals.sources in <soma-home>/config.yaml`, 2);
+  }
+  if (route !== undefined && source.type !== "ranger-escalations") {
+    throw new SomaCliError(`soma goal sense ${sensor}: --route applies only to ranger-escalations sources`, 2);
+  }
+  return source;
 }
 
 async function goalActivationsDir(options: SomaPathsOptions): Promise<string> {

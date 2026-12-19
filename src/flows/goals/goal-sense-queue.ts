@@ -1,7 +1,16 @@
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import { queueParams, type QueueParams } from "./goal-kinds/queue";
+import { queueSensorParams, type QueueParams, type QueueSensorParams } from "./goal-kinds/queue";
 import type { GoalSenseValue } from "./goal-sense";
+import {
+  openReadOnlySource,
+  readJsonSourceItems,
+  sourceItems,
+  sourceLabel,
+  sourceReadFailureReason,
+  unsupportedSourceReason,
+  type GoalSensorSource,
+} from "./goal-sources";
 import {
   publishRunFinished,
   type RunFinishedPublisher,
@@ -9,7 +18,7 @@ import {
   type RunLedgerEnv,
 } from "./run-ledger";
 
-export type QueueSensorOptions = Omit<QueueParams, "route"> & { route?: QueueParams["route"] };
+export type QueueSensorOptions = Omit<QueueSensorParams, "route"> & { route?: QueueParams["route"] };
 
 export interface QueueSensorDeps {
   somaHome: string;
@@ -21,7 +30,7 @@ export interface QueueSensorDeps {
 }
 
 export interface QueueSensorResult {
-  /** 0 measured, 1 journal unreadable, 2 refused before opening the journal. */
+  /** 0 measured, 1 source unreadable, 2 refused before opening the source. */
   exitCode: 0 | 1 | 2;
   value?: GoalSenseValue;
   count?: number;
@@ -43,28 +52,52 @@ export function countOpenEscalations(journalPath: string, route: QueueParams["ro
   }
 }
 
+/** Open items now. Ranger escalations filter by route; declared sources have no route. */
+export function countOpenItems(source: GoalSensorSource, route: QueueParams["route"]): number {
+  if (source.type === "ranger-escalations") return countOpenEscalations(source.path, route);
+  if (source.type === "json") return readJsonSourceItems(source.path).filter((item) => item.status === "open").length;
+  if (source.open_count === undefined) throw new Error("source declares no open_count query");
+  const database = openReadOnlySource(source.path);
+  try {
+    let row: { count?: unknown } | undefined;
+    // Stop at the second row: a malformed query need not be read to its end.
+    for (const next of database.query<{ count?: unknown }, []>(source.open_count).iterate()) {
+      if (row !== undefined) throw new Error("open_count did not return exactly one row");
+      row = next;
+    }
+    if (row === undefined) throw new Error("open_count did not return exactly one row");
+    if (typeof row.count !== "number" || !Number.isSafeInteger(row.count) || row.count < 0) {
+      throw new Error("open_count did not return a nonnegative integer count column");
+    }
+    return row.count;
+  } finally {
+    database.close();
+  }
+}
+
 /** A queue level against max; unavailable evidence fails without a goal state. */
 export async function runQueueSensor(
   options: QueueSensorOptions,
-  journalPath: string,
+  source: GoalSensorSource,
   deps: QueueSensorDeps,
 ): Promise<QueueSensorResult> {
-  const parsed = queueParams.safeParse(options);
+  const parsed = queueSensorParams.safeParse(options);
   if (!parsed.success) {
     const fields = [...new Set(parsed.error.issues.map((issue) => issue.path[0] ?? "params"))];
-    return { exitCode: 2, error: `soma goal sense queue: invalid ${fields.join(", ")}; journal not read` };
+    return { exitCode: 2, error: `soma goal sense queue: invalid ${fields.join(", ")}; ${sourceLabel(source)} not read` };
   }
   const p = parsed.data;
+  const unsupported = unsupportedSourceReason(source, "queue");
+  if (unsupported !== undefined) return { exitCode: 2, error: `soma goal sense queue: ${unsupported}; source not read` };
   const now = deps.now ?? (() => new Date());
   const startedAt = now().toISOString();
   let measured: { count: number; value: GoalSenseValue } | undefined;
   let error: string | undefined;
   try {
-    const count = countOpenEscalations(journalPath, p.route);
+    const count = countOpenItems(source, p.route);
     measured = { count, value: count <= p.max ? "on-track" : "off-track" };
   } catch (failure) {
-    const reason = failure instanceof Error ? failure.message : String(failure);
-    error = `soma goal sense queue: journal read failed: ${reason.replaceAll(journalPath, "<journal>")}`;
+    error = `soma goal sense queue: ${sourceLabel(source)} read failed: ${sourceReadFailureReason(failure, source)}`;
   }
   const ledger = await publishRunFinished({
     kind: "job",
@@ -79,6 +112,6 @@ export async function runQueueSensor(
 
   if (measured === undefined) return { exitCode: 1, ledger, error };
   const stdout = deps.stdout ?? ((line: string) => process.stdout.write(`${line}\n`));
-  stdout(`${p.goal}: ${measured.value} (${measured.count} open ${p.route} escalations, max ${p.max}; run ledger: ${ledger})`);
+  stdout(`${p.goal}: ${measured.value} (${measured.count} open ${sourceItems(source, p.route)}, max ${p.max}; run ledger: ${ledger})`);
   return { exitCode: 0, ...measured, ledger };
 }

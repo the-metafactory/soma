@@ -13,6 +13,8 @@ export type GoalBaseline = z.output<typeof goalBaselineSchema>;
 export interface GoalBaselineDeps {
   homeDir?: string;
   journalPath?: string;
+  /** config.yaml's `timezone`; a kind falls back to the system zone, then UTC. */
+  timezone?: string;
   now?: () => Date;
   fetch?: FeedFetch;
   fetchTimeoutMs?: number;
