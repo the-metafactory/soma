@@ -253,9 +253,12 @@ scope choices; it lies outside every scope. The remote must name the
 destination itself: a URL, an scp-style address or an absolute repository
 path. A git remote name such as `origin` is refused, because its URL can change
 under a private-scope allow rule bound to it, and so is a remote that embeds a
-password, an HTTP(S) token, a query or a fragment. While a private scope is
-active, `push` also refuses when a git `url.<base>.insteadOf` or
-`pushInsteadOf` rule rewrites the remote.
+password, an HTTP(S) token, a query or a fragment. `push` (and the push
+verdict of `plan`) also refuses while a git `url.<base>.insteadOf` or
+`pushInsteadOf` rule rewrites the remote: a push carries the whole tree,
+other replicas' private scopes included, so it goes only to the destination
+the configuration names. Point `init --remote` at the rewritten destination
+instead.
 
 - `status` is offline: it compares the home with the last exchanged tree and
   the last fetched remote.

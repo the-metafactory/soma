@@ -526,12 +526,15 @@ test("a remote symlink over a replicated directory leaves the local files beneat
   });
 });
 
-test("a push of a private scope refuses while a git url rewrite applies to the remote", async () => {
+test("push and plan refuse while a git url rewrite applies to the remote, whatever the scopes", async () => {
   await withReplicas(async ({ dir, a, remote }) => {
-    await initReplica({ somaHome: a, remote, allowPrivate: ["relationship"] });
-    git(a, ["config", `url.${join(dir, "elsewhere.git")}.pushInsteadOf`, remote]);
-    await expect(replicaPush({ somaHome: a })).rejects.toThrow(/1 git url.*rewrite the replication remote.*relationship/);
-    git(a, ["config", "--unset", `url.${join(dir, "elsewhere.git")}.pushInsteadOf`]);
+    // A destination with a space: the rewrite key holds it, and detection must still see the rule.
+    const elsewhere = `url.${join(dir, "other home.git")}.pushInsteadOf`;
+    git(a, ["config", elsewhere, remote]);
+    await expect(replicaPush({ somaHome: a })).rejects.toThrow(/1 git url.*rewrite the replication remote/);
+    expect((await replicaPlan({ somaHome: a })).pushBlocked).toMatch(/rewrite the replication remote/);
+    git(a, ["config", "--unset", elsewhere]);
+    expect((await replicaPlan({ somaHome: a })).pushBlocked).toBeNull();
     await replicaPush({ somaHome: a });
   });
 });

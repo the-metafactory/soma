@@ -585,6 +585,13 @@ export async function replicaPlan(options: ReplicaOptions = {}): Promise<Replica
 }
 
 function pushBlocker(context: Context, baseCommit: string | undefined, remoteCommit: string | undefined, conflicts: readonly ReplicaConflict[]): string | null {
+  // A push carries the whole parent tree, other replicas' private scopes
+  // included, so a git URL rewrite would send it to a destination no allow
+  // rule named; refuse it whatever scopes this replica replicates.
+  const rewrites = context.git.urlRewriteCount(context.config.remote);
+  if (rewrites > 0) {
+    return `${rewrites} git url.<base>.insteadOf/pushInsteadOf rule(s) rewrite the replication remote: remove the rewrite, or name the rewritten destination with 'soma replicate init --remote'`;
+  }
   if (remoteCommit !== undefined && remoteCommit !== baseCommit) {
     return "the remote has changes this home has not pulled: run 'soma replicate pull' first";
   }
@@ -685,15 +692,6 @@ async function pushLocked(context: Context): Promise<ReplicaPushResult> {
   const { report } = await readConflictReport(context);
   const blocked = pushBlocker(context, baseCommit, remoteCommit, report?.conflicts ?? []);
   if (blocked !== null) throw new ReplicaRefusedError(`soma replicate push refused: ${blocked}.`);
-  // An allow rule binds a private scope to the configured remote; a git URL
-  // rewrite would send the push somewhere the rule never named.
-  const privateActive = context.active.filter((scope) => (REPLICATION_PRIVATE_SCOPES as readonly ReplicationScope[]).includes(scope));
-  const rewrites = privateActive.length === 0 ? 0 : context.git.urlRewriteCount(context.config.remote);
-  if (rewrites > 0) {
-    throw new ReplicaRefusedError(
-      `soma replicate push refused: ${rewrites} git url.<base>.insteadOf/pushInsteadOf rule(s) rewrite the replication remote, and private scope(s) ${privateActive.join(", ")} replicate only to the remote their allow rule names. Remove the rewrite or the private scope.`,
-    );
-  }
 
   const snapshotId = (await createSomaSnapshot({ somaHome: context.somaHome, name: "replicate-push", trigger: "replicate" })).id;
   const local = await readLocalState(context, false);

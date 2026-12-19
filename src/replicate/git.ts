@@ -110,13 +110,14 @@ export class ReplicaGit {
    * Only the count leaves here: a rule's base may itself carry a credential.
    */
   urlRewriteCount(remote: string): number {
-    const result = this.run(["config", "--get-regexp", "^url\\..*\\.(pushinsteadof|insteadof)$"], { allowFailure: true });
+    const result = this.run(["config", "--null", "--get-regexp", "^url\\..*\\.(pushinsteadof|insteadof)$"], { allowFailure: true });
     // Exit 1 means no key matched; anything else is a real failure.
     if (result.status === 1) return 0;
     if (result.status !== 0) throw new Error(`git config failed: ${result.stderr.trim()}`);
-    return result.stdout.split("\n").filter((line) => {
-      const space = line.indexOf(" ");
-      return space > 0 && remote.startsWith(line.slice(space + 1));
+    // With --null each record is `<key>\n<value>\0`; a key may hold spaces, never a newline.
+    return result.stdout.split("\0").filter((record) => {
+      const newline = record.indexOf("\n");
+      return newline > 0 && remote.startsWith(record.slice(newline + 1));
     }).length;
   }
 
