@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import {
@@ -42,8 +44,18 @@ import { loadSomaConfig } from "../home/index";
 import { SomaCliError } from "./errors";
 import { readOption } from "./parse-utils";
 
-const GOAL_ACTIONS = ["add", "activate", "set-status", "list", "catalog", "projects", "project-edit", "sense", "outline", "announce", "kinds", "sweep", "propose"] as const;
+const GOAL_ACTIONS = ["add", "activate", "set-status", "list", "catalog", "projects", "project-edit", "project", "sense", "outline", "announce", "kinds", "sweep", "propose"] as const;
 type GoalAction = typeof GOAL_ACTIONS[number];
+
+/** `soma goal project set`: one project row, written through the `project-edit` engine. */
+export interface ProjectSetOptions {
+  id: string;
+  title?: string;
+  lifecycle?: string;
+  parent?: string;
+  addGoals: string[];
+  upgrade: boolean;
+}
 
 export interface ParsedGoalArgs {
   command: "goal";
@@ -62,6 +74,7 @@ export interface ParsedGoalArgs {
     announce?: GoalAnnounceOptions;
     propose?: GoalProposeOptions;
     acceptHash?: string;
+    projectSet?: ProjectSetOptions;
   };
 }
 
@@ -75,6 +88,7 @@ export const GOAL_COMMAND_HELP = {
     activate: `Usage: soma goal activate G<n> [--home-dir <dir>] [--soma-home <dir>] ${ACTIVATIONS_DIRECTORY_HELP}`,
     "set-status": "Usage: soma goal set-status G<n> <paused|achieved|dropped|draft> [--home-dir <dir>] [--soma-home <dir>]",
     "project-edit": "Usage: soma goal project-edit --wording --soma-home <canonical-absolute-directory> (private JSON on stdin)",
+    project: "Usage: soma goal project set --id P<id> [--title <text>] [--lifecycle <draft|active|paused|completed|archived>] [--parent P<id>] [--add-goal G<n>]... [--upgrade] --confirm [--home-dir <dir>] [--soma-home <dir>]  (a new project needs --title and --lifecycle; --upgrade rewrites a version-1 projects.yaml as version 2)",
     projects: "Usage: soma goal projects --wording --soma-home <canonical-absolute-directory> (private JSON)",
     catalog: "Usage: soma goal catalog --wording --soma-home <canonical-absolute-directory> (private JSON)",
     list: "Usage: soma goal list [--wording] [--home-dir <dir>] [--soma-home <dir>]",
@@ -101,6 +115,33 @@ function parseAcceptArgs(rest: string[], options: ParsedGoalArgs["options"]): vo
     if (arg === "--home-dir") options.homeDir = value;
     if (arg === "--soma-home") options.somaHome = value;
   }
+}
+
+/** Usage errors exit 2. Never echo a value: a title is private wording. */
+function parseProjectSetArgs(rest: string[], options: ParsedGoalArgs["options"]): void {
+  const usage = (reason: string) => new SomaCliError(`soma goal project: ${reason}. ${GOAL_COMMAND_HELP.subcommands.project}`, 2);
+  if (rest.shift() !== "set") throw usage("the only subcommand is set");
+  const set: Partial<ProjectSetOptions> & { addGoals: string[]; upgrade: boolean } = { addGoals: [], upgrade: false };
+  let confirmed = false;
+  for (let index = 0; index < rest.length; index++) {
+    const arg = rest[index];
+    if (arg === "--confirm") { confirmed = true; continue; }
+    if (arg === "--upgrade") { set.upgrade = true; continue; }
+    if (!["--id", "--title", "--lifecycle", "--parent", "--add-goal", "--home-dir", "--soma-home"].includes(arg)) throw usage("unsupported argument");
+    const value = rest[++index];
+    if (!value || value.startsWith("--")) throw usage(`${arg} requires a value`);
+    if (arg === "--id") set.id = value;
+    if (arg === "--title") set.title = value;
+    if (arg === "--lifecycle") set.lifecycle = value;
+    if (arg === "--parent") set.parent = value;
+    if (arg === "--add-goal") set.addGoals.push(value);
+    if (arg === "--home-dir") options.homeDir = value;
+    if (arg === "--soma-home") options.somaHome = value;
+  }
+  if (set.id === undefined) throw usage("--id is required");
+  // The JSON contract carries `confirmed: true`; the terminal spelling is --confirm.
+  if (!confirmed) throw usage("--confirm is required to write projects.yaml");
+  options.projectSet = { ...set, id: set.id };
 }
 
 function parseProposeArgs(rest: string[], options: ParsedGoalArgs["options"]): void {
@@ -299,6 +340,10 @@ export function parseGoalArgs(args: string[]): ParsedGoalArgs {
     parseProposeArgs(rest, options);
     return { command: "goal", action, options };
   }
+  if (action === "project") {
+    parseProjectSetArgs(rest, options);
+    return { command: "goal", action, options };
+  }
   if (action === "announce") {
     parseAnnounceArgs(rest, options);
     return { command: "goal", action, options };
@@ -367,6 +412,10 @@ export async function runGoalCli(
   }
   const goalsDir = join(defaultSomaHome(options), "profile", "goals");
   switch (action) {
+    case "project": {
+      if (!options.projectSet) throw new SomaCliError(GOAL_COMMAND_HELP.subcommands.project, 2);
+      return setProject(defaultSomaHome(options), options.projectSet);
+    }
     case "propose": {
       if (!options.propose) throw new SomaCliError(GOAL_COMMAND_HELP.subcommands.propose, 2);
       const { proposeGoal, formatGoalProposal, formatGoalProposalJson } = await import("../flows/goals/index");
@@ -493,6 +542,67 @@ export async function runGoalCli(
         + (options.includeWording ? `\t${goal.wording}` : ""),
       ).join("\n");
   }
+}
+
+interface ProjectEditResponse {
+  status: string;
+  revision?: string;
+  projects?: ({ id: string; effectiveGoals?: string[] } & Record<string, unknown>)[];
+  requiresUpgrade?: number;
+}
+
+/**
+ * Send one request to `soma goal project-edit` over its JSON stdin contract, so
+ * the terminal flags share its lock, revision check and receipt with no copy.
+ */
+function callProjectEdit(somaHome: string, request: unknown): ProjectEditResponse {
+  const result = spawnSync(process.execPath, [join(import.meta.dir, "..", "cli.ts"), "goal", "project-edit", "--wording", "--soma-home", somaHome], {
+    input: JSON.stringify(request), encoding: "utf8",
+  });
+  if (result.error) throw new SomaCliError(`soma goal project set: the project-edit engine did not run: ${result.error.message}`, 1);
+  if (result.status !== 0) throw new SomaCliError(`soma goal project set: ${result.stderr.trim() || "the project-edit engine failed"}`, 1);
+  return JSON.parse(result.stdout) as ProjectEditResponse;
+}
+
+const PROJECT_EDIT_FAILURES: Partial<Record<string, string>> = {
+  conflict: "conflict: projects.yaml changed between the read and the write; run the command again",
+  invalid: "invalid: the project graph refused this row (an unknown parent or goal, or a cycle)",
+  unavailable: "unavailable: projects.yaml could not be read or written",
+};
+
+async function setProject(somaHome: string, set: ProjectSetOptions): Promise<string> {
+  const failed = (status: string, code: 1 | 2 = 1) => new SomaCliError(`soma goal project set ${set.id}: ${status}`, code);
+  const current = callProjectEdit(somaHome, { version: 1, op: "read" });
+  if ((current.status !== "missing" && current.status !== "ready") || current.revision === undefined) {
+    throw failed(PROJECT_EDIT_FAILURES[current.status] ?? current.status);
+  }
+  if (current.requiresUpgrade === 1 && !set.upgrade) {
+    throw failed("projects.yaml is version 1; pass --upgrade to rewrite it as version 2", 2);
+  }
+  const existing = current.projects?.find((row) => row.id === set.id);
+  if (existing === undefined && (set.title === undefined || set.lifecycle === undefined)) {
+    throw failed("a new project needs --title and --lifecycle", 2);
+  }
+  const { effectiveGoals: _effective, ...base } = existing ?? { id: set.id, parent: null, contributesTo: [], addGoals: [], excludeGoals: [] };
+  const project = {
+    ...base,
+    ...(set.title === undefined ? {} : { title: set.title }),
+    ...(set.lifecycle === undefined ? {} : { lifecycle: set.lifecycle }),
+    ...(set.parent === undefined ? {} : { parent: set.parent }),
+    addGoals: [...new Set([...(base.addGoals as string[]), ...set.addGoals])].sort(),
+  };
+  const { editableProject } = await import("./project-catalog");
+  const checked = editableProject.safeParse(project);
+  if (!checked.success) {
+    const fields = [...new Set(checked.error.issues.map((issue) => String(issue.path[0] ?? "project")))];
+    throw failed(`invalid ${fields.join(", ")}`, 2);
+  }
+  const written = callProjectEdit(somaHome, {
+    version: 1, requestId: randomUUID(), expectedRevision: current.revision, confirmed: true, project,
+    ...(current.requiresUpgrade === 1 ? { upgradeFrom: 1 } : {}),
+  });
+  if (written.status !== "applied" || written.revision === undefined) throw failed(PROJECT_EDIT_FAILURES[written.status] ?? written.status);
+  return `${set.id}: ${existing === undefined ? "created" : "updated"} (revision ${written.revision})`;
 }
 
 async function goalActivationsDir(options: SomaPathsOptions): Promise<string> {

@@ -2,7 +2,19 @@ import packageJson from "../package.json";
 import { SomaCliError } from "./cli/errors";
 import type { SubstrateLifecycleCliInternals } from "./cli/substrate-lifecycle";
 
-interface CommandHelp { usage: string; subcommands?: Record<string, string> }
+/** Default help lists core and inspection commands; `--help --all` adds the rest. */
+const COMMAND_CATEGORIES = ["core", "inspection", "plumbing", "deprecated"] as const;
+type CommandCategory = (typeof COMMAND_CATEGORIES)[number];
+
+const CATEGORY_TITLES: Record<CommandCategory, string> = {
+  core: "Core Commands",
+  inspection: "Inspection & Maintenance",
+  plumbing: "Plumbing (hooks, daemons, scripts)",
+  deprecated: "Deprecated & Compatibility Aliases",
+};
+
+interface CommandHelp { usage: string; subcommands?: Record<string, string>; category: CommandCategory }
+type ModuleCommandHelp = Omit<CommandHelp, "category">;
 type CommandRunner = (args: string[], internals: SubstrateLifecycleCliInternals) => Promise<string>;
 
 // Each command imports its module only when it runs. Hooks call `policy guard`
@@ -45,6 +57,7 @@ const COMMANDS = {
     const { parseGoalArgs, runGoalCli } = await import("./cli/goal");
     return (args) => runGoalCli(parseGoalArgs(args));
   },
+  // `history` and `rollback` are compatibility aliases for `snapshot history|rollback`.
   history: async () => {
     const { parseHistoryArgs, runSnapshotCli } = await import("./cli/snapshots");
     return (args) => runSnapshotCli(parseHistoryArgs(args));
@@ -97,12 +110,24 @@ const COMMANDS = {
   },
   skill: async () => {
     const { parseSkillArgs, runSkillCli } = await import("./cli/skill");
-    return (args) => runSkillCli(parseSkillArgs(args));
+    return async (args, internals) => {
+      const action = args[1];
+      if (action !== "project" && action !== "unproject") return runSkillCli(parseSkillArgs(args));
+      const verb = `${action}-skill`;
+      const run = await loadSkillProjectionCommand(action);
+      try {
+        return await run([verb, ...args.slice(2)], internals);
+      } catch (error) {
+        // Usage errors name the spelling the principal typed, not the alias.
+        if (error instanceof Error && error.message.startsWith(`Usage: soma ${verb}`)) {
+          throw new Error(error.message.replace(`soma ${verb}`, `soma skill ${action}`), { cause: error });
+        }
+        throw error;
+      }
+    };
   },
-  "project-skill": async () => {
-    const { parseProjectSkillArgs, runProjectSkillCli } = await import("./cli/skill-projection-cli");
-    return (args) => runProjectSkillCli(parseProjectSkillArgs(args));
-  },
+  // `project-skill` and `unproject-skill` are compatibility aliases for `skill project|unproject`.
+  "project-skill": () => loadSkillProjectionCommand("project"),
   redact: async () => {
     const { parseRedactArgs, runRedactCli } = await import("./cli/redact");
     return (args) => runRedactCli(parseRedactArgs(args));
@@ -113,13 +138,10 @@ const COMMANDS = {
     return (args) => runReplicateCli(parseReplicateArgs(args));
   },
   reproject: async () => {
-    const { parseReprojectArgs, runSubstrateLifecycleCli } = await import("./cli/substrate-lifecycle");
-    return (args, internals) => runSubstrateLifecycleCli(parseReprojectArgs(args), internals);
+    const { parseReprojectCommandArgs, runSubstrateLifecycleCli } = await import("./cli/substrate-lifecycle");
+    return (args, internals) => runSubstrateLifecycleCli(parseReprojectCommandArgs(args), internals);
   },
-  "unproject-skill": async () => {
-    const { parseUnprojectSkillArgs, runUnprojectSkillCli } = await import("./cli/skill-projection-cli");
-    return (args) => runUnprojectSkillCli(parseUnprojectSkillArgs(args));
-  },
+  "unproject-skill": () => loadSkillProjectionCommand("unproject"),
   result: async () => {
     const { parseResultArgs, runResultCli } = await import("./cli/result");
     return (args) => runResultCli(parseResultArgs(args));
@@ -143,9 +165,13 @@ const COMMANDS = {
   },
   session: loadToolCommand,
   stats: loadTelemetryCommand,
+  status: async () => {
+    const { parseStatusArgs, runStatusCli } = await import("./cli/status");
+    return (args) => runStatusCli(parseStatusArgs(args));
+  },
   snapshot: async () => {
-    const { parseSnapshotArgs, runSnapshotCli } = await import("./cli/snapshots");
-    return (args) => runSnapshotCli(parseSnapshotArgs(args));
+    const { parseSnapshotCommandArgs, runSnapshotCli } = await import("./cli/snapshots");
+    return (args) => runSnapshotCli(parseSnapshotCommandArgs(args));
   },
   telemetry: loadTelemetryCommand,
   uninstall: async () => {
@@ -171,9 +197,48 @@ function isTopLevelCommand(command: string): command is TopLevelCommand {
   return Object.hasOwn(COMMANDS, command);
 }
 
+/** Listed in this order under Core Commands. */
+const CORE_COMMANDS = [
+  "init", "install", "reproject", "status", "doctor", "vsa", "goal", "memory", "skill", "policy", "graph", "ship",
+] as const satisfies readonly TopLevelCommand[];
+
+/** Listed in this order under Inspection & Maintenance. */
+const INSPECTION_COMMANDS = [
+  "export", "snapshot", "telemetry", "errata", "feedback", "migrate", "uninstall", "upgrade", "jobs",
+] as const satisfies readonly TopLevelCommand[];
+
+/** Each deprecated spelling keeps working and names its replacement. */
+const DEPRECATED_COMMANDS: Partial<Record<TopLevelCommand, string>> = {
+  isa: "vsa",
+  "project-skill": "skill project",
+  "unproject-skill": "skill unproject",
+  history: "snapshot history",
+  rollback: "snapshot rollback",
+};
+
+/** Any command not named above is plumbing: hidden from the default help. */
+function commandCategory(command: TopLevelCommand): CommandCategory {
+  if ((CORE_COMMANDS as readonly string[]).includes(command)) return "core";
+  if ((INSPECTION_COMMANDS as readonly string[]).includes(command)) return "inspection";
+  return command in DEPRECATED_COMMANDS ? "deprecated" : "plumbing";
+}
+
+function commandsIn(category: CommandCategory): readonly TopLevelCommand[] {
+  if (category === "core") return CORE_COMMANDS;
+  if (category === "inspection") return INSPECTION_COMMANDS;
+  return TOP_LEVEL_COMMANDS.filter((command) => commandCategory(command) === category);
+}
+
 async function loadToolCommand(): Promise<CommandRunner> {
   const { parseToolArgs, runToolCli } = await import("./cli/tools");
   return (args) => runToolCli(parseToolArgs(args));
+}
+
+async function loadSkillProjectionCommand(action: "project" | "unproject"): Promise<CommandRunner> {
+  const cli = await import("./cli/skill-projection-cli");
+  return action === "project"
+    ? (args) => cli.runProjectSkillCli(cli.parseProjectSkillArgs(args))
+    : (args) => cli.runUnprojectSkillCli(cli.parseUnprojectSkillArgs(args));
 }
 
 async function loadTelemetryCommand(): Promise<CommandRunner> {
@@ -198,25 +263,28 @@ async function loadVsaCommand(viaIsaAlias: boolean): Promise<CommandRunner> {
 }
 
 /** Help needs every command's usage, so it is the one path that loads all modules. */
-async function loadCommandHelp(): Promise<Record<string, CommandHelp>> {
+async function loadCommandHelp(): Promise<Partial<Record<TopLevelCommand, CommandHelp>>> {
   const [
     algorithm, graph, goal, memory, telemetry, feedback, errata, judge, router, redact, tools, result, policy,
     writeback, lifecycle, precompact, substrateLifecycle, skillProjection, onboarding, migrate, snapshots, run, runtime, vsa, jobs, skill, ship, replicate,
+    status,
   ] = await Promise.all([
     import("./cli/algorithm"), import("./cli/graph"), import("./cli/goal"), import("./cli/memory"), import("./cli/telemetry"),
     import("./cli/feedback"), import("./cli/errata"), import("./cli/judge"), import("./cli/router"), import("./cli/redact"),
     import("./cli/tools"), import("./cli/result"), import("./cli/policy"), import("./cli/writeback"), import("./cli/lifecycle"),
     import("./cli/precompact"), import("./cli/substrate-lifecycle"), import("./cli/skill-projection-cli"), import("./cli/onboarding"),
     import("./cli/migrate"), import("./cli/snapshots"), import("./cli/run"), import("./cli/runtime"), import("./cli/vsa"), import("./cli/jobs"),
-    import("./cli/skill"), import("./cli/ship"), import("./cli/replicate"),
+    import("./cli/skill"), import("./cli/ship"), import("./cli/replicate"), import("./cli/status"),
   ]);
-  return {
+  const aliasUsage = (usage: string, alias: string, spelling: string) => usage.replace(`soma ${alias}`, `soma ${spelling}`);
+  const moduleHelp: Partial<Record<TopLevelCommand, ModuleCommandHelp>> = {
     algorithm: algorithm.ALGORITHM_COMMAND_HELP,
     graph: graph.GRAPH_COMMAND_HELP,
     goal: goal.GOAL_COMMAND_HELP,
     memory: memory.MEMORY_COMMAND_HELP,
     telemetry: telemetry.TELEMETRY_COMMAND_HELP,
     stats: telemetry.STATS_COMMAND_HELP,
+    status: status.STATUS_COMMAND_HELP,
     feedback: feedback.FEEDBACK_COMMAND_HELP,
     errata: errata.ERRATA_COMMAND_HELP,
     judge: judge.JUDGE_COMMAND_HELP,
@@ -234,7 +302,14 @@ async function loadCommandHelp(): Promise<Record<string, CommandHelp>> {
     reproject: substrateLifecycle.SUBSTRATE_LIFECYCLE_COMMAND_HELP.reproject,
     ship: ship.SHIP_COMMAND_HELP,
     replicate: replicate.REPLICATE_COMMAND_HELP,
-    skill: skill.SKILL_COMMAND_HELP,
+    skill: {
+      ...skill.SKILL_COMMAND_HELP,
+      subcommands: {
+        ...skill.SKILL_COMMAND_HELP.subcommands,
+        project: aliasUsage(skillProjection.PROJECT_SKILL_COMMAND_HELP.usage, "project-skill", "skill project"),
+        unproject: aliasUsage(skillProjection.UNPROJECT_SKILL_COMMAND_HELP.usage, "unproject-skill", "skill unproject"),
+      },
+    },
     "project-skill": skillProjection.PROJECT_SKILL_COMMAND_HELP,
     "unproject-skill": skillProjection.UNPROJECT_SKILL_COMMAND_HELP,
     upgrade: substrateLifecycle.SUBSTRATE_LIFECYCLE_COMMAND_HELP.upgrade,
@@ -258,10 +333,14 @@ async function loadCommandHelp(): Promise<Record<string, CommandHelp>> {
       subcommands: vsa.VSA_SUBCOMMAND_HELP,
     },
   };
+  return Object.fromEntries(TOP_LEVEL_COMMANDS.flatMap((command) => {
+    const help = moduleHelp[command];
+    return help === undefined ? [] : [[command, { ...help, category: commandCategory(command) }]];
+  }));
 }
 
-function commandUsage(commandHelp: Record<string, CommandHelp>, command: string, action?: string): string {
-  const help = commandHelp[command] as CommandHelp | undefined;
+function commandUsage(commandHelp: Partial<Record<TopLevelCommand, CommandHelp>>, command: TopLevelCommand, action?: string): string {
+  const help = commandHelp[command];
   return (action ? help?.subcommands?.[action] : undefined) ?? help?.usage ?? `Usage: soma ${command} ...`;
 }
 
@@ -269,8 +348,17 @@ function helpTopic(args: string[]): string[] {
   const helpIndex = args.indexOf("--help");
   const topicArgs = helpIndex === 0 ? args.slice(1) : args.slice(0, helpIndex);
 
-  const firstFlagIndex = topicArgs.findIndex((arg) => arg.startsWith("--"));
-  return (firstFlagIndex === -1 ? topicArgs : topicArgs.slice(0, firstFlagIndex)).slice(0, 2);
+  const firstFlagIndex = topicArgs.findIndex((arg) => isFlag(arg));
+  const topic = (firstFlagIndex === -1 ? topicArgs : topicArgs.slice(0, firstFlagIndex)).slice(0, 2);
+  // `soma --all --help` is the full listing, not a command named --all.
+  return topic[0] === HELP_ALL ? [] : topic;
+}
+
+/** `--all` reads as a topic word in help: `soma --help --all`, `soma reproject --all --help`. */
+const HELP_ALL = "--all";
+
+function isFlag(arg: string): boolean {
+  return arg.startsWith("--") && arg !== HELP_ALL;
 }
 
 function isHelpRequest(args: string[]): boolean {
@@ -278,32 +366,49 @@ function isHelpRequest(args: string[]): boolean {
   if (helpIndex === -1) return false;
   if (helpIndex === 0) return true;
 
-  return args.slice(0, helpIndex).every((arg) => !arg.startsWith("--"));
+  return args.slice(0, helpIndex).every((arg) => !isFlag(arg));
 }
 
-function renderUsage(commandHelp: Record<string, CommandHelp>): string {
-  const usageLines = [...new Set(Object.values(commandHelp).flatMap((help) =>
-    [help.usage, ...Object.values(help.subcommands ?? {})].map((line) => `  ${line.slice("Usage: ".length)}`),
-  ))];
+/** One line per command by default; `all` adds every subcommand line. */
+function usageLines(help: CommandHelp | undefined, command: TopLevelCommand, all: boolean): string[] {
+  if (help === undefined) return [`  soma ${command} ...`];
+  const usages = all ? [help.usage, ...Object.values(help.subcommands ?? {})] : [help.usage];
+  // A usage can hold several lines, each with or without its own "Usage: " prefix.
+  return usages.flatMap((usage) => usage.split("\n")).map((line) => `  ${line.trim().replace(/^Usage: /, "")}`);
+}
 
+function renderCategory(commandHelp: Partial<Record<TopLevelCommand, CommandHelp>>, category: CommandCategory, all: boolean): string[] {
+  const lines = category === "deprecated"
+    ? commandsIn(category).map((command) => `  soma ${command}  (use soma ${DEPRECATED_COMMANDS[command] ?? command})`)
+    : [...new Set(commandsIn(category).flatMap((command) => usageLines(commandHelp[command], command, all)))];
+  return [`${CATEGORY_TITLES[category]}:`, ...lines, ""];
+}
+
+/** Core and inspection commands by default; `all` adds plumbing, deprecated aliases and subcommands. */
+function renderUsage(commandHelp: Partial<Record<TopLevelCommand, CommandHelp>>, all = false): string {
+  const shown = COMMAND_CATEGORIES.filter((category) => all || category === "core" || category === "inspection");
   return [
-    "Usage:",
-    ...usageLines,
+    "Usage: soma <command> [options]",
     "",
+    ...shown.flatMap((category) => renderCategory(commandHelp, category, all)),
     "Global flags:",
     "  --version, -v   Print the soma version and exit",
+    "  --help --all    List every command and subcommand, including plumbing and deprecated aliases",
+    "",
+    "Run 'soma <command> --help' for a command's subcommands.",
+    ...(all ? [] : ["Run 'soma --help --all' to include hook/daemon plumbing commands."]),
   ].join("\n");
 }
 
-async function renderHelp(topic: string[]): Promise<string> {
+async function renderHelp(topic: string[], all = false): Promise<string> {
   const [command, action] = topic;
   const commandHelp = await loadCommandHelp();
 
   if (!command) {
-    return renderUsage(commandHelp);
+    return renderUsage(commandHelp, all);
   }
 
-  return commandUsage(commandHelp, command, action);
+  return isTopLevelCommand(command) ? commandUsage(commandHelp, command, action) : renderUsage(commandHelp, all);
 }
 
 async function renderUnknownCommand(command: string): Promise<string> {
@@ -376,7 +481,7 @@ export async function runSomaCli(args: string[], internals: SubstrateLifecycleCl
       throw new Error(await renderUnknownCommand(command));
     }
 
-    return renderHelp(topic);
+    return renderHelp(topic, args.includes("--all"));
   }
 
   const [command = ""] = args;
