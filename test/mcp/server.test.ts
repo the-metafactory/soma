@@ -149,6 +149,16 @@ describe("skills", () => {
     expect(route.json.matches.map((match: { id: string }) => match.id)).toEqual(["gamma"]);
   });
 
+  test("empty frontmatter yields no metadata from the body", async () => {
+    await mkdir(join(home.somaHome, "skills", "delta"), { recursive: true });
+    await writeFile(join(home.somaHome, "skills", "delta", "SKILL.md"), "---\n---\ndescription: body-only marimba text\n");
+    const registry = await callTool(initializedSession(home.somaHome), "soma_skill_registry");
+    const delta = registry.json.skills.find((skill: { id: string }) => skill.id === "delta");
+    expect(delta).toMatchObject({ name: "delta", summary: "" });
+    const route = await callTool(initializedSession(home.somaHome), "soma_skill_route", { task: "marimba" });
+    expect(route.json.matches).toEqual([]);
+  });
+
   test("route ranks by terms and load reads only inside the selected skill", async () => {
     const session = initializedSession(home.somaHome);
     const route = await callTool(session, "soma_skill_route", { task: "deploy the cloudflare worker" });
@@ -169,6 +179,7 @@ describe("vsa", () => {
   test("no active VSA reads as inactive and check fails closed", async () => {
     const session = initializedSession(home.somaHome);
     expect((await callTool(session, "soma_vsa_active")).json).toEqual({ active: false });
+    expect((await callTool(session, "soma_vsa_active", { limit: 0 })).isError).toBe(true);
     const check = await callTool(session, "soma_vsa_check", { criterionId: "C1", evidence: "ran it" });
     expect(check.isError).toBe(true);
     expect(check.text).toBe("No VSA is active.");
@@ -293,7 +304,9 @@ describe("read-only guarantees", () => {
     const events = "memory/STATE/events.jsonl";
     for (const [path, content] of before) if (path !== events) expect(after.get(path)).toBe(content);
     expect([...after.keys()].sort()).toEqual([...before.keys()].sort());
-    const appended = (after.get(events) ?? "").slice((before.get(events) ?? "").length).trim().split("\n");
+    const history = before.get(events) ?? "";
+    expect((after.get(events) ?? "").startsWith(history)).toBe(true);
+    const appended = (after.get(events) ?? "").slice(history.length).trim().split("\n");
     const recallEvents = appended.map((line) => JSON.parse(line));
     expect(recallEvents.map((event) => [event.kind, event.substrate, event.metadata.query])).toEqual([
       ["memory.recall", "custom", "pelicans"],

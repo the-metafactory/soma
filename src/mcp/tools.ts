@@ -181,6 +181,8 @@ export const MCP_READ_TOOLS: readonly McpToolDefinition[] = [
     description: "Summarize the active VSA: task, phase, progress, goal and one page of criteria with their status.",
     inputSchema: { type: "object", properties: { limit: limitProperty(50), cursor: cursorProperty }, additionalProperties: false },
     run: async (context, args) => {
+      const start = readCursor(args.cursor);
+      const limit = readLimit(args.limit, 25, 50);
       const active = await readActiveVsa(context);
       if (active === undefined) return { active: false };
       const { frontmatter } = active.vsa;
@@ -190,7 +192,7 @@ export const MCP_READ_TOOLS: readonly McpToolDefinition[] = [
         text: clip(criterion.text, 300),
         evidenceKind: criterion.evidenceKind,
       }));
-      const page = pageList(criteria, readCursor(args.cursor), readLimit(args.limit, 25, 50));
+      const page = pageList(criteria, start, limit);
       return {
         active: true,
         slug: active.vsa.slug,

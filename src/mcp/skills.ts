@@ -21,9 +21,10 @@ export interface SkillIndexEntry {
 
 /** A frontmatter scalar, including a folded (`>`) or literal (`|`) block. */
 function frontmatterValue(content: string, key: string): string | undefined {
-  const block = /^---\r?\n([\s\S]*?)(?:\r?\n---|$)/.exec(content)?.[1];
-  if (block === undefined) return undefined;
-  const lines = block.split(/\r?\n/);
+  const all = content.split(/\r?\n/);
+  if (all[0] !== "---") return undefined;
+  const close = all.indexOf("---", 1);
+  const lines = all.slice(1, close === -1 ? undefined : close);
   const index = lines.findIndex((line) => line.startsWith(`${key}:`));
   if (index === -1) return undefined;
   const inline = lines[index].slice(key.length + 1).trim();
