@@ -159,6 +159,17 @@ describe("skills", () => {
     expect(route.json.matches).toEqual([]);
   });
 
+  test("a block description keeps paragraphs after a blank line", async () => {
+    await mkdir(join(home.somaHome, "skills", "epsilon"), { recursive: true });
+    await writeFile(
+      join(home.somaHome, "skills", "epsilon", "SKILL.md"),
+      "---\nname: epsilon\ndescription: >\n  First paragraph.\n\n  Second paragraph about xylophones.\n---\nbody\n",
+    );
+    const registry = await callTool(initializedSession(home.somaHome), "soma_skill_registry");
+    const epsilon = registry.json.skills.find((skill: { id: string }) => skill.id === "epsilon");
+    expect(epsilon.summary).toBe("First paragraph. Second paragraph about xylophones.");
+  });
+
   test("route ranks by terms and load reads only inside the selected skill", async () => {
     const session = initializedSession(home.somaHome);
     const route = await callTool(session, "soma_skill_route", { task: "deploy the cloudflare worker" });
@@ -269,6 +280,16 @@ describe("memory", () => {
     }
     expect((await callTool(session, "soma_memory_read", { path: "memory/nothing-here.md" })).text).toBe("Not found: memory/nothing-here.md");
   });
+
+  test("the STATE and SECURITY exclusions ignore case", async () => {
+    const session = initializedSession(home.somaHome);
+    for (const path of ["memory/state/events.jsonl", "memory/State/events.jsonl", "memory/security/trace.md", "memory/sEcUrItY/trace.md"]) {
+      const reply = await callTool(session, "soma_memory_read", { path });
+      expect(reply.isError).toBe(true);
+      expect(reply.text).toBe(`Path is out of scope: ${path}`);
+      expect(reply.raw).not.toContain(SECURITY_MARKER);
+    }
+  });
 });
 
 describe("read-only guarantees", () => {
@@ -301,7 +322,7 @@ describe("read-only guarantees", () => {
     await callTool(session, "soma_memory_search", { query: "pelicans" });
     await callTool(session, "soma_memory_recall", { query: "zebra" });
     const after = await snapshotTree(home.somaHome);
-    const events = "memory/STATE/events.jsonl";
+    const events = join("memory", "STATE", "events.jsonl");
     for (const [path, content] of before) if (path !== events) expect(after.get(path)).toBe(content);
     expect([...after.keys()].sort()).toEqual([...before.keys()].sort());
     const history = before.get(events) ?? "";

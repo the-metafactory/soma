@@ -31,6 +31,7 @@ function frontmatterValue(content: string, key: string): string | undefined {
   if (!/^[>|][-+]?$/.test(inline)) return inline.replace(/^["']|["']$/g, "");
   const continuation: string[] = [];
   for (const line of lines.slice(index + 1)) {
+    if (line.trim() === "") continue;
     if (!/^\s/.test(line)) break;
     continuation.push(line.trim());
   }

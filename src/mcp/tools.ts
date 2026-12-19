@@ -93,11 +93,14 @@ function homeRelative(somaHome: string, path: string): string {
   return relative(somaHome, path).split(sep).join("/");
 }
 
-/** Memory reads reach `memory/` (minus bookkeeping and security traces), `profile/` and `identity/`. */
+/**
+ * Memory reads reach `memory/` (minus bookkeeping and security traces), `profile/` and `identity/`.
+ * The exclusion ignores case: on a case-insensitive filesystem `memory/state` opens `memory/STATE`.
+ */
 const memoryReadScope: ScopePredicate = (segments) => {
   const [top, store] = segments;
   if (top === "profile" || top === "identity") return true;
-  return top === "memory" && segments.length > 1 && !MEMORY_DENIED_DIRS.has(store);
+  return top === "memory" && segments.length > 1 && !MEMORY_DENIED_DIRS.has(store.toUpperCase());
 };
 
 function noteFileForId(somaHome: string, id: string): string {
