@@ -1,26 +1,35 @@
 import { z } from "zod";
 import { workdayWindowStart } from "../workdays";
-import { queueParams, rangerJournalPath } from "./queue";
+import { goalSourceName, queueParams, rangerJournalPath } from "./queue";
 import type { GoalBaselineDeps, GoalBaseline, GoalKind } from "./types";
+
+const ianaTimezone = z.string().refine((timezone) => {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: timezone });
+    return true;
+  } catch (error) {
+    if (error instanceof RangeError) return false;
+    throw error;
+  }
+}, "Unknown timezone");
 
 export const rateParams = z.strictObject({
   goal: queueParams.shape.goal,
   source: queueParams.shape.source,
   min: z.number().int().nonnegative(),
   window_workdays: z.number().int().positive(),
-  timezone: z.string().refine((timezone) => {
-    try {
-      new Intl.DateTimeFormat("en", { timeZone: timezone });
-      return true;
-    } catch (error) {
-      if (error instanceof RangeError) return false;
-      throw error;
-    }
-  }, "Unknown timezone").default("Europe/Zurich"),
+  timezone: ianaTimezone.default("Europe/Zurich"),
   route: queueParams.shape.route,
 });
 
 export type RateParams = z.output<typeof rateParams>;
+
+/**
+ * The command's params. An omitted `--timezone` stays unset here, so the
+ * command can resolve it from config.yaml and then the system zone.
+ */
+export const rateSensorParams = rateParams.extend({ source: goalSourceName, timezone: ianaTimezone.optional() });
+export type RateSensorParams = z.output<typeof rateSensorParams>;
 
 export const rateKind = {
   id: "rate",

@@ -1,3 +1,14 @@
+/**
+ * The zone for local dates: the explicit flag, then config.yaml's `timezone`,
+ * then the system zone, then UTC. Callers validate the first two as IANA zones.
+ */
+export function resolveTimezone(explicit?: string, configured?: string): string {
+  if (explicit !== undefined) return explicit;
+  if (configured !== undefined) return configured;
+  const system = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return typeof system === "string" && system.length > 0 ? system : "UTC";
+}
+
 function dateFormatter(timeZone: string, withTime = false): Intl.DateTimeFormat {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone, calendar: "iso8601", numberingSystem: "latn",

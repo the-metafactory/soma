@@ -342,7 +342,9 @@ Pursuit requires an open VSA or open map root serving the goal with an update
 in the last 14 days (`pursuit_window` overrides this), or an enabled scheduled
 Reflex blueprint serving it. A map's descendants count toward its latest
 update; the goal's sensor blueprint never counts as pursuit. Reviews become
-overdue the day after `review_by`, using Europe/Zurich. Sensor existence checks
+overdue the day after `review_by`, dated in the zone from `--timezone`, then
+the `timezone` key in `<soma-home>/config.yaml`, then the system zone, then
+UTC. Sensor existence checks
 all blueprint IDs, including disabled ones. A missing review date or sensor
 regresses its check.
 
@@ -368,17 +370,54 @@ A goal's sensor reports its state on the run ledger (see [Run ledger](#run-ledge
 soma goal sense queue --goal G8 --source ranger-escalations --max 2 [--route escalate-hitl|provisioning]
 ```
 
-It opens `~/.config/ranger/state.sqlite` read-only and counts `escalations`
+With the `ranger-escalations` preset it opens `~/.config/ranger/state.sqlite`
+read-only and counts `escalations`
 whose `status` is `open` and whose `route` matches the flag (default:
 `escalate-hitl`). A count at or below the nonnegative integer `--max` is
 `on-track`; above it is `off-track`. An empty queue counts as zero. There is
 no time window or `at-risk` band. A missing or unreadable journal, including
 a missing `escalations` table, publishes `outcome: failed` with no state and
 exits 1. The sensor never creates, migrates or writes the journal. Unsupported
-sources, invalid routes and negative or noninteger maxima are refused during
-CLI parsing with exit 2, before any journal read. The path is fixed, with no
-path parameter. The run ledger carries the goal ID and state, never escalation
-titles or contents, using the same envelope shape as `feed` below.
+source names, invalid routes and negative or noninteger maxima are refused
+with exit 2, before any journal read. There is no path flag; the journal path
+moves only through config, below. The run ledger carries the goal ID and state,
+never escalation titles or contents, using the same envelope shape as `feed`
+below.
+
+`--source` on `queue` and `rate` also names a source declared under
+`goals.sources` in `<soma-home>/config.yaml`, so a principal without Ranger can
+measure a local queue without changing Soma:
+
+```yaml
+timezone: America/New_York        # optional IANA zone for local dates
+goals:
+  sources:
+    ranger-escalations:           # optional: move the preset's journal
+      type: ranger-escalations
+      path: ~/.config/ranger/state.sqlite
+    tickets:
+      type: sqlite
+      path: ~/data/tickets.sqlite
+      open_count: "SELECT COUNT(*) AS count FROM tickets WHERE state = 'open'"
+      closed_at: "SELECT resolved_at AS closed_at FROM tickets WHERE state = 'done'"
+    inbox:
+      type: json
+      path: /srv/queues/inbox.json
+```
+
+A `sqlite` source opens its file read-only and runs `open_count` (one row with
+a nonnegative integer `count` column) for `queue` and `closed_at` (rows with a
+`closed_at` ISO instant; null rows are skipped) for `rate`; a sensor whose query
+is not declared is refused with exit 2. A `json` source is an array of objects
+with a string `status`: `queue` counts `open` items, and `rate` counts `closed`
+items whose `closed_at` lies in the window. A `ranger-escalations` source reads
+a Ranger journal and is the only type that takes `--route`; the others refuse it
+with exit 2. Paths are absolute or start with `~/` (expanded against
+`--home-dir`); relative paths and `..` segments are invalid config, so a
+declaration never resolves inside a workspace. Names are lowercase letters,
+digits and hyphens. An unknown name is refused with exit 2 and is not echoed.
+A read failure, including a query that tries to write, publishes
+`outcome: failed` and exits 1 without quoting the file's contents.
 
 `soma goal sense rate` measures Ranger escalation closures:
 
@@ -386,12 +425,14 @@ titles or contents, using the same envelope shape as `feed` below.
 soma goal sense rate --goal G8 --source ranger-escalations --min 2 --window-workdays 3 [--timezone Europe/Zurich] [--route escalate-hitl|provisioning]
 ```
 
-It opens the same fixed journal read-only and counts rows whose `status` is
+The preset opens the same journal read-only and counts rows whose `status` is
 `closed`, whose `route` matches (default: `escalate-hitl`), and whose non-null
 `closed_at` instant lies between the window start and now, inclusive. The
 shared workday module starts the window at local midnight on the Nth most
-recent Monday–Friday date, including today when it is a weekday. The timezone
-defaults to `Europe/Zurich`; `--timezone` accepts an IANA zone. For example,
+recent Monday–Friday date, including today when it is a weekday. `--timezone`
+accepts an IANA zone; without it the command uses `timezone` from
+`<soma-home>/config.yaml`, then the system zone, then UTC. A rate sensor that a
+goal proposal schedules still passes `--timezone` explicitly. For example,
 on Wednesday, three workdays start on Monday at 00:00. Weekends inside the
 window count; holidays are ordinary weekdays. A weekend run anchors its
 window on the preceding Friday.

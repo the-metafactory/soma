@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { listGoalRecords } from "../../goal-records";
-import { localDate } from "./workdays";
+import { localDate, resolveTimezone } from "./workdays";
 import { publishRunFinished, type RunFinishedPublisher, type RunFinishedResult, type RunLedgerEnv } from "./run-ledger";
 import type { GoalRecord } from "../../goal-records";
 import type { GraphStore } from "../../graph/index";
@@ -20,6 +20,8 @@ export type GoalSweepGraphStore = Pick<GraphStore, "listOpenRoots" | "readSubtre
 export interface GoalSweepDeps {
   somaHome: string;
   activationsDir: string;
+  /** The IANA zone that dates a goal's review; unset means the system zone, then UTC. */
+  timezone?: string;
   goals?: readonly GoalRecord[];
   listVsas?: () => Promise<readonly GoalSweepVsa[]>;
   readBlueprints?: () => Promise<readonly GoalSweepBlueprint[]>;
@@ -183,7 +185,7 @@ export async function runGoalSweep(deps: GoalSweepDeps): Promise<GoalSweepResult
   if (goals.length === 0) return { exitCode: 0, checks };
 
   const started = now();
-  const today = localDate("Europe/Zurich", started);
+  const today = localDate(resolveTimezone(deps.timezone), started);
   const [vsas, blueprints, repos] = await Promise.allSettled([
     Promise.resolve().then(() => deps.listVsas?.() ?? readGoalSweepVsas(deps.somaHome)),
     Promise.resolve().then(() => deps.readBlueprints?.() ?? readGoalSweepBlueprints(deps.activationsDir)),

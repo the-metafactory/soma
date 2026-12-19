@@ -4,8 +4,10 @@ export { announceRefusal, runGoalAnnounce } from "./goal-announce";
 export type { GoalAnnounceDeps, GoalAnnounceOptions } from "./goal-announce";
 export { activeItemLimitPublicParams } from "./goal-kinds/active-item-limit";
 export type { ActiveItemLimitOptions } from "./goal-kinds/active-item-limit";
-export { queueParams } from "./goal-kinds/queue";
-export { rateParams } from "./goal-kinds/rate";
+export { queueSensorParams } from "./goal-kinds/queue";
+export { rateSensorParams } from "./goal-kinds/rate";
+export { resolveGoalSensorSource } from "./goal-sources";
+export type { GoalSensorSource } from "./goal-sources";
 export { listGoalKinds } from "./goal-kinds/registry";
 export { runGoalOutline } from "./goal-outline";
 export type { GoalOutlineDeps, GoalOutlineOptions } from "./goal-outline";
@@ -21,6 +23,7 @@ export { FEED_SENSOR_DEFAULTS, runFeedSensor } from "./goal-sense";
 export type { FeedSensorDeps, FeedSensorOptions } from "./goal-sense";
 export { runGoalSweep } from "./goal-sweep";
 export type { GoalSweepDeps } from "./goal-sweep";
+export { resolveTimezone } from "./workdays";
 export { publishRunFinished, RUN_KINDS, RUN_OUTCOMES } from "./run-ledger";
 export type {
   ExecutionRunState,
