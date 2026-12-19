@@ -1,3 +1,4 @@
+import { createReadStream } from "node:fs";
 import { mkdir, open, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, join, normalize, relative, isAbsolute, resolve } from "node:path";
@@ -328,29 +329,28 @@ export async function dropErrata(somaHome: string, id: string): Promise<void> {
   });
 }
 
-/**
- * "Rejected after passing" (ISC-9): a check passed the delivered output and the
- * principal rejected it anyway. Such an Errata closes only on a linked eval check.
- */
-export function isRejectedAfterPassing(record: Pick<ErrataRecord, "passedBy">): boolean {
-  return record.passedBy !== null;
-}
+/** "Rejected after passing" (ISC-9): a check passed the delivered output and the principal rejected it anyway. */
+export const isRejectedAfterPassing = (record: Pick<ErrataRecord, "passedBy">): boolean => record.passedBy !== null;
 
-export interface ErrataEvalLinkInput {
-  check: string;
-  rejectedFixture: string;
-  fixedFixture: string;
-  /** The directory the check runs in and relative fixtures resolve against. */
-  cwd: string;
-}
+/** `cwd` is where the check runs and relative fixtures resolve. */
+export type ErrataEvalLinkInput = Pick<ErrataEvalLink, "check" | "rejectedFixture" | "fixedFixture" | "cwd">;
 
+/** Streamed SHA-256 of a fixture's bytes, so a large artifact is never buffered whole. */
 async function fixtureDigest(path: string): Promise<string> {
-  let bytes: Buffer;
-  try { bytes = await readFile(path); }
-  catch (error) {
+  const hash = createHash("sha256");
+  try {
+    for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+  } catch (error) {
     throw new Error(`Cannot read Errata fixture: ${path}`, { cause: error });
   }
-  return createHash("sha256").update(bytes).digest("hex");
+  return hash.digest("hex");
+}
+
+/** Both fixtures' digests; equal bytes cannot tell a miss from its fix, whatever their paths. */
+async function distinctFixtureDigests(rejectedFixture: string, fixedFixture: string): Promise<[string, string]> {
+  const [rejected, fixed] = await Promise.all([fixtureDigest(rejectedFixture), fixtureDigest(fixedFixture)]);
+  if (rejected === fixed) throw new Error("Errata rejected and fixed fixtures must differ in content.");
+  return [rejected, fixed];
 }
 
 /** Link the eval check that defends an Errata's fix; a later link replaces it until the record closes. */
@@ -359,9 +359,8 @@ export async function linkErrataEval(somaHome: string, id: string, input: Errata
   if (!isAbsolute(input.cwd)) throw new Error("Errata eval cwd must be absolute.");
   const rejectedFixture = resolve(input.cwd, input.rejectedFixture);
   const fixedFixture = resolve(input.cwd, input.fixedFixture);
-  if (rejectedFixture === fixedFixture) throw new Error("Errata rejected and fixed fixtures must differ.");
-  // Fail at link time on a fixture the close could not read.
-  await Promise.all([fixtureDigest(rejectedFixture), fixtureDigest(fixedFixture)]);
+  // Fail at link time on a fixture the close could not read or tell apart.
+  await distinctFixtureDigests(rejectedFixture, fixedFixture);
   return withLedgerLock(somaHome, async () => {
     const record = foldEvents(await readEvents(somaHome)).find((record) => record.id === id);
     if (!record) throw new Error(`Unknown Errata id: ${id}`);
@@ -373,6 +372,8 @@ export async function linkErrataEval(somaHome: string, id: string, input: Errata
 }
 
 export interface ErrataCloseDeps {
+  /** The {@link errataCheckApproval} token: a ledger is data, so no stored command runs unapproved. */
+  approval?: string;
   runCommand?: (request: CommandRequest) => Promise<CommandOutcome>;
   /** Seconds each of the two check runs may take. */
   timeoutSec?: number;
@@ -386,6 +387,16 @@ export type ErrataCloseResult = { id: string; status: "closed"; verification?: E
 function sameLink(left: ErrataEvalLink | undefined, right: ErrataEvalLink | undefined): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
 }
+
+/** The approval token for one link: the first 16 hex digits of SHA-256 over what would run. */
+export function errataCheckApproval(link: Pick<ErrataEvalLink, "check" | "cwd" | "rejectedFixture" | "fixedFixture">): string {
+  const { check, cwd, rejectedFixture, fixedFixture } = link;
+  return createHash("sha256").update(JSON.stringify({ check, cwd, rejectedFixture, fixedFixture })).digest("hex").slice(0, 16);
+}
+
+const approvalRequired = (id: string, link: ErrataEvalLink) => new Error(`Errata ${id} closes by running its linked check:\n`
+  + `  check: ${link.check}\n  cwd: ${link.cwd}\n  rejected fixture: ${link.rejectedFixture}\n  fixed fixture: ${link.fixedFixture}\n`
+  + `Review it, then approve this exact check: soma errata close ${id} --approve ${errataCheckApproval(link)}`);
 
 async function runLinkedCheck(link: ErrataEvalLink, fixture: string, deps: ErrataCloseDeps): Promise<number> {
   const env: Record<string, string> = {};
@@ -401,11 +412,8 @@ async function runLinkedCheck(link: ErrataEvalLink, fixture: string, deps: Errat
 }
 
 /**
- * Close an Errata. A "rejected after passing" Errata (ISC-9) closes only when its
- * linked check fails on the rejected fixture and passes on the fixed one; the
- * close records a digest of what ran. Any other Errata closes directly, and runs
- * its check the same way when one is linked. The checks run outside the ledger
- * lock; the close is refused if the link changed meanwhile.
+ * ISC-9: an Errata rejected after passing closes only when its approved linked check fails on
+ * the rejected fixture and passes on the fixed one (docs/errata.md); checks run outside the lock.
  */
 export async function closeErrata(somaHome: string, id: string, deps: ErrataCloseDeps = {}): Promise<ErrataCloseResult> {
   const record = (await readErrata(somaHome, { all: true })).find((record) => record.id === id);
@@ -418,7 +426,8 @@ export async function closeErrata(somaHome: string, id: string, deps: ErrataClos
   }
   let verification: ErrataCloseVerification | undefined;
   if (link !== undefined) {
-    const [rejectedHash, fixedHash] = await Promise.all([fixtureDigest(link.rejectedFixture), fixtureDigest(link.fixedFixture)]);
+    if (deps.approval !== errataCheckApproval(link)) throw approvalRequired(id, link);
+    const [rejectedHash, fixedHash] = await distinctFixtureDigests(link.rejectedFixture, link.fixedFixture);
     const rejectedExitCode = await runLinkedCheck(link, link.rejectedFixture, deps);
     if (rejectedExitCode === 0) throw new Error(`Errata ${id} stays open: the linked check passed on the rejected fixture, so it does not catch the miss.`);
     const fixedExitCode = await runLinkedCheck(link, link.fixedFixture, deps);
@@ -647,7 +656,9 @@ function snapshotClusters(events: readonly ErrataEvent[], now: () => Date) {
     assignments.push(assignment);
     return assignment;
   };
-  const pending = ledger.records.filter((record) => record.status === "active" && record.clusterId === undefined)
+  // A closed Errata still clusters, so the landed fix measurement counts its complaint;
+  // it never makes its cluster ripe, which reads active members only.
+  const pending = ledger.records.filter((record) => record.status !== "dropped" && record.clusterId === undefined)
     .sort((a, b) => errataNumber(a.id) - errataNumber(b.id));
   const unlinked: ErrataRecord[] = [];
   for (const record of pending) {

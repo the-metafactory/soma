@@ -17,7 +17,7 @@ soma errata list --all --json
 soma errata drop E2
 soma errata triage
 soma errata link-eval E1 --check '<command>' --rejected-fixture <path> --fixed-fixture <path>
-soma errata close E1
+soma errata close E1 --approve <token>
 ```
 
 ### Closing an Errata against an eval check
@@ -40,11 +40,23 @@ exit codes. A fixture that changes while the check runs, or a link that changes
 before the close is written, refuses the close. The checks run outside the
 ledger lock.
 
+A linked check runs only with the principal's approval of that exact check.
+The ledger is data, and a Soma home passed with `--soma-home` may come from
+elsewhere, so `close` without `--approve` prints the stored check, its
+directory and both fixtures, plus a 16-hex-digit token over them, and runs
+nothing. `link-eval` prints the same token for the check the principal just
+wrote. A token approves one link only: a replaced link needs a new token. The
+check runs with the principal's environment.
+
 An Errata with `passedBy: null` closes without a check, and runs its check the
-same way when one is linked. A closed Errata no longer counts toward a cluster's
-ripeness or proposals, and still counts as a complaint in the landed fix
-measurement. A dropped Errata does not close. The check is a command from the
-principal's own ledger and runs with the principal's environment.
+same way when one is linked. A dropped Errata does not close. A closed Errata
+still joins a cluster at triage, so the landed fix measurement counts its
+complaint, but it never makes a cluster ripe or feeds a proposal.
+
+The `eval-linked` and `closed` events are newer than the rest of the ledger: a
+Soma release from before slice S7 fails to read a ledger that holds either
+event. Downgrading after closing or linking an Errata means upgrading again
+before the ledger can be read.
 
 `linkErrataCandidate({ candidate, readTranscript, readRuns, readCloseReceipts })`
 is read-only. The transcript reader defaults to a local JSONL file; the run

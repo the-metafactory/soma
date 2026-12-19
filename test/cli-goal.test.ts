@@ -239,10 +239,7 @@ test.each([
   const result = f.invoke("add", "--wording", PRIVATE_WORDING, ...args);
   expect(result.code).toBe(2);
   expect(result.out).toBe("");
-  expect(result.err).toContain(`Missing ${label} (${flag})`);
-  for (const other of ["Sensor (", "Mechanism (", "First move ("].filter((name) => !name.startsWith(label))) {
-    expect(result.err).not.toContain(`Missing ${other}`);
-  }
+  expect(result.err).toContain(`soma goal add: Missing ${label} (${flag}). Usage:`);
   for (const secret of [PRIVATE_WORDING, PRIVATE_MECHANISM, PRIVATE_FIRST_MOVE]) expect(result.err).not.toContain(secret);
   expect(await readdir(f.goalsDir)).toEqual([]);
 });
@@ -251,7 +248,7 @@ test("add with only --wording exits 2 naming all three missing fields", async ()
   const f = await fixture();
   const result = f.invoke("add", "--wording", PRIVATE_WORDING);
   expect(result.code).toBe(2);
-  expect(result.err).toContain("Missing Sensor (--sensor), Mechanism (--mechanism), First move (--first-move)");
+  expect(result.err).toContain("soma goal add: Missing Sensor (--sensor), Mechanism (--mechanism), First move (--first-move). Usage:");
   expect(await readdir(f.goalsDir)).toEqual([]);
 });
 

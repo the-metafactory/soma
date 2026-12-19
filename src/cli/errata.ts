@@ -1,6 +1,6 @@
 import { defaultSomaHome, invocationCwd } from "../core/index";
 import {
-  closeErrata, dropErrata, linkErrataEval, readErrata, readErrataLanded, runErrataTriage,
+  closeErrata, dropErrata, errataCheckApproval, linkErrataEval, readErrata, readErrataLanded, runErrataTriage,
   type ErrataCloseDeps, type ErrataLandedResult, type ErrataTriageDeps,
 } from "../flows/errata/index";
 import { readOption } from "./parse-utils";
@@ -14,7 +14,7 @@ export interface ParsedErrataArgs {
   id?: string;
   options: {
     somaHome?: string; homeDir?: string; session?: string; all?: boolean; json?: boolean;
-    check?: string; rejectedFixture?: string; fixedFixture?: string;
+    check?: string; rejectedFixture?: string; fixedFixture?: string; approve?: string;
   };
 }
 
@@ -27,8 +27,9 @@ export const ERRATA_COMMAND_HELP = {
     landed: "Usage: soma errata landed <proposal-ref>|--all [--json] [--soma-home <path>] [--home-dir <path>]",
     "link-eval": "Usage: soma errata link-eval E<n> --check <command> --rejected-fixture <path> --fixed-fixture <path> [--soma-home <path>] [--home-dir <path>]"
       + " (the check runs in the current directory with SOMA_ERRATA_FIXTURE set to a fixture's path)",
-    close: "Usage: soma errata close E<n> [--soma-home <path>] [--home-dir <path>]"
-      + " (an Errata rejected after passing closes only when its linked check fails on the rejected fixture and passes on the fixed one)",
+    close: "Usage: soma errata close E<n> [--approve <token>] [--soma-home <path>] [--home-dir <path>]"
+      + " (an Errata rejected after passing closes only when its linked check fails on the rejected fixture and passes on the fixed one;"
+      + " a linked check runs only with the approval token for that exact check)",
   } satisfies Record<ErrataAction, string>,
 };
 
@@ -56,6 +57,9 @@ export function parseErrataArgs(args: string[]): ParsedErrataArgs {
       const key = LINK_EVAL_OPTIONS[arg as keyof typeof LINK_EVAL_OPTIONS];
       if (options[key] !== undefined) throw new Error(`${arg} may only be supplied once.\n${ERRATA_COMMAND_HELP.subcommands[action]}`);
       options[key] = readOption(rest, index, arg);
+      index++;
+    } else if (action === "close" && arg === "--approve" && options.approve === undefined) {
+      options.approve = readOption(rest, index, arg);
       index++;
     } else if ((action === "list" || action === "landed") && arg === "--all") options.all = true;
     else if ((action === "list" || action === "landed") && arg === "--json") options.json = true;
@@ -111,11 +115,13 @@ export async function runErrataCli(
       throw new Error(ERRATA_COMMAND_HELP.subcommands["link-eval"]);
     }
     const link = await linkErrataEval(somaHome, parsed.id, { check, rejectedFixture, fixedFixture, cwd: invocationCwd() });
-    return `Linked ${parsed.id}: rejected=${link.rejectedFixture} fixed=${link.fixedFixture}.`;
+    // The principal just wrote this check, so its approval token is theirs to use.
+    return `Linked ${parsed.id}: rejected=${link.rejectedFixture} fixed=${link.fixedFixture}.\n`
+      + `Close with: soma errata close ${parsed.id} --approve ${errataCheckApproval(link)}`;
   }
   if (parsed.action === "close") {
     if (parsed.id === undefined) throw new Error(ERRATA_COMMAND_HELP.subcommands.close);
-    const result = await closeErrata(somaHome, parsed.id, deps.close);
+    const result = await closeErrata(somaHome, parsed.id, { ...deps.close, ...(parsed.options.approve === undefined ? {} : { approval: parsed.options.approve }) });
     if (result.status === "already-closed") return `${parsed.id} was already closed.`;
     if (result.verification === undefined) return `Closed ${parsed.id}.`;
     const { digest, rejectedExitCode, fixedExitCode } = result.verification;

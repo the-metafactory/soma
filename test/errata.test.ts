@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, link as hardLink, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { appendErrata, closeErrata, errataLedgerPath, linkErrataEval, readErrata } from "../src/flows/errata/errata";
+import { appendErrata, closeErrata, clusterErrata, errataCheckApproval, errataLedgerPath, linkErrataEval, readErrata, readErrataClusters } from "../src/flows/errata/errata";
+import type { ErrataEvalLink } from "../src/flows/errata/types";
 import type { ErrataInput } from "../src/flows/errata/types";
 
 // ISC-9: an Errata "rejected after passing" closes only on a linked eval check
@@ -34,6 +35,9 @@ async function fixture() {
   return { root, somaHome, rejected, fixed, passed, unlinked };
 }
 
+/** The principal's approval of exactly this link. */
+const approve = (link: ErrataEvalLink) => ({ approval: errataCheckApproval(link) });
+
 async function cli(args: string[], cwd: string) {
   const child = Bun.spawn([process.execPath, CLI, ...args], { cwd, stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, exit] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
@@ -50,7 +54,7 @@ test("close runs the linked check on both fixtures and records a verification di
   const f = await fixture();
   const link = await linkErrataEval(f.somaHome, f.passed.id, { check: CHECK, rejectedFixture: "rejected.txt", fixedFixture: "fixed.txt", cwd: f.root });
   expect(link).toMatchObject({ check: CHECK, cwd: f.root, rejectedFixture: f.rejected, fixedFixture: f.fixed });
-  const result = await closeErrata(f.somaHome, f.passed.id);
+  const result = await closeErrata(f.somaHome, f.passed.id, approve(link));
   expect(result.status).toBe("closed");
   if (result.status !== "closed") return;
   expect(result.verification?.digest).toMatch(/^[a-f0-9]{64}$/);
@@ -58,31 +62,32 @@ test("close runs the linked check on both fixtures and records a verification di
   const record = (await readErrata(f.somaHome)).find((entry) => entry.id === f.passed.id);
   expect(record).toMatchObject({ status: "closed", evalLink: { check: CHECK }, verification: result.verification });
   expect(typeof record?.closedAt).toBe("string");
-  expect(await closeErrata(f.somaHome, f.passed.id)).toEqual({ id: f.passed.id, status: "already-closed" });
+  expect(await closeErrata(f.somaHome, f.passed.id, approve(link))).toEqual({ id: f.passed.id, status: "already-closed" });
 });
 
 test("close stays open when the check passes on the rejected fixture or fails on the fixed one", async () => {
   const f = await fixture();
-  await linkErrataEval(f.somaHome, f.passed.id, { check: "true", rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root });
-  await expect(closeErrata(f.somaHome, f.passed.id)).rejects.toThrow("passed on the rejected fixture");
-  await linkErrataEval(f.somaHome, f.passed.id, { check: "false", rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root });
-  await expect(closeErrata(f.somaHome, f.passed.id)).rejects.toThrow("failed on the fixed fixture");
+  const passes = await linkErrataEval(f.somaHome, f.passed.id, { check: "true", rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root });
+  await expect(closeErrata(f.somaHome, f.passed.id, approve(passes))).rejects.toThrow("passed on the rejected fixture");
+  const fails = await linkErrataEval(f.somaHome, f.passed.id, { check: "false", rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root });
+  await expect(closeErrata(f.somaHome, f.passed.id, approve(fails))).rejects.toThrow("failed on the fixed fixture");
   const ledger = await readFile(errataLedgerPath(f.somaHome), "utf8");
   expect(ledger).not.toContain("\"kind\":\"closed\"");
 });
 
 test("a timed-out check neither fails nor passes: the close is refused", async () => {
   const f = await fixture();
-  await linkErrataEval(f.somaHome, f.passed.id, { check: CHECK, rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root });
+  const link = await linkErrataEval(f.somaHome, f.passed.id, { check: CHECK, rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root });
   const timedOut = async () => ({ exitCode: null, stdout: "", stderr: "", timedOut: true });
-  await expect(closeErrata(f.somaHome, f.passed.id, { runCommand: timedOut })).rejects.toThrow("did not finish");
+  await expect(closeErrata(f.somaHome, f.passed.id, { ...approve(link), runCommand: timedOut })).rejects.toThrow("did not finish");
 });
 
 test("the check sees each fixture through SOMA_ERRATA_FIXTURE in the linked cwd", async () => {
   const f = await fixture();
-  await linkErrataEval(f.somaHome, f.passed.id, { check: CHECK, rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root });
+  const link = await linkErrataEval(f.somaHome, f.passed.id, { check: CHECK, rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root });
   const seen: { cwd?: string; fixture?: string; shell?: string }[] = [];
   const result = await closeErrata(f.somaHome, f.passed.id, {
+    ...approve(link),
     runCommand: async (request) => {
       seen.push({ cwd: request.cwd, fixture: request.env?.SOMA_ERRATA_FIXTURE, shell: request.shell });
       return { exitCode: request.env?.SOMA_ERRATA_FIXTURE === f.fixed ? 0 : 3, stdout: "", stderr: "", timedOut: false };
@@ -101,11 +106,51 @@ test("link-eval refuses unreadable or identical fixtures, unknown ids and closed
   const f = await fixture();
   const base = { check: CHECK, rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root };
   await expect(linkErrataEval(f.somaHome, f.passed.id, { ...base, fixedFixture: "missing.txt" })).rejects.toThrow("Cannot read Errata fixture");
-  await expect(linkErrataEval(f.somaHome, f.passed.id, { ...base, fixedFixture: f.rejected })).rejects.toThrow("must differ");
+  await expect(linkErrataEval(f.somaHome, f.passed.id, { ...base, fixedFixture: f.rejected })).rejects.toThrow("must differ in content");
+  const sameBytes = join(f.root, "same-bytes.txt");
+  await writeFile(sameBytes, "broken output\n");
+  await expect(linkErrataEval(f.somaHome, f.passed.id, { ...base, fixedFixture: sameBytes })).rejects.toThrow("must differ in content");
+  const linked = join(f.root, "hard-link.txt");
+  await hardLink(f.rejected, linked);
+  await expect(linkErrataEval(f.somaHome, f.passed.id, { ...base, fixedFixture: linked })).rejects.toThrow("must differ in content");
   await expect(linkErrataEval(f.somaHome, f.passed.id, { ...base, check: " " })).rejects.toThrow("non-empty command");
   await expect(linkErrataEval(f.somaHome, "E99", base)).rejects.toThrow("Unknown Errata id");
   await closeErrata(f.somaHome, f.unlinked.id);
   await expect(linkErrataEval(f.somaHome, f.unlinked.id, base)).rejects.toThrow("is closed");
+});
+
+test("a linked check never runs without the principal's approval token for that exact link", async () => {
+  const f = await fixture();
+  const ran: string[] = [];
+  const runCommand = async (request: { shell?: string }) => {
+    ran.push(request.shell ?? "");
+    return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
+  };
+  const first = await linkErrataEval(f.somaHome, f.passed.id, { check: CHECK, rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root });
+  const refused = closeErrata(f.somaHome, f.passed.id, { runCommand });
+  await expect(refused).rejects.toThrow(`check: ${CHECK}`);
+  await expect(closeErrata(f.somaHome, f.passed.id, { runCommand })).rejects.toThrow(`--approve ${errataCheckApproval(first)}`);
+  // A token for an earlier link does not approve the one that replaced it.
+  await linkErrataEval(f.somaHome, f.passed.id, { check: "touch pwned", rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root });
+  await expect(closeErrata(f.somaHome, f.passed.id, { ...approve(first), runCommand })).rejects.toThrow("touch pwned");
+  expect(ran).toEqual([]);
+});
+
+test("an Errata closed before triage still clusters, so the landed measurement counts its complaint", async () => {
+  const f = await fixture();
+  await closeErrata(f.somaHome, f.unlinked.id);
+  const link = await linkErrataEval(f.somaHome, f.passed.id, { check: CHECK, rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root });
+  await closeErrata(f.somaHome, f.passed.id, approve(link));
+  const result = await clusterErrata({
+    somaHome: f.somaHome,
+    classifyTheme: async () => ({ theme: "Missed constraint", reason: "r", backendVersion: "1" }),
+    recordJudgment: async () => true,
+  });
+  expect(result.clustered).toBe(2);
+  const records = await readErrata(f.somaHome);
+  expect(records.every((record) => record.status === "closed" && record.clusterId !== undefined)).toBe(true);
+  // A cluster of closed members only is not reported as open or ripe.
+  expect(await readErrataClusters(f.somaHome)).toEqual([]);
 });
 
 test("a closed or eval-linked event with an invalid shape fails the ledger read", async () => {
@@ -126,7 +171,13 @@ test("soma errata link-eval and close work end to end from the CLI", async () =>
   const linked = await cli(["errata", "link-eval", f.passed.id, "--check", CHECK, "--rejected-fixture", "rejected.txt", "--fixed-fixture", "fixed.txt", ...home], f.root);
   expect(linked).toMatchObject({ exit: 0, stderr: "" });
   expect(linked.stdout).toContain(`Linked ${f.passed.id}`);
-  const closed = await cli(["errata", "close", f.passed.id, ...home], f.root);
+  const token = /--approve ([a-f0-9]{16})\n$/.exec(linked.stdout)?.[1];
+  expect(token).toBeDefined();
+  const unapproved = await cli(["errata", "close", f.passed.id, ...home], f.root);
+  expect(unapproved.exit).not.toBe(0);
+  expect(unapproved.stderr).toContain(`check: ${CHECK}`);
+  expect(unapproved.stderr).toContain(`--approve ${token}`);
+  const closed = await cli(["errata", "close", f.passed.id, "--approve", token ?? "", ...home], f.root);
   expect(closed).toMatchObject({ exit: 0, stderr: "" });
   expect(closed.stdout).toMatch(/^Closed E1: check failed on the rejected fixture \(exit 1\) and passed on the fixed fixture \(exit 0\); digest [a-f0-9]{64}\.\n$/);
   const list = await cli(["errata", "list", ...home], f.root);
