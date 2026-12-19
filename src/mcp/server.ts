@@ -1,5 +1,4 @@
 import { once } from "node:events";
-import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import { SOMA_VERSION } from "../core/index";
 import { MCP_RESPONSE_BYTE_BUDGET, McpToolError } from "./scope";
@@ -71,7 +70,7 @@ function unknownArgument(tool: McpToolDefinition, args: Record<string, unknown>)
 async function callTool(session: McpSession, params: Record<string, unknown>): Promise<Reply> {
   const requested = params.name;
   if (typeof requested !== "string") return failure(JSON_RPC_ERRORS.invalidParams, "tools/call needs a tool name.");
-  const name = MCP_TOOL_ALIASES[requested] ?? requested;
+  const name = Object.hasOwn(MCP_TOOL_ALIASES, requested) ? MCP_TOOL_ALIASES[requested] : requested;
   const args = params.arguments ?? {};
   if (!isRecord(args)) return failure(JSON_RPC_ERRORS.invalidParams, "tools/call arguments must be an object.");
   if (isDeferredTool(name)) {
@@ -147,13 +146,44 @@ export async function handleMcpLine(session: McpSession, line: string): Promise<
   return encode(validId, await dispatch(session, method, params));
 }
 
+/**
+ * Split `input` at newlines. A line past the request limit yields `undefined`
+ * and is dropped through its newline as it streams, so it is never buffered whole.
+ */
+export async function* boundedLines(input: AsyncIterable<Buffer | string>): AsyncGenerator<string | undefined> {
+  let pending: Buffer[] = [];
+  let size = 0;
+  let oversized = false;
+  for await (const chunk of input) {
+    let rest = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+    for (let newline = rest.indexOf(10); newline !== -1; newline = rest.indexOf(10)) {
+      const part = rest.subarray(0, newline);
+      rest = rest.subarray(newline + 1);
+      yield oversized || size + part.length > MCP_REQUEST_BYTE_LIMIT ? undefined : Buffer.concat([...pending, part]).toString("utf8");
+      pending = [];
+      size = 0;
+      oversized = false;
+    }
+    if (oversized) continue;
+    if (size + rest.length > MCP_REQUEST_BYTE_LIMIT) {
+      oversized = true;
+      pending = [];
+      size = 0;
+    } else {
+      pending.push(rest);
+      size += rest.length;
+    }
+  }
+  if (oversized) yield undefined;
+  else if (size > 0) yield Buffer.concat(pending).toString("utf8");
+}
+
 /** Serve one client over newline-delimited JSON-RPC until `input` ends. Logs nothing. */
 export async function serveMcp(options: McpToolContext & { input: Readable; output: Writable }): Promise<void> {
   const session = createMcpSession({ somaHome: options.somaHome, substrate: options.substrate });
-  const lines = createInterface({ input: options.input, crlfDelay: Number.POSITIVE_INFINITY });
-  for await (const line of lines) {
-    if (line.trim() === "") continue;
-    const reply = await handleMcpLine(session, line);
+  for await (const line of boundedLines(options.input as AsyncIterable<Buffer | string>)) {
+    if (line?.trim() === "") continue;
+    const reply = line === undefined ? encode(null, failure(JSON_RPC_ERRORS.invalidRequest, "Request too large.")) : await handleMcpLine(session, line);
     if (reply !== undefined && !options.output.write(`${reply}\n`)) await once(options.output, "drain");
   }
 }

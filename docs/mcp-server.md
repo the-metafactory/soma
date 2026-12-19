@@ -150,10 +150,13 @@ What the first slice enforces:
 - **Session and principal.** The server is bound at start to one Soma home,
   whose owner is the principal, and to one substrate. A session answers
   `tools/list` and `tools/call` only after its `initialize`.
-- **Budgets.** A request line over 256 KiB is refused. One page of a body or
-  list fills at most 12 KiB of JSON; a tool result over 16 KiB is refused
-  rather than truncated. Bodies and long lists page with `cursor`, and every
-  list takes a bounded `limit`.
+- **Budgets.** A request line over 256 KiB is refused while it streams, so it
+  is never buffered whole. One page of a body or list fills at most 12 KiB on
+  the wire; a tool result over 16 KiB is refused rather than truncated. Bodies,
+  the skill registry and VSA criteria page with `cursor`, and every list takes
+  a bounded `limit`. When the page budget cuts a search, recall or route
+  result, its `omitted` field counts the matches left out. Skill discovery
+  reads only the first 8 KiB of each `SKILL.md`, enough for its frontmatter.
 - **Scope.** `soma_memory_read` reads `memory/` (except `memory/STATE` and
   `memory/SECURITY`), `profile/` and `identity/`, by a home-relative path or a
   durable note ID. `soma_skill_load` reads only inside the selected skill's

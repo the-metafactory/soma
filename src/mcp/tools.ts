@@ -1,5 +1,4 @@
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { relative, sep } from "node:path";
 import { classifyAlgorithmPrompt, classifyPlaybookCard } from "../algorithm/algorithm-classifier";
 import { isEnoent } from "../core/index";
@@ -7,7 +6,7 @@ import type { EvidenceKind, SubstrateId } from "../core/types";
 import { loadSomaProfile } from "../home/index";
 import { memoryNotePath, recallMemory, searchSomaMemory, WRITABLE_NOTE_TYPES } from "../memory/index";
 import { getActiveVsa, getCriteria, getGoal, readVsa, verificationGateViolation } from "../vsa/index";
-import { clip, McpToolError, pageList, pageText, readCursor, readLimit, resolveScopedFile, type ScopePredicate } from "./scope";
+import { clip, McpToolError, pageList, readCursor, readLimit, readScopedTextPage, type ScopePredicate } from "./scope";
 import { loadSkillFile, readSkillIndex, routeSkills } from "./skills";
 
 /** The read-only default manifest (docs/mcp-server.md, Schema Budget). */
@@ -84,6 +83,12 @@ function readString(args: ToolArgs, key: string, required: boolean): string | un
   return value;
 }
 
+/** The leading items that fit one page, and how many of the first `limit` the byte budget left out. */
+function boundedList<T>(items: readonly T[], limit = items.length): { items: T[]; omitted: number } {
+  const page = pageList(items, 0, limit).items;
+  return { items: page, omitted: Math.min(limit, items.length) - page.length };
+}
+
 function homeRelative(somaHome: string, path: string): string {
   return relative(somaHome, path).split(sep).join("/");
 }
@@ -151,7 +156,8 @@ export const MCP_READ_TOOLS: readonly McpToolDefinition[] = [
     run: async (context, args) => {
       const task = readString(args, "task", true);
       const limit = readLimit(args.limit, 5, 20);
-      return { matches: pageList(routeSkills(await readSkillIndex(context.somaHome), task), 0, limit).items };
+      const { items, omitted } = boundedList(routeSkills(await readSkillIndex(context.somaHome), task), limit);
+      return { matches: items, omitted };
     },
   },
   {
@@ -276,7 +282,8 @@ export const MCP_READ_TOOLS: readonly McpToolDefinition[] = [
         banner: clip(match.banner, 400),
         excerpt: clip(match.note.body.trim(), 500),
       }));
-      return { notes: pageList(notes, 0, notes.length).items, unresolvedLinks: result.unresolvedLinks.length, unreadable: result.unreadable.length };
+      const { items, omitted } = boundedList(notes);
+      return { notes: items, omitted, unresolvedLinks: result.unresolvedLinks.length, unreadable: result.unreadable.length };
     },
   },
   {
@@ -302,7 +309,8 @@ export const MCP_READ_TOOLS: readonly McpToolDefinition[] = [
         sourceClass: match.sourceClass,
         snippet: clip(match.snippet, 240),
       }));
-      return { matches: pageList(matches, 0, matches.length).items };
+      const { items, omitted } = boundedList(matches);
+      return { matches: items, omitted };
     },
   },
   {
@@ -322,9 +330,7 @@ export const MCP_READ_TOOLS: readonly McpToolDefinition[] = [
       const requested = readString(args, "path", false);
       if ((id === undefined) === (requested === undefined)) throw new McpToolError("Give exactly one of id or path.");
       const relativePath = id === undefined ? (requested ?? "") : noteFileForId(context.somaHome, id);
-      const content = await readFile(await resolveScopedFile(context.somaHome, relativePath, memoryReadScope), "utf8");
-      if (content.includes("\0")) throw new McpToolError(`Not a text file: ${clip(relativePath, 200)}`);
-      return { path: relativePath, totalChars: content.length, ...pageText(content, readCursor(args.cursor)) };
+      return { path: relativePath, ...(await readScopedTextPage(context.somaHome, relativePath, memoryReadScope, readCursor(args.cursor))) };
     },
   },
 ];

@@ -1,4 +1,4 @@
-import { realpath, stat } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { isEnoent, isInsidePath } from "../core/index";
 
@@ -71,8 +71,9 @@ export function readLimit(value: unknown, fallback: number, max: number): number
   return value;
 }
 
-function jsonBytes(value: unknown): number {
-  return Buffer.byteLength(JSON.stringify(value));
+/** Bytes `value` costs on the wire: the payload is JSON inside the reply's JSON `text` field. */
+function wireBytes(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(JSON.stringify(value)));
 }
 
 /** One page of `items` from `start`, capped by `limit` and by the page byte budget. */
@@ -81,7 +82,7 @@ export function pageList<T>(items: readonly T[], start: number, limit: number): 
   const page: T[] = [];
   let bytes = 0;
   for (const item of items.slice(start, start + limit)) {
-    const size = jsonBytes(item);
+    const size = wireBytes(item);
     if (page.length > 0 && bytes + size > MCP_PAGE_BYTE_BUDGET) break;
     page.push(item);
     bytes += size;
@@ -90,14 +91,26 @@ export function pageList<T>(items: readonly T[], start: number, limit: number): 
   return next < items.length ? { items: page, nextCursor: String(next) } : { items: page };
 }
 
-/** One page of `text` from character `start`, sized so its JSON form fits the page byte budget. */
+/** One page of `text` from character `start`, sized so its wire form fits the page byte budget. */
 export function pageText(text: string, start: number): { text: string; nextCursor?: string } {
   if (start > text.length) throw new McpToolError("cursor is past the end of the text.");
   let end = Math.min(text.length, start + MCP_PAGE_BYTE_BUDGET);
-  for (let over = jsonBytes(text.slice(start, end)) - MCP_PAGE_BYTE_BUDGET; over > 0; over = jsonBytes(text.slice(start, end)) - MCP_PAGE_BYTE_BUDGET) {
-    end -= Math.max(1, Math.ceil(over / 6));
+  for (let over = wireBytes(text.slice(start, end)) - MCP_PAGE_BYTE_BUDGET; over > 0; over = wireBytes(text.slice(start, end)) - MCP_PAGE_BYTE_BUDGET) {
+    end -= Math.max(1, Math.ceil(over / 12));
   }
   if (end < text.length && end > start && /[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end -= 1;
   const page = text.slice(start, end);
   return end < text.length ? { text: page, nextCursor: String(end) } : { text: page };
+}
+
+/** One page of a scoped text file; a file holding a NUL byte is refused as binary. */
+export async function readScopedTextPage(
+  root: string,
+  requested: string,
+  allowed: ScopePredicate,
+  start: number,
+): Promise<{ totalChars: number; text: string; nextCursor?: string }> {
+  const content = await readFile(await resolveScopedFile(root, requested, allowed), "utf8");
+  if (content.includes("\0")) throw new McpToolError(`Not a text file: ${clip(requested, 200)}`);
+  return { totalChars: content.length, ...pageText(content, start) };
 }
