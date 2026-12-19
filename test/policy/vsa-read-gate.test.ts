@@ -135,6 +135,7 @@ describe("the core gate", () => {
     ["a read after another command", "ls; cat VSA.md"],
     ["a sed script that names VSA.md", "sed -n '/VSA.md/p' src/app.ts"],
     ["an in-place sed edit", "sed -i '' 's/a/b/' VSA.md"],
+    ["a comment that names VSA.md", "cat /dev/null # VSA.md"],
   ])("%s earns no receipt", async (_label, command) => {
     const { repo, somaHome } = workspace({ vsa: true });
     const base = { somaHome, sessionId: "s", cwd: repo };

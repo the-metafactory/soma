@@ -126,7 +126,11 @@ export async function findGoverningVsa(cwd: string): Promise<string | undefined>
  */
 async function shellCommandReads(command: string, cwd: string, vsaPath: string): Promise<boolean> {
   const firstCommand = command.split(/[;&|\n]/)[0] ?? "";
-  const words = firstCommand.trim().split(/\s+/).map((word) => word.replace(/^['"]|['"]$/g, ""));
+  const rawWords = firstCommand.trim().split(/\s+/);
+  // A word starting with `#` opens a comment; the shell runs nothing after it.
+  const commentAt = rawWords.findIndex((word) => word.startsWith("#"));
+  const codeWords = commentAt === -1 ? rawWords : rawWords.slice(0, commentAt);
+  const words = codeWords.map((word) => word.replace(/^['"]|['"]$/g, ""));
   const [verb = "", ...args] = words;
   const program = verb.split("/").pop() ?? "";
   if (!isOneOf(SHELL_READERS, program)) return false;
