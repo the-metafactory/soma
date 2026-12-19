@@ -140,9 +140,11 @@ test("relinking the same check and paths needs a new token", async () => {
   const f = await fixture();
   const base = { check: CHECK, rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root };
   const first = await linkErrataEval(f.somaHome, f.passed.id, base);
-  // Back to back, possibly in the same millisecond: the per-link id still separates the tokens.
   const second = await linkErrataEval(f.somaHome, f.passed.id, base);
-  expect(errataCheckApproval(f.somaHome, f.passed.id, second)).not.toBe(errataCheckApproval(f.somaHome, f.passed.id, first));
+  expect(second.linkId).not.toBe(first.linkId);
+  // Same fields and the same timestamp: only the link id tells the two links apart.
+  const sameInstant = { ...second, linkedAt: first.linkedAt };
+  expect(errataCheckApproval(f.somaHome, f.passed.id, sameInstant)).not.toBe(errataCheckApproval(f.somaHome, f.passed.id, first));
   await expect(closeErrata(f.somaHome, f.passed.id, approve(f, first))).rejects.toThrow("closes by running its linked check");
 });
 
@@ -171,6 +173,14 @@ test("a literal backslash in the check cannot pass for an escaped newline", asyn
   const shownNewline = await closeErrata(f.somaHome, f.passed.id).then(() => "", (caught: unknown) => (caught as Error).message);
   expect(shownLiteral).toContain("check: true # safe\\u{5c}u{a}touch x");
   expect(shownNewline).toContain("check: true # safe\\u{a}touch x");
+});
+
+test("a byte order mark or other format character before a comment marker is shown escaped", async () => {
+  const f = await fixture();
+  await linkErrataEval(f.somaHome, f.passed.id, { check: "true \ufeff# x; touch y\u2028z\u2060", rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root });
+  const message = await closeErrata(f.somaHome, f.passed.id).then(() => "", (caught: unknown) => (caught as Error).message);
+  expect(message).toContain("check: true \\u{feff}# x; touch y\\u{2028}z\\u{2060}");
+  for (const hidden of ["\ufeff", "\u2028", "\u2060"]) expect(message).not.toContain(hidden);
 });
 
 test("an Errata closed before triage still clusters, so the landed measurement counts its complaint", async () => {
