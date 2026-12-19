@@ -272,10 +272,11 @@ test("defaultApprovedNoteId stays within the 64-character id cap", () => {
 });
 
 test("defaultApprovedNoteId never returns the id it was given", () => {
-  const capped = `${"c".repeat(55)}-approved`;
-  expect(capped.length).toBe(64);
-  const id = defaultApprovedNoteId(capped);
-  expect(id).not.toBe(capped);
-  expect(id.length).toBeLessThanOrEqual(64);
-  expect(id.endsWith("-approved")).toBe(true);
+  for (let length = 1; length <= 55; length++) {
+    const approved = `${"c".repeat(length)}-approved`;
+    const id = defaultApprovedNoteId(approved);
+    expect(id).not.toBe(approved);
+    expect(id.length).toBeLessThanOrEqual(64);
+    expect(id).not.toContain("--");
+  }
 });
