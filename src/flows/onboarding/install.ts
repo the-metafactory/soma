@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import { installSubstrateHomeProjection, type ClaudeCodeInstallOptions, pruneLegacyVsaSkill, installBundledSkillsIntoHome, installVsaSkillProjection, isUnderOrEqual, reconcileOwnedDir, isGuardedRuntimeSubstrate, prepareRuntimeSource, type RuntimeArtifactTarget, stageRuntimeArtifacts, SomaInstallExecution, type ImplementedUninstallSpec, type LifecycleProjectionSpec, type SubstrateInstallSpec, type UninstallContext, allInstallSpecs, defaultSubstrateHome, installSpecFor, projectSkills, scanRegistrySkills, type InstalledSkill, type SomaInstallOptions, type SomaInstallResult, type UninstallableSkillReport } from "../../substrates/index";
+import { assertPublicSafeInstallTarget, installSubstrateHomeProjection, type ClaudeCodeInstallOptions, pruneLegacyVsaSkill, installBundledSkillsIntoHome, installVsaSkillProjection, isUnderOrEqual, reconcileOwnedDir, isGuardedRuntimeSubstrate, prepareRuntimeSource, type RuntimeArtifactTarget, stageRuntimeArtifacts, SomaInstallExecution, type ImplementedUninstallSpec, type LifecycleProjectionSpec, type SubstrateInstallSpec, type UninstallContext, allInstallSpecs, defaultSubstrateHome, installSpecFor, loadOfficialSkillFiles, projectSkills, scanRegistrySkills, type InstalledSkill, type SomaInstallOptions, type SomaInstallResult, type UninstallableSkillReport } from "../../substrates/index";
 import { type InstallSubstrate } from "../../policy/types";
 import { buildSomaStartupContext, runSomaLifecycleAlgorithmUpdated } from "../lifecycle/lifecycle";
 import { SOMA_MEMORY_CATEGORIES } from "../../memory/memory-readmes";
@@ -174,6 +174,12 @@ export async function installSoma(
 ): Promise<SomaInstallResult> {
   const execution = new SomaInstallExecution(substrate);
   const spec = installSpecFor(substrate);
+  // A public-safe projection targets a workspace, named by `substrateHome` (the
+  // CLI's `--workspace` sets it). Over the default home it would replace the
+  // principal's own install with the scrubbed one. Checked before any write.
+  if (options.publicSafe === true) {
+    assertPublicSafeInstallTarget(options.substrateHome, resolve(options.homeDir ?? homedir(), spec.defaultHome));
+  }
   // soma#73 pre-flight: every soma substrate hook now runs under Bun
   // (#!/usr/bin/env bun shebang). The adopter rejects loud + early
   // when bun is missing rather than producing a half-broken install
@@ -185,6 +191,11 @@ export async function installSoma(
   });
   const codeOnly = options.codeOnly === true;
   const workspaceOverlay = options.workspace === true && spec.workspaceProjection !== undefined;
+  // Public-safe (plan slice S12) writes only the scrubbed projection: every
+  // later step reads or links the private home (startup context, hooks bound
+  // to the local runtime, registry skill symlinks).
+  const publicSafe = options.publicSafe === true;
+  const homeBoundSteps = !workspaceOverlay && !publicSafe;
   const somaHome = await execution.run("bootstrap-soma-home", () => bootstrapSomaHome({
     homeDir: options.homeDir,
     somaHome: options.somaHome,
@@ -219,6 +230,8 @@ export async function installSoma(
     somaRepoPath: runtimeRepoPath,
     codeOnly,
     workspace: workspaceOverlay,
+    publicSafe,
+    officialSkills: publicSafe ? await loadOfficialSkillFiles(somaRepoPath) : undefined,
   };
   // Per-substrate skill projection (#37 AC-3). Each substrate gets the
   // versioned VSA skill under its native skills dir, with independent
@@ -260,7 +273,7 @@ export async function installSoma(
   let substrateHome = await execution.run("write-home-projection", () => installSubstrateHomeProjection(substrate, contextWithActiveVsa, projectionOptions));
   execution.record({ substrateHome });
   await execution.run("remove-obsolete-home-files", () => removeObsoleteHomeFiles(spec, substrateHome.rootDir));
-  const postProjectionFiles = workspaceOverlay
+  const postProjectionFiles = !homeBoundSteps
     ? []
     : await execution.run("run-post-projection", () => runPostProjectionSteps(spec, {
         homeDir: options.homeDir,
@@ -271,7 +284,7 @@ export async function installSoma(
       }));
   substrateHome = { ...substrateHome, files: [...substrateHome.files, ...postProjectionFiles] };
   execution.record({ substrateHome });
-  const lifecycleSpec = workspaceOverlay ? undefined : spec.lifecycleProjection;
+  const lifecycleSpec = homeBoundSteps ? spec.lifecycleProjection : undefined;
   const lifecycleFiles = lifecycleSpec
     ? await execution.run("install-lifecycle-projection", () => installLifecycleProjection(lifecycleSpec, substrateHome.rootDir, {
         homeDir: options.homeDir,
@@ -299,7 +312,7 @@ export async function installSoma(
   // A workspace overlay links only skills the principal named: the registry links
   // carry private skill names and an absolute home path into the repository.
   const selectedSkills = options.skills ?? [];
-  const { projectedSkills, unprojectableSkills } = codeOnly || (workspaceOverlay && selectedSkills.length === 0)
+  const { projectedSkills, unprojectableSkills } = codeOnly || publicSafe || (workspaceOverlay && selectedSkills.length === 0)
     ? { projectedSkills: [], unprojectableSkills: [] }
     : await execution.run("project-registry-skills", () => projectRegistrySkills(spec, {
         substrate,

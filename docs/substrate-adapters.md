@@ -634,6 +634,65 @@ advisory list carries no contentless `Scope: Analysis:` lines.
 files and is deliberately left alone — it serves a different format, and
 converting it is not part of this rail.
 
+## Public-Safe Projection
+
+Cloud coding sessions, CI runners and devcontainers cannot read the
+principal's Soma home, and a workspace projection that copied it would put
+private Identity, Purpose and Memory content into a repository or a container
+image. `--public-safe` projects Soma's method without that content:
+
+```sh
+soma export codex --public-safe --out ./soma-bundle
+soma install claude-code --workspace --public-safe --apply
+```
+
+The projection keeps the working method, the communication contract
+(verbatim), the behavioral policy (`policy/behavior.md`), the active project
+VSA, and public skills. A skill's `SKILL.md` frontmatter decides first:
+`visibility: public` keeps the home copy, and any other `visibility:` value
+drops the skill. A skill that declares no visibility is kept only when its
+provenance is official:
+
+- It ships in the Soma repository (`src/skills/*`). The projection then
+  carries the repository's files, never the home copy, so a principal's edits
+  and overlays stay home.
+- Its directory resolves to `<pack>/skills/<skill>` in an official pack
+  checkout outside the Soma home: `<pack>/arc-manifest.yaml` names the
+  checkout directory, the name starts with `soma-`, and `author.name` is
+  `The MetaFactory`.
+
+A directory name alone proves nothing. Inside a public skill, `*.local*` files
+and `*-local/` or `*.local/` directories are the principal's own overlays and
+are left out.
+
+Everything else is replaced or removed before any adapter runs
+(`scrubProjectionInputForPublicSafe` in `src/substrates/public-safe.ts`):
+
+- The assistant and principal identities become the neutral `soma` and
+  `principal`.
+- Missions, principles, commitments and the memory index are removed. Goal
+  records are removed too, except the goal the active VSA `serves`, which keeps
+  only its ID.
+- Machine paths become placeholders: the Soma home is `/home/principal/.soma`,
+  the home directory `/home/principal`, the Soma checkout `/opt/soma`, and hook
+  commands run the `bun` on `PATH`. Hooks in a public-safe bundle therefore only
+  run where a Soma runtime is installed at those paths.
+
+After the adapter builds the bundle and before anything is written, every
+emitted path and byte is scanned for the private values of the unscrubbed
+input: the Soma home and home directory paths, identity names and profile
+values, Purpose wording, goal wording and memory index lines. A hit fails the
+projection with `PublicSafeProjectionError`, which names the file and the
+compartment but never the value it caught; a file path that itself carries a
+private value is printed with that value replaced by `<redacted>`.
+
+`soma install --public-safe` requires `--workspace` and rejects `--skills` and
+`--claude-md`, which link or write private home content by design. It skips
+the lifecycle startup context, the post-projection hook steps and the registry
+skill links. A substrate that discovers skills through those links (Claude
+Code) therefore gets the rules files but no skill directories; `soma export
+codex --public-safe` shows the skill files a projecting substrate receives.
+
 ## Adapter Contract
 
 ### Adapter ownership

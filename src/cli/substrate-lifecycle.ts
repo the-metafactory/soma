@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { basename, join as pathJoin, relative as pathRelative, resolve as pathResolve } from "node:path";
 import {
+  loadOfficialSkillFiles,
   cursorWorkspaceSubstrateHome,
   buildSubstrateHomeProjection,
   type ClaudeCodeInstallOptions,
@@ -10,6 +11,7 @@ import {
   isGuardedRuntimeSubstrate,
   scanRegistrySkills,
   type UnprojectableRegistrySkill,
+  type SomaHomeProjectionOptions,
   type SomaInstallOptions,
   type SomaInstallResult,
 } from "../substrates/index";
@@ -87,7 +89,7 @@ export const INSTALL_SUBSTRATES = [...PROJECTION_LIFECYCLE_SUBSTRATES, "anthropi
 
 const substrateList = INSTALL_SUBSTRATES.join("|");
 const projectionLifecycleSubstrateList = PROJECTION_LIFECYCLE_SUBSTRATES.join("|");
-const installOptions = "[--dry-run] [--apply] [--workspace] [--code-only] [--no-mode-classifier] [--no-policy-guard] [--no-feedback-capture] [--claude-md] [--skills <name[,name…]>] [--home-dir <dir>] [--soma-home <dir>] [--substrate-home <dir>]";
+const installOptions = "[--dry-run] [--apply] [--workspace [--public-safe]] [--code-only] [--no-mode-classifier] [--no-policy-guard] [--no-feedback-capture] [--claude-md] [--skills <name[,name…]>] [--home-dir <dir>] [--soma-home <dir>] [--substrate-home <dir>]";
 // Shared by uninstall and projection verbs for common workspace/home flags.
 const workspaceVerbOptions = "[--workspace] [--home-dir <dir>] [--soma-home <dir>] [--substrate-home <dir>]";
 const projectionVerbOptions = "[--workspace] [--code-only] [--home-dir <dir>] [--soma-home <dir>] [--substrate-home <dir>]";
@@ -107,7 +109,7 @@ function lifecycleSubcommandUsage(command: string, options: string): Record<Inst
   ) as Record<InstallSubstrate, string>;
 }
 
-interface ProjectionOptions { homeDir?: string; somaHome?: string; substrateHome?: string }
+type ProjectionOptions = Pick<SomaHomeProjectionOptions, "homeDir" | "somaHome" | "substrateHome" | "publicSafe" | "officialSkills">;
 interface ProjectionFile { path: string; content: string }
 interface UninstallResult { substrateHome: string; removed: string[] }
 
@@ -131,7 +133,7 @@ export const SUBSTRATE_LIFECYCLE_COMMAND_HELP: Record<
     usage: lifecycleUsage("upgrade", `<${projectionLifecycleSubstrateList}>`, projectionVerbOptions),
   },
   export: {
-    usage: lifecycleUsage("export", `<${substrateList}>`, "[--out <dir>] [--home-dir <dir>] [--soma-home <dir>]"),
+    usage: lifecycleUsage("export", `<${substrateList}>`, "[--out <dir>] [--public-safe] [--home-dir <dir>] [--soma-home <dir>]"),
   },
   daemon: {
     usage: "Usage: soma daemon  (not yet implemented - placeholder reserves the runtime mode)",
@@ -277,6 +279,9 @@ export function parseInstallArgs(args: string[]): ParsedInstallArgs {
       case "--feedback-capture":
         parsedOptions.feedbackCapture ??= true;
         return true;
+      case "--public-safe":
+        parsedOptions.publicSafe = true;
+        return true;
       case "--no-feedback-capture":
         parsedOptions.feedbackCapture = false;
         return true;
@@ -294,6 +299,15 @@ export function parseInstallArgs(args: string[]): ParsedInstallArgs {
   }
   if (options.claudeMd === true && substrate !== "claude-code") {
     throw new Error("--claude-md is only supported for claude-code installs.");
+  }
+  if (options.publicSafe === true) {
+    // A public-safe projection is for a workspace a cloud, CI or devcontainer
+    // session reads. The home install it would otherwise overwrite is the
+    // principal's own, and `--skills` / `--claude-md` link or write private
+    // home content by design.
+    if (!workspace) throw new Error("--public-safe requires --workspace.");
+    if (skills.length > 0) throw new Error("--public-safe cannot be combined with --skills: registry links carry the private home path.");
+    if (options.claudeMd === true) throw new Error("--public-safe cannot be combined with --claude-md.");
   }
 
   return { command, substrate, apply, workspace, skills, options };
@@ -413,6 +427,9 @@ export function parseExportArgs(args: string[]): ParsedExportArgs {
       case "--soma-home":
         options.somaHome = readOption(rest, index, arg);
         index += 1;
+        break;
+      case "--public-safe":
+        options.publicSafe = true;
         break;
       default:
         throw new Error(`Unknown option: ${arg}`);
@@ -622,6 +639,9 @@ async function buildExportProjection(
     homeDir: options.homeDir,
     somaHome: options.somaHome,
     substrateHome: options.substrateHome,
+    publicSafe: options.publicSafe,
+    // Public-safe trusts the repository's copy of a bundled skill, never the home's.
+    officialSkills: options.publicSafe === true ? await loadOfficialSkillFiles(options.somaRepoPath) : undefined,
   };
   const files = projectionFilesFor(substrate, projectionInput, projectionOptions);
   // The VSA skill has a dedicated managed projection at install
