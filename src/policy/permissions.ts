@@ -24,6 +24,21 @@ export const PERMISSIONS_TABLE_RELATIVE_PATH = "policy/permissions.json";
 export const PERMISSION_ACTIONS = ["push", "push-trunk", "merge", "deploy", "delete", "send", "spend", "env-edit", "principal-content", "irreversible"] as const;
 export type PermissionAction = (typeof PERMISSION_ACTIONS)[number];
 
+/**
+ * Environment variables a substrate exports to the shells its in-substrate
+ * assistant runs: Claude Code's CLAUDECODE and CLAUDE_CODE_SESSION_ID, Codex's
+ * CODEX_THREAD_ID, Grok's GROK_SESSION_ID, pi's PI_SESSION_ID and the kernel's
+ * neutral SOMA_SESSION_ID (see src/substrates/adapters/<substrate>/session-env.ts).
+ * Any one set to a non-empty value marks the process as running inside a session.
+ */
+export const ASSISTANT_SESSION_MARKERS = ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "GROK_SESSION_ID", "PI_SESSION_ID", "SOMA_SESSION_ID"] as const;
+export type AssistantSessionMarker = (typeof ASSISTANT_SESSION_MARKERS)[number];
+
+/** The first session marker set in `env`, or undefined when the process runs outside every known substrate session. */
+export function assistantSessionMarker(env: Readonly<Record<string, string | undefined>>): AssistantSessionMarker | undefined {
+  return ASSISTANT_SESSION_MARKERS.find((name) => (env[name] ?? "") !== "");
+}
+
 /** The runtime-policy decisions without the advisory `alert`: a table entry either lets the action run, needs a grant, or refuses it. */
 export type PermissionDecision = Exclude<RuntimePolicyDecision, "alert">;
 const PERMISSION_DECISION_KEYS: Record<PermissionDecision, true> = { allow: true, ask: true, deny: true };

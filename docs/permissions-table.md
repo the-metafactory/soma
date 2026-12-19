@@ -35,7 +35,15 @@ This protection is a pattern check like the rest of the gate, not a sandbox.
 It does not catch a write through an interpreter (`python -c`, `node -e`), a
 grant verb run from a script file or from an alias or function defined before
 the command, a command word assembled from parts (`so""ma`),
-`dd of=`, or a symlink that points at the file. Keep the file writable only by
+`dd of=`, or a symlink that points at the file.
+
+The verbs check a second time when they run: `soma policy grant` and `soma
+policy revoke` exit 1, leaving the table unchanged, when the process carries a
+substrate's session variable (`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`,
+`CODEX_THREAD_ID`, `GROK_SESSION_ID`, `PI_SESSION_ID` or `SOMA_SESSION_ID`, any
+non-empty value). This catches the script file and the predefined alias the
+pattern check misses. It reads only the environment, so a command that clears
+those variables first still gets through (tracked in #1435). Keep the file writable only by
 the principal's account if a session runs under another, and read `soma policy
 permissions list` after a session that had shell access.
 

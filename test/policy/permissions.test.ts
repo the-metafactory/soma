@@ -8,7 +8,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { parseBehaviorPolicy } from "../../src/policy/behavior-policy";
-import { classifyPermissionActions, evaluatePermissionGate, parsePermissionsTable, permissionBoundaryCoverage, type PermissionsTable } from "../../src/policy/permissions";
+import { ASSISTANT_SESSION_MARKERS, classifyPermissionActions, evaluatePermissionGate, parsePermissionsTable, permissionBoundaryCoverage, type PermissionsTable } from "../../src/policy/permissions";
 import { evaluateToolCallPolicyGuard } from "../../src/policy/tool-policy-guard";
 import { parsePolicyArgs, runPolicyCli } from "../../src/cli/policy";
 
@@ -397,13 +397,53 @@ test("the composite guard reports a permissions denial as its own stage", async 
 
 // ── S8: the principal's grant and revoke verbs, and the guard that keeps them out of a session ──
 
+// The suite itself may run inside a substrate session, so the verbs see an
+// environment with no session marker unless a test passes one.
 async function cli(...args: string[]): Promise<string> {
-  return await runPolicyCli(parsePolicyArgs(["policy", ...args]));
+  return await runPolicyCli(parsePolicyArgs(["policy", ...args]), {});
 }
 
 async function storedTable(somaHome: string): Promise<Record<string, unknown> & { grants: Record<string, unknown>[] }> {
   return JSON.parse(await readFile(join(somaHome, "policy", "permissions.json"), "utf8")) as Record<string, unknown> & { grants: Record<string, unknown>[] };
 }
+
+function envWithoutSessionMarkers(): Record<string, string | undefined> {
+  const markers: readonly string[] = ASSISTANT_SESSION_MARKERS;
+  return Object.fromEntries(Object.entries(process.env).filter(([name]) => !markers.includes(name)));
+}
+
+test("D9: grant and revoke refuse inside every substrate's session and leave the table unchanged", async () => {
+  const ctx = await home({ actions: ALL_ASK, grants: [{ action: "push" }] });
+  const before = await readFile(join(ctx.somaHome, "policy", "permissions.json"), "utf8");
+  for (const marker of ASSISTANT_SESSION_MARKERS) {
+    for (const args of [["grant", "send"], ["revoke", "push"], ["revoke", "--expired"]]) {
+      const run = runPolicyCli(parsePolicyArgs(["policy", ...args, "--soma-home", ctx.somaHome]), { [marker]: "1" });
+      await expect(run).rejects.toThrow(`soma policy ${args[0]} refuses to run inside an in-substrate assistant session (${marker} is set)`);
+      await expect(run).rejects.toThrow("from their own terminal");
+    }
+  }
+  expect(await readFile(join(ctx.somaHome, "policy", "permissions.json"), "utf8")).toBe(before);
+  expect(await cli("revoke", "push", "--soma-home", ctx.somaHome, "--json")).toContain('"kept": 0');
+  for (const empty of [{ CLAUDECODE: "" }, { CODEX_THREAD_ID: "" }]) {
+    expect(await runPolicyCli(parsePolicyArgs(["policy", "grant", "send", "--soma-home", ctx.somaHome]), empty)).toContain("Granted send");
+  }
+});
+
+test("D9: the soma binary refuses grant in a session and runs it from a terminal with no session marker", async () => {
+  const ctx = await home({ actions: ALL_ASK });
+  const repoRoot = join(import.meta.dir, "..", "..");
+  const run = (env: Record<string, string | undefined>) => Bun.spawnSync(["bun", "src/cli.ts", "policy", "grant", "push", "--soma-home", ctx.somaHome], { cwd: repoRoot, env, stdout: "pipe", stderr: "pipe" });
+
+  const inside = run({ ...envWithoutSessionMarkers(), CLAUDECODE: "1" });
+  expect(inside.exitCode).toBe(1);
+  expect(inside.stderr.toString()).toContain("refuses to run inside an in-substrate assistant session (CLAUDECODE is set)");
+  expect((await storedTable(ctx.somaHome)).grants ?? []).toHaveLength(0);
+
+  const outside = run(envWithoutSessionMarkers());
+  expect([outside.exitCode, outside.stderr.toString()]).toEqual([0, ""]);
+  expect(outside.stdout.toString()).toContain("Granted push in any directory.");
+  expect((await storedTable(ctx.somaHome)).grants).toMatchObject([{ action: "push" }]);
+}, 60_000);
 
 test("S8: a tool call that runs soma policy grant or revoke is denied, with or without a table", async () => {
   for (const table of [undefined, { actions: ALL_ASK }, { actions: { ...ALL_ASK, send: "allow" } }]) {
