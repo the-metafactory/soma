@@ -246,6 +246,12 @@ function foldLedger(events: readonly ErrataEvent[]): FoldedLedger {
       continue;
     }
     if (event.kind === "closed") {
+      // Replay enforces the ISC-9 gate too, so a hand-written closure cannot skip it.
+      const gated = record.evalLink !== undefined || isRejectedAfterPassing(record);
+      const proven = event.verification !== undefined && event.verification.rejectedExitCode !== 0 && event.verification.fixedExitCode === 0;
+      if (gated ? !(record.evalLink !== undefined && proven) : event.verification !== undefined) {
+        throw new Error(`Invalid Errata closure in ledger: ${event.id}`);
+      }
       records.set(event.id, { ...record, status: "closed", closedAt: event.at, ...(event.verification === undefined ? {} : { verification: event.verification }) });
       continue;
     }

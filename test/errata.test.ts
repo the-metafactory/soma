@@ -214,6 +214,22 @@ test("a closed or eval-linked event with an invalid shape fails the ledger read"
   await expect(readErrata(f.somaHome)).rejects.toThrow("Invalid Errata verification digest");
 });
 
+test("a hand-written closure that skips the ISC-9 gate fails the ledger read", async () => {
+  const unverified = await fixture();
+  await appendFile(errataLedgerPath(unverified.somaHome), `${JSON.stringify({ kind: "closed", id: unverified.passed.id, at: "2026-10-15T00:00:00Z" })}\n`);
+  await expect(readErrata(unverified.somaHome)).rejects.toThrow(`Invalid Errata closure in ledger: ${unverified.passed.id}`);
+
+  const inverted = await fixture();
+  await linkErrataEval(inverted.somaHome, inverted.passed.id, { check: CHECK, rejectedFixture: inverted.rejected, fixedFixture: inverted.fixed, cwd: inverted.root });
+  const verification = { digest: "a".repeat(64), rejectedExitCode: 0, fixedExitCode: 0 };
+  await appendFile(errataLedgerPath(inverted.somaHome), `${JSON.stringify({ kind: "closed", id: inverted.passed.id, at: "2026-10-15T00:00:00Z", verification })}\n`);
+  await expect(readErrata(inverted.somaHome)).rejects.toThrow(`Invalid Errata closure in ledger: ${inverted.passed.id}`);
+
+  const plain = await fixture();
+  await closeErrata(plain.somaHome, plain.unlinked.id);
+  expect((await readErrata(plain.somaHome, { all: true })).find((record) => record.id === plain.unlinked.id)?.status).toBe("closed");
+});
+
 test("soma errata link-eval and close work end to end from the CLI", async () => {
   const f = await fixture();
   const home = ["--soma-home", f.somaHome];
