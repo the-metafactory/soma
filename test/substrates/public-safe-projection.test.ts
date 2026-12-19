@@ -129,6 +129,8 @@ async function seedCanaryHome(homeDir: string): Promise<string> {
   // Overlays inside a skill that is itself public, so only the overlay filter keeps them out.
   await writeHomeFile(somaHome, "skills/shared-tool/references/principles.local.md", `# Local\n\n${CANARY.localOverlay}\n`);
   await writeHomeFile(somaHome, "skills/shared-tool/references/notes.local.backup.md", `# Local\n\n${CANARY.multiExtensionOverlay}\n`);
+  await writeHomeFile(somaHome, "skills/shared-tool/references/credentials.local-backup.md", `# Local\n\n${CANARY.multiExtensionOverlay}\n`);
+  await writeHomeFile(somaHome, "skills/shared-tool/references/notes.local~", `# Local\n\n${CANARY.multiExtensionOverlay}\n`);
   await writeHomeFile(somaHome, "skills/shared-tool/principles-local/extra.md", `# Local\n\n${CANARY.localOverlay}\n`);
   // A principal's edit to the home copy of a repo-bundled skill.
   const algorithmSkill = join(somaHome, "skills", "the-algorithm", "SKILL.md");
@@ -154,7 +156,9 @@ async function walkFiles(root: string): Promise<BundleFile[]> {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
       const abs = join(dir, entry.name);
       if (entry.isDirectory()) await recurse(abs);
-      else if (entry.isFile()) out.push({ path: relative(root, abs), content: await readFile(abs, "utf8") });
+      // A public-safe output holds no link: a link would point back into the private home.
+      else if (entry.isSymbolicLink()) throw new Error(`public-safe output holds a symbolic link: ${relative(root, abs)}`);
+      else out.push({ path: relative(root, abs), content: await readFile(abs, "utf8") });
     }
   }
   await recurse(root);
@@ -343,7 +347,7 @@ describe("public-safe guard", () => {
 
       // An explicit private declaration beats official provenance however the
       // YAML spells it, and frontmatter that does not parse counts as private.
-      for (const frontmatter of ["visibility: private\n", "visibility: private # personal\n", "\"visibility\": private\n", "visibility: [unclosed\n"]) {
+      for (const frontmatter of ["visibility: private\n", "visibility: private # personal\n", "\"visibility\": private\n", "visibility: [unclosed\n", "---notes: personal\nvisibility: private\n"]) {
         expect(kept(playbooks, frontmatter)).toBe(false);
         expect(kept(homeSkill("the-algorithm"), frontmatter, official)).toBe(false);
       }

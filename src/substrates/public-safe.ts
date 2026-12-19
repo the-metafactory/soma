@@ -103,7 +103,8 @@ export class PublicSafeProjectionError extends Error {
   }
 }
 
-const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---/;
+// The closing `---` must fill its line: `---notes: x` is a YAML key, not the end of the block.
+const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
 
 function skillDirName(skill: SomaSkill): string {
   return basename(skill.path);
@@ -209,7 +210,7 @@ export function publicSkillVersion(
  */
 function isLocalOverlayFile(path: string): boolean {
   return path.split(/[\\/]/).some((segment, index, segments) =>
-    /\.local(\.|$)/.test(segment) || (index < segments.length - 1 && segment.endsWith("-local")));
+    segment.includes(".local") ||(index < segments.length - 1 && segment.endsWith("-local")));
 }
 
 /** The machine-local homes: the one the caller names and the process's own. */
