@@ -369,8 +369,9 @@ function renderAntigravityHooksJson(bunPath: string): string {
 
 function renderAntigravityLifecycleConfig(
   somaHome: string,
-  homeDir?: string,
-  somaRepoPath = defaultSomaRepoPath(),
+  homeDir: string | undefined,
+  somaRepoPath: string,
+  bunPath: string,
 ): string {
   const trustedSomaRepo = somaRepoPath.trim().length > 0 ? somaRepoPath : defaultSomaRepoPath();
   return `${JSON.stringify(
@@ -378,7 +379,7 @@ function renderAntigravityLifecycleConfig(
       somaHome,
       homeDir: resolve(homeDir ?? homedir()),
       trustedSomaRepo,
-      bunPath: resolveBunExecutable(),
+      bunPath,
     },
     null,
     2,
@@ -390,8 +391,8 @@ export function projectAntigravityHome(
   somaHome: string,
   homeDir?: string,
   somaRepoPath = defaultSomaRepoPath(),
+  bunPath = resolveBunExecutable(),
 ): Projection {
-  const bunPath = resolveBunExecutable();
   return {
     substrate: "antigravity",
     instructions: renderInstructions(input),
@@ -442,7 +443,7 @@ export function projectAntigravityHome(
       },
       {
         path: ANTIGRAVITY_LIFECYCLE_CONFIG_PATH,
-        content: renderAntigravityLifecycleConfig(somaHome, homeDir, somaRepoPath),
+        content: renderAntigravityLifecycleConfig(somaHome, homeDir, somaRepoPath, bunPath),
       },
     ],
   };
