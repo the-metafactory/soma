@@ -56,17 +56,17 @@ export interface GlabCliTransportOptions { binary?: string; cwd?: string; hostna
 
 export function glabApiArgs(request: GitLabApiRequest, hostname: string): string[] {
   const args = ["api", request.path, "--hostname", hostname, "--method", request.method];
-  if (request.paginate) args.push("--paginate", "--slurp");
+  // glab has no --slurp; ndjson prints every element of every page on its own line.
+  if (request.paginate) args.push("--paginate", "--output", "ndjson");
   // glab sends a piped body without a JSON content type, which GitLab GraphQL reads as an empty document.
   if (request.body !== undefined) args.push("--input", "-", "--header", "Content-Type: application/json");
   return args;
 }
 export function parseGlabApiOutput(stdout: string, request: GitLabApiRequest): unknown {
   const text = stdout.trim();
-  if (text === "") return null;
+  if (text === "") return request.paginate ? [] : null;
   try {
-    const value: unknown = JSON.parse(text);
-    return request.paginate && Array.isArray(value) && value.every(Array.isArray) ? value.flat() : value;
+    return request.paginate ? text.split("\n").filter((line) => line.trim() !== "").map((line): unknown => JSON.parse(line)) : JSON.parse(text) as unknown;
   } catch { throw new WorkGraphError("backend", `glab api ${request.method} ${request.path} returned unparseable JSON`); }
 }
 /** The transport forwards only glab's non-secret runtime and config locations. */

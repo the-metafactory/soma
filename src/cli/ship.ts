@@ -1,6 +1,6 @@
 import { defaultSomaHome, invocationCwd } from "../core/index";
 import { loadPermissionsTable } from "../policy/permissions";
-import { githubShipForgeFor, shipMerge } from "../ship/index";
+import { shipForgeFor, shipMerge } from "../ship/index";
 
 export interface ParsedShipArgs {
   command: "ship";
@@ -33,7 +33,7 @@ export async function runShipCli(parsed: ParsedShipArgs): Promise<string> {
     number: parsed.number,
     cwd,
     table: await loadPermissionsTable(defaultSomaHome()),
-    forge: () => githubShipForgeFor(cwd),
+    forge: () => shipForgeFor(cwd),
   });
   return `Merged ${result.repo}#${result.number} (head ${result.headSha}) into ${result.baseRef}: ${result.mergeSha}`;
 }

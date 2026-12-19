@@ -1,6 +1,6 @@
 /** The GitHub side of the merge gate: `gh api` calls shaped into `ShipForge`. */
 import { z } from "zod";
-import { createGhCliTransport, GITHUB_DOTCOM, parseRemoteUrl, runCommand, type GitHubApiTransport } from "../graph/index";
+import type { GitHubApiTransport } from "../graph/index";
 import type { ForgeCheck, ShipForge } from "./merge";
 
 const repoSchema = z.object({ default_branch: z.string().min(1) });
@@ -95,21 +95,4 @@ export function createGitHubShipForge(repo: string, transport: GitHubApiTranspor
       await transport({ method: "PUT", path: `${root}/pulls/${number}/merge`, body: { merge_method: "squash", sha: headSha } });
     },
   };
-}
-
-/**
- * The forge for the repository `cwd`'s origin remote names: the directory the
- * grant covers decides the repository. Only the repository's own config is read,
- * with every `GIT_*` variable dropped: those and a `url.*.insteadOf` rewrite
- * would name another repository.
- */
-export async function githubShipForgeFor(cwd: string): Promise<ShipForge> {
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined && !entry[0].toUpperCase().startsWith("GIT_")),
-  );
-  const remote = await runCommand({ argv: ["git", "config", "--local", "--get", "remote.origin.url"], timeoutSec: 30, cwd, env });
-  const location = remote.exitCode === 0 ? parseRemoteUrl(remote.stdout) : undefined;
-  if (location === undefined) throw new Error(`soma ship merge: ${cwd} has no origin remote that names a repository.`);
-  if (location.host !== GITHUB_DOTCOM) throw new Error(`soma ship merge: ${location.host} is not supported yet; only github.com is.`);
-  return createGitHubShipForge(location.path, createGhCliTransport({ hostname: GITHUB_DOTCOM, cwd }));
 }
