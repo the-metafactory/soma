@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { lstat, readdir } from "node:fs/promises";
 import { isEnoent } from "../../core/index";
-import { allInstallSpecs, type SubstrateInstallSpec } from "../../substrates/index";
+import { allInstallSpecsWithHooks, type SubstrateInstallSpec } from "../../substrates/index";
 import type { InstallSubstrate } from "../../policy/types";
 
 /** A substrate whose default home holds a Soma projection, or could not be read. */
@@ -48,7 +48,7 @@ async function projectionTimes(substrateHome: string, spec: SubstrateInstallSpec
 export async function detectProjectedSubstrates(options: { homeDir?: string } = {}): Promise<ProjectedSubstrate[]> {
   const homeDir = resolve(options.homeDir ?? homedir());
   const detected: ProjectedSubstrate[] = [];
-  for (const spec of allInstallSpecs()) {
+  for (const spec of allInstallSpecsWithHooks()) {
     const substrateHome = resolve(homeDir, spec.defaultHome);
     let times: Date[];
     try {
