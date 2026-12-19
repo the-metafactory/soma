@@ -387,18 +387,27 @@ const VSA_GATE_EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "apply_patch"
 function vsaGateDenyReason(config, input) {
   const sessionId = typeof input.session_id === "string" && input.session_id.trim().length > 0 ? input.session_id : undefined;
   if (!sessionId) return undefined;
+
   const toolName = input.tool_name || input.toolName || "";
   const toolInput = input.tool_input || input.toolInput || {};
   const serialized = JSON.stringify(toolInput);
-  if (!VSA_GATE_EDIT_TOOLS.has(toolName) && !serialized.includes("VSA.md")) return undefined;
+  const mayChangeAnswer = VSA_GATE_EDIT_TOOLS.has(toolName) || serialized.includes("VSA.md");
+  if (!mayChangeAnswer) return undefined;
+
   const cwd = typeof input.cwd === "string" && input.cwd.trim().length > 0 ? input.cwd : process.cwd();
-  const result = runSomaCommand(
-    config,
-    ["run", "soma", "vsa", "gate", "--soma-home", config.somaHome, "--cwd", cwd, "--tool-name", toolName, "--tool-input-env", "SOMA_VSA_GATE_TOOL_INPUT", "--session-id", sessionId, "--json"],
-    { SOMA_VSA_GATE_TOOL_INPUT: serialized },
-  );
+  const args = [
+    "run", "soma", "vsa", "gate",
+    "--soma-home", config.somaHome,
+    "--cwd", cwd,
+    "--tool-name", toolName,
+    "--tool-input-env", "SOMA_VSA_GATE_TOOL_INPUT",
+    "--session-id", sessionId,
+    "--json",
+  ];
+  const result = runSomaCommand(config, args, { SOMA_VSA_GATE_TOOL_INPUT: serialized });
   const output = result.stdout || result.stderr || "";
   if (result.status !== 0) return `Soma VSA gate failed closed: ${output || "unknown error"}`;
+
   let gate;
   try {
     gate = JSON.parse(output);

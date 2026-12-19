@@ -122,8 +122,14 @@ const PROTECTED_PATHS = [
 async function vsaGateVerdict(toolName: string, input: unknown, cwd: string, sessionId: string | undefined): Promise<{ block: true; reason: string } | undefined> {
   try {
     const toolInput = (input && typeof input === "object" && !Array.isArray(input) ? input : {}) as Record<string, unknown>;
-    const gate = { somaHome: SOMA_HOME, sessionId, actor: vsaGateActorFromEnv(process.env), cwd, toolName };
-    const result = await evaluateVsaReadBeforeEditGate({ ...gate, ...vsaGateCallFromToolInput(toolInput) });
+    const result = await evaluateVsaReadBeforeEditGate({
+      somaHome: SOMA_HOME,
+      sessionId,
+      actor: vsaGateActorFromEnv(process.env),
+      cwd,
+      toolName,
+      ...vsaGateCallFromToolInput(toolInput),
+    });
     return result.decision === "deny" ? { block: true, reason: result.reason } : undefined;
   } catch (error) {
     return { block: true, reason: "Soma VSA gate failed closed: " + (error instanceof Error ? error.message : String(error)) };

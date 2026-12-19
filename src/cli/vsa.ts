@@ -493,12 +493,19 @@ function renderReconcile(
 /** `soma vsa gate`: the read-the-VSA gate for hooks that shell out (Codex, Grok). Allow and deny exit 0; the hook denies on any other exit. */
 async function runGate(args: string[]): Promise<VsaCliResult> {
   const { options, flags } = parseFlags(args);
-  const [cwd, toolName, inputEnv] = [flags.cwd, flags["tool-name"], flags["tool-input-env"]];
+  const cwd = flags.cwd;
+  const toolName = flags["tool-name"];
+  const inputEnv = flags["tool-input-env"];
   if (typeof cwd !== "string" || !isAbsolute(cwd) || typeof toolName !== "string" || typeof inputEnv !== "string") {
     return { exitCode: 2, text: `soma vsa gate requires an absolute --cwd, --tool-name and --tool-input-env.\n${VSA_SUBCOMMAND_HELP.gate}\n` };
   }
+
+  // The hook passes the tool input through an environment variable, so no shell quoting touches it.
   const input: unknown = JSON.parse(process.env[inputEnv] ?? "null");
-  if (input === null || typeof input !== "object" || Array.isArray(input)) throw new Error(`Invalid --tool-input-env ${inputEnv}: requires a JSON object.`);
+  if (input === null || typeof input !== "object" || Array.isArray(input)) {
+    throw new Error(`Invalid --tool-input-env ${inputEnv}: requires a JSON object.`);
+  }
+
   const sessionId = typeof flags["session-id"] === "string" ? flags["session-id"] : process.env[SOMA_SESSION_ENV];
   const result = await evaluateVsaReadBeforeEditGate({
     somaHome: resolveSomaHome(options),
