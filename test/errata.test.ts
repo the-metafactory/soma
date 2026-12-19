@@ -140,7 +140,7 @@ test("relinking the same check and paths needs a new token", async () => {
   const f = await fixture();
   const base = { check: CHECK, rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root };
   const first = await linkErrataEval(f.somaHome, f.passed.id, base);
-  await Bun.sleep(5);
+  // Back to back, possibly in the same millisecond: the per-link id still separates the tokens.
   const second = await linkErrataEval(f.somaHome, f.passed.id, base);
   expect(errataCheckApproval(f.somaHome, f.passed.id, second)).not.toBe(errataCheckApproval(f.somaHome, f.passed.id, first));
   await expect(closeErrata(f.somaHome, f.passed.id, approve(f, first))).rejects.toThrow("closes by running its linked check");
@@ -161,6 +161,16 @@ test("the approval prompt escapes control and bidi characters from the ledger", 
   expect(message).not.toContain("\u001b");
   expect(message).not.toContain("\u202e");
   expect(message).toContain(`--soma-home '${f.somaHome}'`);
+});
+
+test("a literal backslash in the check cannot pass for an escaped newline", async () => {
+  const f = await fixture();
+  const literal = await linkErrataEval(f.somaHome, f.passed.id, { check: "true # safe\\u{a}touch x", rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root });
+  const shownLiteral = await closeErrata(f.somaHome, f.passed.id).then(() => "", (caught: unknown) => (caught as Error).message);
+  await linkErrataEval(f.somaHome, f.passed.id, { ...literal, check: "true # safe\ntouch x" });
+  const shownNewline = await closeErrata(f.somaHome, f.passed.id).then(() => "", (caught: unknown) => (caught as Error).message);
+  expect(shownLiteral).toContain("check: true # safe\\u{5c}u{a}touch x");
+  expect(shownNewline).toContain("check: true # safe\\u{a}touch x");
 });
 
 test("an Errata closed before triage still clusters, so the landed measurement counts its complaint", async () => {

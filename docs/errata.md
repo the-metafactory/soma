@@ -43,10 +43,11 @@ ledger lock.
 A linked check runs only with the principal's approval of that exact check.
 The ledger is data, and a Soma home passed with `--soma-home` may come from
 elsewhere, so `close` without `--approve` prints the stored check, its
-directory and both fixtures, with control and bidi characters escaped, and the
-close command to approve them, and runs nothing. `link-eval` prints the same
-command for the check the principal just wrote. The token is 16 hex digits of
-SHA-256 over the Soma home, the Errata id and the link, its time included, so
+directory and both fixtures, with backslash, control and bidi characters
+escaped as `\u{..}`, and the close command to approve them, and runs nothing.
+`link-eval` prints the same command for the check the principal just wrote.
+The token is 16 hex digits of SHA-256 over the Soma home, the Errata id and
+the link, including a random id each link gets, so
 it approves one link in one ledger: a replaced link needs a new token, even
 with the same check and paths. The printed command names the ledger with
 `--soma-home`. An `--approve` on an Errata with no linked check is refused and

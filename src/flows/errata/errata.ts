@@ -171,9 +171,8 @@ function parseEvent(raw: unknown): ErrataEvent {
   }
   if (data.kind === "eval-linked") {
     return {
-      kind: data.kind, id: idField(data), check: stringField(data, "check"), cwd: absolutePathField(data, "cwd"),
-      rejectedFixture: absolutePathField(data, "rejectedFixture"), fixedFixture: absolutePathField(data, "fixedFixture"),
-      at: timestampField(data, "at"),
+      kind: data.kind, id: idField(data), linkId: stringField(data, "linkId"), check: stringField(data, "check"), cwd: absolutePathField(data, "cwd"),
+      rejectedFixture: absolutePathField(data, "rejectedFixture"), fixedFixture: absolutePathField(data, "fixedFixture"), at: timestampField(data, "at"),
     };
   }
   if (data.kind === "closed") {
@@ -242,8 +241,8 @@ function foldLedger(events: readonly ErrataEvent[]): FoldedLedger {
     if (!record) throw new Error(`Unknown Errata id in ledger: ${event.id}`);
     if (event.kind === "dropped") { records.set(event.id, { ...record, status: "dropped" }); continue; }
     if (event.kind === "eval-linked") {
-      const { check, cwd, rejectedFixture, fixedFixture, at } = event;
-      records.set(event.id, { ...record, evalLink: { check, cwd, rejectedFixture, fixedFixture, linkedAt: at } });
+      const { check, cwd, rejectedFixture, fixedFixture, at, linkId } = event;
+      records.set(event.id, { ...record, evalLink: { check, cwd, rejectedFixture, fixedFixture, linkedAt: at, linkId } });
       continue;
     }
     if (event.kind === "closed") {
@@ -367,8 +366,9 @@ export async function linkErrataEval(somaHome: string, id: string, input: Errata
     if (!record) throw new Error(`Unknown Errata id: ${id}`);
     if (record.status !== "active") throw new Error(`Errata ${id} is ${record.status}; only an active Errata takes an eval link.`);
     const at = new Date().toISOString();
-    await writeEvent(somaHome, { kind: "eval-linked", id, check: input.check, cwd: input.cwd, rejectedFixture, fixedFixture, at });
-    return { check: input.check, cwd: input.cwd, rejectedFixture, fixedFixture, linkedAt: at };
+    const linkId = randomUUID();
+    await writeEvent(somaHome, { kind: "eval-linked", id, linkId, check: input.check, cwd: input.cwd, rejectedFixture, fixedFixture, at });
+    return { check: input.check, cwd: input.cwd, rejectedFixture, fixedFixture, linkedAt: at, linkId };
   });
 }
 
@@ -383,9 +383,9 @@ export const ERRATA_CHECK_TIMEOUT_SEC = 300;
 
 export type ErrataCloseResult = { id: string; status: "closed"; verification?: ErrataCloseVerification } | { id: string; status: "already-closed" };
 
-/** 16 hex digits of SHA-256 over the ledger's home, the Errata and its link, `linkedAt` included: one token per link. */
+/** 16 hex digits of SHA-256 over the ledger's home, the Errata and its link, `linkId` included: one token per link. */
 export function errataCheckApproval(somaHome: string, id: string, link: ErrataEvalLink): string {
-  const parts = [resolve(somaHome), id, link.check, link.cwd, link.rejectedFixture, link.fixedFixture, link.linkedAt];
+  const parts = [resolve(somaHome), id, link.linkId, link.check, link.cwd, link.rejectedFixture, link.fixedFixture];
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
 }
 
@@ -393,10 +393,10 @@ export function errataCheckApproval(somaHome: string, id: string, link: ErrataEv
 export const errataCloseCommand = (somaHome: string, id: string, link: ErrataEvalLink): string =>
   `soma errata close ${id} --approve ${errataCheckApproval(somaHome, id, link)} --soma-home '${resolve(somaHome).replaceAll("'", "'\\''")}'`;
 
-/** Ledger text as shown for approval: control and bidi characters escaped, so no terminal sequence disguises it. */
+/** Ledger text as shown for approval: backslash, control and bidi characters escaped, so nothing disguises it. */
 const shown = (text: string) => text.replace(/./gsu, (char) => {
   const code = char.codePointAt(0) ?? 0;
-  const hidden = code < 0x20 || (code >= 0x7f && code <= 0x9f) || (code >= 0x200b && code <= 0x200f) || (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069);
+  const hidden = code === 0x5c || code < 0x20 || (code >= 0x7f && code <= 0x9f) || (code >= 0x200b && code <= 0x200f) || (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069);
   return hidden ? `\\u{${code.toString(16)}}` : char;
 });
 

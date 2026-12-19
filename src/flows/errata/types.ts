@@ -27,6 +27,8 @@ export interface ErrataEvalLink {
   rejectedFixture: string;
   fixedFixture: string;
   linkedAt: string;
+  /** Random per link, so a relink with identical fields still needs a new approval token. */
+  linkId: string;
 }
 
 /** What `soma errata close` observed when it ran the linked check (ISC-9). */
@@ -96,6 +98,6 @@ export type ErrataEvent =
   | { kind: "created"; record: ErrataRecord }
   | { kind: "dropped"; id: string; at: string }
   | { kind: "clustered"; id: string; clusterId: string; key: ErrataClusterKey; at: string }
-  | { kind: "eval-linked"; id: string; check: string; cwd: string; rejectedFixture: string; fixedFixture: string; at: string }
+  | { kind: "eval-linked"; id: string; linkId: string; check: string; cwd: string; rejectedFixture: string; fixedFixture: string; at: string }
   | { kind: "closed"; id: string; at: string; verification?: ErrataCloseVerification }
   | ErrataClusterEvent;
