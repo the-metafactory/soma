@@ -172,7 +172,9 @@ soma goal list --wording
 how it is measured, what moves it and what happens next: `--sensor`,
 `--mechanism` and `--first-move` are required, and a missing one exits 2 with
 an error that names it (Sensor, Mechanism or First move). `--accept <hash>`
-takes these from an accepted proposal instead. IDs start at G5 and use the
+needs none of these flags: the goal takes its sensor from the accepted
+proposal and lists the proposal's mechanisms in its body, and has no
+`mechanism` or `first_move` field. IDs start at G5 and use the
 largest existing `G<n>.md` filename plus one, leaving gaps untouched. Repeat
 `--supports` to name multiple missions; `--review-by` is optional on creation.
 Wording, mechanism and first move must each be one non-empty line; they are

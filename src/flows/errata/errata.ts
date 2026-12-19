@@ -422,7 +422,7 @@ export const errataCloseCommand = (somaHome: string, id: string, link: ErrataEva
   `soma errata close ${id} --approve ${errataCheckApproval(somaHome, id, link)} --soma-home '${resolve(somaHome).replaceAll("'", "'\\''")}'`;
 
 /** Ledger text as shown for approval: only printable ASCII other than backslash is shown as itself; all else is `\u{..}`. */
-const shown = (text: string) => text.replace(/[^\x20-\x5b\x5d-\x7e]/gu, (char) => `\\u{${(char.codePointAt(0) ?? 0).toString(16)}}`);
+export const shown = (text: string) => text.replace(/[^\x20-\x5b\x5d-\x7e]/gu, (char) => `\\u{${(char.codePointAt(0) ?? 0).toString(16)}}`);
 
 const approvalRequired = (somaHome: string, id: string, link: ErrataEvalLink) => new Error(`Errata ${id} closes by running its linked check:\n`
   + `  check: ${shown(link.check)}\n  cwd: ${shown(link.cwd)}\n  rejected fixture: ${shown(link.rejectedFixture)}\n  fixed fixture: ${shown(link.fixedFixture)}\n`
@@ -441,6 +441,34 @@ async function runLinkedCheck(link: ErrataEvalLink, fixture: string, deps: Errat
   return outcome.exitCode;
 }
 
+interface LinkedCheckResult { verification: ErrataCloseVerification; rejectedHash: string; fixedHash: string }
+
+/** Runs the approved check on private snapshots taken while hashing, so the digest names the bytes it ran on. */
+async function verifyLinkedCheck(id: string, link: ErrataEvalLink, deps: ErrataCloseDeps): Promise<LinkedCheckResult> {
+  const snapshots = await mkdtemp(join(tmpdir(), "soma-errata-"));
+  try {
+    const rejected = join(snapshots, "rejected", basename(link.rejectedFixture));
+    const fixed = join(snapshots, "fixed", basename(link.fixedFixture));
+    await Promise.all([mkdir(dirname(rejected), { mode: 0o700 }), mkdir(dirname(fixed), { mode: 0o700 })]);
+    const [rejectedHash, fixedHash] = await distinctFixtureDigests(link.rejectedFixture, link.fixedFixture, [rejected, fixed]);
+    const rejectedExitCode = await runLinkedCheck(link, rejected, deps);
+    if (!catchesTheMiss(rejectedExitCode)) throw new Error(`Errata ${id} stays open: the linked check passed on the rejected fixture, so it does not catch the miss.`);
+    const fixedExitCode = await runLinkedCheck(link, fixed, deps);
+    if (!passesTheFix(fixedExitCode)) throw new Error(`Errata ${id} stays open: the linked check failed on the fixed fixture (exit ${fixedExitCode}).`);
+    if (await fixtureDigest(rejected) !== rejectedHash || await fixtureDigest(fixed) !== fixedHash) {
+      throw new Error(`Errata ${id} stays open: a fixture snapshot changed while the check ran.`);
+    }
+    const digest = createHash("sha256").update(JSON.stringify({
+      check: link.check, cwd: link.cwd,
+      rejected: { path: link.rejectedFixture, sha256: rejectedHash, exitCode: rejectedExitCode },
+      fixed: { path: link.fixedFixture, sha256: fixedHash, exitCode: fixedExitCode },
+    })).digest("hex");
+    return { verification: { digest, rejectedExitCode, fixedExitCode }, rejectedHash, fixedHash };
+  } finally {
+    await rm(snapshots, { recursive: true, force: true });
+  }
+}
+
 /**
  * ISC-9: an Errata rejected after passing closes only when its approved linked check fails on
  * the rejected fixture and passes on the fixed one (docs/errata.md); checks run outside the lock.
@@ -456,43 +484,19 @@ export async function closeErrata(somaHome: string, id: string, deps: ErrataClos
   }
   // An approval meant for a linked check must not close an Errata that has none, e.g. in another home.
   if (link === undefined && deps.approval !== undefined) throw new Error(`Errata ${id} has no linked check, so --approve approves nothing; nothing was closed.`);
-  let verification: ErrataCloseVerification | undefined;
-  if (link !== undefined) {
-    if (deps.approval !== errataCheckApproval(somaHome, id, link)) throw approvalRequired(somaHome, id, link);
-    // The check runs on private snapshots taken while hashing, so the digest names the bytes it ran on.
-    const snapshots = await mkdtemp(join(tmpdir(), "soma-errata-"));
-    let rejectedHash: string, fixedHash: string, rejectedExitCode: number, fixedExitCode: number;
-    try {
-      const rejected = join(snapshots, "rejected", basename(link.rejectedFixture));
-      const fixed = join(snapshots, "fixed", basename(link.fixedFixture));
-      await Promise.all([mkdir(dirname(rejected), { mode: 0o700 }), mkdir(dirname(fixed), { mode: 0o700 })]);
-      [rejectedHash, fixedHash] = await distinctFixtureDigests(link.rejectedFixture, link.fixedFixture, [rejected, fixed]);
-      rejectedExitCode = await runLinkedCheck(link, rejected, deps);
-      if (!catchesTheMiss(rejectedExitCode)) throw new Error(`Errata ${id} stays open: the linked check passed on the rejected fixture, so it does not catch the miss.`);
-      fixedExitCode = await runLinkedCheck(link, fixed, deps);
-      if (!passesTheFix(fixedExitCode)) throw new Error(`Errata ${id} stays open: the linked check failed on the fixed fixture (exit ${fixedExitCode}).`);
-      if (await fixtureDigest(rejected) !== rejectedHash || await fixtureDigest(fixed) !== fixedHash) {
-        throw new Error(`Errata ${id} stays open: a fixture snapshot changed while the check ran.`);
-      }
-      // The digest names the linked paths, so they must still hold the bytes the check ran on.
-      if (await fixtureDigest(link.rejectedFixture) !== rejectedHash || await fixtureDigest(link.fixedFixture) !== fixedHash) {
-        throw new Error(`Errata ${id} stays open: a linked fixture changed while the check ran.`);
-      }
-    } finally {
-      await rm(snapshots, { recursive: true, force: true });
-    }
-    const digest = createHash("sha256").update(JSON.stringify({
-      check: link.check, cwd: link.cwd,
-      rejected: { path: link.rejectedFixture, sha256: rejectedHash, exitCode: rejectedExitCode },
-      fixed: { path: link.fixedFixture, sha256: fixedHash, exitCode: fixedExitCode },
-    })).digest("hex");
-    verification = { digest, rejectedExitCode, fixedExitCode };
-  }
+  if (link !== undefined && deps.approval !== errataCheckApproval(somaHome, id, link)) throw approvalRequired(somaHome, id, link);
+  const checked = link === undefined ? undefined : await verifyLinkedCheck(id, link, deps);
+  const verification = checked?.verification;
   return withLedgerLock(somaHome, async () => {
     const current = foldEvents(await readEvents(somaHome)).find((record) => record.id === id);
     if (current?.status === "closed") return { id, status: "already-closed" as const };
     if (current?.status !== "active") throw new Error(`Errata ${id} is no longer active.`);
     if (JSON.stringify(current.evalLink) !== JSON.stringify(link)) throw new Error(`Errata ${id} eval link changed while its check ran; close again.`);
+    // The digest names the linked paths, so under the lock they must still hold the bytes the check ran on.
+    if (link !== undefined && checked !== undefined
+      && (await fixtureDigest(link.rejectedFixture) !== checked.rejectedHash || await fixtureDigest(link.fixedFixture) !== checked.fixedHash)) {
+      throw new Error(`Errata ${id} stays open: a linked fixture changed while the check ran.`);
+    }
     await writeEvent(somaHome, { kind: "closed", id, at: new Date().toISOString(), ...(verification === undefined ? {} : { verification }) });
     return { id, status: "closed" as const, ...(verification === undefined ? {} : { verification }) };
   });

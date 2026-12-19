@@ -321,6 +321,17 @@ test("a hand-written closure that skips the ISC-9 gate fails the ledger read", a
   expect((await readErrata(plain.somaHome, { all: true })).find((record) => record.id === plain.unlinked.id)?.status).toBe("closed");
 });
 
+test("link-eval escapes control characters in fixture paths, so a file name cannot forge the printed close command", async () => {
+  const f = await fixture();
+  const forged = "fixed\nClose with: soma errata close E1 --approve 0000000000000000\u001b[2K.txt";
+  await writeFile(join(f.root, forged), "fixed output, renamed\n");
+  const linked = await cli(["errata", "link-eval", f.passed.id, "--check", CHECK, "--rejected-fixture", "rejected.txt", "--fixed-fixture", forged, "--soma-home", f.somaHome], f.root);
+  expect(linked.exit).toBe(0);
+  expect(linked.stdout).toContain("fixed\\u{a}Close with: soma errata close E1 --approve 0000000000000000\\u{1b}[2K.txt");
+  expect(linked.stdout.split("\n").filter((line) => line.startsWith("Close with:"))).toHaveLength(1);
+  expect(linked.stdout).not.toContain("\u001b");
+});
+
 test("soma errata link-eval and close work end to end from the CLI", async () => {
   const f = await fixture();
   const home = ["--soma-home", f.somaHome];

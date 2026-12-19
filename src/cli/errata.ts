@@ -1,6 +1,6 @@
 import { defaultSomaHome, invocationCwd } from "../core/index";
 import {
-  closeErrata, dropErrata, errataCloseCommand, linkErrataEval, readErrata, readErrataLanded, runErrataTriage,
+  closeErrata, dropErrata, errataCloseCommand, linkErrataEval, readErrata, readErrataLanded, runErrataTriage, shown,
   type ErrataCloseDeps, type ErrataLandedResult, type ErrataTriageDeps,
 } from "../flows/errata/index";
 import { readOption } from "./parse-utils";
@@ -116,7 +116,7 @@ export async function runErrataCli(
     }
     const link = await linkErrataEval(somaHome, parsed.id, { check, rejectedFixture, fixedFixture, cwd: invocationCwd() });
     // The principal just wrote this check, so its approval token is theirs to use.
-    return `Linked ${parsed.id}: rejected=${link.rejectedFixture} fixed=${link.fixedFixture}.\n`
+    return `Linked ${parsed.id}: rejected=${shown(link.rejectedFixture)} fixed=${shown(link.fixedFixture)}.\n`
       + `Close with: ${errataCloseCommand(somaHome, parsed.id, link)}`;
   }
   if (parsed.action === "close") {
