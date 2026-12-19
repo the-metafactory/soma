@@ -81,7 +81,17 @@ test("a note written before the head was pushed does not clear it, even when its
     versions: [{ head_commit_sha: OLD, created_at: "2026-12-01T09:00:00Z" }, { head_commit_sha: HEAD, created_at: "2026-12-01T11:00:00Z" }],
   });
   expect(refusal?.check).toBe("review");
-  expect(refusal?.message).toContain(`commit_id ${OLD}`);
+  expect(refusal?.message).toContain("commit_id none");
+  expect(requests.some((request) => request.method === "PUT")).toBe(false);
+});
+
+test("a note posted after a push during the review does not clear the new head", async () => {
+  const { refusal, requests } = await merge({
+    notes: [sageNote("2026-12-01T10:05:00Z", OLD)],
+    versions: [{ head_commit_sha: OLD, created_at: "2026-12-01T09:00:00Z" }, { head_commit_sha: HEAD, created_at: "2026-12-01T10:00:00Z" }],
+  });
+  expect(refusal?.check).toBe("review");
+  expect(refusal?.message).toContain("no Sage review");
   expect(requests.some((request) => request.method === "PUT")).toBe(false);
 });
 
@@ -127,5 +137,5 @@ test("a host that answers as GitLab gets the GitLab forge; any other host is ref
   expect(asked).toEqual(["gitlab.example.org"]);
 
   const unknown = await repoWithOrigin("git@git.example.org:group/app.git");
-  expect(shipForgeFor(unknown, { classifyHost: async () => undefined })).rejects.toThrow("did not answer GET /api/v4/version as GitLab");
+  await expect(shipForgeFor(unknown, { classifyHost: async () => undefined })).rejects.toThrow("did not answer GET /api/v4/version as GitLab");
 });

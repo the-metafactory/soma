@@ -66,7 +66,8 @@ export function parseGlabApiOutput(stdout: string, request: GitLabApiRequest): u
   const text = stdout.trim();
   if (text === "") return request.paginate ? [] : null;
   try {
-    return request.paginate ? text.split("\n").filter((line) => line.trim() !== "").map((line): unknown => JSON.parse(line)) : JSON.parse(text) as unknown;
+    if (!request.paginate) return JSON.parse(text) as unknown;
+    return text.split("\n").filter((line) => line.trim() !== "").map((line): unknown => JSON.parse(line));
   } catch { throw new WorkGraphError("backend", `glab api ${request.method} ${request.path} returned unparseable JSON`); }
 }
 /** The transport forwards only glab's non-secret runtime and config locations. */

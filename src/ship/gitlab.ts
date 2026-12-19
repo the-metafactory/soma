@@ -28,16 +28,22 @@ const reviewersSchema = z.array(z.object({
 const pipelinesSchema = z.array(z.object({ id: z.number().int(), ref: z.string().nullable(), status: z.string(), source: z.string().nullable().optional() }));
 
 /**
- * GitLab has no review object pinned to a commit, so a note's commit is the MR
- * head when it was written: the newest diff version created at or before it.
- * That is what GitHub's `commit_id` records, and it is read from the forge,
- * not from the note's own `sage:reviewed-commit` marker.
+ * GitLab has no review object pinned to a commit. A note's commit is the MR
+ * head when it was written, the newest diff version created at or before it,
+ * and only when its `sage:reviewed-commit` marker names that same head: a
+ * push while Sage reviews moves the head, and the note must not cover it.
  */
 function headAt(versions: z.infer<typeof versionsSchema>, at: string): string | undefined {
   const time = Date.parse(at);
   return versions
     .filter((version) => Date.parse(version.created_at) <= time)
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0]?.head_commit_sha;
+}
+
+const REVIEWED_COMMIT = /<!-- sage:reviewed-commit:([0-9a-f]{7,64}) -->/gu;
+
+function reviewedCommit(body: string): string | undefined {
+  return [...body.matchAll(REVIEWED_COMMIT)].at(-1)?.[1];
 }
 
 function pipelineResult(status: string): ForgeCheck["result"] {
@@ -79,7 +85,8 @@ export function createGitLabShipForge(project: string, transport: GitLabApiTrans
       ]);
       const versions = versionsSchema.parse(versionData);
       const notes = notesSchema.parse(noteData).filter((note) => !note.system).map((note): ForgeReview => {
-        const commitSha = headAt(versions, note.created_at);
+        const pinned = headAt(versions, note.created_at);
+        const commitSha = pinned !== undefined && reviewedCommit(note.body ?? "") === pinned ? pinned : undefined;
         return {
           author: note.author?.username ?? "",
           ...(commitSha === undefined ? {} : { commitSha }),
