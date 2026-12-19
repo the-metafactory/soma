@@ -10,10 +10,22 @@ import { isEnoent } from "../core/index";
  * the outer one, and replication state lives only under `refs/soma/replica/`:
  * the snapshot branch, its index and the working files are left alone.
  */
-export const REPLICA_REFS = {
-  base: "refs/soma/replica/base",
-  remote: "refs/soma/replica/remote",
-} as const;
+export interface ReplicaRefs {
+  /** The last tree this home exchanged with the destination. */
+  base: string;
+  /** The destination branch as last fetched. */
+  remote: string;
+}
+
+/**
+ * Refs are namespaced by destination, so pointing a replica at another remote
+ * or branch starts an independent history: a commit made for one remote never
+ * becomes an ancestor of what another remote receives.
+ */
+export function replicaRefs(remote: string, branch: string): ReplicaRefs {
+  const key = createHash("sha256").update(`${remote}\n${branch}`).digest("hex").slice(0, 16);
+  return { base: `refs/soma/replica/${key}/base`, remote: `refs/soma/replica/${key}/remote` };
+}
 
 const GIT_TIMEOUT_MS = 120_000;
 const MAX_BUFFER = 512 * 1024 * 1024;
@@ -71,15 +83,22 @@ export class ReplicaGit {
     this.run(["update-ref", "-d", ref], { allowFailure: true });
   }
 
-  /** Fetches the remote branch into `refs/soma/replica/remote`; returns its commit, or `undefined` when the branch does not exist yet. */
-  fetch(remote: string, branch: string): string | undefined {
+  /** Fetches the remote branch into `ref`; returns its commit, or `undefined` when the branch does not exist yet. */
+  fetch(remote: string, branch: string, ref: string): string | undefined {
     const listed = this.run(["ls-remote", "--heads", remote, `refs/heads/${branch}`]).stdout.trim();
     if (listed === "") {
-      this.deleteRef(REPLICA_REFS.remote);
+      this.deleteRef(ref);
       return undefined;
     }
-    this.run(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", remote, `+refs/heads/${branch}:${REPLICA_REFS.remote}`]);
-    return this.resolveRef(REPLICA_REFS.remote);
+    this.run(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", remote, `+refs/heads/${branch}:${ref}`]);
+    return this.resolveRef(ref);
+  }
+
+  /** Blob ids already in the object store, out of `oids`. */
+  existingObjects(oids: readonly string[]): Set<string> {
+    if (oids.length === 0) return new Set();
+    const output = this.run(["cat-file", "--batch-check"], { input: `${oids.join("\n")}\n` }).stdout;
+    return new Set(output.split("\n").filter((line) => line !== "" && !line.endsWith(" missing")).map((line) => line.split(" ")[0] ?? ""));
   }
 
   /** Pushes without force: a remote that moved since the fetch rejects the push. */

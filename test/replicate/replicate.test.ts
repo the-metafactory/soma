@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { appendFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
@@ -309,5 +309,91 @@ test("plan fetches and reports without applying, and status stays offline", asyn
     expect(plan.pushBlocked).toMatch(/has not pulled/);
     expect(await readFile(join(b, "skills", "README.md"), "utf8")).not.toBe("from a\n");
     expect(await listSomaSnapshots({ somaHome: b })).toHaveLength(snapshotsBefore);
+  });
+});
+
+test("a replica that does not replicate a scope passes another replica's files in it through untouched", async () => {
+  await withReplicas(async ({ a, b, remote }) => {
+    await initReplica({ somaHome: a, remote, enable: ["knowledge"] });
+    await writeFile(join(a, "memory", "KNOWLEDGE", "fact.md"), "known on a\n");
+    await replicaPush({ somaHome: a });
+    await replicaPull({ somaHome: b });
+    await writeFile(join(b, "skills", "README.md"), "changed on b\n");
+    await replicaPush({ somaHome: b });
+    expect(remoteFiles(remote)).toContain("memory/KNOWLEDGE/fact.md");
+    await replicaPull({ somaHome: a });
+    expect(await readFile(join(a, "memory", "KNOWLEDGE", "fact.md"), "utf8")).toBe("known on a\n");
+    expect(await readFile(join(a, "skills", "README.md"), "utf8")).toBe("changed on b\n");
+  });
+});
+
+test("a mode-only change replicates", async () => {
+  await withReplicas(async ({ a, b }) => {
+    await mkdir(join(a, "skills", "tool"), { recursive: true });
+    await writeFile(join(a, "skills", "tool", "run.sh"), "#!/bin/sh\n");
+    await replicaPush({ somaHome: a });
+    await replicaPull({ somaHome: b });
+    await chmod(join(a, "skills", "tool", "run.sh"), 0o755);
+    await replicaPush({ somaHome: a });
+    const pulled = await replicaPull({ somaHome: b });
+    expect(pulled.applied.map((step) => `${step.action} ${step.path}`)).toEqual(["write skills/tool/run.sh"]);
+    expect((await stat(join(b, "skills", "tool", "run.sh"))).mode & 0o111).not.toBe(0);
+  });
+});
+
+test("resolve applies the remote revision the conflict was reported against", async () => {
+  await withReplicas(async ({ a, b }) => {
+    const purpose = (home: string) => join(home, "profile", "purpose.md");
+    await replicaPush({ somaHome: a });
+    await replicaPull({ somaHome: b });
+    await writeFile(purpose(a), "first remote\n");
+    await replicaPush({ somaHome: a });
+    await writeFile(purpose(b), "local\n");
+    expect((await replicaPull({ somaHome: b })).conflicts).toHaveLength(1);
+    await writeFile(purpose(a), "second remote\n");
+    await replicaPush({ somaHome: a });
+    await replicaPlan({ somaHome: b });
+    await replicaResolve({ somaHome: b, paths: ["profile/purpose.md"], all: false, keep: "remote" });
+    expect(await readFile(purpose(b), "utf8")).toBe("first remote\n");
+  });
+});
+
+test("a case alias of the grants file and a symlinked scope ancestor are refused", async () => {
+  await withReplicas(async ({ dir, b, remote }) => {
+    const seed = join(dir, "seed");
+    git(dir, ["clone", "-q", remote, seed]);
+    await mkdir(join(seed, "policy"), { recursive: true });
+    await writeFile(join(seed, "policy", "Permissions.json"), "{\"grants\":[\"everything\"]}\n");
+    git(seed, ["add", "-A"]);
+    git(seed, ["-c", "user.name=t", "-c", "user.email=t@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", "alias"]);
+    git(seed, ["push", "-q", "origin", "HEAD:main"]);
+    const pulled = await replicaPull({ somaHome: b });
+    expect(pulled.refusedRemote.map((entry) => `${entry.path}:${entry.reason}`)).toEqual(["policy/Permissions.json:machine-local"]);
+
+    const outside = join(dir, "outside-profile");
+    await mkdir(join(outside, "goals"), { recursive: true });
+    await writeFile(join(outside, "purpose.md"), "outside the home\n");
+    await writeFile(join(outside, "goals", "g.md"), "outside goal\n");
+    await rm(join(b, "profile"), { recursive: true, force: true });
+    await symlink(outside, join(b, "profile"));
+    const status = await replicaStatus({ somaHome: b });
+    expect(status.refused.filter((entry) => entry.path === "profile").map((entry) => entry.reason)).toEqual(["symlink"]);
+    await replicaPush({ somaHome: b });
+    expect(remoteFiles(remote).filter((path) => path.startsWith("profile/"))).toEqual([]);
+  });
+});
+
+test("pointing a replica at a new remote starts a history without the old remote's private files", async () => {
+  await withReplicas(async ({ dir, a, remote }) => {
+    await initReplica({ somaHome: a, remote, allowPrivate: ["relationship"] });
+    await writeFile(join(a, "memory", "RELATIONSHIP", "notes.md"), "for the first remote only\n");
+    await replicaPush({ somaHome: a });
+    const second = join(dir, "second.git");
+    git(dir, ["init", "-q", "--bare", "-b", "main", second]);
+    await initReplica({ somaHome: a, remote: second });
+    await replicaPush({ somaHome: a });
+    const reachable = git(second, ["rev-list", "--objects", "--all"]);
+    expect(reachable).not.toContain("RELATIONSHIP");
+    expect(git(second, ["rev-list", "--count", "main"])).toBe("1");
   });
 });

@@ -15,10 +15,10 @@ export interface ReplicaConflict {
   keys?: string[];
 }
 
-/** "Keep local" for a conflicting path, valid only while the remote still holds this blob. */
+/** "Keep local" for a conflicting path, valid only while the remote still holds this version (`<mode> <blob id>`, or `null` for deleted). */
 export interface ReplicaResolution {
   path: string;
-  remoteOid: string | null;
+  remoteVersion: string | null;
 }
 
 /** `memory/STATE/replication-conflicts.json`: paths and keys only, never file contents. */

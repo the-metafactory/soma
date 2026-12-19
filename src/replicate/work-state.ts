@@ -76,7 +76,7 @@ export function mergeKeyedWorkState(
   const r = parseObject(sides.remote, `remote ${path}`);
   const context: MergeContext = { conflicts: [], prefer };
   let merged: JsonObject;
-  if (path.endsWith("/work.json")) {
+  if (path.toLowerCase().endsWith("/work.json")) {
     const sessions = (value: JsonObject): JsonObject => (isObject(value.sessions) ? value.sessions : {});
     const rest = (value: JsonObject): JsonObject => Object.fromEntries(Object.entries(value).filter(([key]) => key !== "sessions"));
     merged = {

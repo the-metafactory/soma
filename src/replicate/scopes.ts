@@ -6,26 +6,6 @@
  * `REPLICATION_PRIVATE_SCOPES` additionally need an allow rule naming the
  * scope and the configured remote.
  */
-export const REPLICATION_SCOPES = [
-  "identity",
-  "purpose",
-  "skills",
-  "policy",
-  "isa",
-  "state-events",
-  "work-state",
-  "learning",
-  "knowledge",
-  "semantic",
-  "procedural",
-  "relationship",
-  "raw",
-  "security",
-  "runtime",
-] as const;
-
-export type ReplicationScope = (typeof REPLICATION_SCOPES)[number];
-
 export const REPLICATION_DEFAULT_SCOPES = [
   "identity",
   "purpose",
@@ -34,21 +14,25 @@ export const REPLICATION_DEFAULT_SCOPES = [
   "isa",
   "state-events",
   "work-state",
-] as const satisfies readonly ReplicationScope[];
+] as const;
 
 export const REPLICATION_OPT_IN_SCOPES = [
   "learning",
   "knowledge",
   "semantic",
   "procedural",
-] as const satisfies readonly ReplicationScope[];
+] as const;
 
 export const REPLICATION_PRIVATE_SCOPES = [
   "relationship",
   "raw",
   "security",
   "runtime",
-] as const satisfies readonly ReplicationScope[];
+] as const;
+
+export const REPLICATION_SCOPES = [...REPLICATION_DEFAULT_SCOPES, ...REPLICATION_OPT_IN_SCOPES, ...REPLICATION_PRIVATE_SCOPES] as const;
+
+export type ReplicationScope = (typeof REPLICATION_SCOPES)[number];
 
 export const REPLICATION_SCOPE_DEFAULTS = ["eligible", "opt-in", "off"] as const;
 export type ReplicationScopeDefault = (typeof REPLICATION_SCOPE_DEFAULTS)[number];
@@ -82,22 +66,29 @@ export const SCOPE_ROOTS: Readonly<Record<Exclude<ReplicationScope, "state-event
 
 /** Session-keyed work-state files merged by key (DD-5, DD-6). */
 export const WORK_STATE_KEYED_FILES = ["memory/STATE/work.json", "memory/STATE/session-names.json"] as const;
-const CURRENT_WORK_POINTER = /^memory\/STATE\/current-work-[A-Za-z0-9._-]+\.json$/u;
+const CURRENT_WORK_POINTER = /^memory\/state\/current-work-[a-z0-9._-]+\.json$/u;
+
+/** The lock every work-state writer takes: the work registry holds it for `work.json`, `session-names.json` and pointers alike. */
+export const WORK_STATE_LOCK = "memory/STATE/work.json.lock";
 
 /** Where the merged logical event stream lives inside a replication tree, one file per month. */
 export const EVENTS_REPLICA_DIR = "memory/STATE/events-replica";
 
 const PURPOSE_PATHS = SCOPE_ROOTS.purpose;
 
-/** Snapshot safety ignores, applied to every path segment. */
+/**
+ * Snapshot safety ignores, applied to every path segment. Every guard and
+ * scope match is case-insensitive: on a case-insensitive file system
+ * `policy/Permissions.json` is the same file as `policy/permissions.json`.
+ */
 const SECRET_SEGMENT_PATTERNS: readonly RegExp[] = [
-  /^\.env$/u,
-  /^\.env\..*/u,
-  /\.(pem|key|p12|pfx|crt|cert|token)$/u,
-  /^id_(rsa|ed25519|ecdsa|dsa)(\.pub)?$/u,
-  /^\.(ssh|aws|azure|config|secrets|tokens|gnupg)$/u,
-  /^(secrets|tokens)$/u,
-  /^credentials(\..*)?$/u,
+  /^\.env$/iu,
+  /^\.env\..*/iu,
+  /\.(pem|key|p12|pfx|crt|cert|token)$/iu,
+  /^id_(rsa|ed25519|ecdsa|dsa)(\.pub)?$/iu,
+  /^\.(ssh|aws|azure|config|secrets|tokens|gnupg)$/iu,
+  /^(secrets|tokens)$/iu,
+  /^credentials(\..*)?$/iu,
 ];
 
 /**
@@ -105,11 +96,11 @@ const SECRET_SEGMENT_PATTERNS: readonly RegExp[] = [
  * holds this machine's grants: a remote must never widen what this machine allows.
  */
 const MACHINE_LOCAL_PATHS: readonly RegExp[] = [
-  /^policy\/permissions\.json$/u,
-  /\.bak(-[^/]*)?$/u,
-  /\.(tmp|lock|swp)$/u,
-  /(^|\/)\.DS_Store$/u,
-  /(^|\/)[^/]+\.lock\//u,
+  /^policy\/permissions\.json$/iu,
+  /\.bak(-[^/]*)?$/iu,
+  /\.(tmp|lock|swp)$/iu,
+  /(^|\/)\.DS_Store$/iu,
+  /(^|\/)[^/]+\.lock\//iu,
 ];
 
 export const REPLICATION_REFUSALS = ["secret", "machine-local", "unsafe-path", "symlink", "scope-disabled", "unsupported-mode"] as const;
@@ -129,21 +120,24 @@ export function refusalFor(path: string): ReplicationRefusal | undefined {
 }
 
 function underRoot(path: string, root: string): boolean {
-  return path === root || path.startsWith(`${root}/`);
+  const lowerRoot = root.toLowerCase();
+  return path === lowerRoot || path.startsWith(`${lowerRoot}/`);
 }
 
-/** The scope a home-relative path belongs to, or `undefined` when no scope claims it. */
+/** The scope a home-relative path belongs to, or `undefined` when no scope claims it. Matching ignores case. */
 export function scopeForPath(path: string): ReplicationScope | undefined {
-  if (underRoot(path, EVENTS_REPLICA_DIR)) return "state-events";
-  if ((WORK_STATE_KEYED_FILES as readonly string[]).includes(path) || CURRENT_WORK_POINTER.test(path)) return "work-state";
-  if (PURPOSE_PATHS.some((root) => underRoot(path, root))) return "purpose";
+  const lower = path.toLowerCase();
+  if (underRoot(lower, EVENTS_REPLICA_DIR)) return "state-events";
+  if (isKeyedWorkStateFile(path) || CURRENT_WORK_POINTER.test(lower)) return "work-state";
+  if (PURPOSE_PATHS.some((root) => underRoot(lower, root))) return "purpose";
   for (const [scope, roots] of Object.entries(SCOPE_ROOTS) as [ReplicationScope, readonly string[]][]) {
     if (scope === "purpose") continue;
-    if (roots.some((root) => underRoot(path, root))) return scope;
+    if (roots.some((root) => underRoot(lower, root))) return scope;
   }
   return undefined;
 }
 
-export function isKeyedWorkStateFile(path: string): path is (typeof WORK_STATE_KEYED_FILES)[number] {
-  return (WORK_STATE_KEYED_FILES as readonly string[]).includes(path);
+export function isKeyedWorkStateFile(path: string): boolean {
+  const lower = path.toLowerCase();
+  return WORK_STATE_KEYED_FILES.some((file) => file.toLowerCase() === lower);
 }
