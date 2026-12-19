@@ -147,7 +147,9 @@ export interface PrivateRootSpec {
 /**
  * The declarative half of an install spec: what a substrate home holds and
  * where its skills load from. `installSpecFor` returns only this half, so a
- * caller that reads facts does not reach any adapter's projection code.
+ * caller that imports `install-spec-registry.ts` directly does not reach any
+ * adapter's projection code. The `substrates/index` barrel also re-exports the
+ * hooks registry, so a caller importing through the barrel still does.
  */
 export interface InstallSpecFacts<S extends InstallSubstrate = InstallSubstrate> {
   substrate: S;

@@ -14,6 +14,7 @@ import {
   formatReport,
 } from "../scripts/check-boundaries";
 import { repositoryBaseRevision } from "../scripts/git-base";
+import { allInstallSpecs } from "../src/substrates/install-spec-registry";
 import { fixtureManifest, publicMemoryManifest } from "./fixtures/boundaries/manifest";
 import { withTempHome } from "./fixtures/temp-home";
 
@@ -194,12 +195,16 @@ describe("component boundaries on the repository", () => {
     const report = checkBoundaries({ root: repoRoot });
     const isHookModule = (file: string) =>
       /^src\/substrates\/adapters\/[^/]+\/install\.ts$/.test(file) || file === "src/substrates/install-hooks-registry.ts";
+    const substrates = allInstallSpecs().map((spec) => spec.substrate).sort();
+    const adapterModules = (name: string) => substrates.map((substrate) => `src/substrates/adapters/${substrate}/${name}.ts`);
     const direct = report.edges.filter((edge) => edge.from === "src/substrates/install-spec-registry.ts").map((edge) => edge.to);
-    // Vacuity guard: the facts registry still reads all eight adapters' facts modules.
-    expect(direct.filter((file) => /^src\/substrates\/adapters\/[^/]+\/spec\.ts$/.test(file))).toHaveLength(8);
+    // Vacuity guard: the facts registry still reads every adapter's facts module.
+    expect(direct.filter((file) => /^src\/substrates\/adapters\/[^/]+\/spec\.ts$/.test(file)).sort()).toEqual(adapterModules("spec"));
     expect([...reachableFrom(report, "src/substrates/install-spec-registry.ts")].filter(isHookModule)).toEqual([]);
     // The hooks registry is where the adapters' install modules are reached.
-    expect([...reachableFrom(report, "src/substrates/install-hooks-registry.ts")].filter(isHookModule)).toHaveLength(9);
+    expect([...reachableFrom(report, "src/substrates/install-hooks-registry.ts")].filter(isHookModule).sort()).toEqual(
+      [...adapterModules("install"), "src/substrates/install-hooks-registry.ts"].sort(),
+    );
   }, { timeout: 30_000 });
 
   test("router public entry rejects every internal and has no outward violations", async () => {
