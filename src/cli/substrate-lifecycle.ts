@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { basename, join as pathJoin, relative as pathRelative, resolve as pathResolve } from "node:path";
 import {
-  bundledSkillNames,
+  loadOfficialSkillFiles,
   cursorWorkspaceSubstrateHome,
   buildSubstrateHomeProjection,
   type ClaudeCodeInstallOptions,
@@ -11,6 +11,7 @@ import {
   isGuardedRuntimeSubstrate,
   scanRegistrySkills,
   type UnprojectableRegistrySkill,
+  type SomaHomeProjectionOptions,
   type SomaInstallOptions,
   type SomaInstallResult,
 } from "../substrates/index";
@@ -108,7 +109,7 @@ function lifecycleSubcommandUsage(command: string, options: string): Record<Inst
   ) as Record<InstallSubstrate, string>;
 }
 
-interface ProjectionOptions { homeDir?: string; somaHome?: string; substrateHome?: string; publicSafe?: boolean }
+type ProjectionOptions = Pick<SomaHomeProjectionOptions, "homeDir" | "somaHome" | "substrateHome" | "publicSafe" | "officialSkills">;
 interface ProjectionFile { path: string; content: string }
 interface UninstallResult { substrateHome: string; removed: string[] }
 
@@ -633,17 +634,14 @@ async function buildExportProjection(
   substrate: InstallSubstrate,
   options: SomaInstallOptions,
 ): Promise<{ path: string; content: string }[]> {
-  const loaded = await loadSomaHome(options.somaHome ?? defaultSomaHomePath(options.homeDir));
-  // Public-safe keeps the repo-bundled skills, so the scrubber needs their
-  // names; a plain export keeps the legacy all-skills loop.
-  const projectionInput: ProjectionInput = options.publicSafe === true
-    ? { ...loaded, bundledSkillNames: await bundledSkillNames(options.somaRepoPath) }
-    : loaded;
+  const projectionInput = await loadSomaHome(options.somaHome ?? defaultSomaHomePath(options.homeDir));
   const projectionOptions = {
     homeDir: options.homeDir,
     somaHome: options.somaHome,
     substrateHome: options.substrateHome,
     publicSafe: options.publicSafe,
+    // Public-safe trusts the repository's copy of a bundled skill, never the home's.
+    officialSkills: options.publicSafe === true ? await loadOfficialSkillFiles(options.somaRepoPath) : undefined,
   };
   const files = projectionFilesFor(substrate, projectionInput, projectionOptions);
   // The VSA skill has a dedicated managed projection at install

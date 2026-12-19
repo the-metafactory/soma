@@ -1,7 +1,8 @@
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { isEnoent } from "../core";
+import { bundledSkillNames, readBundledSkill } from "./bundled-skill-source";
 import type { GoalRecord } from "../goal-records";
 import type { ProjectionInput, SomaMemoryLayout, SomaSkill, WorkingMethod } from "../home/types";
 
@@ -37,6 +38,9 @@ export const PUBLIC_SAFE_BUN = "bun";
 /** Name prefix of the official Soma pack repositories (`soma-pstack`); their skills are public by construction. */
 export const OFFICIAL_SKILL_PREFIX = "soma-";
 
+/** The `author.name` an official pack's `arc-manifest.yaml` carries. */
+export const OFFICIAL_PACK_PUBLISHER = "The MetaFactory";
+
 /** Frontmatter `visibility:` value that opts a principal-authored skill in. */
 export const PUBLIC_SKILL_VISIBILITY = "public";
 
@@ -55,10 +59,24 @@ export interface PublicSafeContext {
   /** The principal's home directory; its path is machine-local. */
   homeDir?: string;
   /**
-   * Skill directory names shipped with the Soma repository (`src/skills/*`).
-   * Defaults to `input.bundledSkillNames`.
+   * The skills shipped in the Soma repository (`src/skills/*`), by directory
+   * name, with the repository's files ({@link loadOfficialSkillFiles}).
+   * Omitted → no repo-bundled skill is public.
    */
-  officialSkillNames?: readonly string[];
+  officialSkills?: OfficialSkillFiles;
+}
+
+/** Repo-bundled skill files by skill directory name. */
+export type OfficialSkillFiles = ReadonlyMap<string, readonly { path: string; content: string }[]>;
+
+/** Read the repo-bundled skills as text, the source a public-safe projection trusts for them. */
+export async function loadOfficialSkillFiles(somaRepoPath?: string): Promise<OfficialSkillFiles> {
+  const names = await bundledSkillNames(somaRepoPath);
+  const skills = await Promise.all(names.map(async (name) => {
+    const files = (await readBundledSkill(name, somaRepoPath)) ?? [];
+    return [name, files.map((file) => ({ path: file.path, content: file.content.toString() }))] as const;
+  }));
+  return new Map(skills);
 }
 
 export interface PublicSafeMarker {
@@ -85,48 +103,71 @@ export class PublicSafeProjectionError extends Error {
 }
 
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---/;
-const VISIBILITY_KEY = /^visibility:\s*["']?([^"'\s]+)["']?\s*$/m;
+const VISIBILITY_LINE = /^visibility:(.*)$/m;
+const MANIFEST_NAME = /^name:\s*["']?([^"'\s#]+)/m;
+const MANIFEST_AUTHOR = /^author:\s*\r?\n[ \t]+name:\s*["']?([^"'#\r\n]+?)["']?\s*$/m;
 
 function skillDirName(skill: SomaSkill): string {
   return basename(skill.path);
 }
 
+/** The frontmatter `visibility:` value, comment and quotes stripped; `undefined` when the key is absent. */
 function skillVisibility(skill: SomaSkill): string | undefined {
   const content = skill.files?.find((file) => file.path === "SKILL.md")?.content;
   const block = content === undefined ? undefined : FRONTMATTER.exec(content)?.[1];
-  return block === undefined ? undefined : VISIBILITY_KEY.exec(block)?.[1];
+  const raw = block === undefined ? undefined : VISIBILITY_LINE.exec(block)?.[1];
+  return raw?.replace(/(^|\s)#.*$/, "").trim().replace(/^(["'])(.*)\1$/, "$2");
 }
 
-/** A skill directory inside a checkout of an official `soma-*` pack: `<…>/soma-<pack>/skills/<skill>`. */
-const OFFICIAL_PACK_SKILL = new RegExp(String.raw`[\\/]${OFFICIAL_SKILL_PREFIX}[^\\/]+[\\/]skills[\\/][^\\/]+$`);
-
-/** Where a skill directory really lives; pack skills reach the Soma home as symlinks. */
-export function realSkillPath(path: string): string | undefined {
+function optional<T>(read: () => T): T | undefined {
   try {
-    return realpathSync(path);
+    return read();
   } catch (error) {
-    if (isEnoent(error)) return undefined;
+    const { code } = error as NodeJS.ErrnoException;
+    if (isEnoent(error) || code === "ENOTDIR") return undefined;
     throw error;
   }
 }
 
+function isWithin(root: string, path: string): boolean {
+  const rel = relative(root, path);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
 /**
- * A skill is public when its own frontmatter says `visibility: public`, or,
- * when it declares no visibility, when its provenance is official: a skill
- * shipped in the Soma repository, or a directory that resolves into a `soma-*`
- * pack checkout. An explicit `visibility:` other than `public` always wins, and
- * a directory name alone proves nothing.
+ * A skill directory that really lives at `<pack>/skills/<skill>` in a checkout
+ * of an official pack: `<pack>/arc-manifest.yaml` names the checkout directory,
+ * the name starts with `soma-`, and the author is the official publisher. A
+ * directory inside the Soma home is never a pack, whatever it is called.
  */
-export function isPublicSkill(
-  skill: SomaSkill,
-  officialSkillNames: readonly string[] = [],
-  resolveSkillPath: (path: string) => string | undefined = realSkillPath,
-): boolean {
+export function isOfficialPackSkill(skillPath: string, somaHome: string): boolean {
+  const real = optional(() => realpathSync(skillPath));
+  if (real === undefined || basename(dirname(real)) !== "skills") return false;
+  const root = dirname(dirname(real));
+  if (isWithin(optional(() => realpathSync(somaHome)) ?? resolve(somaHome), root)) return false;
+  const manifest = optional(() => readFileSync(join(root, "arc-manifest.yaml"), "utf8"));
+  const name = manifest === undefined ? undefined : MANIFEST_NAME.exec(manifest)?.[1];
+  return name !== undefined
+    && name === basename(root)
+    && name.startsWith(OFFICIAL_SKILL_PREFIX)
+    && MANIFEST_AUTHOR.exec(manifest ?? "")?.[1] === OFFICIAL_PACK_PUBLISHER;
+}
+
+/**
+ * The version of a skill a public-safe projection may carry, or `undefined`.
+ *
+ * The skill's own `visibility:` decides first: `public` keeps the home copy,
+ * any other value drops it. Without one, only official provenance counts. A
+ * skill shipped in the Soma repository projects the repository's files, never
+ * the home copy, so a principal's edits and overlays stay home. A pack skill
+ * must pass {@link isOfficialPackSkill}. A directory name alone proves nothing.
+ */
+export function publicSkillVersion(skill: SomaSkill, context: PublicSafeContext): SomaSkill | undefined {
   const visibility = skillVisibility(skill);
-  if (visibility !== undefined) return visibility === PUBLIC_SKILL_VISIBILITY;
-  if (officialSkillNames.includes(skillDirName(skill))) return true;
-  const real = resolveSkillPath(skill.path);
-  return real !== undefined && OFFICIAL_PACK_SKILL.test(real);
+  if (visibility !== undefined) return visibility === PUBLIC_SKILL_VISIBILITY ? skill : undefined;
+  const official = context.officialSkills?.get(skillDirName(skill));
+  if (official !== undefined) return { ...skill, files: [...official] };
+  return isOfficialPackSkill(skill.path, context.somaHome) ? skill : undefined;
 }
 
 /**
@@ -214,7 +255,7 @@ function neutralWorkingMethod(
  * Strip private Identity, Purpose and Memory content from a projection input.
  *
  * Kept: the behavioral policy, the communication contract (verbatim), the working method,
- * the active project VSA, and public skills ({@link isPublicSkill}). Replaced
+ * the active project VSA, and public skills ({@link publicSkillVersion}). Replaced
  * with neutral values: the assistant and principal identities, the memory
  * layout, and this machine's home paths wherever kept text names them.
  * Removed: missions, principles, commitments, the memory index, and every goal
@@ -223,9 +264,8 @@ function neutralWorkingMethod(
 export function scrubProjectionInputForPublicSafe(input: ProjectionInput, context: PublicSafeContext): ProjectionInput {
   const somaHome = resolve(context.somaHome);
   const neutral = pathNeutralizer(context);
-  const official = context.officialSkillNames ?? input.bundledSkillNames ?? [];
   const skills = input.profile.skills
-    .filter((skill) => isPublicSkill(skill, official))
+    .flatMap((skill) => publicSkillVersion(skill, context) ?? [])
     .map((skill) => neutralSkill(skill, neutral));
   const keptSkillDirs = new Set(skills.map(skillDirName));
   const { workingMethod, communication } = input.profile;
@@ -312,8 +352,8 @@ function markerMatcher(markers: readonly PublicSafeMarker[]): MarkerMatcher | un
   return { pattern: new RegExp(`(?<!${WORD_CHAR})(?:${alternatives})(?!${WORD_CHAR})`, "gu"), labelOf };
 }
 
-function matchedLabels(matcher: MarkerMatcher, text: string): string[] {
-  return [...text.matchAll(matcher.pattern)].map((match) => matcher.labelOf.get(match[0]) ?? "private value");
+function addMatchedLabels(matcher: MarkerMatcher, text: string, labels: Set<string>): void {
+  for (const match of text.matchAll(matcher.pattern)) labels.add(matcher.labelOf.get(match[0]) ?? "private value");
 }
 
 /**
@@ -329,7 +369,9 @@ export function assertPublicSafeProjection(
   if (matcher === undefined) return;
   const findings: PublicSafeFinding[] = [];
   for (const file of files) {
-    const labels = new Set([...matchedLabels(matcher, file.path), ...matchedLabels(matcher, file.content)]);
+    const labels = new Set<string>();
+    addMatchedLabels(matcher, file.path, labels);
+    addMatchedLabels(matcher, file.content, labels);
     const path = file.path.replace(matcher.pattern, REDACTED);
     for (const label of labels) findings.push({ path, label });
   }

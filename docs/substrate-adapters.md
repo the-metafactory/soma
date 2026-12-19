@@ -649,13 +649,21 @@ soma install claude-code --workspace --public-safe --apply
 The projection keeps the working method, the communication contract
 (verbatim), the behavioral policy (`policy/behavior.md`), the active project
 VSA, and public skills. A skill's `SKILL.md` frontmatter decides first:
-`visibility: public` keeps it, and any other `visibility:` value drops it. A
-skill that declares no visibility is kept only when its provenance is
-official: it ships in the Soma repository (`src/skills/*`), or its directory
-resolves into a checkout of an official `soma-*` pack
-(`<…>/soma-<pack>/skills/<skill>`). A directory name alone proves nothing.
-Inside a public skill, `*.local*` files and `*-local/` or `*.local/`
-directories are the principal's own overlays and are left out.
+`visibility: public` keeps the home copy, and any other `visibility:` value
+drops the skill. A skill that declares no visibility is kept only when its
+provenance is official:
+
+- It ships in the Soma repository (`src/skills/*`). The projection then
+  carries the repository's files, never the home copy, so a principal's edits
+  and overlays stay home.
+- Its directory resolves to `<pack>/skills/<skill>` in an official pack
+  checkout outside the Soma home: `<pack>/arc-manifest.yaml` names the
+  checkout directory, the name starts with `soma-`, and `author.name` is
+  `The MetaFactory`.
+
+A directory name alone proves nothing. Inside a public skill, `*.local*` files
+and `*-local/` or `*.local/` directories are the principal's own overlays and
+are left out.
 
 Everything else is replaced or removed before any adapter runs
 (`scrubProjectionInputForPublicSafe` in `src/substrates/public-safe.ts`):
