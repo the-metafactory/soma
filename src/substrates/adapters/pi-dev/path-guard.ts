@@ -9,6 +9,8 @@ import { defaultSomaRepoPath } from "../../../core/index";
  *   1. Runtime-policy inspection (parity with codex/claude-code) — dangerous
  *      commands, outbound exfiltration, credential-path access, and prompt
  *      injection are denied via the portable `inspectRuntimePolicy` engine.
+ *   1b. Permissions table — push, merge, deploy, delete, send, `.env` edits
+ *      and writes of the table itself, decided by `evaluatePermissionGate`.
  *   2. Destructive path guard — overwrites/deletes of protected roots (Soma
  *      home private roots, PAI home, Pi home) are blocked.
  *   3. Read-the-VSA gate — in a project with a `VSA.md`, the session's first
@@ -34,6 +36,7 @@ export function renderPathGuardExtension(
   const runtimeModuleSpecifier = pathToFileURL(join(somaRepoPath, "src/policy/policy-path-guard.ts")).href;
   const runtimePolicyModuleSpecifier = pathToFileURL(join(somaRepoPath, "src/policy/runtime-policy.ts")).href;
   const vsaGateModuleSpecifier = pathToFileURL(join(somaRepoPath, "src/policy/vsa-read-gate.ts")).href;
+  const permissionsModuleSpecifier = pathToFileURL(join(somaRepoPath, "src/policy/permissions.ts")).href;
   return `import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
 import { resolve } from "node:path";
 import {
@@ -45,6 +48,7 @@ import {
 } from ${JSON.stringify(runtimeModuleSpecifier)};
 import { inspectRuntimePolicy } from ${JSON.stringify(runtimePolicyModuleSpecifier)};
 import { evaluateVsaReadBeforeEditGate, vsaGateActorFromEnv, vsaGateCallFromToolInput } from ${JSON.stringify(vsaGateModuleSpecifier)};
+import { evaluatePermissionGate } from ${JSON.stringify(permissionsModuleSpecifier)};
 
 const SOMA_HOME = ${JSON.stringify(somaHome)};
 
@@ -72,6 +76,23 @@ async function runtimePolicyVerdict(toolName: string, input: unknown): Promise<{
     return undefined;
   } catch (error) {
     return { block: true, reason: "Soma runtime policy failed closed: " + (error instanceof Error ? error.message : String(error)) };
+  }
+}
+
+// The permissions table gate, as the Claude Code guard and the Codex and Grok
+// hooks run it. FAIL-CLOSED: a throw blocks the tool call.
+async function permissionsVerdict(toolName: string, input: unknown, cwd: string): Promise<{ block: true; reason: string } | undefined> {
+  try {
+    const result = await evaluatePermissionGate({
+      somaHome: SOMA_HOME,
+      toolName,
+      toolInput: (input && typeof input === "object" && !Array.isArray(input) ? input : {}) as Record<string, unknown>,
+      cwd,
+    });
+    if (runtimePolicyBlocks(result.decision)) return { block: true, reason: result.reason };
+    return undefined;
+  } catch (error) {
+    return { block: true, reason: "Soma permissions table failed closed: " + (error instanceof Error ? error.message : String(error)) };
   }
 }
 
@@ -166,6 +187,13 @@ export default function (pi: ExtensionAPI) {
     if (runtimeVerdict) {
       ctx.ui?.notify?.(runtimeVerdict.reason, "error");
       return runtimeVerdict;
+    }
+
+    // Layer 1b: the principal's permissions table (policy/permissions.json).
+    const permissions = await permissionsVerdict(event.toolName, (event as { input?: unknown }).input, cwd);
+    if (permissions) {
+      ctx.ui?.notify?.(permissions.reason, "error");
+      return permissions;
     }
 
     if (toolName === "bash") {
