@@ -53,10 +53,13 @@ export async function resolveScopedFile(root: string, requested: string, allowed
 }
 
 /**
- * Open a scoped file and prove the open reached the file the scope check
- * accepted. The leaf opens without following a symlink, and after the open the
- * path is resolved and checked again and must still name the opened inode, so
- * a leaf or directory swapped between check and open is refused.
+ * Open a scoped file and check the open reached a file inside the scope. The
+ * leaf opens without following a symlink, and after the open the path is
+ * resolved and checked again and must still name the opened inode. A regular
+ * file replaced at the scoped path before the open is read, since it is in
+ * scope. Residual: without openat, a writer who swaps a parent directory for a
+ * symlink and back at the right moments in both resolutions can still pass the
+ * inode check with a file outside the scope.
  */
 export async function openScopedFile(root: string, requested: string, allowed: ScopePredicate = () => true): Promise<FileHandle> {
   const label = clip(requested, 200);
