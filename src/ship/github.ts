@@ -1,6 +1,6 @@
 /** The GitHub side of the merge gate: `gh api` calls shaped into `ShipForge`. */
 import { z } from "zod";
-import type { GitHubApiTransport } from "../graph/index";
+import type { GitHubApiTransport } from "../graph/work-graph-github";
 import type { ForgeCheck, ShipForge } from "./merge";
 
 const repoSchema = z.object({ default_branch: z.string().min(1) });

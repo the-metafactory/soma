@@ -128,23 +128,38 @@ describe("component boundaries on the repository", () => {
     expect(components.execution.publicEntries).toEqual(["src/execution/index.ts"]);
   }, { timeout: 30_000 });
 
-  test("algorithm's graph dependency is type-only despite its static barrel closure", async () => {
+  test("algorithm's graph dependency is a type-only import of the graph's types leaf", async () => {
     const source = await Bun.file(join(repoRoot, "src/algorithm/algorithm.ts")).text();
     const edges = collectSpecifiers("algorithm.ts", source).filter(({ specifier }) => specifier.includes("graph/"));
-    expect(edges).toEqual([{ specifier: "../graph/index", kind: "type-import" }]);
+    expect(edges).toEqual([{ specifier: "../graph/types", kind: "type-import" }]);
     // The closure check intentionally includes type edges. Bun must still erase
     // this contract import so pure algorithm calls do not evaluate the backends.
     const emitted = new Bun.Transpiler({ loader: "ts" }).transformSync(source);
     expect(collectSpecifiers("algorithm.js", emitted).filter(({ specifier }) => specifier.includes("graph/"))).toEqual([]);
   });
 
-  test("graph public entry rejects every internal and has no outward violations", async () => {
+  test("graph's types entry declares its types and reaches no other graph module", () => {
+    const report = checkBoundaries({ root: repoRoot });
+    const reachable = [...reachableFrom(report, "src/graph/types.ts")].filter((file) => !file.startsWith("src/core/"));
+    expect(reachable).toEqual(["src/graph/types.ts"]);
+  });
+
+  test("graph public entries reject every internal and have no outward violations", async () => {
+    const publicEntries = [
+      "src/graph/index.ts",
+      "src/graph/types.ts",
+      "src/graph/work-graph-ref.ts",
+      "src/graph/proposal-file.ts",
+      "src/graph/work-graph-probes.ts",
+      "src/graph/work-graph-github.ts",
+      "src/graph/work-graph-bridge.ts",
+    ];
     expect(components.graph.files).toEqual(["src/graph/**"]);
-    expect(components.graph.publicEntries).toEqual(["src/graph/index.ts"]);
+    expect(components.graph.publicEntries).toEqual(publicEntries);
     await withRepoFixture("soma-boundaries-graph-", async (root) => {
       const importer = join(root, "src/cli/graph-entry-fixture.ts");
       const internals = (await readdir(join(root, "src/graph")))
-        .filter((name) => name.endsWith(".ts") && name !== "index.ts");
+        .filter((name) => name.endsWith(".ts") && !publicEntries.includes(`src/graph/${name}`));
       expect(internals.length).toBeGreaterThan(0);
       await writeFile(importer, internals.map((name) => `import "../graph/${name.slice(0, -3)}";\n`).join(""));
       const internal = checkBoundaries({ root, updateBaseline: true });
@@ -157,7 +172,7 @@ describe("component boundaries on the repository", () => {
           rule: "public-entry",
         }));
       }
-      await writeFile(importer, 'import "../graph/index";\n');
+      await writeFile(importer, publicEntries.map((entry) => `import "../${entry.slice("src/".length, -3)}";\n`).join(""));
       const publicEntry = checkBoundaries({ root, updateBaseline: true });
       if (!publicEntry.ok) throw new Error(formatReport(publicEntry));
       expect(publicEntry.violations.filter((v) => v.fromComponent === "graph")).toEqual([]);

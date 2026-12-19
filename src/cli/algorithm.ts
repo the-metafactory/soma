@@ -28,7 +28,7 @@ import { buildReflectionDigest, renderReflectionDigest, type ReflectionForDigest
 import { parsePaiReflections } from "../algorithm/algorithm-reflection-import";
 import { recordAlgorithmCapabilityInvocation, removeAlgorithmCapabilitySelection, selectAlgorithmCapability } from "../algorithm/algorithm-capabilities";
 import { appendSomaMemoryEvent } from "../events/index";
-import type { BridgedNodeReport } from "../graph/index";
+import type { BridgedNodeReport } from "../graph/types";
 // VerificationGateError is a CLI-only classification detail — imported straight
 // from its defining module, deliberately NOT re-exported through the public
 // barrel (Sage review, PR #455): keeping it off ../index leaves the internal
@@ -1056,7 +1056,7 @@ export async function runAlgorithmCli(
 ): Promise<string> {
   const options = parsed.options;
   const deps: AlgorithmCliDeps = { readNode: async (nodeId, opts) => {
-    const { readNodeForBridge } = await import("../graph/index");
+    const { readNodeForBridge } = await import("../graph/work-graph-bridge");
     return await readNodeForBridge(nodeId, opts);
   }, ...overrides };
   const env = resolveSubstrateSessionEnv(deps.env ?? process.env, options.substrate);
