@@ -2,8 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFile, link as hardLink, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { appendErrata, closeErrata, clusterErrata, errataCheckApproval, errataLedgerPath, linkErrataEval, readErrata, readErrataClusters } from "../src/flows/errata/errata";
-import type { ErrataEvalLink } from "../src/flows/errata/types";
+import { appendErrata, closeErrata, clusterErrata, errataCheckApproval, errataLedgerPath, linkErrataEval, measureErrataLanded, readErrata, readErrataClusters } from "../src/flows/errata/errata";
+import type { ErrataEvalLink, ErrataEvent } from "../src/flows/errata/types";
 import type { ErrataInput } from "../src/flows/errata/types";
 
 // ISC-9: an Errata "rejected after passing" closes only on a linked eval check
@@ -206,6 +206,27 @@ test("an Errata closed before triage still clusters, so the landed measurement c
   expect(records.every((record) => record.status === "closed" && record.clusterId !== undefined)).toBe(true);
   // A cluster of closed members only is not reported as open or ripe.
   expect(await readErrataClusters(f.somaHome)).toEqual([]);
+});
+
+test("a closed Errata still counts as a complaint in the landed measurement", () => {
+  const ref = "errata-artifact-src-a-g1";
+  const key = { kind: "artifact", path: "src/a.ts" } as const;
+  const events: ErrataEvent[] = [
+    { kind: "proposed", clusterId: "EC1", ref, generation: 1, landing: "example/repo", proposalKind: "deterministic-check", at: "2026-10-10T12:00:00.000Z" },
+    { kind: "node-closed", clusterId: "EC1", ref, nodeRef: "example/repo#1", at: "2026-10-15T12:00:00.000Z" },
+  ];
+  for (const [id, at] of [["E1", "2026-10-14T12:00:00.000Z"], ["E2", "2026-10-14T12:00:00.000Z"], ["E3", "2026-10-14T12:00:00.000Z"], ["E4", "2026-10-16T12:00:00.000Z"]] as const) {
+    events.push({ kind: "created", record: {
+      id, status: "active", sessionId: "S", rejectedTurnUuid: id, rejectedAt: at, complaintAt: at,
+      complaint: "private complaint", artifacts: ["src/a.ts"], passedBy: null, createdAt: "2026-10-29T12:00:00.000Z",
+    } }, { kind: "clustered", id, clusterId: "EC1", key, at: "2026-10-29T12:00:00.000Z" });
+  }
+  const measure = () => measureErrataLanded({ events, feedbackEvents: [], ref }).before?.errata;
+  expect(measure()).toBe(3);
+  events.push({ kind: "closed", id: "E1", at: "2026-10-30T12:00:00.000Z" });
+  expect(measure()).toBe(3);
+  events.push({ kind: "dropped", id: "E2", at: "2026-10-30T12:00:00.000Z" });
+  expect(measure()).toBe(2);
 });
 
 test("a closed or eval-linked event with an invalid shape fails the ledger read", async () => {
