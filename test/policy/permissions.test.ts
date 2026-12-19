@@ -3,7 +3,7 @@
  * push, merge, deploy, delete, send and .env edits, and the policy guard denies
  * a matching tool call the table does not allow.
  */
-import { chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
@@ -393,4 +393,136 @@ test("the composite guard reports a permissions denial as its own stage", async 
   const result = await evaluateToolCallPolicyGuard({ substrate: "claude-code", ...ctx, ...bash("git push origin main"), cwd: "/work/repo", record: "none" });
   expect(result.decision).toBe("ask");
   expect(result.stage).toBe("permissions");
+});
+
+// ── S8: the principal's grant and revoke verbs, and the guard that keeps them out of a session ──
+
+async function cli(...args: string[]): Promise<string> {
+  return await runPolicyCli(parsePolicyArgs(["policy", ...args]));
+}
+
+async function storedTable(somaHome: string): Promise<Record<string, unknown> & { grants: Record<string, unknown>[] }> {
+  return JSON.parse(await readFile(join(somaHome, "policy", "permissions.json"), "utf8")) as Record<string, unknown> & { grants: Record<string, unknown>[] };
+}
+
+test("S8: a tool call that runs soma policy grant or revoke is denied, with or without a table", async () => {
+  for (const table of [undefined, { actions: ALL_ASK }, { actions: { ...ALL_ASK, send: "allow" } }]) {
+    const ctx = await home(table);
+    const result = await evaluateToolCallPolicyGuard({ substrate: "claude-code", ...ctx, ...bash("soma policy grant send"), cwd: ctx.homeDir, record: "none" });
+    expect(result.decision).toBe("deny");
+    expect(result.stage).toBe("permissions");
+    expect(result.reason).toContain("soma policy grant");
+  }
+  const ctx = await home({ actions: ALL_ASK });
+  for (const command of [
+    "soma policy revoke push",
+    "rtk soma policy grant push --ttl 2h",
+    "bun run soma policy grant deploy",
+    "arc run soma policy grant push",
+    "bunx soma policy grant push",
+    "bun src/cli.ts policy grant push",
+    "cd /tmp && soma policy grant push",
+    "SOMA_HOME=/x soma policy revoke --expired",
+  ]) {
+    expect([command, (await evaluatePermissionGate({ ...ctx, ...bash(command), cwd: ctx.homeDir })).decision]).toEqual([command, "deny"]);
+  }
+  for (const benign of ["soma policy permissions list", "soma policy permissions check-behavior", "git commit -m 'soma policy grant send'", "echo policy grant"]) {
+    expect([benign, (await evaluatePermissionGate({ ...ctx, ...bash(benign), cwd: ctx.homeDir })).decision]).toEqual([benign, "allow"]);
+  }
+});
+
+test("S8: soma policy grant adds a scoped grant with a TTL that the gate then honours", async () => {
+  const ctx = await home({ actions: ALL_ASK, merge: { reviewers: ["review-bot"], authors: ["worker-bot"] } });
+  const path = join(ctx.somaHome, "policy", "permissions.json");
+  await chmod(path, 0o600);
+  const before = Date.now();
+  const output = await cli("grant", "push", "--cwd", "/work/repo", "--ttl", "90m", "--note", "feature branches", "--soma-home", ctx.somaHome);
+  expect(output).toContain("Granted push in /work/repo until ");
+
+  const stored = await storedTable(ctx.somaHome);
+  expect(stored.merge).toEqual({ reviewers: ["review-bot"], authors: ["worker-bot"] });
+  expect(stored.grants).toHaveLength(1);
+  const until = Date.parse(String(stored.grants[0].until));
+  expect(until - before).toBeGreaterThanOrEqual(90 * 60_000 - 1000);
+  expect(until - before).toBeLessThanOrEqual(90 * 60_000 + 60_000);
+  expect(stored.grants[0]).toMatchObject({ action: "push", cwd: "/work/repo", note: "feature branches" });
+  expect((await stat(path)).mode & 0o777).toBe(0o600);
+
+  expect((await evaluatePermissionGate({ ...ctx, ...bash("git push -u origin feat/x"), cwd: "/work/repo/src" })).decision).toBe("allow");
+  expect((await evaluatePermissionGate({ ...ctx, ...bash("git push -u origin feat/x"), cwd: "/work/other" })).decision).toBe("ask");
+  expect((await evaluatePermissionGate({ ...ctx, ...bash("git push -u origin feat/x"), cwd: "/work/repo", now: new Date(until + 1000) })).decision).toBe("ask");
+});
+
+test("S8: soma policy grant refuses an action the table does not mark ask, an absent table and a bad TTL", async () => {
+  const ctx = await home({ actions: { ...ALL_ASK, deploy: "deny", push: "allow", send: undefined } });
+  await expect(cli("grant", "deploy", "--soma-home", ctx.somaHome)).rejects.toThrow("deny is never granted");
+  await expect(cli("grant", "push", "--soma-home", ctx.somaHome)).rejects.toThrow("changes nothing");
+  await expect(cli("grant", "send", "--soma-home", ctx.somaHome)).rejects.toThrow("not in the table");
+  await expect(cli("grant", "teleport", "--soma-home", ctx.somaHome)).rejects.toThrow("Unknown action: teleport");
+  expect(() => parsePolicyArgs(["policy", "grant", "push", "--ttl", "2d"])).toThrow("--ttl");
+  expect(() => parsePolicyArgs(["policy", "grant", "push", "--ttl", "0m"])).toThrow("--ttl");
+  expect((await storedTable(ctx.somaHome)).grants).toBeUndefined();
+
+  const absent = await home();
+  await expect(cli("grant", "push", "--soma-home", absent.somaHome)).rejects.toThrow("No permissions table");
+  const invalid = await home("{not json");
+  await expect(cli("grant", "push", "--soma-home", invalid.somaHome)).rejects.toThrow("not JSON");
+  expect(await readFile(join(invalid.somaHome, "policy", "permissions.json"), "utf8")).toBe("{not json");
+});
+
+test("S8: soma policy revoke removes matching grants, --expired only the expired ones", async () => {
+  const ctx = await home({
+    actions: ALL_ASK,
+    grants: [
+      { action: "push", cwd: "/work/a" },
+      { action: "push", cwd: "/work/b", until: "2020-01-01T00:00:00Z" },
+      { action: "deploy", until: "2020-01-01T00:00:00Z" },
+      { action: "deploy", cwd: "/work/a", until: "2999-01-01T00:00:00Z" },
+    ],
+  });
+  expect(await cli("revoke", "--expired", "--soma-home", ctx.somaHome)).toContain("Revoked 2:");
+  expect((await storedTable(ctx.somaHome)).grants).toEqual([{ action: "push", cwd: "/work/a" }, { action: "deploy", cwd: "/work/a", until: "2999-01-01T00:00:00Z" }]);
+
+  await expect(cli("revoke", "push", "--cwd", "/work/z", "--soma-home", ctx.somaHome)).rejects.toThrow("No grant matched");
+  expect(await cli("revoke", "push", "--cwd", "/work/a", "--soma-home", ctx.somaHome)).toContain("Revoked 1:");
+  expect(await cli("revoke", "deploy", "--soma-home", ctx.somaHome)).toContain("Grants left: 0");
+  expect((await storedTable(ctx.somaHome)).grants).toEqual([]);
+  expect(() => parsePolicyArgs(["policy", "revoke"])).toThrow("Name an action");
+});
+
+test("S8: permissions list prints the table alone; check-behavior checks behavior.md against it (ISC-11)", async () => {
+  const ctx = await home({ actions: { ...ALL_ASK, push: "allow" }, grants: [{ action: "deploy", note: "release" }] });
+  const listed = await cli("permissions", "list", "--soma-home", ctx.somaHome);
+  expect(listed).toContain("- push: allow");
+  expect(listed).toContain("- deploy in any directory (release)");
+  expect(listed).not.toContain("Permission boundaries");
+
+  await writeFile(join(ctx.somaHome, "policy", "behavior.md"), "## Permission boundaries\n\nAsk before: pushing code, deploying to production.\n", "utf8");
+  await expect(cli("permissions", "check-behavior", "--soma-home", ctx.somaHome)).rejects.toThrow("MISSING: pushing code -> push (allow)");
+  const fixed = await home({ actions: ALL_ASK });
+  await writeFile(join(fixed.somaHome, "policy", "behavior.md"), "## Permission boundaries\n\nAsk before: pushing code, deploying to production.\n", "utf8");
+  const checked = await cli("permissions", "check-behavior", "--soma-home", fixed.somaHome);
+  expect(checked).toContain("ok: deploying to production -> deploy (ask)");
+  expect(checked).not.toContain("Actions:");
+
+  const absent = await home();
+  expect(await cli("permissions", "list", "--soma-home", absent.somaHome)).toContain("status: absent");
+  await expect(cli("permissions", "check-behavior", "--soma-home", absent.somaHome)).rejects.toThrow("status: absent");
+  const invalid = await home("{not json");
+  await expect(cli("permissions", "list", "--soma-home", invalid.somaHome)).rejects.toThrow("status: invalid");
+});
+
+test("S8: soma policy inspect --permissions-cwd folds the table gate into a tool_call inspection (ISC-10)", async () => {
+  const ctx = await home({ actions: { ...ALL_ASK, send: undefined } });
+  const inspect = async (command: string, cwd = ctx.homeDir): Promise<{ decision: string; reason: string }> => {
+    process.env.SOMA_S8_TOOL_INPUT = JSON.stringify({ command });
+    return JSON.parse(await cli("inspect", "--surface", "tool_call", "--tool-name", "Bash", "--tool-input-env", "SOMA_S8_TOOL_INPUT", "--permissions-cwd", cwd, "--soma-home", ctx.somaHome, "--home-dir", ctx.homeDir, "--record", "none", "--json")) as { decision: string; reason: string };
+  };
+  const send = await inspect("gh pr comment 12 --body hi");
+  expect(send.decision).toBe("deny");
+  expect(send.reason).toContain("send is not in the table");
+  expect((await inspect("soma policy grant send")).decision).toBe("deny");
+  expect((await inspect("ls -la")).decision).toBe("allow");
+  expect((await inspect("ls -la", "relative/dir")).decision).toBe("deny");
+  expect(() => parsePolicyArgs(["policy", "inspect", "--surface", "prompt", "--prompt", "hi", "--permissions-cwd", "/x"])).toThrow("only to --surface tool_call");
 });

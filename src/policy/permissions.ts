@@ -10,7 +10,7 @@
  * is denied, "ask" needs a grant, "deny" is never granted.
  */
 import { readFileSync, statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { chmod, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { invocationCwd } from "../core/index";
@@ -176,6 +176,121 @@ export async function loadPermissionsTable(somaHome: string): Promise<Permission
   }
   const parsed = parsePermissionsTable(raw);
   return typeof parsed === "string" ? { status: "invalid", path, error: parsed } : { status: "ok", path, table: parsed };
+}
+
+// ── Grants: the principal's terminal verbs ─────────────────────────────────
+
+const TTL_UNIT_MS = { m: 60_000, h: 3_600_000 } as const;
+
+/** Parse a `--ttl` of `<n>m` or `<n>h` into milliseconds. */
+export function parseGrantTtl(text: string): number {
+  const match = /^(\d+)([mh])$/u.exec(text.trim());
+  const amount = match === null ? 0 : Number(match[1]);
+  if (match === null || amount <= 0) throw new Error(`--ttl takes a positive number of minutes or hours, as in 30m or 2h (got "${text}").`);
+  return amount * TTL_UNIT_MS[match[2] as keyof typeof TTL_UNIT_MS];
+}
+
+interface EditableTable {
+  path: string;
+  raw: Record<string, unknown>;
+  table: PermissionsTable;
+}
+
+/** Read the table for a grant or revoke. Absent or invalid refuses: the verbs never create a table or write over a broken one. */
+async function readTableForEdit(somaHome: string): Promise<EditableTable> {
+  const path = permissionsTablePath(somaHome);
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch (error) {
+    if (isEnoent(error)) throw new Error(`No permissions table at ${path}. Write it by hand first (docs/permissions-table.md); a grant only lifts an action the table marks ask.`, { cause: error });
+    throw error;
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`The permissions table at ${path} is not JSON (${errorText(error)}); fix it by hand first.`, { cause: error });
+  }
+  const parsed = parsePermissionsTable(raw);
+  if (typeof parsed === "string" || !isRecord(raw)) throw new Error(`The permissions table at ${path} is invalid (${typeof parsed === "string" ? parsed : "not an object"}); fix it by hand first.`);
+  return { path, raw, table: parsed };
+}
+
+/** Write the table through a temporary file and a rename, keeping the file's mode, so a reader never sees half a table. */
+async function writeTableAtomically(path: string, raw: Record<string, unknown>): Promise<void> {
+  const mode = (await stat(path)).mode & 0o777;
+  const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    await writeFile(temp, JSON.stringify(raw, null, 2) + "\n", { encoding: "utf8", mode, flag: "wx" });
+    await chmod(temp, mode);
+    await rename(temp, path);
+  } catch (error) {
+    await rm(temp, { force: true });
+    throw error;
+  }
+}
+
+function grantRefusal(action: PermissionAction, decision: PermissionDecision | undefined): string {
+  if (decision === "allow") return `"${action}" is allow in the table, so a grant changes nothing.`;
+  if (decision === "deny") return `"${action}" is deny in the table, and deny is never granted. Change it to ask by hand first.`;
+  return `"${action}" is not in the table, so it is denied whatever the grants say. Add it as ask by hand first.`;
+}
+
+export interface PermissionGrantRequest {
+  action: PermissionAction;
+  /** An absolute directory; the grant covers tool calls in it or below it. Absent: every directory. */
+  cwd?: string;
+  ttlMs?: number;
+  note?: string;
+  now?: Date;
+}
+
+/** Append a grant to the table. Refuses unless the table is valid and marks the action ask. */
+export async function grantPermission(somaHome: string, request: PermissionGrantRequest): Promise<{ path: string; grant: PermissionGrant }> {
+  if (request.cwd !== undefined && !isAbsolute(request.cwd)) throw new Error(`A grant's cwd must be absolute (got "${request.cwd}").`);
+  const { path, raw, table } = await readTableForEdit(somaHome);
+  const decision = table.actions[request.action];
+  if (decision !== "ask") throw new Error(grantRefusal(request.action, decision));
+  const now = request.now ?? new Date();
+  const grant: PermissionGrant = {
+    action: request.action,
+    ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
+    ...(request.ttlMs === undefined ? {} : { until: new Date(now.getTime() + request.ttlMs).toISOString() }),
+    ...(request.note === undefined ? {} : { note: request.note }),
+  };
+  const grants: unknown[] = Array.isArray(raw.grants) ? raw.grants : [];
+  await writeTableAtomically(path, { ...raw, grants: [...grants, grant] });
+  return { path, grant };
+}
+
+export interface PermissionRevokeRequest {
+  /** Absent: every action, which only `expired` allows. */
+  action?: PermissionAction;
+  /** Only grants whose cwd is this directory. */
+  cwd?: string;
+  /** Only grants whose `until` has passed. */
+  expired?: boolean;
+  homeDir?: string;
+  now?: Date;
+}
+
+/** Remove the grants that match every given filter. Writes nothing when none matches. */
+export async function revokePermissionGrants(somaHome: string, request: PermissionRevokeRequest): Promise<{ path: string; removed: PermissionGrant[]; kept: number }> {
+  if (request.action === undefined && request.expired !== true) throw new Error("Name an action to revoke, or pass --expired to remove every expired grant.");
+  const { path, raw, table } = await readTableForEdit(somaHome);
+  const now = (request.now ?? new Date()).getTime();
+  const wantedCwd = request.cwd === undefined ? undefined : resolve(expandHome(request.cwd, request.homeDir));
+  const matches = (grant: PermissionGrant): boolean =>
+    (request.action === undefined || grant.action === request.action) &&
+    (wantedCwd === undefined || (grant.cwd !== undefined && resolve(expandHome(grant.cwd, request.homeDir)) === wantedCwd)) &&
+    (request.expired !== true || (grant.until !== undefined && Date.parse(grant.until) < now));
+  const rawGrants: unknown[] = Array.isArray(raw.grants) ? raw.grants : [];
+  const removed = table.grants.filter(matches);
+  if (removed.length === 0) return { path, removed, kept: table.grants.length };
+  const kept = rawGrants.filter((_grant, index) => !matches(table.grants[index]));
+  await writeTableAtomically(path, { ...raw, grants: kept });
+  return { path, removed, kept: kept.length };
 }
 
 // ── Catalog: the commands Soma counts as each action ──────────────────────
@@ -483,6 +598,22 @@ function touchesTable(target: ShellWriteTarget, tablePath: string, cwd: string, 
   return target.removes && isWithin(tablePath, path);
 }
 
+const TABLE_WRITE_VERBS = new Set(["grant", "revoke"]);
+const SOMA_ENTRYPOINT = /(?:^|\/)cli\.[cm]?[jt]s$/u;
+
+/**
+ * The segment runs `soma policy grant` or `soma policy revoke`: directly,
+ * through `rtk` or a package runner, or as `bun run soma`, `arc run soma` or
+ * `bun src/cli.ts`. A quoted string (a commit message, `bash -c '…'`) is one
+ * token, so it is not read as the verb.
+ */
+function invokesTableWriteVerb(tokens: string[]): boolean {
+  return tokens.some(
+    (token, index) =>
+      (shellCommandName(token) === "soma" || SOMA_ENTRYPOINT.test(token)) && tokens[index + 1] === "policy" && TABLE_WRITE_VERBS.has(tokens[index + 2] ?? ""),
+  );
+}
+
 interface CwdState {
   /** Resolves relative paths as well as the guard can. */
   pathCwd: string;
@@ -562,6 +693,7 @@ export function classifyPermissionActions(options: PermissionGateOptions, table?
     }
     if (isRawMerge(verb, args)) matches.push({ action: "merge", detail: text, rawMerge: true, ...at(grantCwd) });
     for (const [action, rule] of CATALOG) if (rule(verb, args)) matches.push({ action, detail: text, ...at(grantCwd) });
+    if (invokesTableWriteVerb(tokens)) matches.push({ action: "permissions-table-edit", detail: text, ...at(grantCwd) });
     for (const target of shellWriteTargets(segment.tokens)) {
       if (touchesTable(target, tablePath, pathCwd, options.homeDir)) matches.push({ action: "permissions-table-edit", detail: text, ...at(grantCwd) });
       if (ENV_FILE.test(target.path)) matches.push({ action: "env-edit", detail: text, ...at(grantCwd) });
@@ -582,7 +714,7 @@ function grantCovers(grant: PermissionGrant, match: PermissionMatch, homeDir: st
 }
 
 const TABLE_EDIT_REASON =
-  `Soma permissions table: no session may write, move or remove ${PERMISSIONS_TABLE_RELATIVE_PATH}; the principal edits it by hand, so no session can grant itself.`;
+  `Soma permissions table: no session may write, move or remove ${PERMISSIONS_TABLE_RELATIVE_PATH} or run \`soma policy grant\` or \`soma policy revoke\`; the principal runs those from a terminal outside the session, so no session can grant itself.`;
 
 function rawMergeReason(detail: string): string {
   return `Soma permissions table: a raw merge is refused while a table is loaded, whatever its grants say (${detail}). Merge with \`soma ship merge <pr-number>\`, which checks the grant, the review on the head and CI before it merges.`;
