@@ -1317,6 +1317,8 @@ export interface SomaMemoryQuarantineApproveOptions {
 }
 
 export interface SomaMemoryQuarantineApproveResult {
+  /** The Soma home the approval wrote to; the reindex recovery must target it. */
+  somaHome: string;
   /** The supersede write: the principal-trust replacement and the closed quarantined note's id. */
   write: SomaMemoryWriteResult;
   /** The INDEX rebuild that admits the replacement; null when it failed after the write committed. */
@@ -1433,9 +1435,9 @@ export async function approveQuarantinedNote(options: SomaMemoryQuarantineApprov
   // failed approval (a retry would be refused: the original is now closed), so
   // it is reported with the reindex recovery instead of thrown.
   try {
-    return { write, index: await rebuildMemoryIndex({ somaHome }) };
+    return { somaHome, write, index: await rebuildMemoryIndex({ somaHome }) };
   } catch (error) {
-    return { write, index: null, indexError: error instanceof Error ? error.message : String(error) };
+    return { somaHome, write, index: null, indexError: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -1498,7 +1500,7 @@ function formatQuarantineApproveResult(result: SomaMemoryQuarantineApproveResult
   const report = [
     ...lines,
     `index: rebuild FAILED (${sanitizeNoteText(result.indexError ?? "unknown error", { oneLine: true })})`,
-    "The approval is committed; run `soma memory reindex` to admit the new note to the INDEX.",
+    `The approval is committed; run \`soma memory reindex --soma-home '${result.somaHome.replaceAll("'", "'\\''")}'\` to admit the new note to the INDEX.`,
   ].join("\n");
   throw new SomaCliError(report, 1);
 }

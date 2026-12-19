@@ -212,21 +212,39 @@ async function recallLegacy(
     if (note.source_of_truth !== null && isAbsolute(note.source_of_truth)) represented.add(note.source_of_truth);
   }
 
-  const files: { path: string; relativePath: string }[] = [];
+  const candidates: { path: string; relativePath: string }[] = [];
   for (const dir of LEGACY_RECALL_DIRS) {
     const paths = await listMemoryNotes(join(memoryRoot, dir), {
       recursive: true,
       onSymlink: "skip",
       include: ({ name, depth, isDirectory }) => !(isDirectory && depth === 0 && name === "PROMOTED"),
     });
-    for (const path of paths) {
-      if (represented.has(path)) continue;
-      files.push({ path, relativePath: relative(memoryRoot, path).split(sep).join("/") });
-    }
+    for (const path of paths) candidates.push({ path, relativePath: relative(memoryRoot, path).split(sep).join("/") });
   }
 
   const unreadable: string[] = [];
-  const realRoot = files.length > 0 ? await realpath(memoryRoot) : memoryRoot;
+  const realRoot = candidates.length > 0 ? await realpath(memoryRoot) : memoryRoot;
+  // A source recorded through another spelling of the root (macOS /tmp vs
+  // /private/tmp) still names the same file, so compare canonical paths too.
+  if (candidates.length > 0 && represented.size > 0) {
+    const canonical = await runBoundedConcurrent(
+      [...represented],
+      async (path) => {
+        try {
+          return await realpath(path);
+        } catch (error) {
+          // A source that is gone or unreadable is compared as recorded.
+          if (isUnreadableNoteFailure(error) || (error instanceof Error && "code" in error && error.code === "ENOTDIR")) return path;
+          throw error;
+        }
+      },
+      LEGACY_READ_CONCURRENCY,
+    );
+    for (const path of canonical) represented.add(path);
+  }
+  const files = candidates.filter(
+    (file) => !represented.has(file.path) && !represented.has(join(realRoot, ...file.relativePath.split("/"))),
+  );
   const scored = await runBoundedConcurrent(
     files,
     async (file) => {

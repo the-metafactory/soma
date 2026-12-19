@@ -403,6 +403,25 @@ test("--include-legacy skips backfilled sources, promotion-owned PROMOTED files 
   });
 });
 
+test("--include-legacy skips a backfilled source recorded through another spelling of the root", async () => {
+  await withTempSoma(async (somaHome) => {
+    const aliasDir = await mkdtemp(join(tmpdir(), "soma-recall-alias-"));
+    try {
+      const alias = join(aliasDir, "home");
+      await symlink(dirname(somaHome), alias);
+      await seedLegacy(somaHome, "KNOWLEDGE/imported.md", "gateway fact already imported");
+      const recordedSource = join(alias, ".soma", "memory", "KNOWLEDGE", "imported.md");
+      await seed(somaHome, { id: "knowledge-imported", body: "gateway fact already imported", trust: "quarantined", provenance: "import", source_of_truth: recordedSource, valid_until: "2026-07-05" });
+      await seedLegacy(somaHome, "WORK/other.md", "gateway other");
+
+      const result = await recallMemory({ somaHome, query: "gateway", now: NOW, includeLegacy: true });
+      expect(result.legacy?.map((l) => l.relativePath)).toEqual(["WORK/other.md"]);
+    } finally {
+      await rm(aliasDir, { recursive: true, force: true });
+    }
+  });
+});
+
 test("runMemoryCli badges legacy matches [legacy-unverified] after the governed notes", async () => {
   await withTempSoma(async (somaHome) => {
     await seed(somaHome, { id: "cli-note", body: "gateway retries thrice" });

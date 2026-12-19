@@ -18,6 +18,7 @@ import {
   type WritableType,
 } from "../../src/memory/index";
 import { appendSomaMemoryEvent, somaMemoryEventsPath, type SomaMemoryEvent } from "../../src/events/index";
+import { createPaths } from "../../src/core/index";
 import {
   approveQuarantinedNote,
   archiveQuarantinedNote,
@@ -155,7 +156,7 @@ test("a failed INDEX rebuild after approve reports the committed approval and th
     const message = (failure as Error).message;
     expect(message).toContain("id: index-blocked-approved");
     expect(message).toContain("index: rebuild FAILED");
-    expect(message).toContain("soma memory reindex");
+    expect(message).toContain(`soma memory reindex --soma-home '${createPaths({ somaHome }).root()}'`);
     expect((await readNote(memoryNotePath(somaHome, "semantic", "index-blocked"))).valid_until).not.toBeNull();
     expect((await readNote(memoryNotePath(somaHome, "semantic", "index-blocked-approved"))).trust).toBe("principal");
   });
