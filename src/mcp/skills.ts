@@ -4,7 +4,10 @@ import { createPaths, isEnoent, runBoundedConcurrent } from "../core/index";
 import { clip, McpToolError, readScopedTextPage, resolveScopedFile } from "./scope";
 
 const SKILL_ENTRYPOINT = "SKILL.md";
-/** Discovery reads only this much of each SKILL.md: enough for its frontmatter, never the body. */
+/**
+ * Discovery reads only this much of each SKILL.md, never the body. Frontmatter
+ * longer than this still yields every field that starts inside the prefix.
+ */
 const FRONTMATTER_READ_BYTES = 8_192;
 
 export interface SkillIndexEntry {
@@ -18,7 +21,7 @@ export interface SkillIndexEntry {
 
 /** A frontmatter scalar, including a folded (`>`) or literal (`|`) block. */
 function frontmatterValue(content: string, key: string): string | undefined {
-  const block = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content)?.[1];
+  const block = /^---\r?\n([\s\S]*?)(?:\r?\n---|$)/.exec(content)?.[1];
   if (block === undefined) return undefined;
   const lines = block.split(/\r?\n/);
   const index = lines.findIndex((line) => line.startsWith(`${key}:`));

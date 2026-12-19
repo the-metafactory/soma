@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   MCP_DEFERRED_TOOL_NAMES,
@@ -141,6 +141,14 @@ describe("skills", () => {
     expect(second.json.skills[0].id).toBe("beta");
   });
 
+  test("frontmatter longer than the discovery prefix still routes on its early description", async () => {
+    const longField = `notes: ${"x".repeat(10_000)}`;
+    await mkdir(join(home.somaHome, "skills", "gamma"), { recursive: true });
+    await writeFile(join(home.somaHome, "skills", "gamma", "SKILL.md"), `---\nname: gamma\ndescription: Tune the harpsichord temperament.\n${longField}\n---\n\nbody\n`);
+    const route = await callTool(initializedSession(home.somaHome), "soma_skill_route", { task: "harpsichord temperament" });
+    expect(route.json.matches.map((match: { id: string }) => match.id)).toEqual(["gamma"]);
+  });
+
   test("route ranks by terms and load reads only inside the selected skill", async () => {
     const session = initializedSession(home.somaHome);
     const route = await callTool(session, "soma_skill_route", { task: "deploy the cloudflare worker" });
@@ -196,39 +204,35 @@ describe("memory", () => {
     expect((await callTool(session, "soma_memory_search", { query: "pelicans", limit: 26 })).isError).toBe(true);
   });
 
-  test("read by id or path pages a large file inside the byte budget", async () => {
+  async function readAllPages(path: string): Promise<{ text: string; pages: number }> {
     const session = initializedSession(home.somaHome);
-    expect((await callTool(session, "soma_memory_read", { id: "fixture-note" })).json.text).toContain("Zebra crossings");
-    const expected = await readFile(join(home.somaHome, "memory", "KNOWLEDGE", "big.md"), "utf8");
-    expect(expected.length).toBeGreaterThan(BIG_FILE_CHARS - 100);
     let text = "";
     let cursor: string | undefined;
     let pages = 0;
     do {
-      const page = await callTool(session, "soma_memory_read", { path: "memory/KNOWLEDGE/big.md", ...(cursor === undefined ? {} : { cursor }) });
-      expect(Buffer.byteLength(page.raw)).toBeLessThanOrEqual(MCP_RESPONSE_BYTE_BUDGET + 200);
-      expect(Buffer.byteLength(JSON.stringify(page.json.text))).toBeLessThanOrEqual(MCP_PAGE_BYTE_BUDGET);
+      const page = await callTool(session, "soma_memory_read", { path, ...(cursor === undefined ? {} : { cursor }) });
+      expect(page.isError).toBe(false);
+      expect(Buffer.byteLength(page.raw)).toBeLessThanOrEqual(MCP_RESPONSE_BYTE_BUDGET);
+      expect(Buffer.byteLength(JSON.stringify(JSON.stringify(page.json.text)))).toBeLessThanOrEqual(MCP_PAGE_BYTE_BUDGET);
       text += String(page.json.text);
       cursor = page.json.nextCursor;
       pages += 1;
     } while (cursor !== undefined);
+    return { text, pages };
+  }
+
+  test("read by id or path pages a large file inside the byte budgets", async () => {
+    expect((await callTool(initializedSession(home.somaHome), "soma_memory_read", { id: "fixture-note" })).json.text).toContain("Zebra crossings");
+    const expected = await readFile(join(home.somaHome, "memory", "KNOWLEDGE", "big.md"), "utf8");
+    expect(expected.length).toBeGreaterThan(BIG_FILE_CHARS - 100);
+    const { text, pages } = await readAllPages("memory/KNOWLEDGE/big.md");
     expect(pages).toBeGreaterThan(2);
     expect(text).toBe(expected);
   });
 
-  test("an escape-heavy file pages inside the response budget", async () => {
-    const session = initializedSession(home.somaHome);
+  test("an escape-heavy file pages inside the byte budgets", async () => {
     const expected = await readFile(join(home.somaHome, "memory", "KNOWLEDGE", "escapes.md"), "utf8");
-    let text = "";
-    let cursor: string | undefined;
-    do {
-      const page = await callTool(session, "soma_memory_read", { path: "memory/KNOWLEDGE/escapes.md", ...(cursor === undefined ? {} : { cursor }) });
-      expect(page.isError).toBe(false);
-      expect(Buffer.byteLength(page.raw)).toBeLessThanOrEqual(MCP_RESPONSE_BYTE_BUDGET);
-      text += String(page.json.text);
-      cursor = page.json.nextCursor;
-    } while (cursor !== undefined);
-    expect(text).toBe(expected);
+    expect((await readAllPages("memory/KNOWLEDGE/escapes.md")).text).toBe(expected);
   });
 
   test("out-of-scope reads fail closed without an excerpt", async () => {

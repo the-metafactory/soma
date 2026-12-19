@@ -95,8 +95,14 @@ export function pageList<T>(items: readonly T[], start: number, limit: number): 
 export function pageText(text: string, start: number): { text: string; nextCursor?: string } {
   if (start > text.length) throw new McpToolError("cursor is past the end of the text.");
   let end = Math.min(text.length, start + MCP_PAGE_BYTE_BUDGET);
-  for (let over = wireBytes(text.slice(start, end)) - MCP_PAGE_BYTE_BUDGET; over > 0; over = wireBytes(text.slice(start, end)) - MCP_PAGE_BYTE_BUDGET) {
-    end -= Math.max(1, Math.ceil(over / 12));
+  if (wireBytes(text.slice(start, end)) > MCP_PAGE_BYTE_BUDGET) {
+    let fits = start;
+    while (fits < end) {
+      const middle = Math.ceil((fits + end) / 2);
+      if (wireBytes(text.slice(start, middle)) <= MCP_PAGE_BYTE_BUDGET) fits = middle;
+      else end = middle - 1;
+    }
+    end = fits;
   }
   if (end < text.length && end > start && /[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end -= 1;
   const page = text.slice(start, end);
