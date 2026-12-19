@@ -9,7 +9,7 @@ import {
   PUBLIC_SAFE_SOMA_HOME,
   PublicSafeProjectionError,
   assertPublicSafeProjection,
-  OFFICIAL_PACK_PUBLISHER,
+  canonicalPath,
   publicSafePrivateMarkers,
   publicSkillVersion,
   scrubProjectionInputForPublicSafe,
@@ -59,7 +59,7 @@ async function writeHomeFile(somaHome: string, path: string, content: string): P
 }
 
 /** A checkout of an official pack, as arc installs one: `<root>/<name>/arc-manifest.yaml` and `skills/<skill>`. */
-async function writeOfficialPack(root: string, name: string, skill: string, body: string, author = OFFICIAL_PACK_PUBLISHER): Promise<string> {
+async function writeOfficialPack(root: string, name: string, skill: string, body: string, author = "The MetaFactory"): Promise<string> {
   const pack = join(root, name);
   await writeFileAt(join(pack, "arc-manifest.yaml"), `schema: arc/v1\nname: ${name}\nauthor:\n  name: ${author}\n`);
   await writeFileAt(join(pack, "skills", skill, "SKILL.md"), `---\nname: ${skill}\ndescription: An official pack skill.\n---\n\n# Pack\n\n${body}\n`);
@@ -254,6 +254,20 @@ describe("soma install --workspace --public-safe", () => {
       }
       expect((await readdir(homeDir)).sort()).toEqual([".codex", "workspace"]);
       expect(await readdir(join(homeDir, ".codex"))).toEqual([]);
+    });
+  });
+
+  test("a home install that is a dangling link to the workspace is refused", async () => {
+    await withTempHome(async (homeDir) => {
+      const workspace = join(homeDir, "not-yet", "workspace");
+      await symlink(workspace, join(homeDir, ".codex"));
+      await expect(installSoma("codex", { homeDir, substrateHome: workspace, publicSafe: true, workspace: true, ...STUB_RUNTIME }))
+        .rejects.toThrow("publicSafe requires a workspace substrateHome");
+      expect(await readdir(homeDir)).toEqual([".codex"]);
+      // A link loop fails closed instead of hanging.
+      await symlink(join(homeDir, "loop-b"), join(homeDir, "loop-a"));
+      await symlink(join(homeDir, "loop-a"), join(homeDir, "loop-b"));
+      expect(() => canonicalPath(join(homeDir, "loop-a", "workspace"))).toThrow();
     });
   });
 });

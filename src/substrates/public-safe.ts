@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync } from "node:fs";
+import { lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseDocument } from "yaml";
@@ -154,17 +154,26 @@ function isWithin(root: string, path: string): boolean {
   return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
+/** More links than this in one path is a loop. */
+const MAX_LINK_HOPS = 40;
+
 /**
  * The path with every symbolic link resolved. A target that does not exist yet
  * resolves through its nearest existing ancestor, so a link anywhere above it
- * still counts.
+ * still counts, and a dangling link resolves to where it points.
  */
-export function canonicalPath(path: string): string {
+export function canonicalPath(path: string, hops = 0): string {
   const absolute = resolve(path);
   const real = optional(() => realpathSync(absolute));
   if (real !== undefined) return real;
   const parent = dirname(absolute);
-  return parent === absolute ? absolute : join(canonicalPath(parent), basename(absolute));
+  if (parent === absolute) return absolute;
+  const target = optional(() => (lstatSync(absolute).isSymbolicLink() ? readlinkSync(absolute) : undefined));
+  if (target !== undefined) {
+    if (hops >= MAX_LINK_HOPS) throw new Error(`Too many symbolic links resolving ${absolute}.`);
+    return canonicalPath(resolve(canonicalPath(parent, hops), target), hops + 1);
+  }
+  return join(canonicalPath(parent, hops), basename(absolute));
 }
 
 /**
