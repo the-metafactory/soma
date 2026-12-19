@@ -21,8 +21,9 @@ function gitLabEpic(description: string) {
 
 test("glab transport pins the host and flattens paginated output", () => {
   const request: GitLabApiRequest = { method: "GET", path: "projects/x/issues/1/notes", paginate: true };
-  expect(glabApiArgs(request, "gitlab-int.switch.ch")).toEqual(["api", request.path, "--hostname", "gitlab-int.switch.ch", "--method", "GET", "--paginate", "--slurp"]);
-  expect(parseGlabApiOutput("[[{\"id\":1}],[{\"id\":2}]]", request)).toEqual([{ id: 1 }, { id: 2 }]);
+  expect(glabApiArgs(request, "gitlab-int.switch.ch")).toEqual(["api", request.path, "--hostname", "gitlab-int.switch.ch", "--method", "GET", "--paginate", "--output", "ndjson"]);
+  expect(parseGlabApiOutput("{\"id\":1}\n{\"id\":2}\n", request)).toEqual([{ id: 1 }, { id: 2 }]);
+  expect(parseGlabApiOutput("", request)).toEqual([]);
 });
 
 test("GitLab CLI transport allow-lists only its runtime and config environment", () => {
