@@ -9,6 +9,7 @@ import {
   readJsonSourceItems,
   sourceItems,
   sourceLabel,
+  sourceReadFailureReason,
   unsupportedSourceReason,
   type GoalSensorSource,
 } from "./goal-sources";
@@ -69,9 +70,11 @@ export function countClosedItems(source: GoalSensorSource, route: RateParams["ro
   if (source.closed_at === undefined) throw new Error("source declares no closed_at query");
   const database = openReadOnlySource(source.path);
   try {
+    const statement = database.query<Record<string, unknown>, []>(source.closed_at);
+    // Check the columns, not a row: an empty result must not hide a misnamed column.
+    if (!statement.columnNames.includes("closed_at")) throw new Error("closed_at query returned no closed_at column");
     let count = 0;
-    for (const row of database.query<Record<string, unknown>, []>(source.closed_at).iterate()) {
-      if (!Object.hasOwn(row, "closed_at")) throw new Error("closed_at query returned no closed_at column");
+    for (const row of statement.iterate()) {
       if (row.closed_at !== null && closedInWindow(row.closed_at, start, end)) count++;
     }
     return count;
@@ -105,9 +108,7 @@ export async function runRateSensor(
     const count = countClosedItems(source, p.route, start, instant);
     measured = { count, value: count >= p.min ? "on-track" : "off-track" };
   } catch (failure) {
-    const reason = failure instanceof Error ? failure.message : String(failure);
-    const label = sourceLabel(source);
-    error = `soma goal sense rate: ${label} read failed: ${reason.replaceAll(source.path, `<${label}>`)}`;
+    error = `soma goal sense rate: ${sourceLabel(source)} read failed: ${sourceReadFailureReason(failure, source)}`;
   }
   const ledger = await publishRunFinished({
     kind: "job",

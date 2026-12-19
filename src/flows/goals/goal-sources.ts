@@ -1,4 +1,4 @@
-import { Database } from "bun:sqlite";
+import { Database, SQLiteError } from "bun:sqlite";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -77,14 +77,27 @@ export function readJsonSourceItems(path: string): GoalSourceItem[] {
   });
 }
 
+/**
+ * The reason a failed read reports. A declared SQLite source reports only the error code:
+ * SQLite's message quotes the query's own table and column names, which can describe private work.
+ */
+export function sourceReadFailureReason(failure: unknown, source: GoalSensorSource): string {
+  if (source.type === "sqlite" && failure instanceof SQLiteError) return `query failed (${failure.code ?? "SQLITE_ERROR"})`;
+  const reason = failure instanceof Error ? failure.message : String(failure);
+  return reason.replaceAll(source.path, `<${sourceLabel(source)}>`);
+}
+
 /** Read-only and never created: a missing file is a failed read, not an empty source. */
 export function openReadOnlySource(path: string): Database {
   return new Database(path, { readonly: true, create: false, strict: true });
 }
 
+/** A zone-less timestamp would be read in the machine's zone, so the same data could measure differently per host. */
+const EXPLICIT_OFFSET = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+
 /** Compare instants, not ISO strings: offsets need not match UTC spelling. */
 export function closedInWindow(closedAt: unknown, start: Date, end: Date): boolean {
-  const instant = typeof closedAt === "string" ? Date.parse(closedAt) : Number.NaN;
+  const instant = typeof closedAt === "string" && EXPLICIT_OFFSET.test(closedAt) ? Date.parse(closedAt) : Number.NaN;
   if (!Number.isFinite(instant)) throw new Error("closed_at is not an ISO instant");
   return instant >= start.getTime() && instant <= end.getTime();
 }

@@ -406,11 +406,13 @@ goals:
 ```
 
 A `sqlite` source opens its file read-only and runs `open_count` (exactly one
-row with a nonnegative integer `count` column; more rows fail the read) for `queue` and `closed_at` (rows with a
-`closed_at` ISO instant; null rows are skipped) for `rate`; a sensor whose query
-is not declared is refused with exit 2. A `json` source is an array of objects
+row with a nonnegative integer `count` column; more rows fail the read) for `queue` and `closed_at` (a
+`closed_at` column of ISO instants; null rows are skipped) for `rate`; a sensor whose query
+is not declared is refused with exit 2. A failed query reports only its SQLite
+error code, never the query's table or column names. A `json` source is an array of objects
 with a string `status`: `queue` counts `open` items, and `rate` counts `closed`
-items whose `closed_at` lies in the window. A `ranger-escalations` source reads
+items whose `closed_at` lies in the window. A `closed_at` must carry `Z` or a
+numeric offset; a timestamp without a zone fails the read. A `ranger-escalations` source reads
 a Ranger journal and is the only type that takes `--route`; the others refuse it
 with exit 2. Paths are absolute or start with `~/` (expanded against
 `--home-dir`); relative paths and `..` segments are invalid config, so a

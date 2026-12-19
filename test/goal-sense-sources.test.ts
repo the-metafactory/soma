@@ -123,6 +123,56 @@ test("an open_count query that returns more than one row fails the read instead 
   expect(h.events[0].input.payload).not.toHaveProperty("state");
 });
 
+test("a SQLite error reports its code, not the query's table or column names", async () => {
+  const h = await home(`goals:
+  sources:
+    tickets:
+      type: sqlite
+      path: <data>/tickets.sqlite
+      open_count: "SELECT COUNT(*) AS count FROM private_payroll_cases"
+      closed_at: "SELECT resolved_at AS closed_at FROM private_payroll_cases"
+`);
+  await tickets(join(h.data, "tickets.sqlite"));
+  for (const run of [
+    runGoalCli(queue(h.root, "--source", "tickets"), { queueSensor: h.deps }),
+    runGoalCli(rate(h.root, "--source", "tickets"), { rateSensor: h.deps }),
+  ]) {
+    const error = await refusal(run);
+    expect(error.exitCode).toBe(1);
+    expect(error.message).toEndWith("source read failed: query failed (SQLITE_ERROR)");
+    expect(error.message).not.toContain("private_payroll_cases");
+  }
+});
+
+test("a closed_at query without a closed_at column fails even when it returns no rows", async () => {
+  const h = await home(`goals:
+  sources:
+    tickets:
+      type: sqlite
+      path: <data>/tickets.sqlite
+      closed_at: "SELECT resolved_at FROM tickets WHERE 0"
+`);
+  await tickets(join(h.data, "tickets.sqlite"));
+  const error = await refusal(runGoalCli(rate(h.root, "--source", "tickets"), { rateSensor: h.deps }));
+  expect(error.exitCode).toBe(1);
+  expect(error.message).toContain("closed_at query returned no closed_at column");
+  expect(h.events[0].input.payload).not.toHaveProperty("state");
+});
+
+test("a closed_at without an explicit zone fails the read instead of taking the machine's zone", async () => {
+  const h = await home(`goals:
+  sources:
+    inbox:
+      type: json
+      path: <data>/inbox.json
+`);
+  await writeFile(join(h.data, "inbox.json"), JSON.stringify([{ status: "closed", closed_at: "2026-10-13T09:00:00" }]));
+  const error = await refusal(runGoalCli(rate(h.root, "--source", "inbox"), { rateSensor: h.deps }));
+  expect(error.exitCode).toBe(1);
+  expect(error.message).toContain("closed_at is not an ISO instant");
+  expect(h.events[0].input.payload).not.toHaveProperty("state");
+});
+
 test("goal propose measures a queue baseline against the relocated ranger-escalations journal", async () => {
   const h = await home(`goals:
   sources:

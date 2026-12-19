@@ -7,6 +7,7 @@ import {
   readJsonSourceItems,
   sourceItems,
   sourceLabel,
+  sourceReadFailureReason,
   unsupportedSourceReason,
   type GoalSensorSource,
 } from "./goal-sources";
@@ -58,9 +59,13 @@ export function countOpenItems(source: GoalSensorSource, route: QueueParams["rou
   if (source.open_count === undefined) throw new Error("source declares no open_count query");
   const database = openReadOnlySource(source.path);
   try {
-    const rows = database.query<{ count?: unknown }, []>(source.open_count).all();
-    if (rows.length !== 1) throw new Error("open_count did not return exactly one row");
-    const row = rows[0];
+    let row: { count?: unknown } | undefined;
+    // Stop at the second row: a malformed query need not be read to its end.
+    for (const next of database.query<{ count?: unknown }, []>(source.open_count).iterate()) {
+      if (row !== undefined) throw new Error("open_count did not return exactly one row");
+      row = next;
+    }
+    if (row === undefined) throw new Error("open_count did not return exactly one row");
     if (typeof row.count !== "number" || !Number.isSafeInteger(row.count) || row.count < 0) {
       throw new Error("open_count did not return a nonnegative integer count column");
     }
@@ -92,9 +97,7 @@ export async function runQueueSensor(
     const count = countOpenItems(source, p.route);
     measured = { count, value: count <= p.max ? "on-track" : "off-track" };
   } catch (failure) {
-    const reason = failure instanceof Error ? failure.message : String(failure);
-    const label = sourceLabel(source);
-    error = `soma goal sense queue: ${label} read failed: ${reason.replaceAll(source.path, `<${label}>`)}`;
+    error = `soma goal sense queue: ${sourceLabel(source)} read failed: ${sourceReadFailureReason(failure, source)}`;
   }
   const ledger = await publishRunFinished({
     kind: "job",
