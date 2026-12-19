@@ -359,6 +359,7 @@ export async function linkErrataEval(somaHome: string, id: string, input: Errata
   if (!isAbsolute(input.cwd)) throw new Error("Errata eval cwd must be absolute.");
   const rejectedFixture = resolve(input.cwd, input.rejectedFixture);
   const fixedFixture = resolve(input.cwd, input.fixedFixture);
+  if (rejectedFixture === fixedFixture) throw new Error("Errata rejected and fixed fixtures must differ in content.");
   // Fail at link time on a fixture the close could not read or tell apart.
   await distinctFixtureDigests(rejectedFixture, fixedFixture);
   return withLedgerLock(somaHome, async () => {
@@ -375,28 +376,33 @@ export interface ErrataCloseDeps {
   /** The {@link errataCheckApproval} token: a ledger is data, so no stored command runs unapproved. */
   approval?: string;
   runCommand?: (request: CommandRequest) => Promise<CommandOutcome>;
-  /** Seconds each of the two check runs may take. */
-  timeoutSec?: number;
+  timeoutSec?: number; // per check run; default ERRATA_CHECK_TIMEOUT_SEC
   env?: Readonly<Record<string, string | undefined>>;
 }
-
 export const ERRATA_CHECK_TIMEOUT_SEC = 300;
 
 export type ErrataCloseResult = { id: string; status: "closed"; verification?: ErrataCloseVerification } | { id: string; status: "already-closed" };
 
-function sameLink(left: ErrataEvalLink | undefined, right: ErrataEvalLink | undefined): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
+/** 16 hex digits of SHA-256 over the ledger's home, the Errata and its link, `linkedAt` included: one token per link. */
+export function errataCheckApproval(somaHome: string, id: string, link: ErrataEvalLink): string {
+  const parts = [resolve(somaHome), id, link.check, link.cwd, link.rejectedFixture, link.fixedFixture, link.linkedAt];
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
 }
 
-/** The approval token for one link: the first 16 hex digits of SHA-256 over what would run. */
-export function errataCheckApproval(link: Pick<ErrataEvalLink, "check" | "cwd" | "rejectedFixture" | "fixedFixture">): string {
-  const { check, cwd, rejectedFixture, fixedFixture } = link;
-  return createHash("sha256").update(JSON.stringify({ check, cwd, rejectedFixture, fixedFixture })).digest("hex").slice(0, 16);
-}
+/** The close command that approves this link, naming its ledger so a copy cannot close another home's Errata. */
+export const errataCloseCommand = (somaHome: string, id: string, link: ErrataEvalLink): string =>
+  `soma errata close ${id} --approve ${errataCheckApproval(somaHome, id, link)} --soma-home '${resolve(somaHome).replaceAll("'", "'\\''")}'`;
 
-const approvalRequired = (id: string, link: ErrataEvalLink) => new Error(`Errata ${id} closes by running its linked check:\n`
-  + `  check: ${link.check}\n  cwd: ${link.cwd}\n  rejected fixture: ${link.rejectedFixture}\n  fixed fixture: ${link.fixedFixture}\n`
-  + `Review it, then approve this exact check: soma errata close ${id} --approve ${errataCheckApproval(link)}`);
+/** Ledger text as shown for approval: control and bidi characters escaped, so no terminal sequence disguises it. */
+const shown = (text: string) => text.replace(/./gsu, (char) => {
+  const code = char.codePointAt(0) ?? 0;
+  const hidden = code < 0x20 || (code >= 0x7f && code <= 0x9f) || (code >= 0x200b && code <= 0x200f) || (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069);
+  return hidden ? `\\u{${code.toString(16)}}` : char;
+});
+
+const approvalRequired = (somaHome: string, id: string, link: ErrataEvalLink) => new Error(`Errata ${id} closes by running its linked check:\n`
+  + `  check: ${shown(link.check)}\n  cwd: ${shown(link.cwd)}\n  rejected fixture: ${shown(link.rejectedFixture)}\n  fixed fixture: ${shown(link.fixedFixture)}\n`
+  + `Review it, then approve this exact check: ${errataCloseCommand(somaHome, id, link)}`);
 
 async function runLinkedCheck(link: ErrataEvalLink, fixture: string, deps: ErrataCloseDeps): Promise<number> {
   const env: Record<string, string> = {};
@@ -424,9 +430,11 @@ export async function closeErrata(somaHome: string, id: string, deps: ErrataClos
   if (link === undefined && isRejectedAfterPassing(record)) {
     throw new Error(`Errata ${id} was rejected after passing; link an eval check first: soma errata link-eval ${id} --check <command> --rejected-fixture <path> --fixed-fixture <path>`);
   }
+  // An approval meant for a linked check must not close an Errata that has none, e.g. in another home.
+  if (link === undefined && deps.approval !== undefined) throw new Error(`Errata ${id} has no linked check, so --approve approves nothing; nothing was closed.`);
   let verification: ErrataCloseVerification | undefined;
   if (link !== undefined) {
-    if (deps.approval !== errataCheckApproval(link)) throw approvalRequired(id, link);
+    if (deps.approval !== errataCheckApproval(somaHome, id, link)) throw approvalRequired(somaHome, id, link);
     const [rejectedHash, fixedHash] = await distinctFixtureDigests(link.rejectedFixture, link.fixedFixture);
     const rejectedExitCode = await runLinkedCheck(link, link.rejectedFixture, deps);
     if (rejectedExitCode === 0) throw new Error(`Errata ${id} stays open: the linked check passed on the rejected fixture, so it does not catch the miss.`);
@@ -447,7 +455,7 @@ export async function closeErrata(somaHome: string, id: string, deps: ErrataClos
     const current = foldEvents(await readEvents(somaHome)).find((record) => record.id === id);
     if (current?.status === "closed") return { id, status: "already-closed" as const };
     if (current?.status !== "active") throw new Error(`Errata ${id} is no longer active.`);
-    if (!sameLink(current.evalLink, link)) throw new Error(`Errata ${id} eval link changed while its check ran; close again.`);
+    if (JSON.stringify(current.evalLink) !== JSON.stringify(link)) throw new Error(`Errata ${id} eval link changed while its check ran; close again.`);
     await writeEvent(somaHome, { kind: "closed", id, at: new Date().toISOString(), ...(verification === undefined ? {} : { verification }) });
     return { id, status: "closed" as const, ...(verification === undefined ? {} : { verification }) };
   });
