@@ -527,7 +527,8 @@ function keepsDestination(options) {
 }
 function isOtherNamedHost(destination) {
   const host = destination.replace(/^ssh:\/\//iu, "").replace(/^.*@/u, "").replace(/:\d+$/u, "").toLowerCase();
-  if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/u.test(host) || !/[g-z]/u.test(host.split(".").at(-1) ?? ""))
+  const last = host.split(".").at(-1) ?? "";
+  if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/u.test(host) || last.startsWith("0x") || !/[g-z]/u.test(last))
     return false;
   const self = hostname().toLowerCase();
   const short = (name) => name.replace(/\.local$/u, "").split(".")[0];

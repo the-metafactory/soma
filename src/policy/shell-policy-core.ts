@@ -821,7 +821,7 @@ function keepsDestination(options: readonly string[]): boolean {
  * Whether an ssh destination is a plain host name of another machine. An
  * address in any spelling (octal, hex, IPv6, a bare number) can be this
  * machine, so only a name whose last label has a letter no number can carry
- * qualifies, and never `localhost` or this machine's own name.
+ * (outside a `0x` prefix) qualifies, and never `localhost` or this machine's own name.
  */
 function isOtherNamedHost(destination: string): boolean {
   const host = destination
@@ -829,7 +829,8 @@ function isOtherNamedHost(destination: string): boolean {
     .replace(/^.*@/u, "")
     .replace(/:\d+$/u, "")
     .toLowerCase();
-  if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/u.test(host) || !/[g-z]/u.test(host.split(".").at(-1) ?? "")) return false;
+  const last = host.split(".").at(-1) ?? "";
+  if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/u.test(host) || last.startsWith("0x") || !/[g-z]/u.test(last)) return false;
   const self = hostname().toLowerCase();
   const short = (name: string): string => name.replace(/\.local$/u, "").split(".")[0];
   return !/^localhost(?:\.|$)/u.test(host) && host !== self && short(host) !== short(self);
