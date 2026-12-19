@@ -135,6 +135,14 @@ describe("the core gate", () => {
     expect((await evaluateVsaReadBeforeEditGate(edit)).decision).toBe("allow");
   });
 
+  test("a new file written through a symlinked workspace is inside the project", async () => {
+    const { repo, somaHome } = workspace({ vsa: true });
+    const link = join(tempDir("soma-vsa-gate-link-"), "workspace");
+    symlinkSync(repo, link);
+    const result = await evaluateVsaReadBeforeEditGate({ somaHome, sessionId: "s", cwd: link, toolName: "Write", targetPaths: [join(link, "src", "new.ts")] });
+    expect(result.decision).toBe("deny");
+  });
+
   test("a receipt that cannot be saved still allows the read, and edits stay held", async () => {
     const { repo } = workspace({ vsa: true });
     const somaHome = tempDir("soma-vsa-gate-home-");

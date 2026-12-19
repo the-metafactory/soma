@@ -11,7 +11,7 @@
  */
 import { createHash } from "node:crypto";
 import { mkdir, realpath, rename, stat, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isEnoent } from "../core/index";
 import { shellSegments, tokenizeCommand } from "./runtime-policy";
 
@@ -90,10 +90,17 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
-/** The absolute path, with symlinks resolved when the file exists. */
+/**
+ * The absolute path with symlinks resolved. A file that does not exist yet
+ * resolves through its nearest existing ancestor, so a new file written
+ * through a symlinked directory lands in the same tree as the project root.
+ */
 async function canonical(path: string, cwd: string): Promise<string> {
   const absolute = resolve(cwd, path);
-  return (await exists(absolute)) ? realpath(absolute) : absolute;
+  if (await exists(absolute)) return realpath(absolute);
+  const parent = dirname(absolute);
+  if (parent === absolute) return absolute;
+  return join(await canonical(parent, cwd), basename(absolute));
 }
 
 export interface GoverningVsa {
@@ -107,7 +114,8 @@ export interface GoverningVsa {
 }
 
 async function governing(found: string): Promise<GoverningVsa> {
-  return { vsaPath: await realpath(found), projectRoot: await realpath(dirname(found)) };
+  const [vsaPath, projectRoot] = await Promise.all([realpath(found), realpath(dirname(found))]);
+  return { vsaPath, projectRoot };
 }
 
 /**
