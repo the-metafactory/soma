@@ -66,7 +66,7 @@ Evidence is typed by whether it was *specified* before the work and then
 point. A probe is a machine-checkable expectation, never prose:
 
 ```json
-{"type": "command", "run": "bunx tsc --noEmit", "cwd": "/Users/fischer/work/ranger-repos/the-metafactory/soma", "timeoutSec": 300, "expectExit": 0}
+{"type": "command", "run": "bunx tsc --noEmit", "cwd": "/Users/you/work/ranger-repos/the-metafactory/soma", "timeoutSec": 300, "expectExit": 0}
 {"type": "url", "target": "https://status.example.com/health", "expectStatus": 200}
 {"type": "git-ref-exists", "ref": "main"}
 {"type": "git-merged-into", "ref": "feat/x", "into": "main"}
@@ -103,7 +103,7 @@ from the `--ci` citation of the suite job, not from a probe.
 - `cwd` is the walker's canonical clone as configured on this installation (the
   path in the example above is one installation's; use your own), which a merge
   fast-forwards. Never name a working checkout (for the example
-  installation, `/Users/fischer/work/mf/soma`): it sits on whatever branch its owner is
+  installation, `/Users/you/work/soma`): it sits on whatever branch its owner is
   working, with uncommitted edits, so the probe checks the wrong tree. Nothing
   flags such a `cwd` — the registry does not mark which entries are working
   checkouts, and `soma graph audit` does not check — so avoiding it is the
