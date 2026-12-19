@@ -111,6 +111,43 @@ describe("the core gate", () => {
     const patch = "*** Begin Patch\n*** Update File: src/app.ts\n@@\n-a\n+b\n*** End Patch\n";
     expect(vsaGateCallFromToolInput({ command: patch }).targetPaths).toEqual(["src/app.ts"]);
   });
+
+  test("an apply_patch move names its destination, so a move into the project is held", async () => {
+    const { repo, somaHome } = workspace({ vsa: true });
+    const outside = tempDir("soma-vsa-gate-outside-");
+    const patch = `*** Begin Patch\n*** Update File: ${join(outside, "a.ts")}\n*** Move to: ${join(repo, "src", "a.ts")}\n*** End Patch\n`;
+    const call = vsaGateCallFromToolInput({ command: patch });
+    expect(call.targetPaths).toEqual([join(outside, "a.ts"), join(repo, "src", "a.ts")]);
+    const result = await evaluateVsaReadBeforeEditGate({ somaHome, sessionId: "s", cwd: repo, toolName: "apply_patch", ...call });
+    expect(result.decision).toBe("deny");
+  });
+
+  test("a project file whose name starts with two dots is inside the project", async () => {
+    const { repo, somaHome } = workspace({ vsa: true });
+    const result = await evaluateVsaReadBeforeEditGate({ somaHome, sessionId: "s", cwd: repo, toolName: "Write", targetPaths: ["..config/settings.ts"] });
+    expect(result.decision).toBe("deny");
+  });
+
+  test.each([
+    ["a search that only names VSA.md as its pattern", "rg 'VSA.md' src/app.ts"],
+    ["a search of VSA.md", "grep Vision VSA.md"],
+    ["a read that runs only if an earlier command succeeds", "false && cat VSA.md"],
+    ["a read after another command", "ls; cat VSA.md"],
+    ["a sed script that names VSA.md", "sed -n '/VSA.md/p' src/app.ts"],
+    ["an in-place sed edit", "sed -i '' 's/a/b/' VSA.md"],
+  ])("%s earns no receipt", async (_label, command) => {
+    const { repo, somaHome } = workspace({ vsa: true });
+    const base = { somaHome, sessionId: "s", cwd: repo };
+    await evaluateVsaReadBeforeEditGate({ ...base, toolName: "Bash", targetPaths: [], command });
+    expect((await evaluateVsaReadBeforeEditGate({ ...base, toolName: "Edit", targetPaths: ["src/app.ts"] })).decision).toBe("deny");
+  });
+
+  test("a reader that starts a pipeline earns the receipt", async () => {
+    const { repo, somaHome } = workspace({ vsa: true });
+    const base = { somaHome, sessionId: "s", cwd: repo };
+    await evaluateVsaReadBeforeEditGate({ ...base, toolName: "Bash", targetPaths: [], command: "cat VSA.md | head -n 40" });
+    expect((await evaluateVsaReadBeforeEditGate({ ...base, toolName: "Edit", targetPaths: ["src/app.ts"] })).decision).toBe("allow");
+  });
 });
 
 describe("`soma vsa gate`, the shell-out the Codex and Grok hooks call", () => {

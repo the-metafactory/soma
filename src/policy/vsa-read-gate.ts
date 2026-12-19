@@ -11,7 +11,7 @@
  */
 import { createHash } from "node:crypto";
 import { mkdir, realpath, rename, stat, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isEnoent } from "../core/index";
 
 export const VSA_FILE_NAME = "VSA.md";
@@ -24,15 +24,20 @@ export const SOMA_SESSION_ENV = "SOMA_SESSION_ID";
 const MUTATING_TOOLS = ["edit", "write", "multiedit", "notebookedit", "strreplace", "apply_patch"] as const;
 /** Lowercased names of the shell tools, whose commands may read `VSA.md`. */
 const SHELL_TOOLS = ["bash", "shell", "exec_command"] as const;
-/** Commands that print a file; one of them naming `VSA.md` counts as a read. */
-const SHELL_READERS = ["cat", "head", "tail", "sed", "less", "more", "bat", "nl", "awk", "grep", "rg"] as const;
+/**
+ * Commands that print a file; one of them naming `VSA.md` counts as a read. A
+ * search (`grep`, `rg`) is not one: it shows only the lines that match.
+ */
+const SHELL_READERS = ["cat", "head", "tail", "sed", "less", "more", "bat", "nl", "awk"] as const;
+/** Readers whose first operand is a script, not a file. */
+const SCRIPT_READERS: readonly string[] = ["sed", "awk"];
 /** Tool-input keys that hold the target file path, in order of preference. */
 const PATH_KEYS = ["file_path", "filePath", "notebook_path", "path"] as const;
 /** Tool-input keys that hold a shell command or a patch body. */
 const COMMAND_KEYS = ["command", "cmd", "input", "patch"] as const;
 
-/** `apply_patch` names each file it touches on one of these header lines. */
-const PATCH_FILE_HEADER = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm;
+/** `apply_patch` names each file it touches, and each move destination, on one of these header lines. */
+const PATCH_FILE_HEADER = /^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm;
 
 export interface VsaReadGateOptions {
   somaHome: string;
@@ -114,17 +119,35 @@ export async function findGoverningVsa(cwd: string): Promise<string | undefined>
   }
 }
 
-/** Whether any segment of `command` runs a file reader on the governing `VSA.md`. */
+/**
+ * Whether `command` starts by running a file reader on the governing `VSA.md`.
+ * Only the first simple command counts: a later one may never run
+ * (`false && cat VSA.md`), and the gate does not evaluate the shell.
+ */
 async function shellCommandReads(command: string, cwd: string, vsaPath: string): Promise<boolean> {
-  for (const segment of command.split(/[;&|\n]+/)) {
-    const words = segment.trim().split(/\s+/).map((word) => word.replace(/^['"]|['"]$/g, ""));
-    const [verb, ...args] = words;
-    const program = verb.split("/").pop() ?? "";
-    if (!isOneOf(SHELL_READERS, program)) continue;
+  const firstCommand = command.split(/[;&|\n]/)[0] ?? "";
+  const words = firstCommand.trim().split(/\s+/).map((word) => word.replace(/^['"]|['"]$/g, ""));
+  const [verb = "", ...args] = words;
+  const program = verb.split("/").pop() ?? "";
+  if (!isOneOf(SHELL_READERS, program)) return false;
 
-    for (const arg of args) {
-      if (arg.endsWith(VSA_FILE_NAME) && (await canonical(arg, cwd)) === vsaPath) return true;
-    }
+  // `sed -i` rewrites the file in place; that is an edit, not a read.
+  const inPlace = args.some((arg) => /^-[a-zA-Z]*i/.test(arg) || arg.startsWith("--in-place"));
+  if (program === "sed" && inPlace) return false;
+
+  let operands = args.filter((arg) => !arg.startsWith("-"));
+  if (SCRIPT_READERS.includes(program)) operands = operands.slice(1);
+
+  for (const operand of operands) {
+    if (operand.endsWith(VSA_FILE_NAME) && (await canonical(operand, cwd)) === vsaPath) return true;
+  }
+  return false;
+}
+
+/** Whether a Read tool call targets the governing `VSA.md`. */
+async function readToolReadsVsa(targetPaths: readonly string[], cwd: string, vsaPath: string): Promise<boolean> {
+  for (const path of targetPaths) {
+    if ((await canonical(path, cwd)) === vsaPath) return true;
   }
   return false;
 }
@@ -144,7 +167,9 @@ async function recordVsaRead(receipt: string, sessionId: string, vsaPath: string
 
 function isInsideProject(vsaPath: string, target: string): boolean {
   const fromRoot = relative(dirname(vsaPath), target);
-  return !fromRoot.startsWith("..") && !isAbsolute(fromRoot);
+  // `..config/x.ts` is inside; only a `..` path segment leaves the project.
+  const leaves = fromRoot === ".." || fromRoot.startsWith(`..${sep}`);
+  return !leaves && !isAbsolute(fromRoot);
 }
 
 const allow = (reason: string): VsaReadGateResult => ({ decision: "allow", reason });
@@ -164,25 +189,30 @@ export async function evaluateVsaReadBeforeEditGate(options: VsaReadGateOptions)
   const mayRead = tool === "read" || isOneOf(SHELL_TOOLS, tool);
   if (!mutating && !mayRead) return allow("Not an edit.");
 
+  // A read that never names VSA.md cannot earn a receipt; skip the directory walk.
+  const namesVsa = [...options.targetPaths, options.command ?? ""].some((text) => text.includes(VSA_FILE_NAME));
+  if (!mutating && !namesVsa) return allow("The gate never blocks a read.");
+
   const vsaPath = await findGoverningVsa(options.cwd);
   if (vsaPath === undefined) return allow(`No ${VSA_FILE_NAME} governs this workspace.`);
 
   const receipt = vsaReadReceiptPath(options.somaHome, sessionId, vsaPath);
-  const targets = await Promise.all(options.targetPaths.map((path) => canonical(path, options.cwd)));
 
   if (!mutating) {
     const readsVsa = tool === "read"
-      ? targets.includes(vsaPath)
+      ? await readToolReadsVsa(options.targetPaths, options.cwd, vsaPath)
       : await shellCommandReads(options.command ?? "", options.cwd, vsaPath);
     if (!readsVsa) return allow("The gate never blocks a read.");
     if (options.record !== false) await recordVsaRead(receipt, sessionId, vsaPath);
     return allow(`Read of ${vsaPath}.`);
   }
 
+  if (await exists(receipt)) return allow(`This session has read ${vsaPath}.`);
+
   // An edit with known targets that all lie outside the project is not this VSA's business.
+  const targets = await Promise.all(options.targetPaths.map((path) => canonical(path, options.cwd)));
   const outsideProject = targets.length > 0 && !targets.some((target) => isInsideProject(vsaPath, target));
   if (outsideProject) return allow("The edit lies outside the project this VSA governs.");
-  if (await exists(receipt)) return allow(`This session has read ${vsaPath}.`);
 
   return {
     decision: "deny",
