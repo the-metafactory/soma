@@ -96,7 +96,7 @@ export const codexInstallSpec: SubstrateInstallSpec<"codex"> = {
   defaultHome: CODEX_DEFAULT_HOME,
   homeFiles: CODEX_HOME_FILES,
   homeProjection: {
-    build: (input, context) => projectCodexHome(input, context.somaHome, context.homeDir, context.somaRepoPath),
+    build: (input, context) => projectCodexHome(input, context.somaHome, context.homeDir, context.somaRepoPath, context.bunPath),
     isSkillProjectionPath: isCodexSkillProjectionPath,
   },
   // Owned (Soma-exclusive) dir — see ownedSubtrees JSDoc. (hooks/ + skills/ are shared.)

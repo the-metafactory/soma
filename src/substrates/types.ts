@@ -2,6 +2,7 @@ import type { SubstrateId, ProjectionSubstrate } from "../core/types";
 import type { ShippedSubstrate } from "../policy/types";
 import type { ProjectionInput } from "../home/types";
 import type { InstallSubstrate } from "../policy/types";
+import type { OfficialSkillFiles } from "./public-safe";
 
 export interface Projection {
   substrate: ProjectionSubstrate;
@@ -33,6 +34,13 @@ export interface SomaHomeProjectionOptions {
   codeOnly?: boolean;
   /** Build the adapter's `workspaceProjection`, when it has one. */
   workspace?: boolean;
+  /**
+   * Project from a scrubbed input (`scrubProjectionInputForPublicSafe`) and
+   * refuse the bundle if any private marker of the unscrubbed input remains.
+   */
+  publicSafe?: boolean;
+  /** Public-safe only: the repo-bundled skills to trust (`loadOfficialSkillFiles`); omitted → none. */
+  officialSkills?: OfficialSkillFiles;
 }
 
 export interface SomaHomeProjection {
@@ -64,6 +72,13 @@ export interface SomaInstallOptions {
   codeOnly?: boolean;
   /** Write the adapter's `workspaceProjection`, when it has one, instead of the home projection. */
   workspace?: boolean;
+  /**
+   * Project only the public working method, communication contract, behavioral
+   * policy, project VSA and public skills (plan slice S12). Install then skips
+   * every step that reads or links the private home: the lifecycle startup
+   * context, post-projection hooks and registry skill links.
+   */
+  publicSafe?: boolean;
   /**
    * Narrow the registry→loader projection to these skill names (soma#638).
    * Omitted → a `loader` substrate takes the whole curated registry. Lives on

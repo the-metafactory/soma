@@ -29,7 +29,7 @@ export function isCodexSkillProjectionPath(path: string): boolean {
  * via the shebang) because child spawns rely on a stable explicit
  * binary path for detached-survival on Bun/macOS.
  */
-function codexLifecycleConfig(somaHome: string, homeDir?: string, somaRepoPath = defaultSomaRepoPath()): {
+function codexLifecycleConfig(somaHome: string, homeDir?: string, somaRepoPath = defaultSomaRepoPath(), bunPath?: string): {
   somaHome: string;
   homeDir: string;
   trustedSomaRepo: string;
@@ -58,7 +58,7 @@ function codexLifecycleConfig(somaHome: string, homeDir?: string, somaRepoPath =
     somaHome,
     homeDir: home,
     trustedSomaRepo: somaRepoPath,
-    bunPath: resolveBunExecutable(),
+    bunPath: bunPath ?? resolveBunExecutable(),
     privateRoots,
     policyMarkers,
     inboundSecurity: defaultInboundContentSecurityConfig({ somaHome }),
@@ -388,7 +388,7 @@ export function projectCodex(input: ProjectionInput): Projection {
   };
 }
 
-export function projectCodexHome(input: ProjectionInput, somaHome: string, homeDir?: string, somaRepoPath = defaultSomaRepoPath()): Projection {
+export function projectCodexHome(input: ProjectionInput, somaHome: string, homeDir?: string, somaRepoPath = defaultSomaRepoPath(), bunPath?: string): Projection {
   const instructions = renderHomeRules(somaHome);
   const portableSkillFiles = buildPortableSkillFiles(input.profile.skills, input.bundledSkillNames, "codex");
 
@@ -415,7 +415,7 @@ export function projectCodexHome(input: ProjectionInput, somaHome: string, homeD
       },
       {
         path: CODEX_LIFECYCLE_CONFIG_PATH,
-        content: `${JSON.stringify(codexLifecycleConfig(somaHome, homeDir, somaRepoPath), null, 2)}\n`,
+        content: `${JSON.stringify(codexLifecycleConfig(somaHome, homeDir, somaRepoPath, bunPath), null, 2)}\n`,
       },
       {
         path: "hooks/codex-hook-entry.mjs",

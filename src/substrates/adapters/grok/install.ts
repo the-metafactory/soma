@@ -186,6 +186,7 @@ export const grokInstallSpec: SubstrateInstallSpec<"grok"> = {
       homeDir: context.homeDir,
       somaRepoPath: context.somaRepoPath,
       grokHome: context.substrateHome,
+      bunPath: context.bunPath,
     }),
     isSkillProjectionPath: isGrokSkillProjectionPath,
     write: async (projection, options) => {

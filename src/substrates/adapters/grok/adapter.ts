@@ -78,6 +78,8 @@ interface GrokHomeProjectionOptions {
   homeDir?: string;
   somaRepoPath?: string;
   grokHome?: string;
+  /** The bun the hooks run; omitted → the validated bun on this machine. */
+  bunPath?: string;
 }
 
 /**
@@ -93,6 +95,7 @@ function grokLifecycleConfig(
   grokHome: string,
   homeDir?: string,
   somaRepoPath = defaultSomaRepoPath(),
+  bunPath = resolveBunExecutable(),
 ): {
   somaHome: string;
   homeDir: string;
@@ -116,7 +119,7 @@ function grokLifecycleConfig(
     somaHome,
     homeDir: resolve(homeDir ?? homedir()),
     trustedSomaRepo: somaRepoPath,
-    bunPath: resolveBunExecutable(),
+    bunPath,
     grokHome,
     startupContextPath: GROK_STARTUP_CONTEXT_PATH,
     privateRoots,
@@ -588,7 +591,7 @@ export function projectGrokHome(input: ProjectionInput, somaHome: string, option
   // (buildGrokHomeProjection) resolves one.
   const grokHome = options.grokHome ?? grokHomeDir(options.homeDir);
   const somaRepoPath = options.somaRepoPath ?? defaultSomaRepoPath();
-  const bunPath = resolveBunExecutable();
+  const bunPath = options.bunPath ?? resolveBunExecutable();
   // Portable Soma skills project through the default substrate rewrite
   // (Claude memory roots -> Soma memory, Claude-only lines stripped) —
   // grok deliberately takes the default-rewrite branch, same as codex.
@@ -621,7 +624,7 @@ export function projectGrokHome(input: ProjectionInput, somaHome: string, option
       { path: "hooks/soma-lifecycle.mjs", content: readGrokHookAsset("soma-lifecycle.mjs"), executable: true },
       {
         path: GROK_LIFECYCLE_CONFIG_PATH,
-        content: `${JSON.stringify(grokLifecycleConfig(somaHome, grokHome, options.homeDir, somaRepoPath), null, 2)}\n`,
+        content: `${JSON.stringify(grokLifecycleConfig(somaHome, grokHome, options.homeDir, somaRepoPath, bunPath), null, 2)}\n`,
       },
       { path: "hooks/grok-hook-entry.mjs", content: renderGrokHookEntry() },
       // The descriptor-parameterized shell-extraction core, projected
