@@ -226,6 +226,10 @@ async function readEvents(somaHome: string): Promise<ErrataEvent[]> {
 interface FoldedCluster { id: string; key: ErrataClusterKey; memberIds: string[]; createdAt: string }
 interface FoldedLedger { records: ErrataRecord[]; clusters: FoldedCluster[] }
 
+/** ISC-9: the linked check fails on the rejected fixture and passes on the fixed one. */
+const catchesTheMiss = (rejectedExitCode: number): boolean => rejectedExitCode !== 0;
+const passesTheFix = (fixedExitCode: number): boolean => fixedExitCode === 0;
+
 function foldLedger(events: readonly ErrataEvent[]): FoldedLedger {
   const records = new Map<string, ErrataRecord>();
   const clusters = new Map<string, FoldedCluster>();
@@ -241,14 +245,16 @@ function foldLedger(events: readonly ErrataEvent[]): FoldedLedger {
     if (!record) throw new Error(`Unknown Errata id in ledger: ${event.id}`);
     if (event.kind === "dropped") { records.set(event.id, { ...record, status: "dropped" }); continue; }
     if (event.kind === "eval-linked") {
+      if (record.status !== "active") throw new Error(`Invalid Errata eval link in ledger: ${event.id} is ${record.status}`);
       const { check, cwd, rejectedFixture, fixedFixture, at, linkId } = event;
       records.set(event.id, { ...record, evalLink: { check, cwd, rejectedFixture, fixedFixture, linkedAt: at, linkId } });
       continue;
     }
     if (event.kind === "closed") {
-      // Replay enforces the ISC-9 gate too, so a hand-written closure cannot skip it.
+      // Replay checks the closure's shape against the gate. The digest is not authenticated:
+      // anyone who can write this private ledger can also write a passing verification.
       const gated = record.evalLink !== undefined || isRejectedAfterPassing(record);
-      const proven = event.verification !== undefined && event.verification.rejectedExitCode !== 0 && event.verification.fixedExitCode === 0;
+      const proven = event.verification !== undefined && catchesTheMiss(event.verification.rejectedExitCode) && passesTheFix(event.verification.fixedExitCode);
       if (gated ? !(record.evalLink !== undefined && proven) : event.verification !== undefined) {
         throw new Error(`Invalid Errata closure in ledger: ${event.id}`);
       }
@@ -439,9 +445,9 @@ export async function closeErrata(somaHome: string, id: string, deps: ErrataClos
     if (deps.approval !== errataCheckApproval(somaHome, id, link)) throw approvalRequired(somaHome, id, link);
     const [rejectedHash, fixedHash] = await distinctFixtureDigests(link.rejectedFixture, link.fixedFixture);
     const rejectedExitCode = await runLinkedCheck(link, link.rejectedFixture, deps);
-    if (rejectedExitCode === 0) throw new Error(`Errata ${id} stays open: the linked check passed on the rejected fixture, so it does not catch the miss.`);
+    if (!catchesTheMiss(rejectedExitCode)) throw new Error(`Errata ${id} stays open: the linked check passed on the rejected fixture, so it does not catch the miss.`);
     const fixedExitCode = await runLinkedCheck(link, link.fixedFixture, deps);
-    if (fixedExitCode !== 0) throw new Error(`Errata ${id} stays open: the linked check failed on the fixed fixture (exit ${fixedExitCode}).`);
+    if (!passesTheFix(fixedExitCode)) throw new Error(`Errata ${id} stays open: the linked check failed on the fixed fixture (exit ${fixedExitCode}).`);
     // A fixture edited while its check ran would make the digest describe bytes that never ran.
     if (await fixtureDigest(link.rejectedFixture) !== rejectedHash || await fixtureDigest(link.fixedFixture) !== fixedHash) {
       throw new Error(`Errata ${id} stays open: a fixture changed while the check ran.`);

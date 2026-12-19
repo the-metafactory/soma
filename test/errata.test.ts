@@ -246,6 +246,12 @@ test("a hand-written closure that skips the ISC-9 gate fails the ledger read", a
   await appendFile(errataLedgerPath(inverted.somaHome), `${JSON.stringify({ kind: "closed", id: inverted.passed.id, at: "2026-10-15T00:00:00Z", verification })}\n`);
   await expect(readErrata(inverted.somaHome)).rejects.toThrow(`Invalid Errata closure in ledger: ${inverted.passed.id}`);
 
+  const relinked = await fixture();
+  const link = await linkErrataEval(relinked.somaHome, relinked.passed.id, { check: CHECK, rejectedFixture: relinked.rejected, fixedFixture: relinked.fixed, cwd: relinked.root });
+  await closeErrata(relinked.somaHome, relinked.passed.id, approve(relinked, link));
+  await appendFile(errataLedgerPath(relinked.somaHome), `${JSON.stringify({ kind: "eval-linked", id: relinked.passed.id, at: "2026-10-15T00:00:00Z", check: "true", cwd: relinked.root, rejectedFixture: relinked.rejected, fixedFixture: relinked.fixed, linkId: link.linkId })}\n`);
+  await expect(readErrata(relinked.somaHome)).rejects.toThrow(`Invalid Errata eval link in ledger: ${relinked.passed.id} is closed`);
+
   const plain = await fixture();
   await closeErrata(plain.somaHome, plain.unlinked.id);
   expect((await readErrata(plain.somaHome, { all: true })).find((record) => record.id === plain.unlinked.id)?.status).toBe("closed");
