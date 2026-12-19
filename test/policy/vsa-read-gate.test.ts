@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { evaluateToolCallPolicyGuard } from "../../src/policy/tool-policy-guard";
@@ -120,6 +120,30 @@ describe("the core gate", () => {
     expect(call.targetPaths).toEqual([join(outside, "a.ts"), join(repo, "src", "a.ts")]);
     const result = await evaluateVsaReadBeforeEditGate({ somaHome, sessionId: "s", cwd: repo, toolName: "apply_patch", ...call });
     expect(result.decision).toBe("deny");
+  });
+
+  test("a VSA.md symlinked to a shared file outside the repository still governs the repository", async () => {
+    const repo = tempDir("soma-vsa-gate-repo-");
+    mkdirSync(join(repo, ".git"));
+    const shared = tempDir("soma-vsa-gate-shared-");
+    writeFileSync(join(shared, "VSA.md"), "# VSA\n");
+    symlinkSync(join(shared, "VSA.md"), join(repo, "VSA.md"));
+    const base = { somaHome: tempDir("soma-vsa-gate-home-"), sessionId: "s", cwd: repo };
+    const edit = { ...base, toolName: "Write", targetPaths: ["src/app.ts"] };
+    expect((await evaluateVsaReadBeforeEditGate(edit)).decision).toBe("deny");
+    await evaluateVsaReadBeforeEditGate({ ...base, toolName: "Read", targetPaths: ["VSA.md"] });
+    expect((await evaluateVsaReadBeforeEditGate(edit)).decision).toBe("allow");
+  });
+
+  test("a receipt that cannot be saved still allows the read, and edits stay held", async () => {
+    const { repo } = workspace({ vsa: true });
+    const somaHome = tempDir("soma-vsa-gate-home-");
+    writeFileSync(join(somaHome, "memory"), "a file where the receipt directory would go\n");
+    const base = { somaHome, sessionId: "s", cwd: repo };
+    const read = await evaluateVsaReadBeforeEditGate({ ...base, toolName: "Read", targetPaths: ["VSA.md"] });
+    expect(read.decision).toBe("allow");
+    expect(read.reason).toContain("not saved");
+    expect((await evaluateVsaReadBeforeEditGate({ ...base, toolName: "Edit", targetPaths: ["src/app.ts"] })).decision).toBe("deny");
   });
 
   test("a project file whose name starts with two dots is inside the project", async () => {

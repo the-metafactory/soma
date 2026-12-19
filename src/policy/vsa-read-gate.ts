@@ -96,12 +96,26 @@ async function canonical(path: string, cwd: string): Promise<string> {
   return (await exists(absolute)) ? realpath(absolute) : absolute;
 }
 
+export interface GoverningVsa {
+  /** The canonical `VSA.md`, which keys the receipt and is what a read must reach. */
+  vsaPath: string;
+  /**
+   * The canonical directory the `VSA.md` was found in. A symlinked `VSA.md`
+   * may resolve elsewhere, so the project is where it was found, not where it points.
+   */
+  projectRoot: string;
+}
+
+async function governing(found: string): Promise<GoverningVsa> {
+  return { vsaPath: await realpath(found), projectRoot: await realpath(dirname(found)) };
+}
+
 /**
  * The `VSA.md` that governs `cwd`: the nearest one walking up to the git root.
  * Outside a git repository only a `VSA.md` in `cwd` itself governs it, so a
  * stray file in a parent directory does not hold unrelated work.
  */
-export async function findGoverningVsa(cwd: string): Promise<string | undefined> {
+export async function findGoverningVsa(cwd: string): Promise<GoverningVsa | undefined> {
   const start = resolve(cwd);
   let nearest: string | undefined;
 
@@ -110,11 +124,11 @@ export async function findGoverningVsa(cwd: string): Promise<string | undefined>
     if (nearest === undefined && (await exists(candidate))) nearest = candidate;
 
     const isGitRoot = await exists(join(dir, ".git"));
-    if (isGitRoot) return nearest === undefined ? undefined : realpath(nearest);
+    if (isGitRoot) return nearest === undefined ? undefined : governing(nearest);
 
     const isFilesystemRoot = dirname(dir) === dir;
     if (isFilesystemRoot) {
-      if (nearest !== undefined && dirname(nearest) === start) return realpath(nearest);
+      if (nearest !== undefined && dirname(nearest) === start) return governing(nearest);
       return undefined;
     }
   }
@@ -169,8 +183,8 @@ async function recordVsaRead(receipt: string, sessionId: string, vsaPath: string
   await rename(temp, receipt);
 }
 
-function isInsideProject(vsaPath: string, target: string): boolean {
-  const fromRoot = relative(dirname(vsaPath), target);
+function isInsideProject(projectRoot: string, target: string): boolean {
+  const fromRoot = relative(projectRoot, target);
   // `..config/x.ts` is inside; only a `..` path segment leaves the project.
   const leaves = fromRoot === ".." || fromRoot.startsWith(`..${sep}`);
   return !leaves && !isAbsolute(fromRoot);
@@ -197,8 +211,9 @@ export async function evaluateVsaReadBeforeEditGate(options: VsaReadGateOptions)
   const namesVsa = [...options.targetPaths, options.command ?? ""].some((text) => text.includes(VSA_FILE_NAME));
   if (!mutating && !namesVsa) return allow("The gate never blocks a read.");
 
-  const vsaPath = await findGoverningVsa(options.cwd);
-  if (vsaPath === undefined) return allow(`No ${VSA_FILE_NAME} governs this workspace.`);
+  const governs = await findGoverningVsa(options.cwd);
+  if (governs === undefined) return allow(`No ${VSA_FILE_NAME} governs this workspace.`);
+  const { vsaPath, projectRoot } = governs;
 
   const receipt = vsaReadReceiptPath(options.somaHome, sessionId, vsaPath);
 
@@ -207,7 +222,14 @@ export async function evaluateVsaReadBeforeEditGate(options: VsaReadGateOptions)
       ? await readToolReadsVsa(options.targetPaths, options.cwd, vsaPath)
       : await shellCommandReads(options.command ?? "", options.cwd, vsaPath);
     if (!readsVsa) return allow("The gate never blocks a read.");
-    if (options.record !== false) await recordVsaRead(receipt, sessionId, vsaPath);
+    if (options.record === false) return allow(`Read of ${vsaPath}.`);
+    try {
+      await recordVsaRead(receipt, sessionId, vsaPath);
+    } catch (error) {
+      // The gate never blocks a read (ISC-7). Without a receipt, edits stay held.
+      const message = error instanceof Error ? error.message : String(error);
+      return allow(`Read of ${vsaPath}; its receipt was not saved (${message}), so edits stay held until a read is recorded.`);
+    }
     return allow(`Read of ${vsaPath}.`);
   }
 
@@ -215,7 +237,7 @@ export async function evaluateVsaReadBeforeEditGate(options: VsaReadGateOptions)
 
   // An edit with known targets that all lie outside the project is not this VSA's business.
   const targets = await Promise.all(options.targetPaths.map((path) => canonical(path, options.cwd)));
-  const outsideProject = targets.length > 0 && !targets.some((target) => isInsideProject(vsaPath, target));
+  const outsideProject = targets.length > 0 && !targets.some((target) => isInsideProject(projectRoot, target));
   if (outsideProject) return allow("The edit lies outside the project this VSA governs.");
 
   return {
