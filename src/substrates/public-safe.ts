@@ -221,11 +221,13 @@ function declaredInstallPaths(substrateHome: string, spec: PublicSafeTargetFacts
  *
  * The check resolves the target and every path the spec declares under it, so
  * a link inside the workspace (`<workspace>/.cursor` → `~/.cursor`) is refused
- * like a link at its root. A substrate whose home install is a directory of its
- * own fences that whole directory. A substrate whose home install is the home
- * directory itself (Cursor, `defaultHome: "."`) fences only the paths it
- * declares there, so any other directory under home, such as `~/work/project`,
- * is a workspace.
+ * like a link at its root. The fence is every path the spec declares under the
+ * home install, resolved the same way, so a home path that links elsewhere
+ * (`~/.codex/skills` → `/shared/skills`) fences where it lands. A substrate
+ * whose home install is a directory of its own also fences that whole
+ * directory. One whose home install is the home directory itself (Cursor,
+ * `defaultHome: "."`) does not, so any other directory under home, such as
+ * `~/work/project`, is a workspace.
  *
  * Residual: the check runs before the writes, so a link created between the
  * check and a write, or a write to a path the spec does not declare, is not
@@ -235,9 +237,8 @@ export function assertPublicSafeInstallTarget(substrateHome: string | undefined,
   if (substrateHome === undefined) throw publicSafeTargetRefusal();
   const homeInstall = resolve(homeDir, spec.defaultHome);
   const canonicalHomeInstall = canonicalPath(homeInstall);
-  const fenced = canonicalHomeInstall === canonicalPath(homeDir)
-    ? declaredInstallPaths(homeInstall, spec).map((path) => canonicalPath(path))
-    : [canonicalHomeInstall];
+  const fenced = declaredInstallPaths(homeInstall, spec).map((path) => canonicalPath(path));
+  if (canonicalHomeInstall !== canonicalPath(homeDir)) fenced.push(canonicalHomeInstall);
   const written = [substrateHome, ...declaredInstallPaths(substrateHome, spec)].map((path) => canonicalPath(path));
   if (written[0] === canonicalHomeInstall || written.some((path) => fenced.some((root) => isWithin(root, path)))) {
     throw publicSafeTargetRefusal();

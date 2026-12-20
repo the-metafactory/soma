@@ -324,6 +324,31 @@ describe("soma install --workspace --public-safe", () => {
     });
   });
 
+  test("a home path that links out fences where it lands", async () => {
+    await withTempHome(async (homeDir) => {
+      const refused = "publicSafe requires a workspace substrateHome";
+      const { context: input } = await bootstrapSomaHome({ homeDir });
+      // `~/.codex/memories/soma` → `<workspace>/memories/soma`.
+      const linkedBack = join(homeDir, "work", "linked-back");
+      await mkdir(join(linkedBack, "memories", "soma"), { recursive: true });
+      await mkdir(join(homeDir, ".codex", "memories"), { recursive: true });
+      await symlink(join(linkedBack, "memories", "soma"), join(homeDir, ".codex", "memories", "soma"));
+      // `~/.codex/skills` and `<workspace>/skills` both → one shared directory.
+      const shared = join(homeDir, "shared-skills");
+      await mkdir(shared);
+      await symlink(shared, join(homeDir, ".codex", "skills"));
+      const sharing = join(homeDir, "work", "sharing");
+      await mkdir(sharing, { recursive: true });
+      await symlink(shared, join(sharing, "skills"));
+      for (const substrateHome of [linkedBack, sharing]) {
+        await expect(installSoma("codex", { homeDir, substrateHome, publicSafe: true, workspace: true, ...STUB_RUNTIME })).rejects.toThrow(refused);
+        await expect(installSubstrateHomeProjection("codex", input, { homeDir, substrateHome, publicSafe: true })).rejects.toThrow(refused);
+      }
+      expect(await readdir(join(linkedBack, "memories", "soma"))).toEqual([]);
+      expect(await readdir(shared)).toEqual([]);
+    });
+  });
+
   test("a home install that is a dangling link to the workspace is refused", async () => {
     await withTempHome(async (homeDir) => {
       const workspace = join(homeDir, "not-yet", "workspace");
