@@ -3,7 +3,7 @@ import { appendFile, link as hardLink, mkdtemp, readFile, rm, symlink, writeFile
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { appendErrata, closeErrata, clusterErrata, dropErrata, errataCheckApproval, errataLedgerPath, linkErrataEval, measureErrataLanded, readErrata, readErrataClusters } from "../src/flows/errata/errata";
+import { appendErrata, closeErrata, clusterErrata, dropErrata, errataCheckApproval, errataLedgerPath, linkErrataEval, measureErrataLanded, readErrata, readErrataClusters, runErrataCheck } from "../src/flows/errata/errata";
 import type { ErrataEvalLink, ErrataEvent } from "../src/flows/errata/types";
 import type { ErrataInput } from "../src/flows/errata/types";
 
@@ -93,6 +93,20 @@ test("a timed-out check neither fails nor passes: the close is refused", async (
   const link = await linkErrataEval(f.somaHome, f.passed.id, { check: CHECK, rejectedFixture: f.rejected, fixedFixture: f.fixed, cwd: f.root });
   const timedOut = async () => ({ exitCode: null, stdout: "", stderr: "", timedOut: true });
   await expect(closeErrata(f.somaHome, f.passed.id, { ...approve(f, link), runCommand: timedOut })).rejects.toThrow("did not finish");
+});
+
+test.skipIf(process.platform === "win32")("the default runner's timeout ends the check's background children too", async () => {
+  const root = await mkdtemp(join(tmpdir(), "soma-errata-deadline-"));
+  roots.push(root);
+  const pidFile = join(root, "child.pid");
+  const started = Date.now();
+  const outcome = await runErrataCheck({ shell: `sleep 30 & echo $! > '${pidFile}'; sleep 30`, cwd: root, timeoutSec: 1 });
+  expect(outcome.timedOut).toBe(true);
+  expect(outcome.exitCode).toBeNull();
+  expect(Date.now() - started).toBeLessThan(10_000);
+  const child = Number((await readFile(pidFile, "utf8")).trim());
+  await Bun.sleep(100);
+  expect(() => process.kill(child, 0)).toThrow();
 });
 
 test("the check sees each fixture through SOMA_ERRATA_FIXTURE in the linked cwd", async () => {

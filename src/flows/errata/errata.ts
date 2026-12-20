@@ -436,11 +436,50 @@ const approvalRequired = (somaHome: string, id: string, link: ErrataEvalLink) =>
   + `  check: ${shown(link.check)}\n  cwd: ${shown(link.cwd)}\n  rejected fixture: ${shown(link.rejectedFixture)}\n  fixed fixture: ${shown(link.fixedFixture)}\n`
   + `Review it, then approve this exact check: ${errataCloseCommand(somaHome, id, link)}`);
 
+/** Ends the check's whole process group; a group that has already exited is not an error. */
+function killCheckGroup(proc: ReturnType<typeof Bun.spawn>): void {
+  if (process.platform === "win32") {
+    proc.kill("SIGKILL");
+    return;
+  }
+  try {
+    process.kill(-proc.pid, "SIGKILL");
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
+  }
+}
+
+/**
+ * The default runner for a linked check. The gate reads only the exit status, so output is
+ * discarded, and the check runs in its own process group so the timeout ends every child.
+ */
+export async function runErrataCheck(request: CommandRequest): Promise<CommandOutcome> {
+  const argv = process.platform === "win32" ? ["cmd", "/c", request.shell ?? ""] : ["/bin/sh", "-c", request.shell ?? ""];
+  const proc = Bun.spawn(argv, {
+    stdin: "ignore", stdout: "ignore", stderr: "ignore", detached: true,
+    ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
+    ...(request.env === undefined ? {} : { env: request.env }),
+  });
+  const timeout: { fired: boolean } = { fired: false };
+  const timer = setTimeout(() => {
+    timeout.fired = true;
+    killCheckGroup(proc);
+  }, request.timeoutSec * 1_000);
+  try {
+    const exitCode = await proc.exited;
+    return { exitCode: timeout.fired ? null : exitCode, stdout: "", stderr: "", timedOut: timeout.fired };
+  } finally {
+    clearTimeout(timer);
+    // A child the check left running in the background must not outlive the gate.
+    killCheckGroup(proc);
+  }
+}
+
 async function runLinkedCheck(link: ErrataEvalLink, fixture: string, deps: ErrataCloseDeps): Promise<number> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(deps.env ?? process.env)) if (value !== undefined) env[key] = value;
   env.SOMA_ERRATA_FIXTURE = fixture;
-  const outcome = await (deps.runCommand ?? runCommand)({
+  const outcome = await (deps.runCommand ?? runErrataCheck)({
     shell: link.check, cwd: link.cwd, env, timeoutSec: deps.timeoutSec ?? ERRATA_CHECK_TIMEOUT_SEC,
   });
   if (outcome.timedOut || outcome.exitCode === null) {
@@ -500,7 +539,9 @@ export async function closeErrata(somaHome: string, id: string, deps: ErrataClos
     if (current?.status === "closed") return { id, status: "already-closed" as const };
     if (current?.status !== "active") throw new Error(`Errata ${id} is no longer active.`);
     if (JSON.stringify(current.evalLink) !== JSON.stringify(link)) throw new Error(`Errata ${id} eval link changed while its check ran; close again.`);
-    // The digest names the linked paths, so under the lock they must still hold the bytes the check ran on.
+    // The digest names the linked paths, so they should still hold the bytes the check ran on. This
+    // catches a change made while the check ran; no read is atomic against a writer the ledger
+    // lock does not cover, and the recorded hashes always name the snapshot bytes that were run.
     const now = link === undefined || checked === undefined ? undefined
       : await Promise.all([fixtureDigest(link.rejectedFixture), fixtureDigest(link.fixedFixture)]);
     if (now !== undefined && (now[0] !== checked?.rejectedHash || now[1] !== checked.fixedHash)) {
