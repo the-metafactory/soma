@@ -202,11 +202,24 @@ export interface PublicSafeTargetFacts {
   readonly ownedSubtrees?: readonly string[];
   skillsLoaderDir(substrateHome: string): string;
   readonly vsaSkillProjection: { destinationDir(substrateHome: string): string };
+  optionalHomeFiles?(options: unknown): readonly string[];
 }
+
+/**
+ * Install options with every option on: each key reads `true`, so an adapter's
+ * `optionalHomeFiles` names every file any install could write, whether it
+ * gates a file on `options.x === true` or on `options.x !== false`.
+ */
+const EVERY_OPTION_ON: unknown = new Proxy({}, { get: () => true });
 
 /** Every path an install writes, removes or reconciles under `substrateHome`, as the spec declares them. */
 function declaredInstallPaths(substrateHome: string, spec: PublicSafeTargetFacts): string[] {
-  const relativePaths = [...spec.homeFiles, ...(spec.obsoleteHomeFiles ?? []), ...(spec.ownedSubtrees ?? [])];
+  const relativePaths = [
+    ...spec.homeFiles,
+    ...(spec.optionalHomeFiles?.(EVERY_OPTION_ON) ?? []),
+    ...(spec.obsoleteHomeFiles ?? []),
+    ...(spec.ownedSubtrees ?? []),
+  ];
   return [
     ...relativePaths.map((path) => join(substrateHome, path)),
     spec.skillsLoaderDir(substrateHome),
@@ -229,6 +242,10 @@ function declaredInstallPaths(substrateHome: string, spec: PublicSafeTargetFacts
  * `defaultHome: "."`) does not, so any other directory under home, such as
  * `~/work/project`, is a workspace.
  *
+ * Containment counts both ways for the declared paths: a workspace directory
+ * that is reconciled or pruned must not hold a home path either
+ * (`~/.codex/memories/soma` → `<workspace>/memories/soma/old`).
+ *
  * Residual: the check runs before the writes, so a link created between the
  * check and a write, or a write to a path the spec does not declare, is not
  * covered.
@@ -239,8 +256,10 @@ export function assertPublicSafeInstallTarget(substrateHome: string | undefined,
   const canonicalHomeInstall = canonicalPath(homeInstall);
   const fenced = declaredInstallPaths(homeInstall, spec).map((path) => canonicalPath(path));
   if (canonicalHomeInstall !== canonicalPath(homeDir)) fenced.push(canonicalHomeInstall);
-  const written = [substrateHome, ...declaredInstallPaths(substrateHome, spec)].map((path) => canonicalPath(path));
-  if (written[0] === canonicalHomeInstall || written.some((path) => fenced.some((root) => isWithin(root, path)))) {
+  const target = canonicalPath(substrateHome);
+  const declared = declaredInstallPaths(substrateHome, spec).map((path) => canonicalPath(path));
+  const overlapsHome = (path: string): boolean => fenced.some((home) => isWithin(home, path) || isWithin(path, home));
+  if (target === canonicalHomeInstall || fenced.some((home) => isWithin(home, target)) || declared.some(overlapsHome)) {
     throw publicSafeTargetRefusal();
   }
 }
