@@ -192,8 +192,11 @@ export function canonicalPath(path: string): string {
 }
 
 /**
- * The install-spec facts {@link assertPublicSafeInstallTarget} reads, declared
- * here so this module's closure does not take in install-spec.ts.
+ * The install-spec fields {@link assertPublicSafeInstallTarget} reads, declared
+ * here so this module's closure does not take in install-spec.ts. It needs the
+ * full spec, facts and hooks: `optionalHomeFiles` is a hook, so a facts-only
+ * spec would leave the optional files out of the fence. `homeProjection`, a
+ * hook every full spec carries, is required so a facts-only spec does not fit.
  */
 export interface PublicSafeTargetFacts {
   readonly defaultHome: string;
@@ -202,6 +205,7 @@ export interface PublicSafeTargetFacts {
   readonly ownedSubtrees?: readonly string[];
   skillsLoaderDir(substrateHome: string): string;
   readonly vsaSkillProjection: { destinationDir(substrateHome: string): string };
+  readonly homeProjection: object;
   optionalHomeFiles?(options: unknown): readonly string[];
 }
 
