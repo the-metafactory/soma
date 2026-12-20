@@ -22,7 +22,7 @@
 import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import { extractInboundContentTargets, extractWriteTargets, shouldCheckPolicyTarget } from "./grok-policy-targets.mjs";
 import { GROK_PRE_TOOL_USE_VERB } from "./grok-hook-verbs.mjs";
 // __SOMA_HOOK_MODULE_IMPORTS__
@@ -162,7 +162,8 @@ function runSomaRuntimePolicyInspect(config, surface, payload) {
     args.push("--tool-name", payload.toolName || "");
     args.push("--tool-input-env", "SOMA_RUNTIME_POLICY_TOOL_INPUT");
     // The permissions table gate rides on this inspection, as it does in the Claude Code guard.
-    args.push("--permissions-cwd", typeof payload.cwd === "string" && isAbsolute(payload.cwd) ? payload.cwd : process.cwd());
+    // A cwd the payload carries goes through as is, so the CLI denies a relative one.
+    args.push("--permissions-cwd", typeof payload.cwd === "string" ? payload.cwd : process.cwd());
     const input = payload.input && typeof payload.input === "object" && !Array.isArray(payload.input) ? payload.input : { raw: String(payload.input || "") };
     env.SOMA_RUNTIME_POLICY_TOOL_INPUT = JSON.stringify(input);
   }

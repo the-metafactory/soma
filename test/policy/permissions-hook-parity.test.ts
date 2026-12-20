@@ -58,7 +58,8 @@ beforeAll(async () => {
   await installSomaForGrok({ homeDir });
   const pi = await installSomaForPiDev({ homeDir });
   await mkdir(join(somaHome, "policy"), { recursive: true });
-  await writeFile(join(somaHome, "policy", "permissions.json"), JSON.stringify(TABLE_WITHOUT_SEND), "utf8");
+  const table = { ...TABLE_WITHOUT_SEND, grants: [{ action: "push", cwd: workDir, note: "parity" }] };
+  await writeFile(join(somaHome, "policy", "permissions.json"), JSON.stringify(table), "utf8");
 
   const extension = pi.substrateHome.files.find((file) => file.endsWith("soma-path-guard.ts"));
   if (extension === undefined) throw new Error("the pi-dev install projected no soma-path-guard.ts");
@@ -74,13 +75,13 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-function runHook(substrate: "codex" | "grok", command: string): Verdict {
+function runHook(substrate: "codex" | "grok", command: string, cwd: string, processCwd = REPO_ROOT): Verdict {
   const input =
     substrate === "codex"
-      ? { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command }, cwd: workDir }
-      : { hookEventName: "pre_tool_use", sessionId: "s8-parity", toolName: "Shell", toolInput: { command }, cwd: workDir };
+      ? { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command }, cwd }
+      : { hookEventName: "pre_tool_use", sessionId: "s8-parity", toolName: "Shell", toolInput: { command }, cwd };
   const result = spawnSync("node", [join(homeDir, `.${substrate}`, "hooks", "soma-lifecycle.mjs"), "pre-tool-use"], {
-    cwd: REPO_ROOT,
+    cwd: processCwd,
     env: { ...process.env, HOME: homeDir, USERPROFILE: homeDir },
     input: JSON.stringify(input),
     encoding: "utf8",
@@ -93,16 +94,16 @@ function runHook(substrate: "codex" | "grok", command: string): Verdict {
   return { decision: output.decision === "deny" ? "deny" : "allow", reason: output.reason ?? "" };
 }
 
-async function verdict(substrate: Substrate, command: string): Promise<Verdict> {
+async function verdict(substrate: Substrate, command: string, cwd = workDir): Promise<Verdict> {
   if (substrate === "claude-code") {
-    const result = await evaluateToolCallPolicyGuard({ substrate, somaHome, homeDir, toolName: "Bash", toolInput: { command }, cwd: workDir, record: "none" });
+    const result = await evaluateToolCallPolicyGuard({ substrate, somaHome, homeDir, toolName: "Bash", toolInput: { command }, cwd, record: "none" });
     return { decision: result.decision === "deny" || result.decision === "ask" ? "deny" : "allow", reason: result.decision === "allow" ? "" : result.reason };
   }
   if (substrate === "pi-dev") {
-    const result = await piToolCall({ toolName: "bash", input: { command } }, { cwd: workDir });
+    const result = await piToolCall({ toolName: "bash", input: { command } }, { cwd });
     return { decision: result?.block === true ? "deny" : "allow", reason: result?.reason ?? "" };
   }
-  return runHook(substrate, command);
+  return runHook(substrate, command, cwd);
 }
 
 for (const substrate of SUBSTRATES) {
@@ -113,4 +114,25 @@ for (const substrate of SUBSTRATES) {
       expect(result.reason).toContain(reason);
     }
   }, 120_000);
+
+  test(`S8 parity: ${substrate} honors a grant only inside its directory`, async () => {
+    const inside = await verdict(substrate, "git push origin feature-x");
+    const outside = await verdict(substrate, "git push origin feature-x", homeDir);
+    expect([inside.decision, outside.decision]).toEqual(["allow", "deny"]);
+    expect(outside.reason).toContain("push");
+  }, 120_000);
 }
+
+for (const substrate of ["codex", "grok"] as const) {
+  test(`S8 parity: ${substrate} denies a relative cwd even when the hook runs inside a grant`, () => {
+    const result = runHook(substrate, "git push origin feature-x", "work/app", workDir);
+    expect(result.decision).toBe("deny");
+    expect(result.reason).toContain("absolute working directory");
+  }, 120_000);
+}
+
+test("S8 parity: pi-dev lets the path guard's denial win over a held permissions ask", async () => {
+  const result = await verdict("pi-dev", `rm -rf ${join(somaHome, "profile")}`);
+  expect(result.decision).toBe("deny");
+  expect(result.reason).toContain("Soma path guard");
+}, 120_000);

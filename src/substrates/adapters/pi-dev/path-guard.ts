@@ -190,15 +190,16 @@ export default function (pi: ExtensionAPI) {
     }
 
     // Layer 1b: the principal's permissions table (policy/permissions.json).
+    // Held until the path guard runs, so its denial wins, as in the other hooks.
     const permissions = await permissionsVerdict(event.toolName, (event as { input?: unknown }).input, cwd);
-    if (permissions) {
-      ctx.ui?.notify?.(permissions.reason, "error");
+    const heldPermissions = () => {
+      if (permissions) ctx.ui?.notify?.(permissions.reason, "error");
       return permissions;
-    }
+    };
 
     if (toolName === "bash") {
       const input = (event as { input?: { command?: string; timeout?: number } }).input;
-      if (!input?.command) return;
+      if (!input?.command) return heldPermissions();
 
       const parsed = parseBashDestructivePaths(input.command, cwd);
       const details = blockedTargets(parsed.targetPaths, cwd, "delete");
@@ -213,7 +214,7 @@ export default function (pi: ExtensionAPI) {
     if (toolName === "write" || toolName === "edit") {
       const input = (event as { input?: { file_path?: string; path?: string } }).input;
       const targetPath = input?.file_path ?? input?.path;
-      if (!targetPath) return;
+      if (!targetPath) return heldPermissions();
 
       const details = blockedTargets([resolvePath(targetPath, cwd)], cwd, "modify");
       if (details.length > 0) {
@@ -222,6 +223,8 @@ export default function (pi: ExtensionAPI) {
         return { block: true, reason: msg };
       }
     }
+
+    if (permissions) return heldPermissions();
 
     // Last, so a read of VSA.md records its receipt only when no layer above blocked it.
     const sessionFile = (ctx as { sessionManager?: { getSessionFile?: () => string | undefined } }).sessionManager?.getSessionFile?.();

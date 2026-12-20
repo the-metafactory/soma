@@ -126,7 +126,10 @@ Every substrate with a tool-call guard runs the same gate:
 
 `test/policy/permissions-hook-parity.test.ts` drives an outbound send the table
 omits, an in-session `soma policy grant` and an ordinary command through all
-four and expects the same decisions.
+four and expects the same decisions. It also checks that a `push` grant
+allows a push inside its directory and not outside it on all four, that the
+Codex and Grok hooks pass a relative `cwd` through so it is denied, and that
+Pi.dev's path guard denial wins over a held `ask`.
 
 | Table state | Result |
 | --- | --- |
