@@ -439,7 +439,9 @@ const approvalRequired = (somaHome: string, id: string, link: ErrataEvalLink) =>
 /** Ends the check's whole process group; a group that has already exited is not an error. */
 function killCheckGroup(proc: ReturnType<typeof Bun.spawn>): void {
   if (process.platform === "win32") {
-    proc.kill("SIGKILL");
+    // Windows has no process groups; taskkill /T ends the tree while the timed-out cmd still
+    // roots it. Its exit status is not checked: the tree may finish on its own meanwhile.
+    Bun.spawnSync(["taskkill", "/pid", String(proc.pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore" });
     return;
   }
   try {
@@ -470,8 +472,9 @@ export async function runErrataCheck(request: CommandRequest): Promise<CommandOu
     return { exitCode: timeout.fired ? null : exitCode, stdout: "", stderr: "", timedOut: timeout.fired };
   } finally {
     clearTimeout(timer);
-    // A child the check left running in the background must not outlive the gate.
-    killCheckGroup(proc);
+    // A child the check left running in the background must not outlive the gate. On POSIX the
+    // group id stays reserved while any member lives; a Windows pid does not, so it is not reused.
+    if (process.platform !== "win32") killCheckGroup(proc);
   }
 }
 
