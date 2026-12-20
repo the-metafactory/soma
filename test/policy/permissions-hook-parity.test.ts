@@ -132,6 +132,10 @@ for (const substrate of ["codex", "grok"] as const) {
 }
 
 test("S8 parity: pi-dev lets the path guard's denial win over a held permissions ask", async () => {
+  const tableOnly = await verdict("pi-dev", `rm -rf ${join(workDir, "build")}`);
+  expect(tableOnly.decision).toBe("deny");
+  expect(tableOnly.reason).toContain("Soma permissions table: delete needs a grant");
+  expect(tableOnly.reason).not.toContain("Soma path guard");
   const result = await verdict("pi-dev", `rm -rf ${join(somaHome, "profile")}`);
   expect(result.decision).toBe("deny");
   expect(result.reason).toContain("Soma path guard");
