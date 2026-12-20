@@ -1041,6 +1041,39 @@ describe("checkBoundaries on fixture trees", () => {
           manifest: { ...startupManifest, cli: { ...startupManifest.cli, startupEntries: ["src/cli", "src/cli/gone"] } },
         });
         expect(report.errors).toContain("start-up entry src/cli/gone of cli is not a file of cli");
+
+        const empty = checkBoundaries({ root, manifest: { ...startupManifest, cli: { ...startupManifest.cli, startupEntries: [] } } });
+        expect(empty.errors).toContain("start-up entries of cli are empty; omit the field or name at least one file");
+      }, "soma-boundaries-startup-");
+    });
+
+    test("each start-up entry has its own closure, so loading what another entry loads still shows", async () => {
+      await withTempHome(async (root) => {
+        const manifest: ComponentManifest = {
+          core: { files: ["src/core/**"], mayImport: [] },
+          cli: { files: ["src/cli", "src/cli/**"], mayImport: ["core"], startupEntries: ["src/cli", "src/cli/worker"] },
+        };
+        await writeTree(root, {
+          "src/cli.ts": lines(3, "export const run = 1;"),
+          "src/cli/worker.ts": lines(4, 'import { heavy } from "../core/heavy";'),
+          "src/core/heavy.ts": lines(50, "export const heavy = 1;"),
+        });
+        checkBoundaries({ root, manifest, updateBaseline: true });
+        expect(await Bun.file(join(root, BASELINE_PATH)).json()).toEqual({
+          core: closureCeiling(50),
+          "cli:src/cli": closureCeiling(3),
+          "cli:src/cli/worker": closureCeiling(54),
+          cli: closureCeiling(57),
+        });
+
+        // Exact caps, so a 50-line import crosses one under the 500-line minimum ceiling.
+        await Bun.write(join(root, BASELINE_PATH), JSON.stringify({ core: 50, "cli:src/cli": 3, "cli:src/cli/worker": 54, cli: 57 }));
+        expect(checkBoundaries({ root, manifest }).ok).toBe(true);
+        await writeTree(root, { "src/cli.ts": lines(3, 'import { heavy } from "./core/heavy";') });
+        const report = checkBoundaries({ root, manifest });
+        expect(report.closures.cli).toBe(57);
+        expect(report.closureGrowth).toEqual([{ component: "cli:src/cli", baseline: 3, actual: 53 }]);
+        expect(report.ok).toBe(false);
       }, "soma-boundaries-startup-");
     });
   });
