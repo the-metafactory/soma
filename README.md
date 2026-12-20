@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.35.2-2A3F6A?labelColor=0E1726" />
+  <img alt="Version" src="https://img.shields.io/badge/version-0.36.0-2A3F6A?labelColor=0E1726" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-2A3F6A?labelColor=0E1726" />
   <img alt="Runs in" src="https://img.shields.io/badge/runs%20in-Codex%20%C2%B7%20Pi.dev%20%C2%B7%20Claude%20Code%20%C2%B7%20Cursor-2A3F6A?labelColor=0E1726" />
 </p>
@@ -30,14 +30,19 @@
 
 ---
 
-## Current release: 0.35.2
+## Current release: 0.36.0
 
-[0.35.2](https://github.com/the-metafactory/soma/releases/tag/v0.35.2)
-fixes two faults. On Linux, session start and session end could reread every
-Algorithm run, and could miss a run saved just as the scan started.
-`soma doctor` no longer reports two Pi extension files as out of date right
-after an install. The install code and the flows component were also
-restructured.
+[0.36.0](https://github.com/the-metafactory/soma/releases/tag/v0.36.0)
+adds commands and tightens the policy guard. `soma status` shows which
+substrate projections are stale, and `soma reproject --all` refreshes them.
+`soma mcp serve` offers read-only Soma tools to any MCP client.
+`soma replicate` keeps a Soma home in sync through a git remote.
+`--public-safe` projects the working method into cloud, CI and devcontainer
+sessions without private identity, purpose or memory. `soma policy grant`
+and `revoke` manage the permissions table from the principal's terminal, and
+the Codex, Grok and Pi.dev hooks now enforce it as Claude Code does. A session's first edit in a project waits
+until it has read the project's `VSA.md`. `soma ship merge` also merges GitLab
+merge requests. Five known residuals are listed in the changelog.
 
 Earlier releases are summarized in [docs/release-notes.md](docs/release-notes.md).
 

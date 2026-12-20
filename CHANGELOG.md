@@ -7,6 +7,117 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-20
+
+### Added
+
+- `soma status` reports the Soma home, each projected substrate as `current`
+  or `stale`, the active VSA and the work-registry counts.
+  `soma reproject --all` reprojects every substrate that holds a Soma
+  projection. `soma --help` groups commands into core and inspection
+  commands, and `soma --help --all` adds plumbing commands and aliases.
+  `soma skill project|unproject` and `soma snapshot history|rollback` are
+  subcommands; the old top-level verbs remain as aliases.
+  `soma goal project set` edits a project through the `project-edit`
+  contract. (#1422)
+- `soma mcp serve` serves read-only Soma tools over MCP on stdio: identity
+  context, the skill registry, skill routing and loading, the active VSA and
+  its check, Algorithm classification, and memory recall, search and read.
+  Write tools answer `requires_confirmation` and write nothing. Reads stay
+  inside the memory, profile and identity compartments and the selected
+  skill, and results are size-bounded. (#1424)
+- `soma replicate init|status|plan|pull|push|exchange|resolve` replicates a
+  Soma home through a git remote. Identity, purpose, skills, policy, VSA,
+  events and work state replicate by default. Learning and knowledge are
+  opt-in. Relationship, raw, security and runtime data need an allow rule
+  bound to the configured remote. A pull takes a snapshot first, merges
+  events by id and records conflicting paths for `resolve`. A push never
+  forces and never carries machine-local grants. (#1425)
+- `soma export <substrate> --public-safe` and
+  `soma install <substrate> --workspace --public-safe` project the working
+  method, communication contract, behavioral policy, active project VSA and
+  public skills for cloud, CI and devcontainer sessions. They emit no private
+  identity, purpose wording or personal memory. The bundle is scanned before
+  anything is written and refused if it carries a private marker. (#1423,
+  #1440, #1444)
+- `soma policy grant`, `soma policy revoke`, `soma policy permissions list`
+  and `soma policy permissions check-behavior` manage the permissions table.
+  Grant and revoke refuse to run when a substrate's session variables are
+  set, and the policy guard denies a session's direct call to them, so grants
+  are meant to come from the principal's own terminal. These checks are not a
+  sandbox; see Known issues (#1435).
+  The Codex, Grok and Pi.dev hooks now enforce the permissions table as the
+  Claude Code hook does. (#1439)
+- In a project with a `VSA.md`, a session's first file edit is denied until
+  that session has read the file. Claude Code, Codex, Grok and Pi.dev share
+  the gate, which Codex and Grok reach through `soma vsa gate`. (#1430)
+- `soma memory quarantine list|approve|archive` triages quarantined notes;
+  `approve` requires `--principal-authority`. `soma memory recall
+  --include-legacy` also searches legacy memory files that were never
+  backfilled and marks them `[legacy-unverified]`. (#1432)
+- `soma errata link-eval` links an Errata to a check and two fixtures.
+  `soma errata close` closes an Errata that was rejected after passing only
+  when the check fails on the rejected fixture and passes on the fixed one.
+  (#1431)
+- `config.yaml` takes a `timezone`. Goal sweeps and rate sensors use the
+  `--timezone` flag, then the configured zone, then the system zone, then
+  UTC. `goals.sources` declares read-only SQLite or JSON sources for goal
+  sensors. The Codex, Grok and Pi.dev adapters register their session
+  environment variables. (#1433)
+- `soma ship merge` merges GitLab merge requests with the same checks it
+  applies to GitHub: the Sage verdict and the pipeline on the head commit,
+  then a squash merge pinned to that commit. (#1421)
+
+### Changed
+
+- `soma goal add` without `--accept` requires `--sensor`, `--mechanism` and
+  `--first-move`, so every goal record names how it is measured and what
+  happens first. (#1431)
+- The Claude Code and Antigravity policy guard runs on the typed shell engine
+  that also generates the Codex and Grok hooks, so the three engines decide
+  alike. Newly denied everywhere: copying out of a private directory after
+  `cd`, `cp`/`mv` with a redirect onto a private path, and `find -exec rm` or
+  `unlink` above a private root. Newly allowed in literal commands: read-only
+  `git` in the Soma home, an `rtk` prefix, `soma algorithm` and `soma memory`
+  without output or home overrides, and `ssh` to another host. The library
+  exports `extractShellPolicyTargets` and `extractApplyPatchPolicyTargets`
+  are removed; use `createShellPolicyExtractor`. (#1417, #1420)
+- The event log, memory write and consolidation, learning readback and
+  lifecycle flows no longer discard errors. A permission or I/O fault no
+  longer reads as a missing path, and session start names a degraded source
+  instead of returning an empty block. (#1419)
+- Graph, memory and install-spec consumers import leaf modules instead of
+  barrels, which lowers several component closure ceilings. The projection
+  installers refuse `publicSafe` over the home install. (#1426, #1427, #1440)
+
+### Fixed
+
+- `mv` from a private root to a public path is denied, as `cp` already was.
+  (#1416)
+- Registry and intention writers share one directory lock, so concurrent
+  prompts no longer record one intention several times. A VSA with CRLF line
+  endings keeps its effort tier. (#1418)
+- `--public-safe` no longer trusts a pack's own manifest as provenance. A
+  pack skill is exported only when its `SKILL.md` declares
+  `visibility: public`. (#1444)
+- The GitLab work-graph transport works with current `glab` releases.
+  (#1421)
+- The orienteer skill's closing reference no longer names a machine-local
+  path. (#1428)
+
+### Known issues
+
+- The guard against in-session `soma policy grant` is a pattern check and
+  an environment check; a grant run from a script file with the session
+  variables cleared still gets through. (#1435)
+- Errata closure verification is not signed, so a hand-forged ledger entry
+  passes replay. (#1437)
+- The MCP memory tools record the raw query in `memory.recall` events, as
+  the CLI does. (#1438)
+- Permissions-table decisions are not recorded under `--record deny`.
+  (#1441)
+- A public-safe install dry run lists files that apply skips. (#1442)
+
 ## [0.35.2] - 2026-12-16
 
 ### Changed
@@ -1892,7 +2003,8 @@ but never tagged or published (registry latest was still 0.8.5).
 
 See git history. 0.1.x predates this changelog and was iterated rapidly during the initial ISA + adapter bootstrap. The 0.2.0 entry above marks the first stable surface.
 
-[Unreleased]: https://github.com/the-metafactory/soma/compare/v0.35.2...HEAD
+[Unreleased]: https://github.com/the-metafactory/soma/compare/v0.36.0...HEAD
+[0.36.0]: https://github.com/the-metafactory/soma/compare/v0.35.2...v0.36.0
 [0.35.2]: https://github.com/the-metafactory/soma/compare/v0.35.1...v0.35.2
 [0.35.1]: https://github.com/the-metafactory/soma/compare/v0.35.0...v0.35.1
 [0.35.0]: https://github.com/the-metafactory/soma/compare/v0.34.0...v0.35.0
