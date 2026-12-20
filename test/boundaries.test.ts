@@ -361,8 +361,8 @@ describe("component boundaries on the repository", () => {
     expect(components.core.publicEntries).toEqual(["src/core/index.ts", "src/core/types.ts", "src/core/dir-lock.ts", "src/core/portable-directory-lock.ts", "src/core/soma-home.ts"]);
     const report = checkBoundaries({ root: repoRoot });
     expect([...reachableFrom(report, "src/core/types.ts")].filter((file) => !file.startsWith("src/core/"))).toEqual([]);
-    // The home resolver is a leaf: start-up paths import it without pulling in anything else.
-    expect([...reachableFrom(report, "src/core/soma-home.ts")].filter((file) => file !== "src/core/soma-home.ts")).toEqual([]);
+    // The home resolver is a leaf: start-up paths import it and the invocation-cwd helper, nothing else.
+    expect([...reachableFrom(report, "src/core/soma-home.ts")].sort()).toEqual(["src/core/path-utils.ts", "src/core/soma-home.ts"]);
   });
 
   test("skill migration keeps its leaf closure and rejects the substrates barrel's growth", async () => {

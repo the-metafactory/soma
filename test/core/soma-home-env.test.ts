@@ -52,6 +52,13 @@ test("an empty SOMA_HOME counts as unset and a relative one resolves like the fl
   expect(defaultSomaHome({}, { SOMA_HOME: "rel/home" })).toBe(defaultSomaHome({ somaHome: "rel/home" }, {}));
 });
 
+test("relative homes resolve against the invocation directory an arc shim declares, not the process directory", () => {
+  const invoked = resolve(tmpdir());
+  const env = { ARC_INVOCATION_CWD: invoked };
+  expect(defaultSomaHome({}, { ...env, SOMA_HOME: "rel/home" })).toBe(join(invoked, "rel/home"));
+  expect(defaultSomaHome({ somaHome: "rel/flag" }, env)).toBe(join(invoked, "rel/flag"));
+});
+
 test("a CLI write with SOMA_HOME and no flag lands in SOMA_HOME, not in HOME/.soma", async () => {
   const f = await fixture();
   const result = runGoalAdd(f.root, { HOME: f.fakeHome, SOMA_HOME: f.envHome });
@@ -66,6 +73,16 @@ test("a relative SOMA_HOME resolves against the working directory", async () => 
   expect(result.code).toBe(0);
   expect(await goalFiles(f.envHome)).toEqual(["G5.md"]);
   expect(existsSync(join(f.fakeHome, ".soma"))).toBe(false);
+});
+
+test("under an arc shim, a relative SOMA_HOME lands in the caller's directory, not the process directory", async () => {
+  const f = await fixture();
+  const processDir = join(f.root, "install-tree");
+  await mkdir(processDir);
+  const result = runGoalAdd(processDir, { HOME: f.fakeHome, SOMA_HOME: "env-home", ARC_INVOCATION_CWD: f.root });
+  expect(result.code).toBe(0);
+  expect(await goalFiles(f.envHome)).toEqual(["G5.md"]);
+  expect(existsSync(join(processDir, "env-home"))).toBe(false);
 });
 
 test("the --soma-home flag beats SOMA_HOME", async () => {
@@ -91,12 +108,26 @@ test("the policy guard protects the SOMA_HOME home in use and keeps protecting <
   const check = (action: "delete" | "modify", destinationPath: string) =>
     evaluateSomaPolicy({ action, destinationPath, homeDir: f.fakeHome, cwd: f.root }).decision;
 
-  expect(check("modify", join(f.envHome, "profile", "purpose.md"))).toBe("deny");
-  expect(check("delete", join(f.envHome, "memory", "note.md"))).toBe("deny");
-  expect(check("modify", join(f.envHome, "memory", "note.md"))).toBe("allow");
-  expect(check("modify", join(defaultHome, "profile", "purpose.md"))).toBe("deny");
-  expect(check("delete", join(defaultHome, "memory", "note.md"))).toBe("deny");
-  expect(check("modify", join(defaultHome, "memory", "note.md"))).toBe("allow");
+  for (const home of [f.envHome, defaultHome]) {
+    expect(check("modify", join(home, "profile", "purpose.md"))).toBe("deny");
+    expect(check("delete", join(home, "memory", "note.md"))).toBe("deny");
+    expect(check("modify", join(home, "memory", "note.md"))).toBe("allow");
+  }
+});
+
+test("under SOMA_HOME, an explicit private root at <homeDir>/.soma keeps its whole-root protection", async () => {
+  const f = await fixture();
+  process.env.SOMA_HOME = f.envHome;
+  const defaultHome = join(f.fakeHome, ".soma");
+  const base = { homeDir: f.fakeHome, cwd: f.root, privateRoots: [defaultHome] };
+
+  expect(evaluateSomaPolicy({ ...base, action: "modify", destinationPath: join(defaultHome, "memory", "note.md") }).decision).toBe("deny");
+  expect(evaluateSomaPolicy({
+    ...base,
+    action: "write",
+    destinationPath: join(f.root, "public", "out.md"),
+    content: `see ${join(defaultHome, "skills", "x.md")}`,
+  }).decision).toBe("deny");
 });
 
 test("under SOMA_HOME, a private source in <homeDir>/.soma still cannot be written to a public destination", async () => {

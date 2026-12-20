@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import type { Dirent } from "node:fs";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { listAlgorithmRunSummaries, listIndexedAlgorithmRunSummaries, readAlgorithmRunById, writeAlgorithmRun } from "../../algorithm/algorithm-store";
 import { defaultSomaHome, isEnoent, somaHomeFromEnv } from "../../core/index";
@@ -45,9 +45,8 @@ export const SCRATCH_SUBSTRATE_HOME_DIRNAME = ".substrate-home";
 export function resolveLifecycleHomeDir(options: SomaLifecycleOptions = {}): string | undefined {
   if (options.homeDir !== undefined) return options.homeDir;
   // SOMA_HOME names a home as explicitly as the flag, so it isolates substrate writes the same way.
-  const somaHome = options.somaHome ?? somaHomeFromEnv();
-  if (somaHome === undefined) return undefined;
-  return join(resolve(somaHome), SCRATCH_SUBSTRATE_HOME_DIRNAME);
+  if (options.somaHome === undefined && somaHomeFromEnv() === undefined) return undefined;
+  return join(defaultSomaHome({ somaHome: options.somaHome }), SCRATCH_SUBSTRATE_HOME_DIRNAME);
 }
 
 function substrate(options: SomaLifecycleOptions): SubstrateId {

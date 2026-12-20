@@ -10,9 +10,11 @@ re-projection rewrites.
 Every `soma` command resolves the home the same way: the `--soma-home <dir>`
 flag wins, then the `SOMA_HOME` environment variable, then `~/.soma` (or
 `<dir>/.soma` under `--home-dir <dir>`). An empty `SOMA_HOME` counts as unset,
-and a relative value resolves against the working directory, as the flag does.
-`soma lifecycle` treats `SOMA_HOME` like the flag, so substrate writes stay
-under `<SOMA_HOME>/.substrate-home` unless `--home-dir` is given. When
+and a relative value resolves against the invocation directory, as the flag
+does. `soma lifecycle` treats `SOMA_HOME` like the flag: without `--home-dir`,
+substrate writes land under `<SOMA_HOME>/.substrate-home`, unless the live
+substrate installation is bound to that same Soma home (see
+[Lifecycle home isolation](architecture.md#lifecycle-home-isolation)). When
 `SOMA_HOME` moves the home elsewhere, `soma policy check` keeps guarding
 `~/.soma` as a private root next to the home in use.
 
