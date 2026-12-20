@@ -11,8 +11,7 @@
  * entirely (AC-2) rather than written empty — adapters must filter the
  * `null` result before adding to their files list.
  */
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { defaultSomaHome } from "../core/index";
 import { getActiveVsa, readVsa } from "./vsa";
 import { serializeVsa } from "./vsa-parse";
 import type { VerificationStateArtifact } from "./types";
@@ -31,7 +30,7 @@ export interface LoadActiveVsaOptions {
 export async function loadActiveVsaForBundle(
   options: LoadActiveVsaOptions = {},
 ): Promise<VerificationStateArtifact | null> {
-  const somaHome = resolve(options.somaHome ?? join(options.homeDir ?? homedir(), ".soma"));
+  const somaHome = defaultSomaHome(options);
   const state = await getActiveVsa({ somaHome });
   if (state?.activeSlug == null) return null;
   return readVsa(state.activeSlug, { somaHome });

@@ -1,5 +1,4 @@
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { defaultSomaHome } from "../../core/index";
 import { appendSomaMemoryEvent } from "../../events/index";
 import {
   SOMA_FEEDBACK_EVENT_SCHEMA_VERSION,
@@ -28,7 +27,7 @@ export function maybeSomaFeedbackPrompt(text: string): boolean {
 }
 
 function resolveSomaHome(options: Pick<SomaFeedbackCaptureOptions, "homeDir" | "somaHome"> = {}): string {
-  return resolve(options.somaHome ?? join(options.homeDir ?? homedir(), ".soma"));
+  return defaultSomaHome(options);
 }
 
 function nonEmpty(value: string | undefined): value is string {

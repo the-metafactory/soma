@@ -1,5 +1,4 @@
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { defaultSomaHome } from "../core/index";
 import { parseTelemetryEventLine, queryRecentEventRecords, streamEventLines } from "./event-log";
 import { somaMemoryEventsPath } from "./event-journal";
 import type { SomaMemoryEvent, SomaTelemetryQueryOptions, SomaTelemetryQueryResult, SomaTelemetrySummary, SomaTelemetrySummaryOptions } from "./types";
@@ -8,8 +7,7 @@ import { ALGORITHM_PHASES, type AlgorithmPhase, type SubstrateId } from "../core
 const ALGORITHM_PHASE_SET = new Set<AlgorithmPhase>(ALGORITHM_PHASES);
 
 function resolveSomaHome(options: Pick<SomaTelemetryQueryOptions, "homeDir" | "somaHome"> = {}): string {
-  const home = resolve(options.homeDir ?? homedir());
-  return resolve(options.somaHome ?? join(home, ".soma"));
+  return defaultSomaHome(options);
 }
 
 async function streamTelemetryEvents(

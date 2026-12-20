@@ -1,5 +1,4 @@
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { defaultSomaHome } from "../../core/index";
 import { streamEventRecords } from "../../events/index";
 import { appendSomaMemoryEvent, somaMemoryEventsPath } from "../../events/index";
 import type { SomaMemoryEvent } from "../../events/index";
@@ -30,7 +29,7 @@ function assertResultSummary(value: string | undefined): string {
 }
 
 function resolveSomaHome(options: Pick<SomaResultCaptureOptions | SomaResultSearchOptions, "homeDir" | "somaHome"> = {}): string {
-  return resolve(options.somaHome ?? join(options.homeDir ?? homedir(), ".soma"));
+  return defaultSomaHome(options);
 }
 
 export function isSomaResultEventKind(kind: string): kind is SomaResultEventKind {

@@ -60,6 +60,7 @@
 
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { defaultSomaHome } from "../core/index";
 import type { Probe, ProbeResult } from "./work-graph";
 import { parseHostPath } from "./work-graph-ref";
 
@@ -148,9 +149,7 @@ export interface ParseProbeRegistryInput extends Pick<ProbeRegistryHomeOptions, 
 // ---------------------------------------------------------------------------
 
 export function probeRegistryPath(options: ProbeRegistryHomeOptions = {}): string {
-  const home = resolve(options.homeDir ?? homedir());
-  const somaHome = resolve(options.somaHome ?? join(home, ".soma"));
-  return join(somaHome, PROBE_REGISTRY_RELATIVE_PATH);
+  return join(defaultSomaHome(options), PROBE_REGISTRY_RELATIVE_PATH);
 }
 
 async function defaultReadFile(path: string): Promise<string | undefined> {

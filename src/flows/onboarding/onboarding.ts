@@ -5,7 +5,7 @@ import { DOCTOR_UNSUPPORTED_DRIFT_MESSAGE, diagnoseProjectionDrift, isDoctorSubs
 import { installSoma } from "./install";
 import { migrateClaudeSkills, probeClaudeSkillsSource } from "../../migrate/index";
 import { bootstrapSomaHome } from "./home-bootstrap";
-import { isFsUtilsEnoent as isEnoent, pathExists } from "../../core/index";
+import { defaultSomaHome, isFsUtilsEnoent as isEnoent, pathExists } from "../../core/index";
 import type { SomaDoctorDiagnosis, SomaInitApplyResult, SomaInitPlan, SomaInitStep, SomaInitStepId, SomaOnboardingOptions, SomaOnboardingSubstrate } from "./types";
 
 type InitSubstrate = SomaOnboardingSubstrate;
@@ -23,7 +23,7 @@ function resolveHomeDir(homeDir?: string): string {
 }
 
 function resolveSomaHome(options: SomaOnboardingOptions, homeDir: string): string {
-  return resolve(options.somaHome ?? join(homeDir, ".soma"));
+  return defaultSomaHome({ homeDir, somaHome: options.somaHome });
 }
 
 function initSubstrate(options: SomaOnboardingOptions): InitSubstrate {

@@ -27,9 +27,8 @@
  * cannot substitute for either.
  */
 
-import { selectMarkdownSections } from "../core/index";
+import { defaultSomaHome, selectMarkdownSections } from "../core/index";
 import { statSync } from "node:fs";
-import { homedir } from "node:os";
 import { resolve } from "node:path";
 
 import packageJson from "../../package.json";
@@ -1206,7 +1205,7 @@ function defaultDeps(): GraphCliDeps {
 }
 
 async function defaultAssertInstalledRuntime(): Promise<string> {
-  const somaHome = resolve(process.env.SOMA_HOME ?? `${homedir()}/.soma`);
+  const somaHome = defaultSomaHome();
   try { return await assertActiveCliRuntime(somaHome, import.meta.url); }
   catch (error) {
     throw new SomaCliError(`soma graph close requires the active installed CLI runtime: ${error instanceof Error ? error.message : String(error)}. Run soma install <substrate> --apply or soma runtime rollback --target cli.`, 1);
@@ -2666,7 +2665,7 @@ const ERRATA_ISC_CITATION: IscCitation = { none: "errata: deterministic check" }
 async function runFileProposal(parsed: ParsedGraphFileProposalArgs, deps: GraphCliDeps): Promise<string> {
   let proposal: ProposalFile;
   try {
-    proposal = await readProposalFile(deps.somaHome ?? resolve(process.env.SOMA_HOME ?? `${homedir()}/.soma`), parsed.target);
+    proposal = await readProposalFile(deps.somaHome ?? defaultSomaHome(), parsed.target);
   } catch (error) {
     if (error instanceof ProposalFileError) throw new SomaCliError(`soma graph file-proposal refused: ${error.message}`, 1);
     throw error;

@@ -214,7 +214,8 @@ other body text is never printed. Goal commands other than `catalog`, `projects`
 and `project-edit` accept `--soma-home <dir>`
 or `--home-dir <dir>` (which resolves Soma to `<dir>/.soma` and Reflex to
 `<dir>/.config/reflex/personal-activations` unless a config or environment
-override is set).
+override is set). Without the flag they use `SOMA_HOME` when it is set and
+non-empty; `catalog`, `projects` and `project-edit` still require the flag.
 Keep wording in Soma home; use goal IDs in trackers, run metadata and logs.
 
 `soma goal catalog --wording --soma-home /absolute/canonical/path` returns

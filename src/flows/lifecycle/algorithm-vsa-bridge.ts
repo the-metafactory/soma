@@ -11,8 +11,7 @@
  * forcing-function pattern (`requireVsaAtObserve`) is explicitly
  * forbidden — see AC-5 + Plans/2026-05-17-autonomous-sprint-3-4.md.
  */
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { defaultSomaHome } from "../../core/index";
 import { appendSomaMemoryEvent } from "../../events/index";
 import { getActiveVsa, getCriteria, readVsa, writeVsa, type VerificationStateArtifact } from "../../vsa/index";
 import { runSomaLifecycleVsaUpdated } from "./lifecycle";
@@ -37,7 +36,7 @@ interface InternalSomaHomeResolved {
 
 function resolveSomaHome(options: AlgorithmVsaOptions = {}): InternalSomaHomeResolved {
   return {
-    somaHome: resolve(options.somaHome ?? join(options.homeDir ?? homedir(), ".soma")),
+    somaHome: defaultSomaHome(options),
   };
 }
 

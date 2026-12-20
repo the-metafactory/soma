@@ -11,3 +11,7 @@ for (const name of RUN_LEDGER_ENV_VARS) {
   // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- the names are a fixed list
   delete process.env[name];
 }
+
+// The CLI honours SOMA_HOME (#1436), so a test that passes only a temp homeDir
+// would otherwise write into whatever home the developer's shell names.
+delete process.env.SOMA_HOME;

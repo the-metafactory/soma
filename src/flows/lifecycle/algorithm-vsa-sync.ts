@@ -17,8 +17,7 @@
  * durable approach and is substrate-agnostic (every substrate writes the same file).
  */
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { resolveSubstrateSessionEnv } from "../../substrates/adapters/session-env";
 import {
@@ -41,7 +40,7 @@ import {
   selectAlgorithmCapability,
 } from "../../algorithm/algorithm-capabilities";
 import { readAlgorithmRunById, writeAlgorithmRun } from "../../algorithm/algorithm-store";
-import { datePrefixSlug } from "../../core/index";
+import { datePrefixSlug, defaultSomaHome } from "../../core/index";
 import { getRunPhase } from "../../algorithm/algorithm-lifecycle";
 import { getCriteria, getDecisions, getGoal, isClosedCriterion, parseVsa, serializeVsa, type VerificationStateArtifact, type Checkpoint } from "../../vsa/index";
 import { _promoteAlgorithmRunMemoryWithCallback } from "./memory-promotion";
@@ -91,7 +90,7 @@ const PHASE_ORDER: AlgorithmPhase[] = ["observe", "think", "plan", "build", "exe
 const SYNC_CAPABILITY = "sequential-analysis";
 
 function resolveSomaHome(options: Pick<SyncAlgorithmRunFromVsaOptions, "homeDir" | "somaHome">): string {
-  return resolve(options.somaHome ?? join(options.homeDir ?? homedir(), ".soma"));
+  return defaultSomaHome(options);
 }
 
 function indexPath(somaHome: string): string {

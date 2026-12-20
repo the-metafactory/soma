@@ -54,7 +54,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { kebabSlug } from "../substrates/skill-content-slug";
 import { normalizeSkillContent } from "../substrates/skill-content-normalizer";
 import { EDITOR_CONFIG_DIRS } from "../substrates/skill-content-noise";
-import { runBoundedConcurrent } from "../core/index";
+import { defaultSomaHome, runBoundedConcurrent } from "../core/index";
 import { verifySubstrateProjection } from "./claude-skills-substrate-verify";
 import type {
   ClaudeSkillAuditEntry,
@@ -238,18 +238,16 @@ function resolveHomes(options: ClaudeSkillsMigrationOptions): { somaHome: string
   if (!options.from) {
     throw new Error("soma migrate claude-skills requires --from <skills-dir>.");
   }
-  const home = resolve(options.homeDir ?? homedir());
   return {
     from: resolve(options.from),
-    somaHome: resolve(options.somaHome ?? join(home, ".soma")),
+    somaHome: defaultSomaHome(options),
   };
 }
 
 // `--status` mode doesn't need a `--from` (it reads the manifest of a
 // prior apply). Lighter resolver that only computes `somaHome`.
 function resolveSomaHomeOnly(options: ClaudeSkillsMigrationOptions): string {
-  const home = resolve(options.homeDir ?? homedir());
-  return resolve(options.somaHome ?? join(home, ".soma"));
+  return defaultSomaHome(options);
 }
 
 function isWithinPath(root: string, target: string): boolean {

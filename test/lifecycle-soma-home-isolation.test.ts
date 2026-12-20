@@ -70,11 +70,12 @@ async function seedScratchSomaHome(somaHome: string): Promise<void> {
   await writeFile(path, serializeMemoryNote(n), "utf8");
 }
 
-function runLifecycle(fakeHome: string, args: string[], event = "session-start") {
+function runLifecycle(fakeHome: string, args: string[], event = "session-start", somaHomeEnv?: string) {
   // Bun's own transpiler cache lives under HOME; it is not Soma's write, so keep
   // it out of the fake home rather than filter it from the assertions.
   const env: Record<string, string | undefined> = { ...process.env, HOME: fakeHome, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" };
   delete env.SOMA_HOME;
+  if (somaHomeEnv !== undefined) env.SOMA_HOME = somaHomeEnv;
   delete env.SOMA_CLAUDE_TRANSCRIPT_ROOT;
   delete env.SOMA_MEMORY_FORCE_SUBAGENT;
   delete env.SOMA_MEMORY_FORCE_PRIMARY;
@@ -102,6 +103,24 @@ test.each(["absolute", "relative"])("lifecycle session-start with %s scratch --s
       expect(relative(scratch, file).startsWith("..")).toBe(false);
     }
     // The projection still happened — just inside the scratch tree.
+    const projected = join(scratch, SCRATCH_SUBSTRATE_HOME_DIRNAME, ".claude", "rules", "soma", "MEMORY.md");
+    expect((await stat(projected)).isFile()).toBe(true);
+  });
+}, 120_000);
+
+test("lifecycle session-start with a scratch SOMA_HOME and no flag writes nothing outside it", async () => {
+  await withTempRoot(async (root) => {
+    const fakeHome = join(root, "home");
+    const scratch = join(root, "scratch-soma");
+    await mkdir(fakeHome, { recursive: true });
+    await seedScratchSomaHome(scratch);
+
+    runLifecycle(fakeHome, [], "session-start", scratch);
+
+    expect(await listFiles(fakeHome)).toEqual([]);
+    for (const file of await listFiles(root)) {
+      expect(relative(scratch, file).startsWith("..")).toBe(false);
+    }
     const projected = join(scratch, SCRATCH_SUBSTRATE_HOME_DIRNAME, ".claude", "rules", "soma", "MEMORY.md");
     expect((await stat(projected)).isFile()).toBe(true);
   });

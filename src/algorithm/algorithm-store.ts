@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
+import { defaultSomaHome } from "../core/index";
 import type { AlgorithmEffortTier, AlgorithmMode, AlgorithmPhase } from "../core/types";
 import type { AlgorithmEffortSource, AlgorithmRun, AlgorithmRunSummary } from "./types";
 import type { VerificationStateArtifact, Checkpoint } from "../vsa/index";
@@ -19,10 +19,7 @@ export interface WrittenAlgorithmRun {
 }
 
 export function resolveAlgorithmRunsDir(options: AlgorithmStoreOptions = {}): string {
-  const home = resolve(options.homeDir ?? homedir());
-  const somaHome = resolve(options.somaHome ?? join(home, ".soma"));
-
-  return join(somaHome, "memory/WORK/algorithm-runs");
+  return join(defaultSomaHome(options), "memory/WORK/algorithm-runs");
 }
 
 export function algorithmRunPath(run: Pick<AlgorithmRun, "id">, options: AlgorithmStoreOptions = {}): string {
