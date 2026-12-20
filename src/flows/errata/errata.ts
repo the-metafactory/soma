@@ -440,8 +440,10 @@ const approvalRequired = (somaHome: string, id: string, link: ErrataEvalLink) =>
 function killCheckGroup(proc: ReturnType<typeof Bun.spawn>): void {
   if (process.platform === "win32") {
     // Windows has no process groups; taskkill /T ends the tree while the timed-out cmd still
-    // roots it. Its exit status is not checked: the tree may finish on its own meanwhile.
+    // roots it. Its exit status is not checked, since the tree may finish on its own meanwhile;
+    // killing cmd itself afterwards means a failed taskkill still cannot hold the gate open.
     Bun.spawnSync(["taskkill", "/pid", String(proc.pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore" });
+    proc.kill("SIGKILL");
     return;
   }
   try {
