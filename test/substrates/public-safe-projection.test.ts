@@ -295,6 +295,35 @@ describe("soma install --workspace --public-safe", () => {
     });
   });
 
+  test("a link inside the workspace into the home install is refused before writing anything", async () => {
+    await withTempHome(async (homeDir) => {
+      const refused = "publicSafe requires a workspace substrateHome";
+      const { context: input } = await bootstrapSomaHome({ homeDir });
+      // Cursor: `<workspace>/.cursor` → `~/.cursor`, and `<workspace>/.cursorrules` → `~/.cursorrules`.
+      await mkdir(join(homeDir, ".cursor", "rules", "soma"), { recursive: true });
+      const viaDir = join(homeDir, "work", "via-dir");
+      await mkdir(viaDir, { recursive: true });
+      await symlink(join(homeDir, ".cursor"), join(viaDir, ".cursor"));
+      const viaFile = join(homeDir, "work", "via-file");
+      await mkdir(viaFile, { recursive: true });
+      await writeFile(join(homeDir, ".cursorrules"), "home rules\n");
+      await symlink(join(homeDir, ".cursorrules"), join(viaFile, ".cursorrules"));
+      for (const substrateHome of [viaDir, viaFile]) {
+        await expect(installSoma("cursor", { homeDir, substrateHome, publicSafe: true, workspace: true, ...STUB_RUNTIME })).rejects.toThrow(refused);
+        await expect(installSubstrateHomeProjection("cursor", input, { homeDir, substrateHome, publicSafe: true })).rejects.toThrow(refused);
+      }
+      expect(await readdir(join(homeDir, ".cursor", "rules", "soma"))).toEqual([]);
+      expect(await readFile(join(homeDir, ".cursorrules"), "utf8")).toBe("home rules\n");
+      // Codex: a workspace outside home whose skills directory links into `~/.codex`.
+      await mkdir(join(homeDir, ".codex", "skills"), { recursive: true });
+      const codexWorkspace = join(homeDir, "work", "codex-ws");
+      await mkdir(codexWorkspace, { recursive: true });
+      await symlink(join(homeDir, ".codex", "skills"), join(codexWorkspace, "skills"));
+      await expect(installSoma("codex", { homeDir, substrateHome: codexWorkspace, publicSafe: true, workspace: true, ...STUB_RUNTIME })).rejects.toThrow(refused);
+      expect(await readdir(join(homeDir, ".codex", "skills"))).toEqual([]);
+    });
+  });
+
   test("a home install that is a dangling link to the workspace is refused", async () => {
     await withTempHome(async (homeDir) => {
       const workspace = join(homeDir, "not-yet", "workspace");

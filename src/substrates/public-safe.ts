@@ -192,29 +192,60 @@ export function canonicalPath(path: string): string {
 }
 
 /**
- * Refuse a public-safe install whose target is the principal's home install or
- * lies inside it, however a symbolic link spells the path: the scrubbed
- * projection would overwrite the principal's own.
- *
- * A substrate whose home install is the home directory itself (Cursor,
- * `defaultHome: "."`) owns only its managed subtrees there, so "inside it"
- * means inside one of those; any other directory under home, such as
- * `~/work/project`, is a workspace.
+ * The install-spec facts {@link assertPublicSafeInstallTarget} reads, declared
+ * here so this module's closure does not take in install-spec.ts.
  */
-export function assertPublicSafeInstallTarget(
-  substrateHome: string | undefined,
-  homeDir: string,
-  // The two install-spec facts the check reads, declared here so this module's
-  // closure does not take in install-spec.ts.
-  spec: { readonly defaultHome: string; readonly ownedSubtrees?: readonly string[] },
-): void {
-  const home = canonicalPath(homeDir);
-  const homeInstall = canonicalPath(resolve(homeDir, spec.defaultHome));
-  const fenced = homeInstall === home ? (spec.ownedSubtrees ?? []).map((subtree) => canonicalPath(join(homeInstall, subtree))) : [homeInstall];
-  const target = substrateHome === undefined ? undefined : canonicalPath(substrateHome);
-  if (target === undefined || target === homeInstall || fenced.some((root) => isWithin(root, target))) {
-    throw new Error("publicSafe requires a workspace substrateHome: a public-safe projection never replaces the home install.");
+export interface PublicSafeTargetFacts {
+  readonly defaultHome: string;
+  readonly homeFiles: readonly string[];
+  readonly obsoleteHomeFiles?: readonly string[];
+  readonly ownedSubtrees?: readonly string[];
+  skillsLoaderDir(substrateHome: string): string;
+  readonly vsaSkillProjection: { destinationDir(substrateHome: string): string };
+}
+
+/** Every path an install writes, removes or reconciles under `substrateHome`, as the spec declares them. */
+function declaredInstallPaths(substrateHome: string, spec: PublicSafeTargetFacts): string[] {
+  const relativePaths = [...spec.homeFiles, ...(spec.obsoleteHomeFiles ?? []), ...(spec.ownedSubtrees ?? [])];
+  return [
+    ...relativePaths.map((path) => join(substrateHome, path)),
+    spec.skillsLoaderDir(substrateHome),
+    spec.vsaSkillProjection.destinationDir(substrateHome),
+  ];
+}
+
+/**
+ * Refuse a public-safe install that would write into the principal's home
+ * install, however a symbolic link spells the path: the scrubbed projection
+ * would overwrite the principal's own.
+ *
+ * The check resolves the target and every path the spec declares under it, so
+ * a link inside the workspace (`<workspace>/.cursor` → `~/.cursor`) is refused
+ * like a link at its root. A substrate whose home install is a directory of its
+ * own fences that whole directory. A substrate whose home install is the home
+ * directory itself (Cursor, `defaultHome: "."`) fences only the paths it
+ * declares there, so any other directory under home, such as `~/work/project`,
+ * is a workspace.
+ *
+ * Residual: the check runs before the writes, so a link created between the
+ * check and a write, or a write to a path the spec does not declare, is not
+ * covered.
+ */
+export function assertPublicSafeInstallTarget(substrateHome: string | undefined, homeDir: string, spec: PublicSafeTargetFacts): void {
+  if (substrateHome === undefined) throw publicSafeTargetRefusal();
+  const homeInstall = resolve(homeDir, spec.defaultHome);
+  const canonicalHomeInstall = canonicalPath(homeInstall);
+  const fenced = canonicalHomeInstall === canonicalPath(homeDir)
+    ? declaredInstallPaths(homeInstall, spec).map((path) => canonicalPath(path))
+    : [canonicalHomeInstall];
+  const written = [substrateHome, ...declaredInstallPaths(substrateHome, spec)].map((path) => canonicalPath(path));
+  if (written[0] === canonicalHomeInstall || written.some((path) => fenced.some((root) => isWithin(root, path)))) {
+    throw publicSafeTargetRefusal();
   }
+}
+
+function publicSafeTargetRefusal(): Error {
+  return new Error("publicSafe requires a workspace substrateHome: a public-safe projection never replaces the home install.");
 }
 
 /**
