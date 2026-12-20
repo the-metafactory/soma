@@ -5,6 +5,20 @@ lists every change. The
 [GitHub releases](https://github.com/the-metafactory/soma/releases) carry the
 tags.
 
+## 0.36.0
+
+[0.36.0](https://github.com/the-metafactory/soma/releases/tag/v0.36.0)
+adds commands and tightens the policy guard. `soma status` shows which
+substrate projections are stale, and `soma reproject --all` refreshes them.
+`soma mcp serve` offers read-only Soma tools to any MCP client.
+`soma replicate` keeps a Soma home in sync through a git remote.
+`--public-safe` projects the working method into cloud, CI and devcontainer
+sessions without private identity, purpose or memory. `soma policy grant`
+and `revoke` manage the permissions table from the principal's terminal, and
+the Codex, Grok and Pi.dev hooks now enforce it as Claude Code does. A session's first edit in a project waits
+until it has read the project's `VSA.md`. `soma ship merge` also merges GitLab
+merge requests. Five known residuals are listed in the changelog.
+
 ## 0.35.2
 
 [0.35.2](https://github.com/the-metafactory/soma/releases/tag/v0.35.2)
