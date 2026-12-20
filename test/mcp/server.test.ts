@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   MCP_DEFERRED_TOOL_NAMES,
@@ -11,6 +11,7 @@ import {
   handleMcpLine,
   mcpToolManifest,
 } from "../../src/mcp/index";
+import { readScopedTextPage } from "../../src/mcp/scope";
 import { boundedLines } from "../../src/mcp/server";
 import { scaffoldVsa, setActiveVsa } from "../../src/vsa/index";
 import {
@@ -156,6 +157,19 @@ describe("skills", () => {
     const selfLoop = await callTool(session, "soma_skill_load", { skill: "alpha", file: "self" });
     expect(selfLoop.isError).toBe(true);
     expect(selfLoop.text).toBe("Path is out of scope: self");
+  });
+
+  test("a pinned root replaced by a symlink after pinning is refused", async () => {
+    const skillDir = join(home.somaHome, "skills", "alpha");
+    const pinned = await lstat(skillDir);
+    const elsewhere = join(home.root, "elsewhere");
+    await mkdir(elsewhere, { recursive: true });
+    await writeFile(join(elsewhere, "SKILL.md"), `${OUTSIDE_MARKER}\n`);
+    await rename(skillDir, join(home.root, "alpha-moved"));
+    await symlink(elsewhere, skillDir);
+    const read = readScopedTextPage(skillDir, "SKILL.md", () => true, 0, { dev: pinned.dev, ino: pinned.ino });
+    await expect(read).rejects.toThrow("Path is out of scope: SKILL.md");
+    expect((await readScopedTextPage(skillDir, "SKILL.md", () => true, 0)).text).toContain(OUTSIDE_MARKER);
   });
 
   test("frontmatter longer than the discovery prefix still routes on its early description", async () => {

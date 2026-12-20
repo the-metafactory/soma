@@ -1,7 +1,7 @@
 import { lstat, readdir, realpath, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { createPaths, isEnoent, runBoundedConcurrent } from "../core/index";
-import { clip, hasErrorCode, McpToolError, openScopedFile, readScopedTextPage } from "./scope";
+import { clip, hasErrorCode, McpToolError, openScopedFile, readScopedTextPage, type DirIdentity } from "./scope";
 
 const SKILL_ENTRYPOINT = "SKILL.md";
 /**
@@ -53,12 +53,11 @@ function frontmatterValue(head: SkillHead, key: string): string | undefined {
 /**
  * A discovered skill's directory, pinned at discovery: its real path and the
  * identity of the directory there. Loading reads under this path, never the
- * `skills/<id>` link again, so a link repointed after discovery is not followed.
+ * `skills/<id>` link again, and after the open the path must still be that
+ * directory, so a link repointed or a directory replaced after discovery is refused.
  */
-interface PinnedSkillDir {
+interface PinnedSkillDir extends DirIdentity {
   path: string;
-  dev: number;
-  ino: number;
 }
 
 interface DiscoveredSkill {
@@ -119,7 +118,7 @@ async function readSkillHead(skillDir: string): Promise<{ head: SkillHead; dir: 
   if (dir === undefined) return undefined;
   let handle: FileHandle;
   try {
-    handle = await openScopedFile(dir.path, SKILL_ENTRYPOINT);
+    handle = await openScopedFile(dir.path, SKILL_ENTRYPOINT, () => true, dir);
   } catch (error) {
     if (error instanceof McpToolError) return undefined;
     throw error;
@@ -163,10 +162,6 @@ export async function loadSkillFile(
   const skill = skills.find((candidate) => candidate.entry.id === selector) ?? skills.find((candidate) => candidate.entry.name === selector);
   if (skill === undefined) throw new McpToolError(`Unknown skill: ${clip(selector, 80)}`);
   const relativeFile = file ?? SKILL_ENTRYPOINT;
-  const current = await pinSkillDir(skill.dir.path);
-  if (current?.path !== skill.dir.path || current.dev !== skill.dir.dev || current.ino !== skill.dir.ino) {
-    throw new McpToolError(`Skill changed during load: ${skill.entry.id}`);
-  }
-  const page = await readScopedTextPage(skill.dir.path, relativeFile, () => true, start);
+  const page = await readScopedTextPage(skill.dir.path, relativeFile, () => true, start, skill.dir);
   return { skill: skill.entry.id, file: relativeFile, ...page };
 }

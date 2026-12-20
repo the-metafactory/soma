@@ -1,5 +1,5 @@
 import { constants as fsConstants, type Stats } from "node:fs";
-import { open, realpath, stat, type FileHandle } from "node:fs/promises";
+import { lstat, open, realpath, stat, type FileHandle } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { isEnoent, isInsidePath } from "../core/index";
 
@@ -14,6 +14,12 @@ export class McpToolError extends Error {
 }
 
 export type ScopePredicate = (segments: readonly string[]) => boolean;
+
+/** A directory's identity, taken with lstat when it was pinned. */
+export interface DirIdentity {
+  dev: number;
+  ino: number;
+}
 
 function segmentsUnder(root: string, path: string): string[] {
   return relative(root, path).split(sep);
@@ -64,8 +70,15 @@ async function resolveScopedFile(root: string, requested: string, allowed: Scope
  * symlink and back at the right moments in both resolutions can still pass the
  * inode check with a file outside the scope. The principal accepted this
  * residual (D8, 2026-12-19), as for readSourceNoFollow in memory-backfill.ts.
+ * With `pinnedRoot`, `root` itself must still be that directory after the open,
+ * so a root replaced by a symlink and left in place is refused.
  */
-export async function openScopedFile(root: string, requested: string, allowed: ScopePredicate = () => true): Promise<FileHandle> {
+export async function openScopedFile(
+  root: string,
+  requested: string,
+  allowed: ScopePredicate = () => true,
+  pinnedRoot?: DirIdentity,
+): Promise<FileHandle> {
   const label = clip(requested, 200);
   const { path } = await resolveScopedFile(root, requested, allowed);
   let handle: FileHandle;
@@ -81,6 +94,12 @@ export async function openScopedFile(root: string, requested: string, allowed: S
     const current = (await resolveScopedFile(root, requested, allowed)).stats;
     if (!opened.isFile() || opened.dev !== current.dev || opened.ino !== current.ino) {
       throw new McpToolError(`Path is out of scope: ${label}`);
+    }
+    if (pinnedRoot !== undefined) {
+      const rootNow = await lstat(root);
+      if (!rootNow.isDirectory() || rootNow.dev !== pinnedRoot.dev || rootNow.ino !== pinnedRoot.ino) {
+        throw new McpToolError(`Path is out of scope: ${label}`);
+      }
     }
     return handle;
   } catch (error) {
@@ -153,8 +172,9 @@ export async function readScopedTextPage(
   requested: string,
   allowed: ScopePredicate,
   start: number,
+  pinnedRoot?: DirIdentity,
 ): Promise<{ totalChars: number; text: string; nextCursor?: string }> {
-  const handle = await openScopedFile(root, requested, allowed);
+  const handle = await openScopedFile(root, requested, allowed, pinnedRoot);
   let content: string;
   try {
     content = await handle.readFile("utf8");
