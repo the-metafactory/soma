@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, test } from "bun:test";
@@ -353,5 +353,85 @@ test("runMemoryCli renders a recall result with banner and body", async () => {
     expect(out).toContain("━━ cli-note [semantic]");
     expect(out).toContain("verify against runbook.md");
     expect(out).toContain("gateway retries thrice");
+  });
+});
+
+/** Write a pre-note legacy markdown file at `<somaHome>/memory/<rel>`. */
+async function seedLegacy(somaHome: string, rel: string, body: string): Promise<string> {
+  const path = join(somaHome, "memory", rel);
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, body, "utf8");
+  return path;
+}
+
+test("--include-legacy returns governed notes first, then legacy matches in a separate list", async () => {
+  await withTempSoma(async (somaHome) => {
+    await seed(somaHome, { id: "gateway-note", body: "gateway retries thrice" });
+    await seedLegacy(somaHome, "KNOWLEDGE/gateway-history.md", "the gateway once retried forever");
+    await seedLegacy(somaHome, "WORK/run-1/notes.md", "gateway gateway gateway outage notes");
+    await seedLegacy(somaHome, "LEARNING/unrelated.md", "nothing about the topic");
+    await seedLegacy(somaHome, "RELATIONSHIP/gateway.md", "not a legacy recall dir");
+
+    const without = await recallMemory({ somaHome, query: "gateway", now: NOW });
+    expect(without.legacy).toBeUndefined();
+
+    const result = await recallMemory({ somaHome, query: "gateway", now: NOW, includeLegacy: true });
+    expect(result.matches.map((m) => m.id)).toEqual(["gateway-note"]);
+    expect(result.legacy?.map((l) => l.relativePath)).toEqual(["WORK/run-1/notes.md", "KNOWLEDGE/gateway-history.md"]);
+    expect(result.legacy?.[1]).toMatchObject({ score: 1, body: "the gateway once retried forever" });
+
+    const events = await readRecallEvents(somaHome);
+    expect(events.at(-1)?.metadata).toMatchObject({ noteIds: ["gateway-note"], resultCount: 1, legacyCount: 2 });
+  });
+});
+
+test("--include-legacy skips backfilled sources, promotion-owned PROMOTED files and symlinks, and honours limit", async () => {
+  await withTempSoma(async (somaHome) => {
+    const backfilled = await seedLegacy(somaHome, "KNOWLEDGE/imported.md", "gateway gateway gateway fact already imported");
+    await seed(somaHome, { id: "knowledge-imported", body: "gateway gateway gateway fact already imported", trust: "quarantined", provenance: "import", source_of_truth: backfilled, valid_until: "2026-07-05" });
+    await seedLegacy(somaHome, "LEARNING/PROMOTED/promoted.md", "gateway gateway gateway promoted lesson");
+    const target = await seedLegacy(somaHome, "outside/secret.md", "gateway gateway gateway secret outside the legacy dirs");
+    await mkdir(join(somaHome, "memory", "WORK"), { recursive: true });
+    await symlink(target, join(somaHome, "memory", "WORK", "link.md"));
+    for (const n of [1, 2, 3, 4]) await seedLegacy(somaHome, `WORK/file-${n}.md`, `gateway entry ${n}`);
+
+    // Each excluded file outscores the eligible ones (three occurrences), so including any of them would change the top 3.
+    const result = await recallMemory({ somaHome, query: "gateway", now: NOW, includeLegacy: true, limit: 3 });
+    expect(result.legacy?.map((l) => l.relativePath)).toEqual(["WORK/file-1.md", "WORK/file-2.md", "WORK/file-3.md"]);
+    const all = await recallMemory({ somaHome, query: "gateway", now: NOW, includeLegacy: true, limit: 10 });
+    expect(all.legacy?.map((l) => l.relativePath)).toEqual(["WORK/file-1.md", "WORK/file-2.md", "WORK/file-3.md", "WORK/file-4.md"]);
+  });
+});
+
+test("--include-legacy skips a backfilled source recorded through another spelling of the root", async () => {
+  await withTempSoma(async (somaHome) => {
+    const aliasDir = await mkdtemp(join(tmpdir(), "soma-recall-alias-"));
+    try {
+      const alias = join(aliasDir, "home");
+      await symlink(dirname(somaHome), alias);
+      await seedLegacy(somaHome, "KNOWLEDGE/imported.md", "gateway fact already imported");
+      const recordedSource = join(alias, ".soma", "memory", "KNOWLEDGE", "imported.md");
+      await seed(somaHome, { id: "knowledge-imported", body: "gateway fact already imported", trust: "quarantined", provenance: "import", source_of_truth: recordedSource, valid_until: "2026-07-05" });
+      await seedLegacy(somaHome, "WORK/other.md", "gateway other");
+
+      const result = await recallMemory({ somaHome, query: "gateway", now: NOW, includeLegacy: true });
+      expect(result.legacy?.map((l) => l.relativePath)).toEqual(["WORK/other.md"]);
+    } finally {
+      await rm(aliasDir, { recursive: true, force: true });
+    }
+  });
+});
+
+test("runMemoryCli badges legacy matches [legacy-unverified] after the governed notes", async () => {
+  await withTempSoma(async (somaHome) => {
+    await seed(somaHome, { id: "cli-note", body: "gateway retries thrice" });
+    await seedLegacy(somaHome, "KNOWLEDGE/old.md", "gateway \x1b[31mold\x1b[0m wisdom");
+    const parsed = parseMemoryArgs(["memory", "recall", "gateway", "--include-legacy", "--soma-home", somaHome]);
+    expect(parsed).toMatchObject({ action: "recall", options: { includeLegacy: true, query: "gateway" } });
+    const out = await runMemoryCli(parsed);
+    expect(out.indexOf("━━ cli-note")).toBeGreaterThan(-1);
+    expect(out.indexOf("[legacy-unverified] KNOWLEDGE/old.md")).toBeGreaterThan(out.indexOf("━━ cli-note"));
+    expect(out).toContain("gateway old wisdom");
+    expect(out).not.toContain("\x1b");
   });
 });

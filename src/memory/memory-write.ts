@@ -274,7 +274,7 @@ export interface ScannedNote {
   note: SomaMemoryNote;
 }
 
-interface LoadedNote extends ScannedNote {
+export interface LoadedNote extends ScannedNote {
   /** The exact on-disk bytes — used to restore the file on event-append rollback. */
   raw: string;
 }
@@ -738,7 +738,7 @@ async function restoreBytes(somaHome: string, path: string, raw: string): Promis
  * between two concurrent writers, which the preflight is not atomic against, or
  * a hand-placed file), semantic wins deterministically.
  */
-async function loadNoteById(somaHome: string, id: string): Promise<LoadedNote> {
+export async function loadNoteById(somaHome: string, id: string): Promise<LoadedNote> {
   assertNoteId(id); // a lookup id is also a path segment — never probe an unsafe one
   for (const type of WRITABLE_TYPES) {
     const path = memoryNotePath(somaHome, type, id);

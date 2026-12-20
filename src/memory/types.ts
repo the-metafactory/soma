@@ -702,6 +702,30 @@ export interface SomaMemoryRecallOptions {
   now?: Date;
   /** Substrate tag for the `memory.recall` event this call appends. Defaults to `"custom"`. */
   substrate?: SubstrateId;
+  /**
+   * Also score the pre-note legacy markdown under `memory/WORK`, `memory/KNOWLEDGE`
+   * and `memory/LEARNING`, returned separately in `legacy` after the governed
+   * notes. Off by default.
+   */
+  includeLegacy?: boolean;
+}
+
+/**
+ * One legacy markdown file matched by `recall --include-legacy`. It is not a
+ * governed note: no schema, no trust tier, no verification. The CLI badges it
+ * `[legacy-unverified]`.
+ */
+export interface SomaMemoryLegacyMatch {
+  /** Absolute path of the legacy file. */
+  path: string;
+  /** POSIX path under `memory/`, for example `KNOWLEDGE/topic.md`. */
+  relativePath: string;
+  /** Distinct query terms present in the file. */
+  score: number;
+  /** Whole days since the file's mtime, clamped at 0 (derived from the injected `now`). */
+  ageDays: number;
+  /** The whole file content. */
+  body: string;
 }
 
 /** One retrieved note with its verification banner (M2). */
@@ -736,6 +760,13 @@ export interface SomaMemoryRecallResult {
   unresolvedLinks: string[];
   /** Corpus files that exist but could not be read/parsed — recall's blind spot, never silent. */
   unreadable: string[];
+  /**
+   * Legacy markdown matches, present only when `includeLegacy` was set. Ranked
+   * by distinct terms, then frequency, then path; capped at `limit`. A legacy
+   * file already backfilled into a note (its path is some note's
+   * `source_of_truth`) is left out, because the note represents it.
+   */
+  legacy?: SomaMemoryLegacyMatch[];
 }
 
 // Memory subsystem M3 (index renderer). The result of rebuilding the tiny,
