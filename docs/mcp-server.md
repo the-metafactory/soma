@@ -26,7 +26,9 @@ writeback channel.
   eager startup availability.
 - The MCP server does not replace filesystem-native Soma memory.
 - The MCP server does not mirror raw prompts, transcripts, full tool inputs, or
-  command output into shared memory by default.
+  command output into shared memory by default. One exception matches the CLI:
+  memory search and recall record their query text in the `memory.recall`
+  event (see "No writes" under Running the Server).
 - The first implementation does not include mutating writes.
 
 ## Tool Inventory
@@ -37,15 +39,16 @@ pagination or selector arguments for large outputs.
 
 | Domain | Tool | First slice | Purpose |
 |--------|------|-------------|---------|
+| Memory | `soma_memory_recall` | read | Recall durable notes for a query, each with its verification banner and an excerpt. |
 | Memory | `soma_memory_search` | read | Search indexed Soma memory using filenames, metadata, and text snippets. |
 | Memory | `soma_memory_read` | read | Read a bounded memory artifact by stable path or ID. |
 | Memory | `soma_memory_promote` | deferred write | Promote reviewed material into durable memory. |
 | Skills | `soma_skill_registry` | read | List available skills with names, summaries, token estimates, and entrypoints. |
 | Skills | `soma_skill_route` | read | Route a task description to likely skills without loading every skill body. |
 | Skills | `soma_skill_load` | read | Load one selected skill entrypoint or referenced file. |
-| VSA | `soma_isa_active` | read | Return the active VSA summary and criterion IDs. |
-| VSA | `soma_isa_check` | read | Check proposed evidence against active VSA criteria without mutating state. |
-| VSA | `soma_isa_scaffold` | deferred write | Create a new VSA draft after explicit confirmation. |
+| VSA | `soma_vsa_active` (alias `soma_isa_active`) | read | Return the active VSA summary and criterion IDs. |
+| VSA | `soma_vsa_check` (alias `soma_isa_check`) | read | Check proposed evidence against active VSA criteria without mutating state. |
+| VSA | `soma_vsa_scaffold` (alias `soma_isa_scaffold`) | deferred write | Create a new VSA draft after explicit confirmation. |
 | Algorithm | `soma_algorithm_classify` | read | Classify a prompt as MINIMAL, NATIVE, or ALGORITHM and map Algorithm depth. |
 | Algorithm | `soma_algorithm_new` | deferred write | Create a new Algorithm run. |
 | Algorithm | `soma_algorithm_advance` | deferred write | Advance an existing Algorithm run through phase gates. |
@@ -57,11 +60,13 @@ MCP tool schemas are loaded by the MCP client and can become always-on prompt
 cost. The server should therefore expose a compact default manifest:
 
 - default tools: `soma_identity_context`, `soma_skill_registry`,
-  `soma_skill_route`, `soma_skill_load`, `soma_isa_active`,
-  `soma_isa_check`, `soma_algorithm_classify`, `soma_memory_search`, and
-  `soma_memory_read`
-- deferred tools: `soma_memory_promote`, `soma_isa_scaffold`,
-  `soma_algorithm_new`, and `soma_algorithm_advance`
+  `soma_skill_route`, `soma_skill_load`, `soma_vsa_active`
+  (`soma_isa_active`), `soma_vsa_check` (`soma_isa_check`),
+  `soma_algorithm_classify`, `soma_memory_recall`, `soma_memory_search`, and
+  `soma_memory_read`. `tools/list` names the `vsa` form only; the `isa` names
+  stay callable as aliases.
+- deferred tools: `soma_memory_promote`, `soma_vsa_scaffold`
+  (`soma_isa_scaffold`), `soma_algorithm_new`, and `soma_algorithm_advance`
 - each tool description should stay under roughly 40 words
 - large responses must require `limit`, `cursor`, `path`, `skill`, or
   `criterionId` selectors
@@ -132,3 +137,44 @@ Budget section.
 It should include fixture-backed tests for schema shape, bounded responses,
 path validation, missing active VSA, missing skill, no raw prompt persistence,
 and no writes from read-only tools.
+
+## Running the Server
+
+`soma mcp serve [--soma-home <dir>] [--home-dir <dir>] [--substrate <id>]`
+serves the default manifest over stdio as newline-delimited JSON-RPC 2.0
+(`initialize`, `ping`, `tools/list`, `tools/call`). The code lives in
+`src/mcp/`, its tests in `test/mcp/`. An MCP client launches the command and
+owns its stdin and stdout; the server writes nothing else to stdout and logs
+nothing.
+
+What the first slice enforces:
+
+- **Session and principal.** The server is bound at start to one Soma home,
+  whose owner is the principal, and to one substrate. A session answers
+  `tools/list` and `tools/call` only after its `initialize`.
+- **Budgets.** A request line over 256 KiB is refused while it streams, so it
+  is never buffered whole. One page of a body or list fills at most 12 KiB on
+  the wire; a tool result over 16 KiB is refused rather than truncated. Bodies,
+  the skill registry and VSA criteria page with `cursor`, and every list takes
+  a bounded `limit`. When the page budget cuts a search, recall or route
+  result, its `omitted` field counts the matches left out. Skill discovery
+  reads only the first 8 KiB of each `SKILL.md`, enough for its frontmatter.
+- **Scope.** `soma_memory_read` reads `memory/` (except `memory/STATE` and
+  `memory/SECURITY`), `profile/` and `identity/`, by a home-relative path or a
+  durable note ID. `soma_skill_load` reads only inside the selected skill's
+  directory. Both check the lexical path and the real path, so `..`, an
+  absolute path or a symlink cannot leave the scope. One residual is accepted:
+  a local writer who swaps a parent directory for a symlink and back at the
+  right moments during a read can still reach a file outside the scope, since
+  the read does not walk the path with `openat`. A refusal names the
+  requested path and carries no content. Unknown arguments are refused, and an
+  unexpected failure returns the tool name and error code, never its message.
+- **No writes.** The read tools write no memory note, VSA, skill or identity
+  file, and `soma_algorithm_classify` and `soma_vsa_check` record nothing.
+  `soma_memory_search` and `soma_memory_recall` call the same core functions as
+  `soma memory search` and `soma memory recall`, so they append that path's
+  observational `memory.recall` event to `memory/STATE/events.jsonl`, tagged
+  with the server's substrate. Like the CLI's event, it records the query text
+  the client sent, and the recall metric counts MCP reads. The deferred write tools answer
+  `{ "status": "requires_confirmation" }` and write nothing until the
+  confirmation protocol exists.
