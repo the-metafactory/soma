@@ -1,6 +1,6 @@
 import { cp, mkdir, readdir, rename, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, posix, resolve, sep } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { components, type ComponentManifest, type ComponentName } from "../src/components";
 import {
@@ -410,6 +410,30 @@ describe("component boundaries on the repository", () => {
     }
   });
 
+
+  test("the policy-guard worker loads no work-graph code at start-up (#1448)", async () => {
+    const report = checkBoundaries({ root: repoRoot });
+    const srcFiles = new Set(report.files);
+    const transpiler = new Bun.Transpiler({ loader: "ts" });
+    const reachable = new Set<string>();
+    const pending = ["src/cli/policy-worker.ts"];
+    while (pending.length > 0) {
+      const file = pending.pop()!;
+      if (reachable.has(file)) continue;
+      reachable.add(file);
+      if (!file.endsWith(".ts")) continue;
+      const emitted = transpiler.transformSync(await Bun.file(join(repoRoot, file)).text());
+      for (const entry of collectSpecifiers(file, emitted)) {
+        if (entry.kind === "dynamic-import" || !entry.specifier.startsWith(".")) continue;
+        const target = posix.join(posix.dirname(file), entry.specifier);
+        const resolved = [target, `${target}.ts`, `${target}/index.ts`].find((candidate) => srcFiles.has(candidate));
+        if (resolved !== undefined) pending.push(resolved);
+      }
+    }
+    expect(reachable.has("src/cli/policy.ts")).toBe(true);
+    expect(reachable.has("src/policy/tool-policy-guard.ts")).toBe(true);
+    expect([...reachable].filter((file) => file.startsWith("src/graph/"))).toEqual([]);
+  });
 
   test.each([
     "src/algorithm/algorithm.ts",
