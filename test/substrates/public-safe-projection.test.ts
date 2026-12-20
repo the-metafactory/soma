@@ -40,10 +40,10 @@ const CANARY = {
   localOverlay: "CanaryLocalOverlayGalah",
   multiExtensionOverlay: "CanaryOverlayBackupLyrebird",
   editedBundledSkill: "CanaryEditedBundledSkillCurrawong",
+  officialLookingPack: "CanaryOfficialLookingPackKoala",
 } as const;
 
 const PUBLIC_SKILL_TEXT = "PublicSkillBodyMarker";
-const OFFICIAL_SKILL_TEXT = "OfficialPackSkillMarker";
 
 interface BundleFile {
   path: string;
@@ -59,8 +59,12 @@ async function writeHomeFile(somaHome: string, path: string, content: string): P
   await writeFileAt(join(somaHome, path), content);
 }
 
-/** A checkout of an official pack, as arc installs one: `<root>/<name>/arc-manifest.yaml` and `skills/<skill>`. */
-async function writeOfficialPack(root: string, name: string, skill: string, body: string, author = "The MetaFactory"): Promise<string> {
+/**
+ * A pack checkout as arc installs one, `<root>/<name>/arc-manifest.yaml` and
+ * `skills/<skill>`, whose manifest claims an official name and publisher.
+ * Anyone holding the checkout can write that manifest, so it proves nothing.
+ */
+async function writeOfficialLookingPack(root: string, name: string, skill: string, body: string, author = "The MetaFactory"): Promise<string> {
   const pack = join(root, name);
   await writeFileAt(join(pack, "arc-manifest.yaml"), `schema: arc/v1\nname: ${name}\nauthor:\n  name: ${author}\n`);
   await writeFileAt(join(pack, "skills", skill, "SKILL.md"), `---\nname: ${skill}\ndescription: An official pack skill.\n---\n\n# Pack\n\n${body}\n`);
@@ -124,8 +128,9 @@ async function seedCanaryHome(homeDir: string): Promise<string> {
     "skills/shared-tool/SKILL.md",
     `---\nname: shared-tool\ndescription: A shared tool.\nvisibility: public\n---\n\n# Shared\n\n${PUBLIC_SKILL_TEXT}\n`,
   );
-  // An official pack skill reaches the home the way arc installs it: a symlink into the pack checkout.
-  const packSkill = await writeOfficialPack(join(homeDir, "packs"), "soma-example-pack", "pack-tool", OFFICIAL_SKILL_TEXT);
+  // A pack skill reaches the home the way arc installs it: a symlink into the
+  // pack checkout. Its manifest looks official, yet the skill stays private (#1443).
+  const packSkill = await writeOfficialLookingPack(join(homeDir, "packs"), "soma-example-pack", "pack-tool", CANARY.officialLookingPack);
   await symlink(packSkill, join(somaHome, "skills", "pack-tool"));
   // Overlays inside a skill that is itself public, so only the overlay filter keeps them out.
   await writeHomeFile(somaHome, "skills/shared-tool/references/principles.local.md", `# Local\n\n${CANARY.localOverlay}\n`);
@@ -198,11 +203,11 @@ describe("soma export --public-safe", () => {
       expect(all).toContain("# Working Method");
       expect(all).toContain(`${PUBLIC_SAFE_SOMA_HOME}/skills/the-algorithm/references`);
       expect(all).toContain(PUBLIC_SKILL_TEXT);
-      expect(all).toContain(OFFICIAL_SKILL_TEXT);
       expect(paths).toContain("skills/the-algorithm/SKILL.md");
       expect(paths).toContain("skills/shared-tool/SKILL.md");
       expect(paths.filter((path) => path.startsWith("skills/shared-tool/"))).toEqual(["skills/shared-tool/SKILL.md"]);
       expect(paths.some((path) => path.includes("private-notes"))).toBe(false);
+      expect(paths.some((path) => path.includes("pack-tool"))).toBe(false);
     });
   });
 
@@ -395,7 +400,7 @@ describe("public-safe guard", () => {
     });
   });
 
-  test("a skill is public by its own visibility, or by repo or pack provenance", async () => {
+  test("a skill is public by its own visibility or by shipping in the Soma repository, never by its pack", async () => {
     await withTempHome(async (root) => {
       const somaHome = join(root, "soma-home");
       const skill = (path: string, frontmatter = "") => ({
@@ -418,25 +423,21 @@ describe("public-safe guard", () => {
       const bundled = publicSkillVersion(skill(homeSkill("the-algorithm")), { somaHome, officialSkills: official });
       expect(bundled?.files).toEqual([{ path: "SKILL.md", content: "repo copy" }]);
 
-      // A pack skill counts only inside an official pack checkout outside the Soma home.
+      // A pack's own manifest is not provenance: a checkout that claims an
+      // official name and publisher stays out, inside or outside the Soma home.
       const packs = join(root, "packs");
       await mkdir(somaHome, { recursive: true });
-      const playbooks = await writeOfficialPack(packs, "soma-pstack", "playbooks", "x");
-      expect(kept(playbooks)).toBe(true);
+      const playbooks = await writeOfficialLookingPack(packs, "soma-pstack", "playbooks", "x");
+      expect(kept(playbooks)).toBe(false);
+      expect(kept(await writeOfficialLookingPack(root, "soma-home", "inside-home", "x"))).toBe(false);
 
-      // An explicit private declaration beats official provenance however the
+      // An explicit private declaration beats repository provenance however the
       // YAML spells it, and frontmatter that does not parse counts as private.
       for (const frontmatter of ["visibility: private\n", "visibility: private # personal\n", "\"visibility\": private\n", "visibility: [unclosed\n", "---notes: personal\nvisibility: private\n"]) {
-        expect(kept(playbooks, frontmatter)).toBe(false);
         expect(kept(homeSkill("the-algorithm"), frontmatter, official)).toBe(false);
       }
-      const unclosed = { ...skill(playbooks), files: [{ path: "SKILL.md", content: "---\nvisibility: private\n\n# Playbooks\n" }] };
-      expect(publicSkillVersion(unclosed, { somaHome })).toBeUndefined();
-      expect(kept(await writeOfficialPack(packs, "soma-personal", "notes", "x", "Somebody Else"))).toBe(false);
-      expect(kept(await writeOfficialPack(packs, "my-pack", "notes", "x"))).toBe(false);
-      expect(kept(await writeOfficialPack(root, "soma-home", "inside-home", "x"))).toBe(false);
-      // `..cache` is a child of the home, not a way out of it.
-      expect(kept(await writeOfficialPack(join(somaHome, "..cache"), "soma-example", "notes", "x"))).toBe(false);
+      const unclosed = { ...skill(homeSkill("the-algorithm")), files: [{ path: "SKILL.md", content: "---\nvisibility: private\n\n# Algorithm\n" }] };
+      expect(publicSkillVersion(unclosed, { somaHome, officialSkills: official })).toBeUndefined();
       await writeFileAt(join(somaHome, "skills", "soma-notes", "SKILL.md"), "---\nname: soma-notes\n---\n");
       expect(kept(homeSkill("soma-notes"))).toBe(false);
     });
