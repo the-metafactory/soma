@@ -441,9 +441,13 @@ function killCheckGroup(proc: ReturnType<typeof Bun.spawn>): void {
   if (process.platform === "win32") {
     // Windows has no process groups; taskkill /T ends the tree while the timed-out cmd still
     // roots it. Its exit status is not checked, since the tree may finish on its own meanwhile;
-    // killing cmd itself afterwards means a failed taskkill still cannot hold the gate open.
-    Bun.spawnSync(["taskkill", "/pid", String(proc.pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore" });
-    proc.kill("SIGKILL");
+    // cmd itself is killed afterwards even when taskkill fails or cannot start, so the gate is
+    // never held open; a launch error still surfaces and the close fails rather than passing.
+    try {
+      Bun.spawnSync(["taskkill", "/pid", String(proc.pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore" });
+    } finally {
+      proc.kill("SIGKILL");
+    }
     return;
   }
   try {
