@@ -15,7 +15,7 @@
  *   only from files of its own component (node #816).
  *
  * Static imports, `export … from`, literal dynamic `import("…")` and
- * type-only imports all count as edges.
+ * type-only imports all count as edges for every rule above.
  *
  * Known violations live in `scripts/boundaries/violations.json` and may only
  * shrink: additions compared with the Git base fail, an unlisted violation
@@ -23,6 +23,11 @@
  * On first landing, exceptions are computed from the base tree instead.
  * `scripts/boundaries/closure-baseline.json` caps each
  * component's import-closure size (lines of every reachable `src` file).
+ * A component's closure starts from all its files and follows every edge, so
+ * it measures what the component can reach. A component that declares
+ * `startupEntries` (the CLI) is measured as start-up cost instead: from those
+ * files, over the edges that load code when a file loads, so a dynamic
+ * `import()` or a type-only import adds nothing until it runs (#1446).
  * The cap is a ceiling with headroom (`closureCeiling`), not the exact size:
  * an exact cap made every PR that added a line rewrite the file, so parallel
  * PRs always conflicted on it (2026-10-14: soma #878-#882). Organic growth
@@ -265,23 +270,42 @@ function readBaseViolations(root: string, revision: string, manifest: ComponentM
   }
 }
 
+/** Edge kinds that load their target when the importing file loads. */
+const LOAD_EDGE_KINDS: ReadonlySet<EdgeKind> = new Set<EdgeKind>(["import", "re-export"]);
+
+function addTarget(adjacency: Map<string, Set<string>>, from: string, to: string): void {
+  let targets = adjacency.get(from);
+  if (!targets) adjacency.set(from, (targets = new Set()));
+  targets.add(to);
+}
+
 interface ClosureGraph {
+  manifest: ComponentManifest;
   files: readonly string[];
   owner: ReadonlyMap<string, string>;
   adjacency: ReadonlyMap<string, ReadonlySet<string>>;
+  loadAdjacency: ReadonlyMap<string, ReadonlySet<string>>;
   lineCount: ReadonlyMap<string, number>;
 }
 
-function calculateClosures(names: readonly string[], graph: ClosureGraph): Record<string, number> {
+function calculateClosures(names: readonly string[], graph: ClosureGraph, errors: string[]): Record<string, number> {
   const closures: Record<string, number> = {};
   for (const name of names) {
-    const visited = new Set<string>();
-    const queue = graph.files.filter((file) => graph.owner.get(file) === name);
-    for (const file of queue) visited.add(file);
+    const own = graph.files.filter((file) => graph.owner.get(file) === name);
+    const startupEntries = graph.manifest[name].startupEntries;
+    const isEntry = (file: string): boolean => startupEntries?.some((entry) => entry === file || entry === stemOf(file)) ?? true;
+    for (const entry of startupEntries ?? []) {
+      if (!own.some((file) => entry === file || entry === stemOf(file))) {
+        errors.push(`start-up entry ${entry} of ${name} is not a file of ${name}`);
+      }
+    }
+    const adjacency = startupEntries === undefined ? graph.adjacency : graph.loadAdjacency;
+    const queue = own.filter(isEntry);
+    const visited = new Set<string>(queue);
     while (queue.length > 0) {
       const next = queue.pop();
       if (next === undefined) break;
-      for (const target of graph.adjacency.get(next) ?? []) {
+      for (const target of adjacency.get(next) ?? []) {
         if (!visited.has(target)) {
           visited.add(target);
           queue.push(target);
@@ -387,6 +411,8 @@ export function checkBoundaries(options: CheckOptions): BoundaryReport {
   const edges: Edge[] = [];
   const reExports: Edge[] = [];
   const adjacency = new Map<string, Set<string>>();
+  // Only the edges that load the target when the importing file loads.
+  const loadAdjacency = new Map<string, Set<string>>();
   const lineCount = new Map<string, number>();
   for (const file of [...srcList, ...testList]) {
     const text = readFileSync(join(root, file), "utf8");
@@ -401,14 +427,13 @@ export function checkBoundaries(options: CheckOptions): BoundaryReport {
     const seen = new Set<string>();
     for (const { specifier, kind } of collectSpecifiers(file, text)) {
       const to = resolveSpecifier(file, specifier, srcFiles);
-      if (to === undefined || to === file || seen.has(to)) continue;
+      if (to === undefined || to === file) continue;
+      // Before the dedup below: a file can name one target type-only first and as a value later.
+      if (srcFiles.has(file) && LOAD_EDGE_KINDS.has(kind)) addTarget(loadAdjacency, file, to);
+      if (seen.has(to)) continue;
       seen.add(to);
       edges.push({ from: file, to, kind });
-      if (srcFiles.has(file)) {
-        let targets = adjacency.get(file);
-        if (!targets) adjacency.set(file, (targets = new Set()));
-        targets.add(to);
-      }
+      if (srcFiles.has(file)) addTarget(adjacency, file, to);
     }
   }
 
@@ -500,7 +525,7 @@ export function checkBoundaries(options: CheckOptions): BoundaryReport {
   }
 
   // Closure baseline.
-  const closures = calculateClosures(names, { files: srcList, owner, adjacency, lineCount });
+  const closures = calculateClosures(names, { manifest, files: srcList, owner, adjacency, loadAdjacency, lineCount }, errors);
   const closureGrowth: ClosureDelta[] = [];
   const closureShrink: ClosureDelta[] = [];
   let baselineUpdated = false;
