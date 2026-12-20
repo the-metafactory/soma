@@ -650,20 +650,19 @@ The projection keeps the working method, the communication contract
 (verbatim), the behavioral policy (`policy/behavior.md`), the active project
 VSA, and public skills. A skill's `SKILL.md` frontmatter decides first:
 `visibility: public` keeps the home copy, and any other `visibility:` value
-drops the skill. A skill that declares no visibility is kept only when its
-provenance is official:
+drops the skill. A skill that declares no visibility is kept only when it
+ships in the Soma repository (`src/skills/*`). The projection then carries the
+repository's files, never the home copy, so a principal's edits and overlays
+stay home.
 
-- It ships in the Soma repository (`src/skills/*`). The projection then
-  carries the repository's files, never the home copy, so a principal's edits
-  and overlays stay home.
-- Its directory resolves to `<pack>/skills/<skill>` in an official pack
-  checkout outside the Soma home: `<pack>/arc-manifest.yaml` names the
-  checkout directory, the name starts with `soma-`, and `author.name` is
-  `The MetaFactory`.
+Pack skills that declare no visibility are left out, even when the pack looks
+official. A pack's `arc-manifest.yaml` is written by whoever holds the
+checkout, so its name and author do not prove the pack was published (#1443).
+Packs stay out until a provenance record exists that the checkout cannot
+forge. A directory name alone proves nothing either.
 
-A directory name alone proves nothing. Inside a public skill, `*.local*` files
-and `*-local/` or `*.local/` directories are the principal's own overlays and
-are left out.
+Inside a public skill, `*.local*` files and `*-local/` or `*.local/`
+directories are the principal's own overlays and are left out.
 
 Everything else is replaced or removed before any adapter runs
 (`scrubProjectionInputForPublicSafe` in `src/substrates/public-safe.ts`):

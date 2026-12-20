@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
+import { lstatSync, readlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { parseDocument } from "yaml";
@@ -35,12 +35,6 @@ export const PUBLIC_SAFE_SOMA_REPO = "/opt/soma";
 
 /** The bun hook commands name in public-safe output: whichever `bun` the session's PATH resolves. */
 export const PUBLIC_SAFE_BUN = "bun";
-
-/** Name prefix of the official Soma pack repositories (`soma-pstack`); their skills are public by construction. */
-export const OFFICIAL_SKILL_PREFIX = "soma-";
-
-/** The `author.name` an official pack's `arc-manifest.yaml` carries. */
-export const OFFICIAL_PACK_PUBLISHER = "The MetaFactory";
 
 /** Frontmatter `visibility:` value that opts a principal-authored skill in. */
 export const PUBLIC_SKILL_VISIBILITY = "public";
@@ -208,60 +202,26 @@ export function assertPublicSafeInstallTarget(substrateHome: string | undefined,
   }
 }
 
-function isOfficialPackRoot(root: string): boolean {
-  const text = optional(() => readFileSync(join(root, "arc-manifest.yaml"), "utf8"));
-  const manifest = text === undefined ? undefined : yamlMapping(text);
-  const author = manifest?.author;
-  return typeof manifest?.name === "string"
-    && manifest.name === basename(root)
-    && manifest.name.startsWith(OFFICIAL_SKILL_PREFIX)
-    && typeof author === "object" && author !== null
-    && (author as Record<string, unknown>).name === OFFICIAL_PACK_PUBLISHER;
-}
-
-/**
- * Answers whether a skill directory really lives at `<pack>/skills/<skill>` in
- * a checkout of an official pack: `<pack>/arc-manifest.yaml` names the checkout
- * directory, the name starts with `soma-`, and the author is the official
- * publisher. A directory inside the Soma home is never a pack, whatever it is
- * called. Each pack root is checked once per checker.
- */
-export function officialPackChecker(somaHome: string): (skillPath: string) => boolean {
-  const home = optional(() => realpathSync(somaHome)) ?? resolve(somaHome);
-  const roots = new Map<string, boolean>();
-  return (skillPath) => {
-    const real = optional(() => realpathSync(skillPath));
-    if (real === undefined || basename(dirname(real)) !== "skills") return false;
-    const root = dirname(dirname(real));
-    let official = roots.get(root);
-    if (official === undefined) {
-      official = !isWithin(home, root) && isOfficialPackRoot(root);
-      roots.set(root, official);
-    }
-    return official;
-  };
-}
-
 /**
  * The version of a skill a public-safe projection may carry, or `undefined`.
  *
  * The skill's own `visibility:` decides first: `public` keeps the home copy,
  * any other value, or frontmatter that does not parse, drops it. Without a
- * declaration, only official provenance counts. A skill shipped in the Soma
- * repository projects the repository's files, never the home copy, so a
- * principal's edits and overlays stay home. A pack skill must pass
- * {@link officialPackChecker}. A directory name alone proves nothing.
+ * declaration, only a skill shipped in the Soma repository is kept, and it
+ * projects the repository's files, never the home copy, so a principal's
+ * edits and overlays stay home.
+ *
+ * A pack skill that declares nothing is dropped, however official its pack
+ * looks: a pack's `arc-manifest.yaml` is written by whoever holds the
+ * checkout, so its name and author prove nothing about where the skill was
+ * published (#1443). Packs stay out until a provenance record exists that the
+ * checkout cannot forge.
  */
-export function publicSkillVersion(
-  skill: SomaSkill,
-  context: PublicSafeContext,
-  isOfficialPackSkill = officialPackChecker(context.somaHome),
-): SomaSkill | undefined {
+export function publicSkillVersion(skill: SomaSkill, context: PublicSafeContext): SomaSkill | undefined {
   const visibility = declaredVisibility(skill);
   if (visibility !== "undeclared") return visibility === "public" ? skill : undefined;
   const official = context.officialSkills?.get(skillDirName(skill));
-  if (official !== undefined) return { ...skill, files: [...official] };
-  return isOfficialPackSkill(skill.path) ? skill : undefined;
+  return official === undefined ? undefined : { ...skill, files: [...official] };
 }
 
 /**
@@ -358,9 +318,8 @@ function neutralWorkingMethod(
 export function scrubProjectionInputForPublicSafe(input: ProjectionInput, context: PublicSafeContext): ProjectionInput {
   const somaHome = resolve(context.somaHome);
   const neutral = pathNeutralizer(context);
-  const isOfficialPackSkill = officialPackChecker(context.somaHome);
   const skills = input.profile.skills
-    .flatMap((skill) => publicSkillVersion(skill, context, isOfficialPackSkill) ?? [])
+    .flatMap((skill) => publicSkillVersion(skill, context) ?? [])
     .map((skill) => neutralSkill(skill, neutral));
   const keptSkillDirs = new Set(skills.map(skillDirName));
   const { workingMethod, communication } = input.profile;
