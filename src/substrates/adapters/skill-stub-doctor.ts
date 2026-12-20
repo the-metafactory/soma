@@ -5,7 +5,10 @@ import { installSpecFor } from "../install-spec-registry";
 import { SKILL_MD } from "../skill-frontmatter";
 import type { SomaDoctorFinding } from "../types";
 import { isSkillStub, parseSkillStubBodyPath } from "./shared/skill-stub";
-import type { SupportedDoctorSubstrate } from "./doctor";
+// `./doctor` derives SupportedDoctorSubstrate from SHIPPED_SUBSTRATES, but it
+// also imports every adapter's doctor; even a type import of it would put those
+// in this module's closure, so the type is named at its source.
+import type { ShippedSubstrate } from "../../policy/types";
 
 /**
  * soma#542 — drift diagnosis for eager skill loaders.
@@ -28,7 +31,7 @@ import type { SupportedDoctorSubstrate } from "./doctor";
  * so it needs a check that dereferences.
  */
 export async function diagnoseSkillStubDrift(options: {
-  substrate: SupportedDoctorSubstrate;
+  substrate: ShippedSubstrate;
   homeDir: string;
   substrateHome?: string;
 }): Promise<SomaDoctorFinding[]> {

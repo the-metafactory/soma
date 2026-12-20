@@ -8,6 +8,7 @@ import {
   projectVsaSkillBundleFiles,
   defaultSubstrateHome,
   installSpecFor,
+  installSpecWithHooksFor,
   isGuardedRuntimeSubstrate,
   scanRegistrySkills,
   type UnprojectableRegistrySkill,
@@ -227,7 +228,7 @@ function parseSubstrateLifecycleOptions<TOptions extends SomaInstallOptions = So
   if (workspace && !substrateHomeExplicit) {
     options.substrateHome = workspaceSubstrateHome(substrate);
   }
-  if (workspace && installSpecFor(substrate).workspaceProjection !== undefined) {
+  if (workspace && installSpecWithHooksFor(substrate).workspaceProjection !== undefined) {
     options.workspace = true;
   }
 

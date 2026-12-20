@@ -1,12 +1,9 @@
-import { skillsLoaderUnder, vsaSkillUnder, type SubstrateInstallSpec } from "../../install-spec";
-import { vsaSiblingPrunePrepare } from "../../legacy-skill-prune";
+import type { SubstrateInstallSpec } from "../../install-spec";
 import { defaultSomaHome } from "../../../core/index";
 import { removePortableSkillProjection } from "../shared/portable-skill-manifest";
 import { removeProjectedSkillLinks } from "../../projected-skill-links";
-import { CLAUDE_CODE_PROJECTED_RULES_FILES, CLAUDE_CODE_SKILLS_DISCOVERY } from "../claude-code";
+import { claudeCodeInstallFacts } from "./spec";
 import {
-  SOMA_CLAUDE_HOOK_CONFIG_RELATIVE_PATH,
-  SOMA_CLAUDE_HOOK_RELATIVE_PATH,
   SOMA_CLAUDE_MODE_CLASSIFIER_CONFIG_RELATIVE_PATH,
   SOMA_CLAUDE_MODE_CLASSIFIER_RELATIVE_PATH,
   SOMA_CLAUDE_POLICY_GUARD_CONFIG_RELATIVE_PATH,
@@ -29,14 +26,7 @@ import { reconcilePortableSkillProjection, writePortableSkillManifest } from "..
 import { writeProjection } from "../../projection";
 
 export const claudeCodeInstallSpec: SubstrateInstallSpec<"claude-code"> = {
-  substrate: "claude-code",
-  defaultHome: ".claude",
-  homeFiles: [
-    ...CLAUDE_CODE_PROJECTED_RULES_FILES,
-    SOMA_CLAUDE_HOOK_RELATIVE_PATH,
-    SOMA_CLAUDE_HOOK_CONFIG_RELATIVE_PATH,
-    "settings.json",
-  ],
+  ...claudeCodeInstallFacts,
   homeProjection: {
     build: (input) => projectClaudeCodeHome(input),
     isSkillProjectionPath: isClaudeCodeSkillProjectionPath,
@@ -59,9 +49,6 @@ export const claudeCodeInstallSpec: SubstrateInstallSpec<"claude-code"> = {
       return written;
     },
   },
-  // Owned (Soma-exclusive) dirs — see ownedSubtrees JSDoc. Subsumes the former
-  // obsoleteHomeFiles for TELOS.md/ACTIVE_ISA.md, which live under rules/soma.
-  ownedSubtrees: ["rules/soma", "hooks/soma"],
   // soma#369: mode classifier + policy guard are default-on (opt out with
   // `--no-mode-classifier` / `--no-policy-guard`). claudeCodeHookEnabled is the
   // single gate shared with installClaudeCodeSomaHooks.
@@ -88,16 +75,6 @@ export const claudeCodeInstallSpec: SubstrateInstallSpec<"claude-code"> = {
       ? [CLAUDE_CODE_CLAUDE_MD_RELATIVE_PATH]
       : []),
   ],
-  skillsLoaderDir: skillsLoaderUnder(),
-  skillsLoading: "on-demand",
-  skillsDiscovery: CLAUDE_CODE_SKILLS_DISCOVERY,
-  vsaSkillProjection: {
-    destinationDir: vsaSkillUnder(),
-    // soma#329: before reprojecting VSA, prune a sibling renamed-away "ISA" skill
-    // from <home>/skills (provenance-gated to Soma's published ISA identity — a
-    // user skill lacking that identity is preserved; see pruneLegacyVsaSkill doc).
-    prepare: vsaSiblingPrunePrepare(),
-  },
   postProjection: [
     {
       name: "claude-code-soma-hooks",

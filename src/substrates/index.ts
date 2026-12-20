@@ -3,6 +3,7 @@ import "./adapters/claude-code/projection-self-repair";
 // Registers the SessionEnd transcript-digest handlers; it used to load through a re-export.
 import "./adapters/lifecycle";
 export { allInstallSpecs, defaultSubstrateHome, installSpecFor, isRegisteredInstallSubstrate } from "./install-spec-registry";
+export { allInstallSpecsWithHooks, installHooksFor, installSpecWithHooksFor } from "./install-hooks-registry";
 export { assertActiveCliRuntime, inspectRuntimeArtifact, isGuardedRuntimeSubstrate, isRuntimeArtifactTarget, locateRuntimeArtifact, prepareRuntimeSource, readRuntimeArtifactState, rollbackRuntimeArtifact, RUNTIME_ARTIFACT_TARGETS, stageRuntimeArtifacts } from "./runtime-artifact";
 export { buildAnthropicCoworkHomeProjection, buildAntigravityHomeProjection, buildClaudeCodeHomeProjection, buildCodexHomeProjection, buildCursorHomeProjection, buildDshHomeProjection, buildGrokHomeProjection, buildPiDevHomeProjection, buildSubstrateHomeProjection, installAnthropicCoworkHomeProjection, installAntigravityHomeProjection, installClaudeCodeHomeProjection, installCodexHomeProjection, installCursorHomeProjection, installDshHomeProjection, installGrokHomeProjection, installPiDevHomeProjection, installSubstrateHomeProjection, resolveHomeProjectionPaths } from "./home-projection";
 export { buildPiDevPortableSkillFiles } from "./adapters/pi-dev/skill-projection";
@@ -18,7 +19,7 @@ export { cursorWorkspaceSubstrateHome } from "./adapters/cursor";
 export { diagnoseExecutionReadiness, diagnoseProjectionDrift, DOCTOR_SUPPORTED_SUBSTRATES, DOCTOR_UNSUPPORTED_DRIFT_MESSAGE, DOCTOR_UNSUPPORTED_SUBSTRATE_MESSAGE, isDoctorSubstrate } from "./adapters/doctor";
 export { EDITOR_CONFIG_DIRS } from "./skill-content-noise";
 export type { ExecutionReadiness } from "./adapters/doctor";
-export type { ImplementedUninstallSpec, LifecycleProjectionSpec, SubstrateInstallSpec, UninstallContext } from "./install-spec";
+export type { ImplementedUninstallSpec, InstallSpecFacts, InstallSpecHooks, LifecycleProjectionSpec, SubstrateInstallSpec, UninstallContext } from "./install-spec";
 export { installBundledSkillsIntoHome } from "./bundled-skills";
 export { assertPublicSafeInstallTarget, loadOfficialSkillFiles } from "./public-safe";
 export type { InstalledSkill, Projection, SkillNormalizationAction, SkillNormalizationWarning, SomaAdapter, SomaDoctorFinding, SomaDoctorFindingId, SomaDoctorProjectionFindingId, SomaDoctorSubstrate, SomaHomeBootstrapResult, SomaHomeProjection, SomaHomeProjectionOptions, SomaInstallOptions, SomaInstallResult, SomaLifecycleOptions, SomaSkillBaseline, SomaSkillBaselines, UninstallableSkillReport, VsaSkillInstallAction, VsaSkillInstallOptions, VsaSkillInstallResult, WrittenProjection } from "./types";

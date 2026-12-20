@@ -192,14 +192,84 @@ export function canonicalPath(path: string): string {
 }
 
 /**
- * Refuse a public-safe install whose target is the principal's home install or
- * lies inside it, however a symbolic link spells the path: the scrubbed
- * projection would overwrite the principal's own.
+ * The install-spec fields {@link assertPublicSafeInstallTarget} reads, declared
+ * here so this module's closure does not take in install-spec.ts. It needs the
+ * full spec, facts and hooks: `optionalHomeFiles` is a hook, so a facts-only
+ * spec would leave the optional files out of the fence. `homeProjection`, a
+ * hook every full spec carries, is required so a facts-only spec does not fit.
  */
-export function assertPublicSafeInstallTarget(substrateHome: string | undefined, homeInstall: string): void {
-  if (substrateHome === undefined || isWithin(canonicalPath(homeInstall), canonicalPath(substrateHome))) {
-    throw new Error("publicSafe requires a workspace substrateHome: a public-safe projection never replaces the home install.");
+export interface PublicSafeTargetFacts {
+  readonly defaultHome: string;
+  readonly homeFiles: readonly string[];
+  readonly obsoleteHomeFiles?: readonly string[];
+  readonly ownedSubtrees?: readonly string[];
+  skillsLoaderDir(substrateHome: string): string;
+  readonly vsaSkillProjection: { destinationDir(substrateHome: string): string };
+  readonly homeProjection: object;
+  optionalHomeFiles?(options: unknown): readonly string[];
+}
+
+/**
+ * Install options with every option on: each key reads `true`, so an adapter's
+ * `optionalHomeFiles` names every file any install could write, whether it
+ * gates a file on `options.x === true` or on `options.x !== false`.
+ */
+const EVERY_OPTION_ON: unknown = new Proxy({}, { get: () => true });
+
+/** Every path an install writes, removes or reconciles under `substrateHome`, as the spec declares them. */
+function declaredInstallPaths(substrateHome: string, spec: PublicSafeTargetFacts): string[] {
+  const relativePaths = [
+    ...spec.homeFiles,
+    ...(spec.optionalHomeFiles?.(EVERY_OPTION_ON) ?? []),
+    ...(spec.obsoleteHomeFiles ?? []),
+    ...(spec.ownedSubtrees ?? []),
+  ];
+  return [
+    ...relativePaths.map((path) => join(substrateHome, path)),
+    spec.skillsLoaderDir(substrateHome),
+    spec.vsaSkillProjection.destinationDir(substrateHome),
+  ];
+}
+
+/**
+ * Refuse a public-safe install that would write into the principal's home
+ * install, however a symbolic link spells the path: the scrubbed projection
+ * would overwrite the principal's own.
+ *
+ * The check resolves the target and every path the spec declares under it, so
+ * a link inside the workspace (`<workspace>/.cursor` → `~/.cursor`) is refused
+ * like a link at its root. The fence is every path the spec declares under the
+ * home install, resolved the same way, so a home path that links elsewhere
+ * (`~/.codex/skills` → `/shared/skills`) fences where it lands. A substrate
+ * whose home install is a directory of its own also fences that whole
+ * directory. One whose home install is the home directory itself (Cursor,
+ * `defaultHome: "."`) does not, so any other directory under home, such as
+ * `~/work/project`, is a workspace.
+ *
+ * Containment counts both ways for the declared paths: a workspace directory
+ * that is reconciled or pruned must not hold a home path either
+ * (`~/.codex/memories/soma` → `<workspace>/memories/soma/old`).
+ *
+ * Residual: the check runs before the writes, so a link created between the
+ * check and a write, or a write to a path the spec does not declare, is not
+ * covered.
+ */
+export function assertPublicSafeInstallTarget(substrateHome: string | undefined, homeDir: string, spec: PublicSafeTargetFacts): void {
+  if (substrateHome === undefined) throw publicSafeTargetRefusal();
+  const homeInstall = resolve(homeDir, spec.defaultHome);
+  const canonicalHomeInstall = canonicalPath(homeInstall);
+  const fenced = declaredInstallPaths(homeInstall, spec).map((path) => canonicalPath(path));
+  if (canonicalHomeInstall !== canonicalPath(homeDir)) fenced.push(canonicalHomeInstall);
+  const target = canonicalPath(substrateHome);
+  const declared = declaredInstallPaths(substrateHome, spec).map((path) => canonicalPath(path));
+  const overlapsHome = (path: string): boolean => fenced.some((home) => isWithin(home, path) || isWithin(path, home));
+  if (target === canonicalHomeInstall || fenced.some((home) => isWithin(home, target)) || declared.some(overlapsHome)) {
+    throw publicSafeTargetRefusal();
   }
+}
+
+function publicSafeTargetRefusal(): Error {
+  return new Error("publicSafe requires a workspace substrateHome: a public-safe projection never replaces the home install.");
 }
 
 /**

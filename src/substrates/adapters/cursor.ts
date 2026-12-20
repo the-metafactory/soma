@@ -7,18 +7,24 @@ import { buildPortableSkillFiles, communicationContractFile, workingMethodFile, 
 import { SELF_HEALING_DOCTRINE_ADVISORY } from "../../policy/self-healing-doctrine";
 import { withProvenance } from "./shared/provenance";
 import { behaviorPolicyAdvisory } from "../../policy/behavior-policy";
+// The home file paths are install facts declared in `./cursor/spec`; this
+// module exports them unchanged so its own consumers keep working.
+import {
+  CURSOR_COMMUNICATION_PATH,
+  CURSOR_CONTEXT_PATH,
+  CURSOR_HOME_FILE_PATHS,
+  CURSOR_MCP_PATH,
+  CURSOR_MEMORY_LAYOUT_PATH,
+  CURSOR_POLICY_PATH,
+  CURSOR_PRINCIPLES_PATH,
+  CURSOR_RULES_PATH,
+  CURSOR_SKILLS_PATH,
+} from "./cursor/spec";
 
-export const CURSOR_RULES_PATH = ".cursorrules";
+export { CURSOR_COMMUNICATION_PATH, CURSOR_CONTEXT_PATH, CURSOR_HOME_FILE_PATHS, CURSOR_MCP_PATH, CURSOR_MEMORY_LAYOUT_PATH, CURSOR_POLICY_PATH, CURSOR_PRINCIPLES_PATH, CURSOR_RULES_PATH, CURSOR_SKILLS_PATH };
 export const CURSOR_RULES_BLOCK_BEGIN = "<!-- SOMA_CURSOR_BEGIN -->";
 export const CURSOR_RULES_BLOCK_END = "<!-- SOMA_CURSOR_END -->";
-export const CURSOR_CONTEXT_PATH = ".cursor/rules/soma/CONTEXT.md";
 export const CURSOR_CONTEXT_HEADING = "# Soma Cursor Context";
-export const CURSOR_MEMORY_LAYOUT_PATH = ".cursor/rules/soma/MEMORY_LAYOUT.md";
-export const CURSOR_SKILLS_PATH = ".cursor/rules/soma/SKILLS.md";
-export const CURSOR_POLICY_PATH = ".cursor/rules/soma/POLICY.md";
-export const CURSOR_COMMUNICATION_PATH = ".cursor/rules/soma/COMMUNICATION.md";
-export const CURSOR_PRINCIPLES_PATH = ".cursor/rules/soma/PRINCIPLES.md";
-export const CURSOR_MCP_PATH = ".cursor/rules/soma/MCP.md";
 // Portable bundled skills land under the Soma-owned Cursor skills dir. It is
 // INSIDE the owned subtree `.cursor/rules/soma`, so the install-time
 // reconcileOwnedSubtrees prunes stale skills and `uninstall.remove` already
@@ -26,24 +32,6 @@ export const CURSOR_MCP_PATH = ".cursor/rules/soma/MCP.md";
 // skills dir is shared). The VSA skill (`.../skills/VSA`) is projected by its
 // own installer and excluded from reconcile.
 export const CURSOR_SKILLS_DIR_PREFIX = ".cursor/rules/soma/skills/";
-
-// Each fact lands in one rules file (soma#1243). CONTEXT.md carries the
-// assistant core, purpose included, so there is no PURPOSE.md or PROFILE.md, and
-// the human maintenance note lives in docs/substrate-adapters.md. A home
-// installed before #1243 loses those three files to the owned-subtree reconcile.
-export const CURSOR_HOME_FILE_PATHS = [
-  CURSOR_RULES_PATH,
-  CURSOR_CONTEXT_PATH,
-  CURSOR_MEMORY_LAYOUT_PATH,
-  CURSOR_SKILLS_PATH,
-  CURSOR_POLICY_PATH,
-  // Conditional: omitted when the home has no `profile/communication.md`.
-  // Declared for the planner / doctor / owned-subtree reconcile.
-  CURSOR_COMMUNICATION_PATH,
-  // Conditional: omitted when the home has no installed the-algorithm skill.
-  CURSOR_PRINCIPLES_PATH,
-  CURSOR_MCP_PATH,
-] as const;
 
 export function isCursorSkillProjectionPath(path: string): boolean {
   return path.startsWith(CURSOR_SKILLS_DIR_PREFIX);

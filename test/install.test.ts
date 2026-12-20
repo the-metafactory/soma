@@ -17,6 +17,7 @@ import {
 } from "../src/memory/index";
 import { somaMemoryPrivateRoots, somaProjectionPrivateRoots } from "../src/policy/projection-private-roots";
 import { allInstallSpecs, installSpecFor } from "../src/substrates/install-spec-registry";
+import { allInstallSpecsWithHooks, installSpecWithHooksFor } from "../src/substrates/install-hooks-registry";
 import { expectPlanCoversApplyModuloBundledSkills, expectReprojectPrunesStaleTelos } from "./fixtures";
 import { STUB_RUNTIME_SOURCE } from "./fixtures/stub-runtime";
 import { installSomaForAnthropicCowork, installSomaForClaudeCode, installSomaForCodex, installSomaForCursor, installSomaForPiDev, sharingStagedRuntime } from "./fixtures/shared-runtime";
@@ -437,14 +438,14 @@ test("install spec registry has adapter-owned facts for every install substrate"
   const substrates = ["codex", "pi-dev", "claude-code", "cursor", "grok", "dsh", "antigravity", "anthropic-cowork"] as const;
 
   expect(allInstallSpecs().map((spec) => spec.substrate).sort()).toEqual([...substrates].sort());
-  expect(allInstallSpecs().flatMap((spec) => spec.homeProjection.write ? [spec.substrate] : []).sort()).toEqual([
+  expect(allInstallSpecsWithHooks().flatMap((spec) => spec.homeProjection.write ? [spec.substrate] : []).sort()).toEqual([
     "claude-code",
     "cursor",
     "grok",
   ]);
 
   for (const substrate of substrates) {
-    const spec = installSpecFor(substrate);
+    const spec = installSpecWithHooksFor(substrate);
     expect(spec.substrate).toBe(substrate);
     expect(spec.defaultHome.length).toBeGreaterThan(0);
     expect(spec.homeFiles.length).toBeGreaterThan(0);
@@ -454,24 +455,24 @@ test("install spec registry has adapter-owned facts for every install substrate"
     expect(spec.uninstall.kind).toMatch(/implemented|reserved/);
   }
 
-  expect(installSpecFor("pi-dev").validator).toBeDefined();
+  expect(installSpecWithHooksFor("pi-dev").validator).toBeDefined();
   // U6 flipped grok to a real marker-guarded uninstall round-trip.
-  expect(installSpecFor("grok").uninstall.kind).toBe("implemented");
+  expect(installSpecWithHooksFor("grok").uninstall.kind).toBe("implemented");
   expect(installSpecFor("pi-dev").lifecycleProjection).toEqual({
     startupContextPath: "agent/soma/startup-context.md",
     somaRepoPathPath: "agent/soma/soma-repo.txt",
   });
   expect(installSpecFor("pi-dev").vsaSkillProjection.skillNameOverride).toBe("vsa");
-  expect(installSpecFor("claude-code").uninstall).toMatchObject({
+  expect(installSpecWithHooksFor("claude-code").uninstall).toMatchObject({
     kind: "implemented",
     remove: ["rules/soma", "skills/VSA"],
   });
-  expect(installSpecFor("claude-code").postProjection?.map((step) => step.name)).toEqual([
+  expect(installSpecWithHooksFor("claude-code").postProjection?.map((step) => step.name)).toEqual([
     "claude-code-soma-hooks",
     "claude-code-claude-md",
   ]);
-  expect(installSpecFor("cursor").uninstall.kind).toBe("implemented");
-  expect(installSpecFor("anthropic-cowork").uninstall.kind).toBe("implemented");
+  expect(installSpecWithHooksFor("cursor").uninstall.kind).toBe("implemented");
+  expect(installSpecWithHooksFor("anthropic-cowork").uninstall.kind).toBe("implemented");
 });
 
 test("projection private roots aggregate adapter specs", () => {
@@ -1967,7 +1968,7 @@ test("every registered substrate resolves through the generic installSoma/planSo
 
   for (const substrate of substrates) {
     await withTempHome(async (homeDir) => {
-      const spec = installSpecFor(substrate);
+      const spec = installSpecWithHooksFor(substrate);
       const plan = planSomaInstall(substrate, { homeDir });
       expect(plan.substrate).toBe(substrate);
       expect(plan.substrateHome).toBe(join(homeDir, spec.defaultHome));

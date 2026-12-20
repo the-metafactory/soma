@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { installSpecWithHooksFor } from "./install-hooks-registry";
 import { installSpecFor, isRegisteredInstallSubstrate } from "./install-spec-registry";
 import type { HomeProjectionBuildContext } from "./install-spec";
 import { writeProjection } from "./projection";
@@ -7,7 +8,7 @@ import { defaultSomaRepoPath } from "../core";
 import type { Projection, SomaHomeProjection, SomaHomeProjectionOptions, WrittenProjection } from "./types";
 import type { ProjectionSubstrate } from "../core/types";
 import type { ProjectionInput } from "../home/types";
-import { assertPublicSafeProjection, PUBLIC_SAFE_BUN, PUBLIC_SAFE_HOME, PUBLIC_SAFE_SOMA_HOME, PUBLIC_SAFE_SOMA_REPO, publicSafePrivateMarkers, scrubProjectionInputForPublicSafe } from "./public-safe";
+import { assertPublicSafeInstallTarget, assertPublicSafeProjection, PUBLIC_SAFE_BUN, PUBLIC_SAFE_HOME, PUBLIC_SAFE_SOMA_HOME, PUBLIC_SAFE_SOMA_REPO, publicSafePrivateMarkers, scrubProjectionInputForPublicSafe } from "./public-safe";
 import type { InstallSubstrate } from "../policy/types";
 
 export function resolveHomeProjectionPaths(
@@ -45,7 +46,7 @@ function buildHomeProjectionFor<S extends InstallSubstrate>(
 ): SomaHomeProjection {
   const paths = resolveHomeProjectionPaths(substrate, options);
   const homeDir = resolve(options.homeDir ?? homedir());
-  const spec = installSpecFor(substrate);
+  const spec = installSpecWithHooksFor(substrate);
   const publicSafe = options.publicSafe === true ? { somaHome: paths.somaHome, homeDir, officialSkills: options.officialSkills } : undefined;
   // Public-safe output must not name this machine's paths, so the adapter
   // builds against placeholders; the returned paths still say where to write.
@@ -81,8 +82,14 @@ async function installHomeProjectionFor<S extends InstallSubstrate>(
   input: ProjectionInput,
   options: SomaHomeProjectionOptions = {},
 ): Promise<WrittenProjection> {
+  // Every exported installer writes through here, so the guard installSoma
+  // applies also holds for a library caller: a scrubbed projection never
+  // replaces the home install.
+  if (options.publicSafe === true) {
+    assertPublicSafeInstallTarget(options.substrateHome, resolve(options.homeDir ?? homedir()), installSpecWithHooksFor(substrate));
+  }
   const projection = buildHomeProjectionFor(substrate, input, options);
-  return (await installSpecFor(substrate).homeProjection.write?.(projection, options)) ?? writeProjection(projection.bundle, projection.substrateHome);
+  return (await installSpecWithHooksFor(substrate).homeProjection.write?.(projection, options)) ?? writeProjection(projection.bundle, projection.substrateHome);
 }
 
 // Public compatibility interfaces. Native build/write facts live with the adapter install specs.

@@ -199,6 +199,7 @@ export const components: ComponentManifest<ComponentName> = {
       "src/substrates/projection-self-repair.ts",
       "src/substrates/home-projection.ts",
       "src/substrates/install-spec-registry.ts",
+      "src/substrates/install-hooks-registry.ts",
       "src/substrates/adapters/session-env.ts",
       "src/substrates/skill-content-slug.ts",
       "src/substrates/skill-content-normalizer.ts",
