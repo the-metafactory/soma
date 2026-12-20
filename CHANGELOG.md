@@ -42,8 +42,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   #1440, #1444)
 - `soma policy grant`, `soma policy revoke`, `soma policy permissions list`
   and `soma policy permissions check-behavior` manage the permissions table.
-  Grant and revoke refuse to run inside a substrate session, and the policy
-  guard denies a session's call to them, so only the principal mints grants.
+  Grant and revoke refuse to run when a substrate's session variables are
+  set, and the policy guard denies a session's direct call to them, so grants
+  are meant to come from the principal's own terminal. These checks are not a
+  sandbox; see Known issues (#1435).
   The Codex, Grok and Pi.dev hooks now enforce the permissions table as the
   Claude Code hook does. (#1439)
 - In a project with a `VSA.md`, a session's first file edit is denied until
