@@ -186,6 +186,9 @@ function runSomaRuntimePolicyInspect(config, surface, payload) {
   } else if (surface === "tool_call") {
     args.push("--tool-name", payload.toolName || "");
     args.push("--tool-input-env", "SOMA_RUNTIME_POLICY_TOOL_INPUT");
+    // The permissions table gate rides on this inspection, as it does in the Claude Code guard.
+    // A cwd the payload carries goes through as is, so the CLI denies a relative one.
+    args.push("--permissions-cwd", typeof payload.cwd === "string" ? payload.cwd : process.cwd());
     const input = payload.input && typeof payload.input === "object" && !Array.isArray(payload.input) ? payload.input : { raw: String(payload.input || "") };
     env.SOMA_RUNTIME_POLICY_TOOL_INPUT = JSON.stringify(input);
   }
@@ -318,6 +321,7 @@ function handlePreToolUse(config, input) {
   const runtimeResult = runSomaRuntimePolicyInspect(config, "tool_call", {
     toolName: input.tool_name || input.toolName,
     input: input.tool_input || input.toolInput || {},
+    cwd: input.cwd,
   });
   const runtimeOutput = runtimeResult.stdout || runtimeResult.stderr || "";
   if (runtimeResult.status !== 0) {

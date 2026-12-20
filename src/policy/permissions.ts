@@ -10,7 +10,7 @@
  * is denied, "ask" needs a grant, "deny" is never granted.
  */
 import { readFileSync, statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { invocationCwd } from "../core/index";
@@ -23,6 +23,21 @@ export const PERMISSIONS_TABLE_RELATIVE_PATH = "policy/permissions.json";
 /** Every action the table can govern. Actions with no catalog entry are prose-only: the table records them, the guard cannot match them. */
 export const PERMISSION_ACTIONS = ["push", "push-trunk", "merge", "deploy", "delete", "send", "spend", "env-edit", "principal-content", "irreversible"] as const;
 export type PermissionAction = (typeof PERMISSION_ACTIONS)[number];
+
+/**
+ * Environment variables a substrate exports to the shells its in-substrate
+ * assistant runs: Claude Code's CLAUDECODE and CLAUDE_CODE_SESSION_ID, Codex's
+ * CODEX_THREAD_ID, Grok's GROK_SESSION_ID, pi's PI_SESSION_ID and the kernel's
+ * neutral SOMA_SESSION_ID (see src/substrates/adapters/<substrate>/session-env.ts).
+ * Any one set to a non-empty value marks the process as running inside a session.
+ */
+export const ASSISTANT_SESSION_MARKERS = ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "GROK_SESSION_ID", "PI_SESSION_ID", "SOMA_SESSION_ID"] as const;
+export type AssistantSessionMarker = (typeof ASSISTANT_SESSION_MARKERS)[number];
+
+/** The first session marker set in `env`, or undefined when the process runs outside every known substrate session. */
+export function assistantSessionMarker(env: Readonly<Record<string, string | undefined>>): AssistantSessionMarker | undefined {
+  return ASSISTANT_SESSION_MARKERS.find((name) => (env[name] ?? "") !== "");
+}
 
 /** The runtime-policy decisions without the advisory `alert`: a table entry either lets the action run, needs a grant, or refuses it. */
 export type PermissionDecision = Exclude<RuntimePolicyDecision, "alert">;
@@ -176,6 +191,157 @@ export async function loadPermissionsTable(somaHome: string): Promise<Permission
   }
   const parsed = parsePermissionsTable(raw);
   return typeof parsed === "string" ? { status: "invalid", path, error: parsed } : { status: "ok", path, table: parsed };
+}
+
+// ── Grants: the principal's terminal verbs ─────────────────────────────────
+
+const TTL_UNIT_MS = { m: 60_000, h: 3_600_000 } as const;
+
+/** Parse a `--ttl` of `<n>m` or `<n>h` into milliseconds. */
+export function parseGrantTtl(text: string): number {
+  const match = /^(\d+)([mh])$/u.exec(text.trim());
+  const amount = match === null ? 0 : Number(match[1]);
+  if (match === null || amount <= 0) throw new Error(`--ttl takes a positive number of minutes or hours, as in 30m or 2h (got "${text}").`);
+  return amount * TTL_UNIT_MS[match[2] as keyof typeof TTL_UNIT_MS];
+}
+
+interface EditableTable {
+  path: string;
+  raw: Record<string, unknown>;
+  table: PermissionsTable;
+}
+
+/** Read the table for a grant or revoke. Absent or invalid refuses: the verbs never create a table or write over a broken one. */
+async function readTableForEdit(somaHome: string): Promise<EditableTable> {
+  const path = permissionsTablePath(somaHome);
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch (error) {
+    if (isEnoent(error)) throw new Error(`No permissions table at ${path}. Write it by hand first (docs/permissions-table.md); a grant only lifts an action the table marks ask.`, { cause: error });
+    throw error;
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`The permissions table at ${path} is not JSON (${errorText(error)}); fix it by hand first.`, { cause: error });
+  }
+  const parsed = parsePermissionsTable(raw);
+  if (typeof parsed === "string" || !isRecord(raw)) throw new Error(`The permissions table at ${path} is invalid (${typeof parsed === "string" ? parsed : "not an object"}); fix it by hand first.`);
+  return { path, raw, table: parsed };
+}
+
+/** Write the table through a temporary file and a rename, keeping the file's mode, so a reader never sees half a table. */
+async function writeTableAtomically(path: string, raw: Record<string, unknown>): Promise<void> {
+  const mode = (await stat(path)).mode & 0o777;
+  const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    await writeFile(temp, JSON.stringify(raw, null, 2) + "\n", { encoding: "utf8", mode, flag: "wx" });
+    await chmod(temp, mode);
+    await rename(temp, path);
+  } catch (error) {
+    await rm(temp, { force: true });
+    throw error;
+  }
+}
+
+function grantRefusal(action: PermissionAction, decision: PermissionDecision | undefined): string {
+  if (decision === "allow") return `"${action}" is allow in the table, so a grant changes nothing.`;
+  if (decision === "deny") return `"${action}" is deny in the table, and deny is never granted. Change it to ask by hand first.`;
+  return `"${action}" is not in the table, so it is denied whatever the grants say. Add it as ask by hand first.`;
+}
+
+export interface PermissionGrantRequest {
+  action: PermissionAction;
+  /** An absolute directory; the grant covers tool calls in it or below it. Absent: every directory. */
+  cwd?: string;
+  ttlMs?: number;
+  note?: string;
+  now?: Date;
+}
+
+/** Append a grant to the table. Refuses unless the table is valid and marks the action ask. */
+export async function grantPermission(somaHome: string, request: PermissionGrantRequest): Promise<{ path: string; grant: PermissionGrant }> {
+  if (request.cwd !== undefined && !isAbsolute(request.cwd)) throw new Error(`A grant's cwd must be absolute (got "${request.cwd}").`);
+  return withTableEditLock(somaHome, () => appendGrant(somaHome, request));
+}
+
+const TABLE_EDIT_LOCK_TIMEOUT_MS = 10_000;
+
+/** Grant and revoke read, change and replace the whole table, so each holds this lock from the read to the rename: no edit is lost to a stale snapshot. */
+async function withTableEditLock<T>(somaHome: string, edit: () => Promise<T>): Promise<T> {
+  // Refuse an absent or broken table before taking the lock, whose directory sits beside the table; `edit` reads it again under the lock.
+  await readTableForEdit(somaHome);
+  const lockPath = `${permissionsTablePath(somaHome)}.lock`;
+  const started = Date.now();
+  // A plain mkdir lock: the shared lock module would pull ~190 lines into every closure that reads the table.
+  for (;;) {
+    try {
+      await mkdir(lockPath);
+      break;
+    } catch (error) {
+      if ((error as { code?: unknown }).code !== "EEXIST") throw error;
+      if (Date.now() - started >= TABLE_EDIT_LOCK_TIMEOUT_MS) {
+        throw new Error(`Another grant or revoke holds ${lockPath}. If none is running, remove that directory and retry.`, { cause: error });
+      }
+      await new Promise((settle) => setTimeout(settle, 20));
+    }
+  }
+  try {
+    return await edit();
+  } finally {
+    await rmdir(lockPath);
+  }
+}
+
+async function appendGrant(somaHome: string, request: PermissionGrantRequest): Promise<{ path: string; grant: PermissionGrant }> {
+  const { path, raw, table } = await readTableForEdit(somaHome);
+  const decision = table.actions[request.action];
+  if (decision !== "ask") throw new Error(grantRefusal(request.action, decision));
+  const now = request.now ?? new Date();
+  const grant: PermissionGrant = {
+    action: request.action,
+    ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
+    ...(request.ttlMs === undefined ? {} : { until: new Date(now.getTime() + request.ttlMs).toISOString() }),
+    ...(request.note === undefined ? {} : { note: request.note }),
+  };
+  const grants: unknown[] = Array.isArray(raw.grants) ? raw.grants : [];
+  await writeTableAtomically(path, { ...raw, grants: [...grants, grant] });
+  return { path, grant };
+}
+
+export interface PermissionRevokeRequest {
+  /** Absent: every action, which only `expired` allows. */
+  action?: PermissionAction;
+  /** Only grants whose cwd is this directory. */
+  cwd?: string;
+  /** Only grants whose `until` has passed. */
+  expired?: boolean;
+  homeDir?: string;
+  now?: Date;
+}
+
+/** Remove the grants that match every given filter. Writes nothing when none matches. */
+export async function revokePermissionGrants(somaHome: string, request: PermissionRevokeRequest): Promise<{ path: string; removed: PermissionGrant[]; kept: number }> {
+  if (request.action === undefined && request.expired !== true) throw new Error("Name an action to revoke, or pass --expired to remove every expired grant.");
+  return withTableEditLock(somaHome, () => removeGrants(somaHome, request));
+}
+
+async function removeGrants(somaHome: string, request: PermissionRevokeRequest): Promise<{ path: string; removed: PermissionGrant[]; kept: number }> {
+  const { path, raw, table } = await readTableForEdit(somaHome);
+  const now = (request.now ?? new Date()).getTime();
+  const wantedCwd = request.cwd === undefined ? undefined : resolve(expandHome(request.cwd, request.homeDir));
+  const matches = (grant: PermissionGrant): boolean =>
+    (request.action === undefined || grant.action === request.action) &&
+    (wantedCwd === undefined || (grant.cwd !== undefined && resolve(expandHome(grant.cwd, request.homeDir)) === wantedCwd)) &&
+    (request.expired !== true || (grant.until !== undefined && Date.parse(grant.until) < now));
+  const rawGrants: unknown[] = Array.isArray(raw.grants) ? raw.grants : [];
+  const removed = table.grants.filter(matches);
+  if (removed.length === 0) return { path, removed, kept: table.grants.length };
+  const kept = rawGrants.filter((_grant, index) => !matches(table.grants[index]));
+  await writeTableAtomically(path, { ...raw, grants: kept });
+  return { path, removed, kept: kept.length };
 }
 
 // ── Catalog: the commands Soma counts as each action ──────────────────────
@@ -483,6 +649,116 @@ function touchesTable(target: ShellWriteTarget, tablePath: string, cwd: string, 
   return target.removes && isWithin(tablePath, path);
 }
 
+const TABLE_WRITE_VERBS = new Set(["grant", "revoke"]);
+const SOMA_ENTRYPOINT = /(?:^|\/)cli\.[cm]?[jt]s$/u;
+/** Commands that run a string argument as shell code. */
+const SHELL_STRING_RUNNERS = ["bash", "sh", "zsh", "dash", "ksh", "fish", "eval"] as const;
+const SHELL_STRING_RUNNER_SET: ReadonlySet<string> = new Set(SHELL_STRING_RUNNERS);
+const NESTED_SHELL_DEPTH = 4;
+
+/** A token without the grouping the tokenizer leaves on it: `(soma`, `$(soma`, `x=$(soma`, a backtick, `{`, a closing `)`. */
+function bareWord(token: string): string {
+  return token.replace(/^.*(?:[(`]|(?:^|[^$])\{)/u, "").replace(/[)`};]+$/u, "");
+}
+
+/** The index of the next token after `start` that is not an option or an option's value. */
+function skipOptions(tokens: string[], start: number): number {
+  let index = start;
+  while (index < tokens.length && tokens[index].startsWith("-")) {
+    const takesValue = tokens[index].startsWith("--") && !tokens[index].includes("=");
+    index += takesValue && index + 1 < tokens.length && !tokens[index + 1].startsWith("-") && bareWord(tokens[index + 1]) !== "policy" ? 2 : 1;
+  }
+  return index;
+}
+
+/** A word whose value the guard cannot know: it expands a variable, `"$@"` or `$*`. */
+function isDynamicWord(word: string): boolean {
+  return word.includes("$");
+}
+
+function isSomaWord(word: string): boolean {
+  return shellCommandName(word) === "soma" || SOMA_ENTRYPOINT.test(word);
+}
+
+/**
+ * From `tokens[index]`: `soma … policy … grant|revoke`; a soma call whose
+ * subcommand or verb expands a variable or `"$@"` (`f() { soma "$@"; }`); or
+ * `policy grant|revoke` after a variable (`$s policy grant`) or, when the
+ * command is `indirect`, after any word (`f policy grant send`).
+ */
+function runsTableWriteVerb(tokens: string[], index: number, indirect: boolean): boolean {
+  const word = bareWord(tokens[index]);
+  if (word === "policy") {
+    const standIn = indirect || isDynamicWord(bareWord(tokens[index - 1] ?? ""));
+    return standIn && TABLE_WRITE_VERBS.has(bareWord(tokens[skipOptions(tokens, index + 1)] ?? ""));
+  }
+  if (!isSomaWord(word)) return false;
+  const policy = wordsThroughOptions(tokens, index + 1);
+  if (expandsUnknownWord(policy)) return true;
+  const policyAt = policy.indexOf("policy");
+  if (policyAt === -1) return false;
+  const verb = wordsThroughOptions(tokens, index + 2 + policyAt);
+  return expandsUnknownWord(verb) || verb.some((word) => TABLE_WRITE_VERBS.has(word));
+}
+
+const POSITIONAL_PARAMETER = /^\$(?:[@*\d]|\{[@*\d])/u;
+
+/**
+ * The subcommand or verb slot may hold a word the guard cannot know: a
+ * function's `"$@"`, `$*` or `$1` anywhere in the run, or any variable in the
+ * slot itself. A variable as an option's value (`--soma-home "$H"`) is not one.
+ */
+function expandsUnknownWord(run: string[]): boolean {
+  return run.some((word) => POSITIONAL_PARAMETER.test(word)) || isDynamicWord(run[run.length - 1] ?? "");
+}
+
+/**
+ * The words from `start` through the first one `skipOptions` lands on. A word
+ * after an option is in the list either way, since the guard cannot tell a
+ * flag (`--json grant`) from an option and its value (`--soma-home /x`).
+ */
+function wordsThroughOptions(tokens: string[], start: number): string[] {
+  return tokens.slice(start, skipOptions(tokens, start) + 1).map(bareWord);
+}
+
+const FUNCTION_DEFINITION = /^[A-Za-z_][\w-]*\(\)/u;
+
+/**
+ * Whether the command may run a word other than its own command words: it runs
+ * text as shell code (`bash -c`, `eval`, `… | sh`), passes words to `xargs`, or
+ * defines a shell function or alias.
+ */
+function commandIsIndirect(tokens: string[]): boolean {
+  return tokens.some((token, index) => {
+    const name = shellCommandName(bareWord(token));
+    return SHELL_STRING_RUNNER_SET.has(name) || name === "xargs" || name === "alias" || (token === "function" && index + 1 < tokens.length) || FUNCTION_DEFINITION.test(token);
+  });
+}
+
+/**
+ * The segment runs `soma policy grant` or `soma policy revoke`: directly,
+ * through `rtk` or a package runner, as `bun run soma`, `arc run soma` or
+ * `bun src/cli.ts`, with options before either word, in `( )`, `$( )` or
+ * backticks, through a shell function or variable as `runsTableWriteVerb`
+ * describes, or as text a shell runs (`bash -c '…'`, `eval '…'`, `printf '…' |
+ * sh`, `… | xargs soma`) when the command is `indirect`. A quoted string in a
+ * command that is not (a commit message) is one token, so it is not read as
+ * the verb. A verb reached through an alias or function defined outside the
+ * command, a script file or a word assembled from parts is not seen;
+ * docs/permissions-table.md lists these.
+ */
+function invokesTableWriteVerb(tokens: string[], indirect: boolean, depth = 0): boolean {
+  if (tokens.some((_token, index) => runsTableWriteVerb(tokens, index, indirect))) return true;
+  if (indirect && tokens.some((token) => shellCommandName(bareWord(token)) === "xargs") && tokens.some((token) => isSomaWord(bareWord(token)))) return true;
+  if (depth >= NESTED_SHELL_DEPTH) return false;
+  return tokens.some(
+    (token, index) =>
+      /\s/u.test(token) &&
+      (indirect || tokens[index - 1] === "-c") &&
+      shellSegments(tokenizeCommand(token, { newlineAsSeparator: true })).some((segment) => invokesTableWriteVerb(segment.tokens, indirect, depth + 1)),
+  );
+}
+
 interface CwdState {
   /** Resolves relative paths as well as the guard can. */
   pathCwd: string;
@@ -535,7 +811,9 @@ export function classifyPermissionActions(options: PermissionGateOptions, table?
   let segmentIndex = -1;
   // Set once a segment other than a directory change has run before the current one: it may have moved HEAD.
   let ranCommand = false;
-  for (const segment of shellSegments(tokenizeCommand(stripDataHeredocBodies(command), { newlineAsSeparator: true, keepRedirects: true }))) {
+  const commandTokens = tokenizeCommand(stripDataHeredocBodies(command), { newlineAsSeparator: true, keepRedirects: true });
+  const indirect = commandIsIndirect(commandTokens);
+  for (const segment of shellSegments(commandTokens)) {
     segmentIndex += 1;
     const tokens = stripRedirectTokens(segment.tokens);
     const text = segment.tokens.join(" ");
@@ -562,6 +840,7 @@ export function classifyPermissionActions(options: PermissionGateOptions, table?
     }
     if (isRawMerge(verb, args)) matches.push({ action: "merge", detail: text, rawMerge: true, ...at(grantCwd) });
     for (const [action, rule] of CATALOG) if (rule(verb, args)) matches.push({ action, detail: text, ...at(grantCwd) });
+    if (invokesTableWriteVerb(tokens, indirect)) matches.push({ action: "permissions-table-edit", detail: text, ...at(grantCwd) });
     for (const target of shellWriteTargets(segment.tokens)) {
       if (touchesTable(target, tablePath, pathCwd, options.homeDir)) matches.push({ action: "permissions-table-edit", detail: text, ...at(grantCwd) });
       if (ENV_FILE.test(target.path)) matches.push({ action: "env-edit", detail: text, ...at(grantCwd) });
@@ -582,7 +861,7 @@ function grantCovers(grant: PermissionGrant, match: PermissionMatch, homeDir: st
 }
 
 const TABLE_EDIT_REASON =
-  `Soma permissions table: no session may write, move or remove ${PERMISSIONS_TABLE_RELATIVE_PATH}; the principal edits it by hand, so no session can grant itself.`;
+  `Soma permissions table: no session may write, move or remove ${PERMISSIONS_TABLE_RELATIVE_PATH} or run \`soma policy grant\` or \`soma policy revoke\`; the principal runs those from a terminal outside the session, so no session can grant itself.`;
 
 function rawMergeReason(detail: string): string {
   return `Soma permissions table: a raw merge is refused while a table is loaded, whatever its grants say (${detail}). Merge with \`soma ship merge <pr-number>\`, which checks the grant, the review on the head and CI before it merges.`;

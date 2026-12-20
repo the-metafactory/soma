@@ -8,21 +8,44 @@ replacement.
 
 ## Where it lives
 
-`<soma-home>/policy/permissions.json`, written by the principal by hand.
-`soma init` does not create it, and Soma ships no verb that writes it: a write
-verb would let a session grant itself. Whether or not the file exists, the
-policy guard denies a Write, Edit, MultiEdit or NotebookEdit of it, and a shell
-redirect, `tee`, `cp`, `install`, `ln`, `sed -i`, `perl -i` or `truncate`
-that targets it or the `policy/` directory. An `mv` or `rm` of the file or
-of any directory that holds it is denied too, since a missing table turns the
-gate off. Relative paths resolve against the call's directory after any `cd`
-earlier in the command.
+`<soma-home>/policy/permissions.json`. The principal writes the `actions`,
+`patterns` and `merge` keys by hand; `soma policy grant` and `soma policy
+revoke` add and remove `grants` from a terminal outside any session (see
+below). `soma init` does not create the file, and the grant verbs refuse to
+create it.
 
-This protection is a pattern check like the rest of the gate. A write through
-an interpreter (`python -c`, `node -e`), `dd of=`, a symlink that points at
-the file, or a path assembled from variables is not caught. Keep the file
-writable only by the principal's account if a session runs under another, and
-read `soma policy permissions` after a session that had shell access.
+Whether or not the file exists, the policy guard denies a session's tool call
+that runs `soma policy grant` or `soma policy revoke` (directly, through
+`rtk`, a package runner, `bun run soma`, `arc run soma` or `bun src/cli.ts`),
+so no session can grant itself. It also denies a Write, Edit, MultiEdit or
+NotebookEdit of the file, and a shell redirect, `tee`, `cp`, `install`, `ln`,
+`sed -i`, `perl -i` or `truncate` that targets it or the `policy/` directory.
+An `mv` or `rm` of the file or of any directory that holds it is denied too,
+since a missing table turns the gate off. Relative paths resolve against the
+call's directory after any `cd` earlier in the command.
+
+The verb check also catches options before either word (`soma --soma-home x
+policy grant`), the verb inside `( )`, `$( )` or backticks, text a shell runs
+(`bash -c '…'`, `eval '…'`, `printf '…' | sh`, a heredoc fed to `bash`,
+`… | xargs soma`), a shell function or alias defined in the same command
+(`f() { soma "$@"; }; f policy grant push`), and a variable standing in for
+`soma` or for its subcommand or verb.
+
+This protection is a pattern check like the rest of the gate, not a sandbox.
+It does not catch a write through an interpreter (`python -c`, `node -e`), a
+grant verb run from a script file or from an alias or function defined before
+the command, a command word assembled from parts (`so""ma`),
+`dd of=`, or a symlink that points at the file.
+
+The verbs check a second time when they run: `soma policy grant` and `soma
+policy revoke` exit 1, leaving the table unchanged, when the process carries a
+substrate's session variable (`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`,
+`CODEX_THREAD_ID`, `GROK_SESSION_ID`, `PI_SESSION_ID` or `SOMA_SESSION_ID`, any
+non-empty value). This catches the script file and the predefined alias the
+pattern check misses. It reads only the environment, so a command that clears
+those variables first still gets through (tracked in #1435). Keep the file writable only by
+the principal's account if a session runs under another, and read `soma policy
+permissions list` after a session that had shell access.
 
 ```json
 {
@@ -57,11 +80,56 @@ An unknown action name, a bad decision, an invalid regex or an unparseable
 `until` makes the whole table invalid, so a typo cannot read as an absent
 entry.
 
+## Grants from the principal's terminal
+
+```sh
+soma policy grant push --cwd ~/work/acme/app --ttl 2h --note "feature branches"
+soma policy revoke push --cwd ~/work/acme/app
+soma policy revoke --expired
+soma policy permissions list
+```
+
+- `soma policy grant <action> [--cwd <dir>] [--ttl <n>m|<n>h] [--note <text>]`
+  appends a grant. `--cwd` resolves against the current directory; without it
+  the grant covers every directory. `--ttl` sets `until` to now plus the
+  duration; without it the grant does not expire. The verb refuses when the
+  table is absent or invalid, and when the action is not `ask` in the table:
+  `allow` needs no grant, `deny` is never granted, and an action missing from
+  the table is denied whatever the grants say.
+- `soma policy revoke [<action>] [--cwd <dir>] [--expired]` removes every grant
+  that matches all the given filters. `--cwd` matches a grant naming that
+  directory exactly. `--expired` keeps only grants whose `until` has passed,
+  and is the one form that needs no action. A revoke that names an action and
+  matches nothing exits 1 and leaves the file alone, with or without
+  `--expired`.
+- Grant and revoke each hold the directory lock `policy/permissions.json.lock`
+  from the read to the write, so two edits at once both land. A verb killed
+  while it holds the lock leaves the directory behind; the next one waits ten
+  seconds, then names it so the principal can remove it.
+
+Both verbs write through a temporary file and a rename, keep the file's mode,
+and leave the other keys as they were.
+
 ## How the guard decides
 
 The gate runs inside `soma policy guard` (`src/policy/permissions.ts`), after
 runtime inspection and before the write-target check. Its stage is
 `permissions`.
+
+Every substrate with a tool-call guard runs the same gate:
+
+| Substrate | Path to the gate |
+| --- | --- |
+| Claude Code | the PreToolUse hook runs `soma policy guard` |
+| Codex, Grok | the PreToolUse hook runs `soma policy inspect --surface tool_call --permissions-cwd <dir>`, which folds the gate into the runtime inspection it already runs, so no extra process starts |
+| Pi.dev | the projected `soma-path-guard.ts` extension calls `evaluatePermissionGate` after the runtime inspection |
+
+`test/policy/permissions-hook-parity.test.ts` drives an outbound send the table
+omits, an in-session `soma policy grant` and an ordinary command through all
+four and expects the same decisions. It also checks that a `push` grant
+allows a push inside its directory and not outside it on all four, that the
+Codex and Grok hooks pass a relative `cwd` through so it is denied, and that
+Pi.dev's path guard denial wins over a held `ask`.
 
 | Table state | Result |
 | --- | --- |
@@ -70,7 +138,7 @@ runtime inspection and before the write-target check. Its stage is
 | loaded | A raw `gh pr merge` or `glab mr merge` is denied whatever the table says about `merge`, with a reason that names `soma ship merge`. Each other matched action takes its decision; `ask` needs a covering grant. A grant's `cwd` is checked against the directory the command runs in: the call's directory, moved by an earlier `cd` or by `git -C`. |
 
 A permissions `ask` is held until the later stages run, so a write-target or
-inbound denial still wins. Claude Code has no portable "ask" in this hook, so an
+inbound denial still wins. No substrate has a portable "ask" in its hook, so an
 `ask` reaches the session as a denial whose reason names the action and where a
 grant goes.
 
@@ -188,10 +256,12 @@ Commits made on the default branch without a push are not gated.
 
 ## Coverage of behavior.md
 
-`soma policy permissions` prints the table and maps each item of every
+`soma policy permissions check-behavior` maps each item of every
 `Permission…` section in `policy/behavior.md` to an action. It exits 1 when the
 table is absent or invalid, when behavior.md is missing or lists no permission
 boundary, or when an item maps to no action or to an action that is not `ask`
-or `deny` in the table. A new ask-before phrase the mapping
+or `deny` in the table. `soma policy permissions list` prints the table alone
+and exits 1 only when it is invalid; bare `soma policy permissions` prints both
+and exits as `check-behavior` does. A new ask-before phrase the mapping
 does not know fails the check until the mapping in `permissionBoundaryCoverage`
 learns it.
