@@ -25,13 +25,9 @@ import { isAbsolute, resolve } from "node:path";
 import { SomaCliError } from "./errors";
 import { readFile } from "node:fs/promises";
 import type { InboundContentScanOptions, RuntimePolicyConfigChange, RuntimePolicyInspectOptions, RuntimePolicyPermissionRequest, RuntimePolicySurface, SomaPolicyBatchTarget, SomaPolicyCheckOptions, SomaPolicyCheckResult } from "../policy/types";
-import {
-  describeDeclaredCommand,
-  loadProbeRegistry,
-  type ProbeRegistry,
-  probeRegistryKey,
-  resolveGraphRepo,
-} from "../graph/index";
+// Type-only: the policy-guard worker loads this file on every tool call, and
+// only `policy probes` needs the work-graph code, so it imports it on use (#1448).
+import type { DeclaredCommand, ProbeRegistry } from "../graph/index";
 import { readOption } from "./parse-utils";
 import { parseSubstrate } from "./substrate";
 
@@ -441,13 +437,14 @@ export async function runPolicyCli(parsed: ParsedPolicyArgs, env: Readonly<Recor
   if (parsed.action === "permissions") return runPolicyPermissions(parsed);
 
   if (parsed.action === "probes") {
+    const { describeDeclaredCommand, loadProbeRegistry, probeRegistryKey, resolveGraphRepo } = await import("../graph/index");
     const repo = probeRegistryKey(await resolveGraphRepo(parsed.options.repo));
     const registry = await loadProbeRegistry({
       repo,
       ...(parsed.options.homeDir === undefined ? {} : { homeDir: parsed.options.homeDir }),
       ...(parsed.options.somaHome === undefined ? {} : { somaHome: parsed.options.somaHome }),
     });
-    return parsed.json ? `${JSON.stringify(registry, null, 2)}\n` : formatProbeRegistry(registry);
+    return parsed.json ? `${JSON.stringify(registry, null, 2)}\n` : formatProbeRegistry(registry, describeDeclaredCommand);
   }
 
   if (parsed.action === "guard") {
@@ -642,7 +639,7 @@ function formatPermissionsReport(loaded: PermissionsTableLoad, behaviorPath: str
  * fail-closed: the adopter edits the document. A `soma policy probes --allow`
  * would hand the agent a verb for widening the list that constrains it.
  */
-function formatProbeRegistry(registry: ProbeRegistry): string {
+function formatProbeRegistry(registry: ProbeRegistry, describeDeclaredCommand: (entry: DeclaredCommand) => string): string {
   const header = [
     "Soma probe registry (DD-16 Amendment A)",
     `repo: ${registry.repo}`,

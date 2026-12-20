@@ -411,6 +411,32 @@ describe("component boundaries on the repository", () => {
   });
 
 
+  test("the policy-guard worker loads no work-graph code at start-up (#1448)", async () => {
+    const report = checkBoundaries({ root: repoRoot });
+    const srcFiles = new Set(report.files);
+    const loads = new Map<string, string[]>();
+    for (const file of report.files.filter((name) => name.endsWith(".ts"))) {
+      const emitted = new Bun.Transpiler({ loader: "ts" }).transformSync(await Bun.file(join(repoRoot, file)).text());
+      loads.set(file, collectSpecifiers(file, emitted)
+        .filter((entry) => entry.kind !== "dynamic-import" && entry.specifier.startsWith("."))
+        .map((entry) => {
+          const target = join(dirname(file), entry.specifier);
+          return [target, `${target}.ts`, `${target}/index.ts`].find((candidate) => srcFiles.has(candidate)) ?? target;
+        }));
+    }
+    const reachable = new Set<string>();
+    const pending = ["src/cli/policy-worker.ts"];
+    while (pending.length > 0) {
+      const file = pending.pop()!;
+      if (reachable.has(file)) continue;
+      reachable.add(file);
+      pending.push(...(loads.get(file) ?? []));
+    }
+    expect(reachable.has("src/cli/policy.ts")).toBe(true);
+    expect(reachable.has("src/policy/tool-policy-guard.ts")).toBe(true);
+    expect([...reachable].filter((file) => file.startsWith("src/graph/"))).toEqual([]);
+  });
+
   test.each([
     "src/algorithm/algorithm.ts",
     "src/substrates/adapters/antigravity/session-digest.ts",
