@@ -430,8 +430,9 @@ subscribe to the same lifecycle surface as bus-visible work state.
 An explicit `soma lifecycle --soma-home <scratch>` keeps substrate projections
 and self-repair under `<scratch>/.substrate-home` when `--home-dir` is omitted.
 Relative paths resolve against the invocation's working directory. An explicit
-`--home-dir <dir>` selects the substrate destination instead. An invocation
-without `--soma-home` retains normal live-home behavior.
+`--home-dir <dir>` selects the substrate destination instead. A non-empty
+`SOMA_HOME` without the flag counts as the same explicit home. An invocation
+with neither retains normal live-home behavior.
 
 Installed lifecycle hooks bind both homes explicitly, including custom Soma
 homes. Re-running `soma reproject <substrate>` regenerates older hooks with that

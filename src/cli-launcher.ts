@@ -1,6 +1,6 @@
 /** Arc's small bootstrap entrypoint. Graph operations execute from the frozen CLI. */
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { defaultSomaHome } from "./core/soma-home";
 import { inspectRuntimeArtifact, locateRuntimeArtifact } from "./substrates/runtime-artifact";
 
 const args = process.argv.slice(2);
@@ -8,7 +8,7 @@ const maintenance = new Set(["init", "install", "reproject", "upgrade", "runtime
 const sourceEntry = join(import.meta.dir, "cli.ts");
 const homeFlag = args.indexOf("--soma-home");
 const projectEdit = args[0] === "goal" && args[1] === "project-edit";
-const somaHome = resolve(!projectEdit && homeFlag >= 0 && args[homeFlag + 1] ? args[homeFlag + 1] : process.env.SOMA_HOME ?? join(homedir(), ".soma"));
+const somaHome = defaultSomaHome({ somaHome: !projectEdit && homeFlag >= 0 && args[homeFlag + 1] ? args[homeFlag + 1] : undefined });
 let entry = sourceEntry;
 if (maintenance.has(args[0] ?? "")) entry = sourceEntry;
 else {

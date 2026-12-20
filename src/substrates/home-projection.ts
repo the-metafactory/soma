@@ -4,7 +4,7 @@ import { installSpecWithHooksFor } from "./install-hooks-registry";
 import { installSpecFor, isRegisteredInstallSubstrate } from "./install-spec-registry";
 import type { HomeProjectionBuildContext } from "./install-spec";
 import { writeProjection } from "./projection";
-import { defaultSomaRepoPath } from "../core";
+import { defaultSomaHome, defaultSomaRepoPath } from "../core";
 import type { Projection, SomaHomeProjection, SomaHomeProjectionOptions, WrittenProjection } from "./types";
 import type { ProjectionSubstrate } from "../core/types";
 import type { ProjectionInput } from "../home/types";
@@ -24,7 +24,7 @@ export function resolveHomeProjectionPaths(
 
   return {
     substrate,
-    somaHome: resolve(options.somaHome ?? join(homeDir, ".soma")),
+    somaHome: defaultSomaHome({ homeDir, somaHome: options.somaHome }),
     substrateHome: resolve(options.substrateHome ?? join(homeDir, spec.defaultHome)),
   };
 }

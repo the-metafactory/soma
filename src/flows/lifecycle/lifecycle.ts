@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { listAlgorithmRunSummaries, listIndexedAlgorithmRunSummaries, readAlgorithmRunById, writeAlgorithmRun } from "../../algorithm/algorithm-store";
-import { isEnoent } from "../../core/index";
+import { defaultSomaHome, isEnoent, somaHomeFromEnv } from "../../core/index";
 import { appendAlgorithmProvenance } from "../../algorithm/algorithm-provenance";
 import { buildLearningReadback } from "./learning-readback";
 import { appendSomaMemoryEvent } from "../../events/index";
@@ -31,8 +31,7 @@ import type { VerificationStateArtifact } from "../../vsa/index";
 const execFileAsync = promisify(execFile);
 
 export function resolveSomaHome(options: SomaLifecycleOptions = {}): string {
-  const home = resolve(options.homeDir ?? homedir());
-  return resolve(options.somaHome ?? join(home, ".soma"));
+  return defaultSomaHome(options);
 }
 
 /** Where a scratch soma home's substrate writes land when no home dir is pinned. */
@@ -45,8 +44,10 @@ export const SCRATCH_SUBSTRATE_HOME_DIRNAME = ".substrate-home";
  */
 export function resolveLifecycleHomeDir(options: SomaLifecycleOptions = {}): string | undefined {
   if (options.homeDir !== undefined) return options.homeDir;
-  if (options.somaHome === undefined) return undefined;
-  return join(resolve(options.somaHome), SCRATCH_SUBSTRATE_HOME_DIRNAME);
+  // SOMA_HOME names a home as explicitly as the flag, so it isolates substrate writes the same way.
+  const somaHome = options.somaHome ?? somaHomeFromEnv();
+  if (somaHome === undefined) return undefined;
+  return join(resolve(somaHome), SCRATCH_SUBSTRATE_HOME_DIRNAME);
 }
 
 function substrate(options: SomaLifecycleOptions): SubstrateId {

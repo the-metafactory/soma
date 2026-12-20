@@ -13,7 +13,7 @@ import { communicationContractFile, workingMethodFile, projectableSkills, render
 import { SELF_HEALING_DOCTRINE_ADVISORY } from "../../../policy/self-healing-doctrine";
 import { withProvenance } from "../shared/provenance";
 import { activeVsaBundleFile } from "../../../vsa/index";
-import { defaultSomaRepoPath, SOMA_VERSION } from "../../../core/index";
+import { defaultSomaRepoPath, SOMA_VERSION, somaHomeFromEnv } from "../../../core/index";
 import { regexClassifierVersion } from "../../../router/index";
 import { behaviorPolicyAdvisory } from "../../../policy/behavior-policy";
 
@@ -591,7 +591,8 @@ function renderHomeSkill(input: ProjectionInput, somaHome: string): string {
 }
 
 function resolvePiDevSomaHome(): string {
-  if (process.env.SOMA_HOME) return process.env.SOMA_HOME;
+  const fromEnv = somaHomeFromEnv();
+  if (fromEnv !== undefined) return fromEnv;
   if (!process.env.HOME) {
     throw new Error("HOME must be set to build a pi.dev Soma context without SOMA_HOME.");
   }

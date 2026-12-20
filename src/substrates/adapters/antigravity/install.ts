@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
-import { isFsUtilsEnoent as isEnoent } from "../../../core/index";
+import { basename, join } from "node:path";
+import { defaultSomaHome, isFsUtilsEnoent as isEnoent } from "../../../core/index";
 import { skillsLoaderUnder, type SubstrateInstallSpec } from "../../install-spec";
 import type { ProjectionInput } from "../../../home/types";
 import type { Projection } from "../../types";
@@ -78,7 +77,7 @@ export const antigravityInstallSpec: SubstrateInstallSpec<"antigravity"> = {
     remove: ["plugins/soma", "skills/VSA"],
     shouldRemove: (target) => shouldRemoveAntigravityTarget(target),
     postRemove: async ({ homeDir, somaHome, substrateHome }) => {
-      const resolvedSomaHome = somaHome ?? resolve(homeDir ?? homedir(), ".soma");
+      const resolvedSomaHome = defaultSomaHome({ homeDir, somaHome });
       return removeProjectedSkillLinks({
         loaderDir: skillsLoaderUnder()(substrateHome),
         somaHome: resolvedSomaHome,

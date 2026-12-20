@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { readBundledSkill, type BundledSkillFile } from "./bundled-skill-source";
-import { defaultSomaRepoPath, isEnoent } from "../core";
+import { defaultSomaHome, defaultSomaRepoPath, isEnoent } from "../core";
 import { SKILL_MD, rewriteSkillNameFrontmatter } from "./skill-frontmatter";
 import { rewriteSubstrateProjectionContent } from "./substrate-projection-rewrites";
 import type { VsaSkillInstallOptions, VsaSkillInstallResult, SomaSkillBaseline, SomaSkillBaselines } from "./types";
@@ -35,7 +34,7 @@ function baselineKey(destinationDir: string, defaultDir: string): string {
 }
 
 function resolveSomaHome(options: Pick<VsaSkillInstallOptions, "homeDir" | "somaHome"> = {}): string {
-  return resolve(options.somaHome ?? join(options.homeDir ?? homedir(), ".soma"));
+  return defaultSomaHome(options);
 }
 
 function resolveSomaRepoPath(options: Pick<VsaSkillInstallOptions, "somaRepoPath"> = {}): string {

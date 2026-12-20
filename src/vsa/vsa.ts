@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
+import { defaultSomaHome } from "../core/index";
 import {
   SECTION_NAME_MAP,
   appendVsaChangelog as appendVsaChangelogAccessor,
@@ -62,7 +62,7 @@ export interface SetActiveVsaResult {
 }
 
 export function resolveSomaHome(options: VsaLibraryOptions = {}): string {
-  return resolve(options.somaHome ?? join(options.homeDir ?? homedir(), ".soma"));
+  return defaultSomaHome(options);
 }
 
 export function vsaDir(somaHome: string): string {

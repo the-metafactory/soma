@@ -1,5 +1,4 @@
-import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { defaultSomaHome } from "../core/index";
 import { inspectRuntimeArtifact, isRuntimeArtifactTarget, rollbackRuntimeArtifact, RUNTIME_ARTIFACT_TARGETS, type RuntimeArtifactTarget } from "../substrates/index";
 
 export interface ParsedRuntimeArgs { command: "runtime"; action: "status" | "rollback"; target: RuntimeArtifactTarget; somaHome?: string; }
@@ -27,7 +26,7 @@ export function parseRuntimeArgs(args: string[]): ParsedRuntimeArgs {
   return { command: "runtime", action, target, somaHome };
 }
 export async function runRuntimeCli(args: ParsedRuntimeArgs): Promise<string> {
-  const somaHome = resolve(args.somaHome ?? `${homedir()}/.soma`);
+  const somaHome = defaultSomaHome({ somaHome: args.somaHome });
   if (args.action === "rollback") {
     const state = await rollbackRuntimeArtifact(somaHome, args.target);
     return `soma runtime — activated retained ${args.target} artifact ${state.active}`;

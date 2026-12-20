@@ -3,11 +3,26 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { evaluatePathGuard, SOMA_DEFAULT_PROTECTED_PATHS, SOMA_HOME_ALLOWED_MODIFY_SUBPATHS } from "./policy-path-guard";
 import { hasSomaPolicyPrivateMarker } from "./policy-marker";
-import { invocationCwd, isInsidePath } from "../core/index";
+import { defaultSomaHome, invocationCwd, isInsidePath, somaHomeFromEnv } from "../core/index";
 import type { SomaPolicyBatchCheckOptions, SomaPolicyBatchCheckResult, SomaPolicyBatchTarget, SomaPolicyCheckOptions, SomaPolicyCheckResult, SomaPolicyFinding, SomaProtectedPath } from "./types";
 
 function resolveSomaHome(options: Pick<SomaPolicyCheckOptions, "homeDir" | "somaHome"> = {}): string {
-  return resolve(options.somaHome ?? join(options.homeDir ?? homedir(), ".soma"));
+  return defaultSomaHome(options);
+}
+
+/**
+ * The `<homeDir>/.soma` that `SOMA_HOME` moved the home away from. It stays a
+ * private root, with the same modify subpaths and content markers as the home
+ * in use, so setting an environment variable never unguards the default home.
+ */
+function shadowedSomaHome(somaHome: string, homeDir?: string): string | undefined {
+  if (somaHomeFromEnv() === undefined) return undefined;
+  const fallback = defaultSomaHome({ homeDir }, {});
+  return fallback === resolve(somaHome) ? undefined : fallback;
+}
+
+function isSomaHomeRoot(root: string, somaHome: string, homeDir?: string): boolean {
+  return root === resolve(somaHome) || root === shadowedSomaHome(somaHome, homeDir);
 }
 
 export function normalizeSomaPolicyPath(path: string, baseDir = invocationCwd(), homeDir?: string): string {
@@ -15,8 +30,9 @@ export function normalizeSomaPolicyPath(path: string, baseDir = invocationCwd(),
   return resolve(isAbsolute(expanded) ? expanded : join(baseDir, expanded));
 }
 
-function somaPolicyPrivateRoots(somaHome: string, privateRoots: string[] = []): string[] {
-  return [somaHome, ...privateRoots].map((path) => resolve(path));
+function somaPolicyPrivateRoots(somaHome: string, privateRoots: string[] = [], homeDir?: string): string[] {
+  const shadowed = shadowedSomaHome(somaHome, homeDir);
+  return Array.from(new Set([somaHome, ...(shadowed === undefined ? [] : [shadowed]), ...privateRoots].map((path) => resolve(path))));
 }
 
 const SOMA_POLICY_PRIVATE_CONTENT_SUBPATHS = [
@@ -84,10 +100,9 @@ function markerFor(path: string, homeDir?: string): string {
 }
 
 export function somaPolicyPrivateMarkers(somaHome: string, homeDir?: string, privateRoots: string[] = []): string[] {
-  const roots = somaPolicyPrivateRoots(somaHome, privateRoots);
-  const resolvedSomaHome = resolve(somaHome);
+  const roots = somaPolicyPrivateRoots(somaHome, privateRoots, homeDir);
   const rootMarkers = roots.flatMap((root) => {
-    if (root !== resolvedSomaHome) {
+    if (!isSomaHomeRoot(root, somaHome, homeDir)) {
       return [root, markerFor(root, homeDir)];
     }
     return SOMA_POLICY_PRIVATE_CONTENT_SUBPATHS.flatMap((subpath) => {
@@ -116,7 +131,7 @@ function unresolvedPolicyScope(options: SomaPolicyCheckOptions): Omit<SomaPolicy
   const cwd = options.cwd ?? invocationCwd();
   const destinationPath = normalizeSomaPolicyPath(options.destinationPath, cwd, options.homeDir);
   const sourcePath = options.sourcePath ? normalizeSomaPolicyPath(options.sourcePath, cwd, options.homeDir) : undefined;
-  const roots = somaPolicyPrivateRoots(somaHome, options.privateRoots);
+  const roots = somaPolicyPrivateRoots(somaHome, options.privateRoots, options.homeDir);
 
   return {
     destinationPath,
@@ -178,7 +193,7 @@ function evaluateResolvedSomaPathGuard(options: SomaPolicyCheckOptions & { actio
   const rootProtectedPaths: SomaProtectedPath[] = roots.map((root) => ({
     path: root,
     description: `Soma private root: ${markerFor(root, options.homeDir)}`,
-    ...(root === somaHome ? { allowedSubpaths: [...SOMA_HOME_ALLOWED_MODIFY_SUBPATHS] } : {}),
+    ...(isSomaHomeRoot(root, somaHome, options.homeDir) ? { allowedSubpaths: [...SOMA_HOME_ALLOWED_MODIFY_SUBPATHS] } : {}),
   }));
   const normalizeProtectedPaths = (protectedPaths: readonly SomaProtectedPath[]): SomaProtectedPath[] =>
     protectedPaths.map((protectedPath) => ({
@@ -237,7 +252,7 @@ export async function evaluateSomaPolicyWithFilesystem(options: SomaPolicyCheckO
 
 export async function evaluateSomaPolicyBatch(options: SomaPolicyBatchCheckOptions): Promise<SomaPolicyBatchCheckResult> {
   const somaHome = resolveSomaHome(options);
-  const rootScopes = await Promise.all(somaPolicyPrivateRoots(somaHome, options.privateRoots).map((root) => realScopePath(root)));
+  const rootScopes = await Promise.all(somaPolicyPrivateRoots(somaHome, options.privateRoots, options.homeDir).map((root) => realScopePath(root)));
   const results = await Promise.all(
     options.targets.map((target) => evaluateSomaPolicyWithFilesystem(policyOptionsForTarget(options, target), rootScopes)),
   );

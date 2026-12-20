@@ -2,6 +2,7 @@ import { resolveLifecycleHomeDir, runSomaLifecycleAlgorithmObserved, runSomaLife
 // The public entry registers SessionEnd transcript handlers and projection self-repair.
 import { resolveInstalledLifecycleHomeDir, type SomaLifecycleOptions } from "../substrates/index";
 import type { SomaLifecycleResult } from "../flows/lifecycle/types";
+import { somaHomeFromEnv } from "../core/index";
 import { readOption } from "./parse-utils";
 import { parseSubstrate } from "./substrate";
 
@@ -13,7 +14,7 @@ export interface ParsedLifecycleArgs {
 
 const LIFECYCLE_USAGE =
   "Usage: soma lifecycle <session-start|algorithm-updated|algorithm-observed|session-end> [--home-dir <dir>] [--soma-home <dir>] [--substrate <id>] [--session-id <id>] [--cwd <dir>] [--git-branch <branch>] [--work-registry-lock-timeout-ms <ms>]\n" +
-  "  --home-dir resolves substrate homes (~/.claude, ~/.codex, ...). With an explicit --soma-home and no --home-dir, substrate writes land under <soma-home>/.substrate-home unless the live substrate installation is bound to that same Soma source. Legacy lookup only covers default substrate locations under the OS home. Relocated legacy installs require --home-dir or reprojection. Installed hooks pass --home-dir; pass it explicitly to select another destination.";
+  "  --home-dir resolves substrate homes (~/.claude, ~/.codex, ...). With an explicit --soma-home (or a non-empty SOMA_HOME) and no --home-dir, substrate writes land under <soma-home>/.substrate-home unless the live substrate installation is bound to that same Soma source. Legacy lookup only covers default substrate locations under the OS home. Relocated legacy installs require --home-dir or reprojection. Installed hooks pass --home-dir; pass it explicitly to select another destination.";
 
 export const LIFECYCLE_COMMAND_HELP: { usage: string; subcommands: Record<ParsedLifecycleArgs["event"], string> } = {
   usage: LIFECYCLE_USAGE,
@@ -96,6 +97,9 @@ export function parseLifecycleArgs(args: string[]): ParsedLifecycleArgs {
 }
 
 export async function runLifecycleCli(parsed: ParsedLifecycleArgs): Promise<string> {
+  // SOMA_HOME counts as an explicit home here, so it gets the same isolated substrate destination as the flag.
+  const envSomaHome = parsed.options.somaHome === undefined ? somaHomeFromEnv() : undefined;
+  if (envSomaHome !== undefined) parsed = { ...parsed, options: { ...parsed.options, somaHome: envSomaHome } };
   const homeDir = await resolveInstalledLifecycleHomeDir(parsed.options);
   const isolatedHome = homeDir === undefined && parsed.options.somaHome !== undefined
     ? resolveLifecycleHomeDir(parsed.options)

@@ -1,5 +1,6 @@
-export { createPaths, defaultSomaHome } from "./paths";
-export type { SomaPathsOptions } from "./paths";
+export { createPaths } from "./paths";
+export { defaultSomaHome, somaHomeFromEnv } from "./soma-home";
+export type { SomaHomeOptions as SomaPathsOptions } from "./soma-home";
 export { isEnoent } from "./fs-errors";
 export { comparePaths, toPosixRelative, walkFiles, walkFilesAsync } from "./fs-walk";
 export { defaultSomaRepoPath } from "./repo-path";

@@ -1,16 +1,7 @@
-import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
+import { isAbsolute, relative, resolve as resolvePath, sep } from "node:path";
+import { defaultSomaHome, type SomaHomeOptions as SomaPathsOptions } from "./soma-home";
 import { SOMA_MEMORY_PROMOTION_STORE_DIRS } from "./types";
 import type { SomaMemoryPromotionStore, SomaPaths } from "./types";
-
-export interface SomaPathsOptions {
-  homeDir?: string;
-  somaHome?: string;
-}
-
-export function defaultSomaHome(options: SomaPathsOptions = {}): string {
-  return resolvePath(options.somaHome ?? join(options.homeDir ?? homedir(), ".soma"));
-}
 
 function assertInsideRoot(root: string, target: string): void {
   const rel = relative(root, target);

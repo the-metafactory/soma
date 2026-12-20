@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { defaultSomaHome } from "./core/soma-home";
 import { GOAL_STATUSES, type GoalRecord } from "./goal-records";
 
 export const GOAL_ID_PATTERN = /^G\d+$/;
@@ -13,7 +13,7 @@ export interface ServesOptions {
 }
 
 /** A synchronous status probe keeps the VSA parser's existing synchronous API. */
-export function readGoalStatus(id: string, somaHome = process.env.SOMA_HOME ?? join(homedir(), ".soma")): GoalRecord["status"] | undefined {
+export function readGoalStatus(id: string, somaHome = defaultSomaHome()):GoalRecord["status"] | undefined {
   if (!GOAL_ID_PATTERN.test(id)) return undefined;
   const content = readFileSync(join(somaHome, "profile", "goals", `${id}.md`), "utf8");
   const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content)?.[1];

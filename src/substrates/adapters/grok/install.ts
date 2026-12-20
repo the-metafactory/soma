@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
-import { isEnoent } from "../../../core/index";
+import { basename, dirname, join } from "node:path";
+import { defaultSomaHome, isEnoent } from "../../../core/index";
 import { skillsLoaderUnder, type SubstrateInstallSpec } from "../../install-spec";
 import { removeProjectedSkillLinks } from "../../projected-skill-links";
 import { GROK_AGENT_MARKER, GROK_PERSONA_MARKER, GROK_ROLE_MARKER } from "./projection-constants";
@@ -200,7 +199,7 @@ export const grokInstallSpec: SubstrateInstallSpec<"grok"> = {
     ],
     shouldRemove: (target) => shouldRemoveGrokTarget(target),
     postRemove: async ({ homeDir, somaHome, substrateHome }) => {
-      const resolvedSomaHome = somaHome ?? resolve(homeDir ?? homedir(), ".soma");
+      const resolvedSomaHome = defaultSomaHome({ homeDir, somaHome });
       const removed: string[] = [
         // Portable skills round-trip through the install manifest (the
         // static removals above cannot name their dynamic paths).

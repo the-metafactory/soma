@@ -7,6 +7,15 @@ directory is the portable source of truth for your assistant. Substrate homes
 are yours to edit directly, while `projections/` holds generated caches that
 re-projection rewrites.
 
+Every `soma` command resolves the home the same way: the `--soma-home <dir>`
+flag wins, then the `SOMA_HOME` environment variable, then `~/.soma` (or
+`<dir>/.soma` under `--home-dir <dir>`). An empty `SOMA_HOME` counts as unset,
+and a relative value resolves against the working directory, as the flag does.
+`soma lifecycle` treats `SOMA_HOME` like the flag, so substrate writes stay
+under `<SOMA_HOME>/.substrate-home` unless `--home-dir` is given. When
+`SOMA_HOME` moves the home elsewhere, `soma policy check` keeps guarding
+`~/.soma` as a private root next to the home in use.
+
 ## Layout
 
 ```text

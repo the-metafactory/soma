@@ -4,7 +4,7 @@ import { basename, join, resolve } from "node:path";
 import type { AlgorithmPhase, SubstrateId } from "../core/types";
 import type { AlgorithmCapabilityContract, AlgorithmCapabilityDefinition, AlgorithmCapabilitySelection, AlgorithmCapabilitySelectionStatus, AlgorithmCapabilityInvocation, AlgorithmCapabilityKind, AlgorithmRun, SomaSkillManifest } from "./types";
 import { ALGORITHM_CAPABILITY_KINDS } from "./types";
-import { isEnoent } from "../core/index";
+import { defaultSomaHome, isEnoent } from "../core/index";
 import { getRunPhase } from "./algorithm-lifecycle";
 import { appendAlgorithmProvenance } from "./algorithm-provenance";
 
@@ -117,8 +117,8 @@ function cloneCapabilityDefinition(definition: AlgorithmCapabilityDefinition): A
 }
 
 function resolveSomaHome(options: SomaHomeAlgorithmCapabilityOptions = {}): string {
-  const home = resolve(options.homeDir ?? homedir());
-  return options.somaHome ? resolve(home, options.somaHome) : join(home, ".soma");
+  if (options.somaHome) return resolve(options.homeDir ?? homedir(), options.somaHome);
+  return defaultSomaHome({ homeDir: options.homeDir });
 }
 
 function normalizeCapabilityKey(value: string): string {

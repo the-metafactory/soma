@@ -5,7 +5,7 @@ import { assertPublicSafeInstallTarget, installSubstrateHomeProjection, type Cla
 import { type InstallSubstrate } from "../../policy/types";
 import { buildSomaStartupContext, runSomaLifecycleAlgorithmUpdated } from "../lifecycle/lifecycle";
 import { SOMA_MEMORY_CATEGORIES } from "../../memory/memory-readmes";
-import { defaultSomaRepoPath } from "../../core/index";
+import { defaultSomaRepoPath, somaHomeFromEnv } from "../../core/index";
 import { bootstrapSomaHome } from "./home-bootstrap";
 import { loadSomaHome } from "../../home/index";
 import { createPaths } from "../../core/index";
@@ -42,7 +42,8 @@ const SOMA_BOOTSTRAP_DIRECTORIES = [
 function resolveInstallHomes(substrate: InstallSubstrate, options: SomaInstallOptions): { somaHome: string; substrateHome: string } {
   const homeDir = options.homeDir;
   const defaultHome = defaultSubstrateHome(substrate);
-  const somaHome = options.somaHome ?? `${homeDir ?? "~"}/.soma`;
+  // The plan shows `~` for the default home; SOMA_HOME is shown as the resolved path the install will use.
+  const somaHome = options.somaHome ?? somaHomeFromEnv() ?? `${homeDir ?? "~"}/.soma`;
   const defaultRoot = defaultHome === "." ? (homeDir ?? "~") : `${homeDir ?? "~"}/${defaultHome}`;
   const substrateHome = options.substrateHome ?? defaultRoot;
 

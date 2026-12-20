@@ -6,7 +6,7 @@ import { isSkillStub, renderSkillStub } from "./adapters/shared/skill-stub";
 import { stripProvenance } from "./adapters/shared/provenance";
 import { buildSubstrateHomeProjection } from "./home-projection";
 import type { InstallSubstrate } from "../policy/types";
-import { pathExists } from "../core";
+import { defaultSomaHome, pathExists } from "../core";
 import { installSpecFor } from "./install-spec-registry";
 import { writeProjection } from "./projection";
 import { extractSkillFrontmatter, SKILL_MD } from "./skill-frontmatter";
@@ -124,8 +124,8 @@ export interface SkillProjectionPlan {
 class SkillProjectionError extends Error {}
 
 function resolveSomaHome(options: { homeDir?: string; somaHome?: string }): string {
-  if (options.somaHome) return resolve(options.somaHome);
-  return resolve(options.homeDir ?? homedir(), ".soma");
+  // An empty somaHome counts as unset here, as it always has.
+  return defaultSomaHome({ homeDir: options.homeDir, somaHome: options.somaHome === "" ? undefined : options.somaHome });
 }
 
 function registrySkillsDir(somaHome: string): string {

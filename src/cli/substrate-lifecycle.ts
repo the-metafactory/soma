@@ -17,7 +17,7 @@ import {
   type SomaInstallResult,
 } from "../substrates/index";
 import { detectProjectedSubstrates, installSoma, planSomaInstall, uninstallSoma, type UninstallClaudeCodeOptions, type UninstallClaudeCodeResult } from "../flows/onboarding/index";
-import { invocationCwd } from "../core/index";
+import { defaultSomaHome, invocationCwd } from "../core/index";
 import { loadSomaHome } from "../home/index";
 import { SHIPPED_SUBSTRATES, type ShippedSubstrate } from "../policy/types";
 import type { SomaInstallPlan } from "../flows/onboarding/types";
@@ -685,8 +685,7 @@ function projectionFilesFor(
 }
 
 function defaultSomaHomePath(homeDir?: string): string {
-  const base = homeDir ?? process.env.HOME ?? invocationCwd();
-  return resolveJoin(base, ".soma");
+  return defaultSomaHome({ homeDir });
 }
 
 function resolveAbsolute(path: string): string {
