@@ -972,4 +972,109 @@ describe("checkBoundaries on fixture trees", () => {
     // A PR that adds a few hundred lines to a 4,594-line closure stays under 5,000.
     expect(4594 + 300).toBeLessThanOrEqual(closureCeiling(4594));
   });
+
+  describe("a component with start-up entries is measured as start-up cost", () => {
+    const startupManifest: ComponentManifest = {
+      core: { files: ["src/core/**"], mayImport: [], publicEntries: ["src/core/index"] },
+      cli: { files: ["src/cli", "src/cli/**"], mayImport: ["core"], startupEntries: ["src/cli"] },
+    };
+    /** `head` padded with filler lines to `count` lines. */
+    const lines = (count: number, head: string): string => {
+      const headLines = head.split("\n");
+      const filler = Array.from({ length: count - headLines.length }, (_, i) => `export const filler${i} = ${i};`);
+      return [...headLines, ...filler].join("\n") + "\n";
+    };
+
+    async function writeTree(root: string, files: Record<string, string>): Promise<void> {
+      for (const [path, text] of Object.entries(files)) {
+        await mkdir(dirname(join(root, path)), { recursive: true });
+        await writeFile(join(root, path), text);
+      }
+    }
+
+    test("a module reached only by a dynamic or type-only import does not count", async () => {
+      await withTempHome(async (root) => {
+        await writeTree(root, {
+          "src/cli.ts": lines(3, 'import type { Note } from "./core/index";\nexport const run = async () => (await import("./cli/command")).run();'),
+          "src/cli/command.ts": lines(10, 'import { big } from "../core/index";\nexport const run = () => big;'),
+          "src/core/index.ts": lines(40, "export const big = 1;\nexport type Note = string;"),
+          "src/core/internal.ts": lines(5, "export const internal = 1;"),
+        });
+        const report = checkBoundaries({ root, manifest: startupManifest });
+        expect(report.closures.cli).toBe(3);
+        expect(report.edges).toContainEqual({ from: "src/cli.ts", to: "src/cli/command.ts", kind: "dynamic-import" });
+
+        // The import rules still see a dynamic import.
+        await writeTree(root, {
+          "src/cli/command.ts": lines(10, 'export const run = async () => (await import("../core/internal")).internal;'),
+        });
+        const internal = checkBoundaries({ root, manifest: startupManifest });
+        expect(internal.newViolations.map((violation) => [violation.key, violation.rule])).toEqual([
+          ["src/cli/command.ts -> src/core/internal.ts", "public-entry"],
+        ]);
+        expect(internal.closures.cli).toBe(3);
+      }, "soma-boundaries-startup-");
+    });
+
+    test("a static import counts, and so does a sibling's only once the entry loads it", async () => {
+      await withTempHome(async (root) => {
+        await writeTree(root, {
+          "src/cli.ts": lines(3, 'import type { Note } from "./core/index";\nimport { big } from "./core/index";'),
+          "src/cli/command.ts": lines(10, 'import { other } from "../core/other";\nexport const run = () => other;'),
+          "src/core/index.ts": lines(40, "export const big = 1;\nexport type Note = string;"),
+          "src/core/other.ts": lines(7, "export const other = 1;"),
+        });
+        const report = checkBoundaries({ root, manifest: { ...startupManifest, core: { files: ["src/core/**"], mayImport: [] } } });
+        expect(report.closures.cli).toBe(3 + 40);
+
+        await writeTree(root, { "src/cli.ts": lines(3, 'import { run } from "./cli/command";\nimport { big } from "./core/index";') });
+        const eager = checkBoundaries({ root, manifest: { ...startupManifest, core: { files: ["src/core/**"], mayImport: [] } } });
+        expect(eager.closures.cli).toBe(3 + 40 + 10 + 7);
+      }, "soma-boundaries-startup-");
+    });
+
+    test("a start-up entry that names no file of its component fails", async () => {
+      await withTempHome(async (root) => {
+        await writeTree(root, { "src/cli.ts": lines(1, "export const run = 1;"), "src/core/index.ts": lines(1, "export const big = 1;") });
+        const report = checkBoundaries({
+          root,
+          manifest: { ...startupManifest, cli: { ...startupManifest.cli, startupEntries: ["src/cli", "src/cli/gone"] } },
+        });
+        expect(report.errors).toContain("start-up entry src/cli/gone of cli is not a file of cli");
+
+        const empty = checkBoundaries({ root, manifest: { ...startupManifest, cli: { ...startupManifest.cli, startupEntries: [] } } });
+        expect(empty.errors).toContain("start-up entries of cli are empty; omit the field or name at least one file");
+      }, "soma-boundaries-startup-");
+    });
+
+    test("each start-up entry has its own closure, so loading what another entry loads still shows", async () => {
+      await withTempHome(async (root) => {
+        const manifest: ComponentManifest = {
+          core: { files: ["src/core/**"], mayImport: [] },
+          cli: { files: ["src/cli", "src/cli/**"], mayImport: ["core"], startupEntries: ["src/cli", "src/cli/worker"] },
+        };
+        await writeTree(root, {
+          "src/cli.ts": lines(3, "export const run = 1;"),
+          "src/cli/worker.ts": lines(4, 'import { heavy } from "../core/heavy";'),
+          "src/core/heavy.ts": lines(50, "export const heavy = 1;"),
+        });
+        checkBoundaries({ root, manifest, updateBaseline: true });
+        expect(await Bun.file(join(root, BASELINE_PATH)).json()).toEqual({
+          core: closureCeiling(50),
+          "cli:src/cli": closureCeiling(3),
+          "cli:src/cli/worker": closureCeiling(54),
+          cli: closureCeiling(57),
+        });
+
+        // Exact caps, so a 50-line import crosses one under the 500-line minimum ceiling.
+        await Bun.write(join(root, BASELINE_PATH), JSON.stringify({ core: 50, "cli:src/cli": 3, "cli:src/cli/worker": 54, cli: 57 }));
+        expect(checkBoundaries({ root, manifest }).ok).toBe(true);
+        await writeTree(root, { "src/cli.ts": lines(3, 'import { heavy } from "./core/heavy";') });
+        const report = checkBoundaries({ root, manifest });
+        expect(report.closures.cli).toBe(57);
+        expect(report.closureGrowth).toEqual([{ component: "cli:src/cli", baseline: 3, actual: 53 }]);
+        expect(report.ok).toBe(false);
+      }, "soma-boundaries-startup-");
+    });
+  });
 });

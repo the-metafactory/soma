@@ -15,7 +15,7 @@
  *   only from files of its own component (node #816).
  *
  * Static imports, `export … from`, literal dynamic `import("…")` and
- * type-only imports all count as edges.
+ * type-only imports all count as edges for every rule above.
  *
  * Known violations live in `scripts/boundaries/violations.json` and may only
  * shrink: additions compared with the Git base fail, an unlisted violation
@@ -23,6 +23,12 @@
  * On first landing, exceptions are computed from the base tree instead.
  * `scripts/boundaries/closure-baseline.json` caps each
  * component's import-closure size (lines of every reachable `src` file).
+ * A component's closure starts from all its files and follows every edge, so
+ * it measures what the component can reach. A component that declares
+ * `startupEntries` (the CLI) is measured as start-up cost instead: from those
+ * files, over the edges that load code when a file loads, so a dynamic
+ * `import()` or a type-only import adds nothing until it runs (#1446). Each
+ * start-up entry also has its own ceiling, keyed `<component>:<entry>`.
  * The cap is a ceiling with headroom (`closureCeiling`), not the exact size:
  * an exact cap made every PR that added a line rewrite the file, so parallel
  * PRs always conflicted on it (2026-10-14: soma #878-#882). Organic growth
@@ -265,32 +271,75 @@ function readBaseViolations(root: string, revision: string, manifest: ComponentM
   }
 }
 
+/** Edge kinds that load their target when the importing file loads. */
+const LOAD_EDGE_KINDS: ReadonlySet<EdgeKind> = new Set<EdgeKind>(["import", "re-export"]);
+
+function addTarget(adjacency: Map<string, Set<string>>, from: string, to: string): void {
+  let targets = adjacency.get(from);
+  if (!targets) adjacency.set(from, (targets = new Set()));
+  targets.add(to);
+}
+
 interface ClosureGraph {
+  manifest: ComponentManifest;
   files: readonly string[];
   owner: ReadonlyMap<string, string>;
   adjacency: ReadonlyMap<string, ReadonlySet<string>>;
+  loadAdjacency: ReadonlyMap<string, ReadonlySet<string>>;
   lineCount: ReadonlyMap<string, number>;
 }
 
-function calculateClosures(names: readonly string[], graph: ClosureGraph): Record<string, number> {
-  const closures: Record<string, number> = {};
-  for (const name of names) {
-    const visited = new Set<string>();
-    const queue = graph.files.filter((file) => graph.owner.get(file) === name);
-    for (const file of queue) visited.add(file);
-    while (queue.length > 0) {
-      const next = queue.pop();
-      if (next === undefined) break;
-      for (const target of graph.adjacency.get(next) ?? []) {
-        if (!visited.has(target)) {
-          visited.add(target);
-          queue.push(target);
-        }
+/** The baseline key of one start-up entry's own closure, next to its component's combined one. */
+export function startupEntryKey(component: string, entry: string): string {
+  return `${component}:${entry}`;
+}
+
+/** Lines of every file reachable from `seeds` over `adjacency`. */
+function closureLines(seeds: readonly string[], adjacency: ReadonlyMap<string, ReadonlySet<string>>, lineCount: ReadonlyMap<string, number>): number {
+  const queue = [...seeds];
+  const visited = new Set<string>(queue);
+  while (queue.length > 0) {
+    const next = queue.pop();
+    if (next === undefined) break;
+    for (const target of adjacency.get(next) ?? []) {
+      if (!visited.has(target)) {
+        visited.add(target);
+        queue.push(target);
       }
     }
-    let lines = 0;
-    for (const file of visited) lines += graph.lineCount.get(file) ?? 0;
-    closures[name] = lines;
+  }
+  let lines = 0;
+  for (const file of visited) lines += lineCount.get(file) ?? 0;
+  return lines;
+}
+
+/**
+ * One closure per component, keyed by its name. A component with start-up
+ * entries also gets one per entry (`startupEntryKey`): the combined closure
+ * counts a file once, so an eager import into one entry of a file another
+ * entry already loads would not move it.
+ */
+function calculateClosures(names: readonly string[], graph: ClosureGraph, errors: string[]): Record<string, number> {
+  const closures: Record<string, number> = {};
+  for (const name of names) {
+    const own = graph.files.filter((file) => graph.owner.get(file) === name);
+    const startupEntries = graph.manifest[name].startupEntries;
+    if (startupEntries === undefined) {
+      closures[name] = closureLines(own, graph.adjacency, graph.lineCount);
+      continue;
+    }
+    if (startupEntries.length === 0) errors.push(`start-up entries of ${name} are empty; omit the field or name at least one file`);
+    const seeds: string[] = [];
+    for (const entry of startupEntries) {
+      const file = own.find((candidate) => entry === candidate || entry === stemOf(candidate));
+      if (file === undefined) {
+        errors.push(`start-up entry ${entry} of ${name} is not a file of ${name}`);
+        continue;
+      }
+      seeds.push(file);
+      closures[startupEntryKey(name, entry)] = closureLines([file], graph.loadAdjacency, graph.lineCount);
+    }
+    closures[name] = closureLines(seeds, graph.loadAdjacency, graph.lineCount);
   }
   return closures;
 }
@@ -387,6 +436,8 @@ export function checkBoundaries(options: CheckOptions): BoundaryReport {
   const edges: Edge[] = [];
   const reExports: Edge[] = [];
   const adjacency = new Map<string, Set<string>>();
+  // Only the edges that load the target when the importing file loads.
+  const loadAdjacency = new Map<string, Set<string>>();
   const lineCount = new Map<string, number>();
   for (const file of [...srcList, ...testList]) {
     const text = readFileSync(join(root, file), "utf8");
@@ -401,14 +452,13 @@ export function checkBoundaries(options: CheckOptions): BoundaryReport {
     const seen = new Set<string>();
     for (const { specifier, kind } of collectSpecifiers(file, text)) {
       const to = resolveSpecifier(file, specifier, srcFiles);
-      if (to === undefined || to === file || seen.has(to)) continue;
+      if (to === undefined || to === file) continue;
+      // Before the dedup below: a file can name one target type-only first and as a value later.
+      if (srcFiles.has(file) && LOAD_EDGE_KINDS.has(kind)) addTarget(loadAdjacency, file, to);
+      if (seen.has(to)) continue;
       seen.add(to);
       edges.push({ from: file, to, kind });
-      if (srcFiles.has(file)) {
-        let targets = adjacency.get(file);
-        if (!targets) adjacency.set(file, (targets = new Set()));
-        targets.add(to);
-      }
+      if (srcFiles.has(file)) addTarget(adjacency, file, to);
     }
   }
 
@@ -500,18 +550,17 @@ export function checkBoundaries(options: CheckOptions): BoundaryReport {
   }
 
   // Closure baseline.
-  const closures = calculateClosures(names, { files: srcList, owner, adjacency, lineCount });
+  const closures = calculateClosures(names, { manifest, files: srcList, owner, adjacency, loadAdjacency, lineCount }, errors);
   const closureGrowth: ClosureDelta[] = [];
   const closureShrink: ClosureDelta[] = [];
   let baselineUpdated = false;
   if (options.updateBaseline) {
-    writeJson(join(root, BASELINE_PATH), Object.fromEntries(names.map((name) => [name, closureCeiling(closures[name])])));
+    writeJson(join(root, BASELINE_PATH), Object.fromEntries(Object.entries(closures).map(([name, lines]) => [name, closureCeiling(lines)])));
     baselineUpdated = true;
     notes.push(`wrote ${BASELINE_PATH}`);
   } else {
     const baseline = readBaseline(root, errors);
-    for (const name of names) {
-      const actual = closures[name];
+    for (const [name, actual] of Object.entries(closures)) {
       const limit = baseline[name];
       if (limit === undefined || actual > limit) {
         closureGrowth.push({ component: name, baseline: limit, actual });
@@ -529,7 +578,7 @@ export function checkBoundaries(options: CheckOptions): BoundaryReport {
       }
     }
     for (const name of Object.keys(baseline)) {
-      if (!(name in manifest)) errors.push(`stale entry in ${BASELINE_PATH}: ${name} is not a component`);
+      if (!(name in closures)) errors.push(`stale entry in ${BASELINE_PATH}: ${name} is not a component or start-up entry`);
     }
   }
 

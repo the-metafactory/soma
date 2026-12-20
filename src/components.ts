@@ -25,6 +25,12 @@ export interface ComponentSpec<Name extends string = string> {
   publicEntries?: readonly string[];
   /** Nested sub-boundaries: a file in one unit may not import a file of another unit. */
   units?: Readonly<Record<string, ComponentUnit>>;
+  /**
+   * Stems a process starts from. When set, the closure ceiling measures
+   * start-up cost: it starts from these files and follows only edges that load
+   * code when a file loads, not a dynamic `import()` or a type-only import.
+   */
+  startupEntries?: readonly string[];
 }
 
 export type ComponentManifest<Name extends string = string> = Readonly<Record<Name, ComponentSpec<Name>>>;
@@ -293,5 +299,8 @@ export const components: ComponentManifest<ComponentName> = {
   cli: {
     files: ["src/cli", "src/cli-launcher", "src/cli/**"],
     mayImport: componentNames.filter((name) => name !== "cli"),
+    // `soma` and arc's launcher, plus the workers the policy-guard and
+    // mode-classifier hooks start by path on every tool call and prompt (#604).
+    startupEntries: ["src/cli", "src/cli-launcher", "src/cli/policy-worker", "src/cli/mode-classifier-worker"],
   },
 };
