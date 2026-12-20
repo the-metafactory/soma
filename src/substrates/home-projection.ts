@@ -86,7 +86,7 @@ async function installHomeProjectionFor<S extends InstallSubstrate>(
   // applies also holds for a library caller: a scrubbed projection never
   // replaces the home install.
   if (options.publicSafe === true) {
-    assertPublicSafeInstallTarget(options.substrateHome, join(resolve(options.homeDir ?? homedir()), installSpecFor(substrate).defaultHome));
+    assertPublicSafeInstallTarget(options.substrateHome, resolve(options.homeDir ?? homedir()), installSpecFor(substrate));
   }
   const projection = buildHomeProjectionFor(substrate, input, options);
   return (await installSpecWithHooksFor(substrate).homeProjection.write?.(projection, options)) ?? writeProjection(projection.bundle, projection.substrateHome);

@@ -273,6 +273,28 @@ describe("soma install --workspace --public-safe", () => {
     });
   });
 
+  test("cursor, whose home install is the home directory, accepts a workspace under home and refuses home and its managed subtree", async () => {
+    await withTempHome(async (homeDir) => {
+      const refused = "publicSafe requires a workspace substrateHome";
+      const workspace = join(homeDir, "work", "project");
+      await mkdir(workspace, { recursive: true });
+      const output = await runSomaCli(
+        ["install", "cursor", "--apply", "--workspace", "--public-safe", "--home-dir", homeDir, "--substrate-home", workspace],
+        STUB_RUNTIME,
+      );
+      expect(output).toContain("Soma install applied");
+      expect(await readdir(workspace)).toContain(".cursorrules");
+      const { context: input } = await bootstrapSomaHome({ homeDir });
+      await installSubstrateHomeProjection("cursor", input, { homeDir, substrateHome: join(homeDir, "work", "other"), publicSafe: true });
+      expect(await readdir(join(homeDir, "work", "other"))).toContain(".cursorrules");
+      for (const substrateHome of [homeDir, join(homeDir, ".cursor", "rules", "soma", "nested")]) {
+        await expect(installSoma("cursor", { homeDir, substrateHome, publicSafe: true, workspace: true, ...STUB_RUNTIME })).rejects.toThrow(refused);
+        await expect(installSubstrateHomeProjection("cursor", input, { homeDir, substrateHome, publicSafe: true })).rejects.toThrow(refused);
+      }
+      expect(await readdir(homeDir)).not.toContain(".cursorrules");
+    });
+  });
+
   test("a home install that is a dangling link to the workspace is refused", async () => {
     await withTempHome(async (homeDir) => {
       const workspace = join(homeDir, "not-yet", "workspace");

@@ -195,9 +195,24 @@ export function canonicalPath(path: string): string {
  * Refuse a public-safe install whose target is the principal's home install or
  * lies inside it, however a symbolic link spells the path: the scrubbed
  * projection would overwrite the principal's own.
+ *
+ * A substrate whose home install is the home directory itself (Cursor,
+ * `defaultHome: "."`) owns only its managed subtrees there, so "inside it"
+ * means inside one of those; any other directory under home, such as
+ * `~/work/project`, is a workspace.
  */
-export function assertPublicSafeInstallTarget(substrateHome: string | undefined, homeInstall: string): void {
-  if (substrateHome === undefined || isWithin(canonicalPath(homeInstall), canonicalPath(substrateHome))) {
+export function assertPublicSafeInstallTarget(
+  substrateHome: string | undefined,
+  homeDir: string,
+  // The two install-spec facts the check reads, declared here so this module's
+  // closure does not take in install-spec.ts.
+  spec: { readonly defaultHome: string; readonly ownedSubtrees?: readonly string[] },
+): void {
+  const home = canonicalPath(homeDir);
+  const homeInstall = canonicalPath(resolve(homeDir, spec.defaultHome));
+  const fenced = homeInstall === home ? (spec.ownedSubtrees ?? []).map((subtree) => canonicalPath(join(homeInstall, subtree))) : [homeInstall];
+  const target = substrateHome === undefined ? undefined : canonicalPath(substrateHome);
+  if (target === undefined || target === homeInstall || fenced.some((root) => isWithin(root, target))) {
     throw new Error("publicSafe requires a workspace substrateHome: a public-safe projection never replaces the home install.");
   }
 }

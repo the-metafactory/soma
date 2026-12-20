@@ -178,7 +178,7 @@ export async function installSoma(
   // CLI's `--workspace` sets it). Over the default home it would replace the
   // principal's own install with the scrubbed one. Checked before any write.
   if (options.publicSafe === true) {
-    assertPublicSafeInstallTarget(options.substrateHome, resolve(options.homeDir ?? homedir(), spec.defaultHome));
+    assertPublicSafeInstallTarget(options.substrateHome, resolve(options.homeDir ?? homedir()), spec);
   }
   // soma#73 pre-flight: every soma substrate hook now runs under Bun
   // (#!/usr/bin/env bun shebang). The adopter rejects loud + early
