@@ -22,13 +22,16 @@ function shadowedSomaHome(somaHome: string, homeDir?: string): string | undefine
 }
 
 /**
- * Roots guarded as a Soma home (modify subpaths, content-subpath markers) rather
- * than as a whole private root. A shadowed home the caller also lists in
- * `privateRoots` keeps the stricter whole-root treatment it asked for.
+ * The roots guarded as a Soma home (modify subpaths, content-subpath markers)
+ * rather than as whole private roots: the home in use, and the shadowed home
+ * unless the caller lists it in `privateRoots`, which keeps the stricter
+ * whole-root treatment it asked for.
  */
-function isSomaHomeRoot(root: string, somaHome: string, homeDir: string | undefined, privateRoots: readonly string[]): boolean {
-  if (root === resolve(somaHome)) return true;
-  return root === shadowedSomaHome(somaHome, homeDir) && !privateRoots.some((path) => resolve(path) === root);
+function somaHomeRoots(somaHome: string, homeDir: string | undefined, privateRoots: readonly string[]): string[] {
+  const home = resolve(somaHome);
+  const shadowed = shadowedSomaHome(home, homeDir);
+  if (shadowed === undefined || privateRoots.some((path) => resolve(path) === shadowed)) return [home];
+  return [home, shadowed];
 }
 
 export function normalizeSomaPolicyPath(path: string, baseDir = invocationCwd(), homeDir?: string): string {
@@ -37,8 +40,7 @@ export function normalizeSomaPolicyPath(path: string, baseDir = invocationCwd(),
 }
 
 function somaPolicyPrivateRoots(somaHome: string, privateRoots: string[] = [], homeDir?: string): string[] {
-  const shadowed = shadowedSomaHome(somaHome, homeDir);
-  return Array.from(new Set([somaHome, ...(shadowed === undefined ? [] : [shadowed]), ...privateRoots].map((path) => resolve(path))));
+  return Array.from(new Set([...somaHomeRoots(somaHome, homeDir, privateRoots), ...privateRoots.map((path) => resolve(path))]));
 }
 
 const SOMA_POLICY_PRIVATE_CONTENT_SUBPATHS = [
@@ -107,8 +109,9 @@ function markerFor(path: string, homeDir?: string): string {
 
 export function somaPolicyPrivateMarkers(somaHome: string, homeDir?: string, privateRoots: string[] = []): string[] {
   const roots = somaPolicyPrivateRoots(somaHome, privateRoots, homeDir);
+  const homeRoots = somaHomeRoots(somaHome, homeDir, privateRoots);
   const rootMarkers = roots.flatMap((root) => {
-    if (!isSomaHomeRoot(root, somaHome, homeDir, privateRoots)) {
+    if (!homeRoots.includes(root)) {
       return [root, markerFor(root, homeDir)];
     }
     return SOMA_POLICY_PRIVATE_CONTENT_SUBPATHS.flatMap((subpath) => {
@@ -154,6 +157,7 @@ function evaluateResolvedSomaPolicy(options: SomaPolicyCheckOptions, scope: Soma
   if (options.action === "delete" || options.action === "modify") {
     return evaluateResolvedSomaPathGuard({ ...options, action: options.action }, scope);
   }
+  const homeRoots = somaHomeRoots(somaHome, options.homeDir, options.privateRoots ?? []);
 
   const findings: SomaPolicyFinding[] = [];
   const destinationIsPrivate = roots.some((root, index) => isInsidePath(destinationPath, root) && isInsidePath(destinationScopePath, rootScopes[index]));
@@ -167,7 +171,7 @@ function evaluateResolvedSomaPolicy(options: SomaPolicyCheckOptions, scope: Soma
   }
 
   if (destinationIsPublic) {
-    findings.push(...findPrivateMarkers(options.content ?? "", somaHome, options.homeDir, options.privateRoots ?? []));
+    findings.push(...findPrivateMarkers(options.content ?? "", somaHome, options.homeDir, roots.filter((root) => !homeRoots.includes(root))));
   }
 
   const decision = findings.length > 0 ? "deny" : "allow";
@@ -196,10 +200,11 @@ function evaluateResolvedSomaPathGuard(options: SomaPolicyCheckOptions & { actio
   // memory writes pass `soma policy check --action modify` even when the
   // operator passes an explicit --soma-home. Delete remains blocked for the
   // whole tree (allowedSubpaths is modify-only).
+  const homeRoots = somaHomeRoots(somaHome, options.homeDir, options.privateRoots ?? []);
   const rootProtectedPaths: SomaProtectedPath[] = roots.map((root) => ({
     path: root,
     description: `Soma private root: ${markerFor(root, options.homeDir)}`,
-    ...(isSomaHomeRoot(root, somaHome, options.homeDir, options.privateRoots ?? []) ? { allowedSubpaths: [...SOMA_HOME_ALLOWED_MODIFY_SUBPATHS] } : {}),
+    ...(homeRoots.includes(root) ? { allowedSubpaths: [...SOMA_HOME_ALLOWED_MODIFY_SUBPATHS] } : {}),
   }));
   const normalizeProtectedPaths = (protectedPaths: readonly SomaProtectedPath[]): SomaProtectedPath[] =>
     protectedPaths.map((protectedPath) => ({
