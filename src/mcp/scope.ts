@@ -1,4 +1,4 @@
-import { constants as fsConstants } from "node:fs";
+import { constants as fsConstants, type Stats } from "node:fs";
 import { open, realpath, stat, type FileHandle } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { isEnoent, isInsidePath } from "../core/index";
@@ -23,7 +23,7 @@ function isScoped(root: string, path: string, allowed: ScopePredicate): boolean 
   return path !== root && isInsidePath(path, root) && allowed(segmentsUnder(root, path));
 }
 
-function hasErrorCode(error: unknown, code: string): boolean {
+export function hasErrorCode(error: unknown, code: string): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === code;
 }
 
@@ -31,8 +31,9 @@ function hasErrorCode(error: unknown, code: string): boolean {
  * Resolve a client-supplied relative path to a regular file under `root`. The
  * check runs on the lexical path and again on the real path, so neither `..`
  * nor a symlink reaches a file outside `root` or outside the `allowed` scope.
+ * A symlink loop is refused like an escape. Returns the real path and its stats.
  */
-export async function resolveScopedFile(root: string, requested: string, allowed: ScopePredicate = () => true): Promise<string> {
+async function resolveScopedFile(root: string, requested: string, allowed: ScopePredicate): Promise<{ path: string; stats: Stats }> {
   const label = clip(requested, 200);
   const refusal = new McpToolError(`Path is out of scope: ${label}`);
   if (requested.trim() === "" || isAbsolute(requested) || requested.includes("\0")) throw refusal;
@@ -44,12 +45,14 @@ export async function resolveScopedFile(root: string, requested: string, allowed
   try {
     [realRoot, real] = await Promise.all([realpath(root), realpath(lexical)]);
   } catch (error) {
+    if (hasErrorCode(error, "ELOOP")) throw new McpToolError(`Path is out of scope: ${label}`, { cause: error });
     if (isEnoent(error) || hasErrorCode(error, "ENOTDIR")) throw new McpToolError(`Not found: ${label}`, { cause: error });
     throw error;
   }
   if (!isScoped(realRoot, real, allowed)) throw refusal;
-  if (!(await stat(real)).isFile()) throw new McpToolError(`Not a file: ${label}`);
-  return real;
+  const stats = await stat(real);
+  if (!stats.isFile()) throw new McpToolError(`Not a file: ${label}`);
+  return { path: real, stats };
 }
 
 /**
@@ -64,7 +67,7 @@ export async function resolveScopedFile(root: string, requested: string, allowed
  */
 export async function openScopedFile(root: string, requested: string, allowed: ScopePredicate = () => true): Promise<FileHandle> {
   const label = clip(requested, 200);
-  const path = await resolveScopedFile(root, requested, allowed);
+  const { path } = await resolveScopedFile(root, requested, allowed);
   let handle: FileHandle;
   try {
     handle = await open(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
@@ -75,7 +78,7 @@ export async function openScopedFile(root: string, requested: string, allowed: S
   }
   try {
     const opened = await handle.stat();
-    const current = await stat(await resolveScopedFile(root, requested, allowed));
+    const current = (await resolveScopedFile(root, requested, allowed)).stats;
     if (!opened.isFile() || opened.dev !== current.dev || opened.ino !== current.ino) {
       throw new McpToolError(`Path is out of scope: ${label}`);
     }

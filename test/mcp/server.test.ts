@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   MCP_DEFERRED_TOOL_NAMES,
@@ -139,6 +139,23 @@ describe("skills", () => {
     expect(paged.json.nextCursor).toBe("1");
     const second = await callTool(initializedSession(home.somaHome), "soma_skill_registry", { limit: 1, cursor: "1" });
     expect(second.json.skills[0].id).toBe("beta");
+  });
+
+  test("cyclic symlinks are skipped without hiding healthy skills", async () => {
+    await mkdir(join(home.somaHome, "skills", "loop"), { recursive: true });
+    await symlink(join(home.somaHome, "skills", "loop", "SKILL.md"), join(home.somaHome, "skills", "loop", "SKILL.md"));
+    await symlink(join(home.somaHome, "skills", "cycle"), join(home.somaHome, "skills", "cycle"));
+    const session = initializedSession(home.somaHome);
+    const registry = await callTool(session, "soma_skill_registry");
+    expect(registry.isError).toBe(false);
+    expect(registry.json.skills.map((skill: { id: string }) => skill.id)).toEqual(["alpha", "beta"]);
+    expect((await callTool(session, "soma_skill_load", { skill: "alpha" })).json.text).toContain(SKILL_BODY_MARKER);
+    const loopFile = await callTool(session, "soma_skill_load", { skill: "alpha", file: "notes/../../loop/SKILL.md" });
+    expect(loopFile.isError).toBe(true);
+    await symlink("self", join(home.somaHome, "skills", "alpha", "self"));
+    const selfLoop = await callTool(session, "soma_skill_load", { skill: "alpha", file: "self" });
+    expect(selfLoop.isError).toBe(true);
+    expect(selfLoop.text).toBe("Path is out of scope: self");
   });
 
   test("frontmatter longer than the discovery prefix still routes on its early description", async () => {
