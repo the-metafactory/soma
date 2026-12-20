@@ -16,12 +16,44 @@ export interface ErrataInput {
   passedBy: ErrataPassedBy | null;
 }
 
+/**
+ * The eval check that defends a fix (ISC-9). `check` is a shell command run in
+ * `cwd` with `SOMA_ERRATA_FIXTURE` set to one fixture's absolute path: it must
+ * fail on `rejectedFixture` and pass on `fixedFixture`.
+ */
+export interface ErrataEvalLink {
+  check: string;
+  cwd: string;
+  rejectedFixture: string;
+  fixedFixture: string;
+  linkedAt: string;
+  /** Random per link, so a relink with identical fields still needs a new approval token. */
+  linkId: string;
+}
+
+/** What `soma errata close` observed when it ran the linked check (ISC-9). */
+export interface ErrataCloseVerification {
+  /** SHA-256 over the check, its cwd, both fixtures' paths and content hashes, and both exit codes. */
+  digest: string;
+  rejectedExitCode: number;
+  fixedExitCode: number;
+}
+
+export const ERRATA_STATUSES = ["active", "dropped", "closed"] as const;
+export type ErrataStatus = (typeof ERRATA_STATUSES)[number];
+
 export interface ErrataRecord extends ErrataInput {
   id: string;
-  status: "active" | "dropped";
+  status: ErrataStatus;
   createdAt: string;
   /** Set once a `clustered` event assigned this Errata; never changes afterwards. */
   clusterId?: string;
+  /** The latest `eval-linked` event; replaced by a later link until the record closes. */
+  evalLink?: ErrataEvalLink;
+  /** Set by the `closed` event. */
+  closedAt?: string;
+  /** Present when the close ran a linked check. */
+  verification?: ErrataCloseVerification;
 }
 
 /**
@@ -66,4 +98,6 @@ export type ErrataEvent =
   | { kind: "created"; record: ErrataRecord }
   | { kind: "dropped"; id: string; at: string }
   | { kind: "clustered"; id: string; clusterId: string; key: ErrataClusterKey; at: string }
+  | { kind: "eval-linked"; id: string; linkId: string; check: string; cwd: string; rejectedFixture: string; fixedFixture: string; at: string }
+  | { kind: "closed"; id: string; at: string; verification?: ErrataCloseVerification }
   | ErrataClusterEvent;

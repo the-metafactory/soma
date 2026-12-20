@@ -14,7 +14,7 @@ Soma extracted the assistant core (ISA.md, 30/30 criteria) and projects it into 
 - No product-level ideal state exists. The repo root has `ISA.md`, an extraction project closed at `phase: verify` with `progress: 30/30` (ISA.md:5-6), and AGENTS.md still names it the source of truth.
 - Nothing makes a session read the ideal state before it edits. The Claude Code hook only mirrors VSA edits into a run (`src/substrates/adapters/claude-code/hook-runner.mjs:222-236`); no hook denies an edit.
 - The VSA format has no levels on `main`. `soma vsa check --project` and the three-level Vision are in review as the-metafactory/soma#1171 (`src/cli/vsa.ts:265`, 6 tests in `test/vsa-project-check.test.ts`).
-- Goal records do not have to say how a goal moves. `soma goal add` requires only `--wording` (`src/cli/goal.ts:54`).
+- Goal records had to say nothing about how a goal moves: `soma goal add` required only `--wording`. Since S7 it also requires `--sensor`, `--mechanism` and `--first-move` (`src/cli/goal.ts`).
 - Errata do not reach evals. `soma errata` has no verb that links an eval check (`src/cli/errata.ts:13-18`).
 - Permissions are prose. "Ask before" rules live as paragraphs in a home's `policy/behavior.md` "Permission boundaries" section (`src/policy/behavior-policy.ts:245`); no table exists for the policy guard to read.
 - Volume is high: 84 PRs merged in the last 30 days and 126 open issues, 49 of them older than 90 days (`gh`, read-only).

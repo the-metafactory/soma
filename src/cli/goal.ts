@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import {
-  activateGoalRecord, addGoalRecord, listGoalRecords, setGoalStatus,
+  ACTIONABLE_GOAL_FIELDS, activateGoalRecord, addGoalRecord, listGoalRecords, missingActionableGoalFields, missingActionableGoalFieldsMessage, setGoalStatus,
   type AddGoalOptions, type InactiveGoalStatus,
 } from "../goal-records";
 import {
@@ -90,7 +90,7 @@ export const GOAL_COMMAND_HELP = {
   usage: `Usage: soma goal <${GOAL_ACTIONS.join("|")}> ... [--home-dir <dir>] [--soma-home <dir>] ${ACTIVATIONS_DIRECTORY_HELP}`,
   subcommands: {
     propose: "Usage: soma goal propose --wording <text> [--hint <text>] [--param <key=value>]... [--json] [--home-dir <dir>] [--soma-home <dir>]",
-    add: "Usage: soma goal add (--accept <hash> | --wording <text> [--supports M<n>...] [--sensor <activation-id>] [--review-by YYYY-MM-DD]) [--home-dir <dir>] [--soma-home <dir>]",
+    add: "Usage: soma goal add (--accept <hash> | --wording <text> --sensor <activation-id> --mechanism <text> --first-move <text> [--supports M<n>...] [--review-by YYYY-MM-DD]) [--home-dir <dir>] [--soma-home <dir>]",
     activate: `Usage: soma goal activate G<n> [--home-dir <dir>] [--soma-home <dir>] ${ACTIVATIONS_DIRECTORY_HELP}`,
     "set-status": "Usage: soma goal set-status G<n> <paused|achieved|dropped|draft> [--home-dir <dir>] [--soma-home <dir>]",
     "project-edit": "Usage: soma goal project-edit --wording --soma-home <canonical-absolute-directory> (private JSON on stdin)",
@@ -381,6 +381,7 @@ export function parseGoalArgs(args: string[]): ParsedGoalArgs {
   }
   for (let index = 0; index < rest.length; index++) {
     const arg = rest[index];
+    const actionable = action === "add" ? ACTIONABLE_GOAL_FIELDS.find((field) => field.flag === arg) : undefined;
     if (arg === "--home-dir" || arg === "--soma-home") {
       const value = readOption(rest, index++, arg);
       if (arg === "--home-dir") options.homeDir = value;
@@ -395,11 +396,16 @@ export function parseGoalArgs(args: string[]): ParsedGoalArgs {
         throw new SomaCliError(`soma goal sweep: invalid --timezone. ${GOAL_COMMAND_HELP.subcommands.sweep}`, 2);
       }
       options.timezone = value;
-    } else if (action === "add" && ["--wording", "--supports", "--sensor", "--review-by"].includes(arg)) {
+    } else if (actionable) {
+      // An empty or absent value is a missing field: the ISC-8 check below names it and exits 2.
+      const value = rest[index + 1];
+      const present = index + 1 < rest.length && !value.startsWith("--");
+      if (present) index++;
+      options.add[actionable.key] = present ? value : "";
+    } else if (action === "add" && ["--wording", "--supports", "--review-by"].includes(arg)) {
       const value = readOption(rest, index++, arg);
       if (arg === "--wording") options.add.wording = value;
       if (arg === "--supports") options.add.supports.push(value);
-      if (arg === "--sensor") options.add.sensor = value;
       if (arg === "--review-by") options.add.reviewBy = value;
     } else {
       // Do not echo unknown arguments: they can contain private goal wording.
@@ -407,6 +413,13 @@ export function parseGoalArgs(args: string[]): ParsedGoalArgs {
     }
   }
   if (action === "add" && !options.add.wording) throw new Error("goal add requires --wording");
+  if (action === "add") {
+    // ISC-8: a goal says how it is measured, what moves it and what happens next.
+    const missing = missingActionableGoalFields(options.add);
+    if (missing.length > 0) {
+      throw new SomaCliError(`soma goal add: ${missingActionableGoalFieldsMessage(missing)}. ${GOAL_COMMAND_HELP.subcommands.add}`, 2);
+    }
+  }
   return { command: "goal", action: action as GoalAction, options };
 }
 

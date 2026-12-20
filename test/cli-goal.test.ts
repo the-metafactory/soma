@@ -8,6 +8,10 @@ import { loadGoalRecords } from "../src/goal-records";
 
 const roots: string[] = [];
 const PRIVATE_WORDING = "Private wording only for the principal";
+const PRIVATE_MECHANISM = "Private mechanism only for the principal";
+const PRIVATE_FIRST_MOVE = "Private first move only for the principal";
+/** The fields ISC-8 requires on a direct add, besides the wording. */
+const ACTIONABLE = ["--sensor", "feed-check", "--mechanism", PRIVATE_MECHANISM, "--first-move", PRIVATE_FIRST_MOVE];
 
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
@@ -172,11 +176,13 @@ test.each([[["goal", "--help"]], [["goal", "activate", "--help"]]])(
 test("add on an empty Soma home creates G5 draft, prints only its id, and round-trips the wording", async () => {
   const f = await fixture();
   await rm(f.somaHome, { recursive: true });
-  const result = f.invoke("add", "--supports", "M1", "--wording", PRIVATE_WORDING);
+  const result = f.invoke("add", "--supports", "M1", "--wording", PRIVATE_WORDING, ...ACTIONABLE);
   expect(result).toEqual({ code: 0, out: "G5\n", err: "" });
   const content = await readFile(join(f.goalsDir, "G5.md"), "utf8");
   const [frontmatter, body] = content.slice(4).split("\n---\n");
-  expect(Bun.YAML.parse(frontmatter)).toEqual({ id: "G5", status: "draft", supports: ["M1"] });
+  expect(Bun.YAML.parse(frontmatter)).toEqual({
+    id: "G5", status: "draft", supports: ["M1"], sensor: "feed-check", mechanism: PRIVATE_MECHANISM, first_move: PRIVATE_FIRST_MOVE,
+  });
   expect(body.split("\n")[0]).toBe(PRIVATE_WORDING);
   expect((await loadGoalRecords(f.goalsDir, ["M1 — test"])).goals[0].wording).toBe(PRIVATE_WORDING);
 });
@@ -187,7 +193,7 @@ test("add uses max filename plus one, ignores unrelated files and never fills G6
   await writeFile(join(f.goalsDir, "G7.md"), "allocated");
   await writeFile(join(f.goalsDir, "G99.md.bak"), "ignored");
   await writeFile(join(f.goalsDir, "sweep.yaml"), "ignored");
-  expect(f.invoke("add", "--supports", "M1", "--wording", PRIVATE_WORDING).out).toBe("G8\n");
+  expect(f.invoke("add", "--supports", "M1", "--wording", PRIVATE_WORDING, ...ACTIONABLE).out).toBe("G8\n");
   expect(await readdir(f.goalsDir)).not.toContain("G6.md");
   expect(await readFile(join(f.goalsDir, "G7.md"), "utf8")).toBe("allocated");
 });
@@ -196,19 +202,21 @@ test("add writes sensor and review_by but stays draft and supports repeated miss
   const f = await fixture();
   const sensor = "feed: #check";
   expect(f.invoke("add", "--supports", "M0", "--supports", "M1", "--wording", PRIVATE_WORDING,
-    "--sensor", sensor, "--review-by", "2026-12-31").code).toBe(0);
+    "--sensor", sensor, "--mechanism", PRIVATE_MECHANISM, "--first-move", PRIVATE_FIRST_MOVE, "--review-by", "2026-12-31").code).toBe(0);
   expect((await loadGoalRecords(f.goalsDir, ["M0 — test", "M1 — test"])).goals[0]).toMatchObject({
     id: "G5", status: "draft", supports: ["M0", "M1"], sensor, reviewBy: "2026-12-31",
+    mechanism: PRIVATE_MECHANISM, firstMove: PRIVATE_FIRST_MOVE,
   });
 });
 
 test.each([
   ["missing wording", [], "--wording"],
-  ["blank wording", ["--wording", " "], "wording"],
-  ["multiline wording", ["--wording", "private\nwording"], "single line"],
-  ["invalid supports", ["--wording", PRIVATE_WORDING, "--supports", "bad"], "supports"],
-  ["invalid date", ["--wording", PRIVATE_WORDING, "--review-by", "2026-02-30"], "review_by"],
-  ["unknown argument", ["--wording", PRIVATE_WORDING, "--unknown", PRIVATE_WORDING], "Unsupported argument"],
+  ["blank wording", ["--wording", " ", ...ACTIONABLE], "wording"],
+  ["multiline wording", ["--wording", "private\nwording", ...ACTIONABLE], "single line"],
+  ["invalid supports", ["--wording", PRIVATE_WORDING, ...ACTIONABLE, "--supports", "bad"], "supports"],
+  ["invalid date", ["--wording", PRIVATE_WORDING, ...ACTIONABLE, "--review-by", "2026-02-30"], "review_by"],
+  ["unknown argument", ["--wording", PRIVATE_WORDING, ...ACTIONABLE, "--unknown", PRIVATE_WORDING], "Unsupported argument"],
+  ["multiline mechanism", ["--wording", PRIVATE_WORDING, "--sensor", "s", "--first-move", PRIVATE_FIRST_MOVE, "--mechanism", "private\nmechanism"], "Mechanism must be a non-empty single line"],
 ])("add refuses %s without writing or exposing wording", async (_label, args, condition) => {
   const f = await fixture();
   const result = f.invoke("add", ...args);
@@ -219,9 +227,50 @@ test.each([
   expect(await readdir(f.goalsDir)).toEqual([]);
 });
 
+// ISC-8: each of the three actionable fields is required on its own, and the error names it.
+test.each([
+  ["Sensor", "--sensor"],
+  ["Mechanism", "--mechanism"],
+  ["First move", "--first-move"],
+])("add without %s exits 2 naming the field, writing nothing", async (label, flag) => {
+  const f = await fixture();
+  const args = [...ACTIONABLE];
+  args.splice(args.indexOf(flag), 2);
+  const result = f.invoke("add", "--wording", PRIVATE_WORDING, ...args);
+  expect(result.code).toBe(2);
+  expect(result.out).toBe("");
+  expect(result.err).toContain(`soma goal add: Missing ${label} (${flag}). Usage:`);
+  for (const secret of [PRIVATE_WORDING, PRIVATE_MECHANISM, PRIVATE_FIRST_MOVE]) expect(result.err).not.toContain(secret);
+  expect(await readdir(f.goalsDir)).toEqual([]);
+});
+
+test.each([
+  ["Sensor", "--sensor"],
+  ["Mechanism", "--mechanism"],
+  ["First move", "--first-move"],
+])("add with an empty %s value exits 2 naming the field", async (label, flag) => {
+  const f = await fixture();
+  const args = [...ACTIONABLE];
+  args[args.indexOf(flag) + 1] = "";
+  const result = f.invoke("add", "--wording", PRIVATE_WORDING, ...args);
+  expect(result.code).toBe(2);
+  expect(result.out).toBe("");
+  expect(result.err).toContain(`soma goal add: Missing ${label} (${flag}). Usage:`);
+  for (const secret of [PRIVATE_WORDING, PRIVATE_MECHANISM, PRIVATE_FIRST_MOVE]) expect(result.err).not.toContain(secret);
+  expect(await readdir(f.goalsDir)).toEqual([]);
+});
+
+test("add with only --wording exits 2 naming all three missing fields", async () => {
+  const f = await fixture();
+  const result = f.invoke("add", "--wording", PRIVATE_WORDING);
+  expect(result.code).toBe(2);
+  expect(result.err).toContain("soma goal add: Missing Sensor (--sensor), Mechanism (--mechanism), First move (--first-move). Usage:");
+  expect(await readdir(f.goalsDir)).toEqual([]);
+});
+
 test("concurrent additions allocate distinct files without overwriting", async () => {
   const f = await fixture();
-  const args = ["goal", "add", "--wording", PRIVATE_WORDING, "--soma-home", f.somaHome];
+  const args = ["goal", "add", "--wording", PRIVATE_WORDING, ...ACTIONABLE, "--soma-home", f.somaHome];
   const ids = await Promise.all(Array.from({ length: 4 }, () => runSomaCli(args)));
   expect(ids.sort()).toEqual(["G5", "G6", "G7", "G8"]);
   expect(await readdir(f.goalsDir)).toHaveLength(4);
@@ -411,7 +460,7 @@ test("goal CLI has help, an injected activation directory, and default home-dir 
     activationsDir: f.activationsDir,
   })).toBe("G8: active");
   const homeDir = join(f.root, "default-home");
-  expect(await runSomaCli(["goal", "add", "--wording", PRIVATE_WORDING, "--home-dir", homeDir])).toBe("G5");
+  expect(await runSomaCli(["goal", "add", "--wording", PRIVATE_WORDING, ...ACTIONABLE, "--home-dir", homeDir])).toBe("G5");
   const defaultActivations = join(homeDir, ".config/reflex/personal-activations");
   await mkdir(defaultActivations, { recursive: true });
   await writeFile(join(defaultActivations, "sensor.yaml"), blueprint());
