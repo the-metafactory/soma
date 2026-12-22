@@ -812,6 +812,11 @@ test("a nested push is checked against the directory it runs in", async () => {
     ["/work/repo", `eval "cd /work/other"; ${push}`, "ask"],
     ["/work/repo", `eval "ls && cd /work/other" && ${push}`, "ask"],
     ["/work/repo", `eval "ls"; ${push}`, "allow"],
+    // bash and zsh disagree on whether these move the shell.
+    ["/work/repo", `cd /work/other && ls & ${push}`, "ask"],
+    ["/work/other", `command cd /work/repo; ${push}`, "ask"],
+    ["/work/repo", `command cd /work/other; ${push}`, "ask"],
+    ["/work/repo", `ls && ls & ${push}`, "allow"],
     ["/work/repo", `X='cd /work/other'; eval "$X"; ${push}`, "ask"],
     ["/work/repo", `eval "$(cat x)"; ${push}`, "ask"],
     ["/work/other", `false && time { true; cd /work/repo; }; ${push}`, "ask"],
