@@ -1,4 +1,4 @@
-import { nestedShellFragments, skipCommandLeaders } from "./shell-fragments";
+import { skipCommandLeaders, splitShellFragments } from "./shell-fragments";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -699,7 +699,7 @@ export function skipCommandPrefixes(tokens: string[]): number {
   let index = 0;
   while (index < tokens.length) {
     const token = tokens[index];
-    if (/^[A-Za-z_][A-Za-z0-9_]*=.*$/u.test(token) || ["command", "exec", "time", "nice", "nohup"].includes(token)) {
+    if (/^[A-Za-z_][A-Za-z0-9_]*=.*$/u.test(token) || ["command", "builtin", "exec", "time", "nice", "nohup"].includes(token)) {
       index += 1;
       continue;
     }
@@ -1180,9 +1180,9 @@ function printedFileArguments(verb: string, args: string[]): string[] {
   return args.filter((arg) => !(arg.startsWith("-") && arg.length > 1));
 }
 
-/** Nested command text: every `nestedShellFragments` fragment, `sh -c "…"`, `rtk run "…"`, `eval …`. */
-function nestedCommands(rawCommand: string, segments: { tokens: string[] }[]): string[] {
-  const nested = nestedShellFragments(rawCommand).map((fragment) => fragment.text);
+/** Nested command text: every `splitShellFragments` fragment, `sh -c "…"`, `rtk run "…"`, `eval …`. */
+function nestedCommands(fragments: { text: string }[], segments: { tokens: string[] }[]): string[] {
+  const nested = fragments.map((fragment) => fragment.text);
   for (const { tokens } of segments) {
     const text = shellStringArgument(tokens);
     if (text) nested.push(text);
@@ -1199,7 +1199,8 @@ function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandI
   // Data-heredoc bodies are stdin, not arguments: `cat <<'EOF' > notes.md`
   // whose body mentions `.env` reads nothing (#540).
   const stripped = stripDataHeredocBodies(command);
-  const segments = shellSegments(tokenizeCommand(stripped, { newlineAsSeparator: true, keepRedirects: true, splitBackground: true })).map((segment) => ({
+  const { outer, fragments } = splitShellFragments(stripped);
+  const segments = shellSegments(tokenizeCommand(outer, { newlineAsSeparator: true, keepRedirects: true, splitBackground: true })).map((segment) => ({
     ...segment,
     tokens: skipCommandLeaders(segment.tokens).tokens,
   }));
@@ -1215,7 +1216,7 @@ function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandI
   });
 
   if (findings.length === 0 && depth < SECRET_READ_MAX_DEPTH) {
-    for (const inner of nestedCommands(stripped, segments)) {
+    for (const inner of nestedCommands(fragments, segments)) {
       const nested = inspectSecretReadCommand(inner, config, depth + 1);
       if (nested.length > 0) return nested;
     }

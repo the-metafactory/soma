@@ -927,12 +927,19 @@ interface PlacedSegment {
   moves: boolean;
 }
 
+/** Text that `eval` runs in this shell and that changes its directory. */
+const CHANGES_DIRECTORY = /\b(?:cd|pushd|popd)\b/u;
+
+/** A `cd` that `||` may skip, that a pipe runs in a subshell, or that stands in a block, may leave the shell where it was. */
+function cdMayNotApply(operatorBefore: string | undefined, operatorAfter: string | undefined, inBlock: boolean): boolean {
+  return inBlock || operatorBefore === "||" || operatorBefore === "|" || operatorAfter === "|";
+}
+
 /**
  * Each segment with the directories it runs in, and the directories after the
- * last one. A list that ends in `&` runs in a subshell, so a `cd` in it moves
- * nothing after it. The directory for grants is unknown after a `cd` that may
- * not run (in a block or a function body, or after `||`) or that a pipe runs in
- * a subshell. After `a && cd b` it is known only as far as the `&&` chain goes.
+ * last one. The directory for grants is unknown after a `cd` that may not
+ * apply; after `a && cd b` it is known only as far as the `&&` chain goes. A
+ * list that ends in `&` runs in a subshell and moves nothing after it.
  */
 function placeSegments(tokens: string[], start: CwdState, homeDir: string | undefined): { segments: PlacedSegment[]; end: CwdState } {
   const segments: PlacedSegment[] = [];
@@ -942,27 +949,27 @@ function placeSegments(tokens: string[], start: CwdState, homeDir: string | unde
   let definesFunction = false;
   let operatorBefore: string | undefined;
   let movedInAndChain = false;
-  for (const segment of shellSegments(tokens)) {
-    const words = skipCommandLeaders(stripRedirectTokens(segment.tokens));
-    openBlocks += words.blocks;
+  for (const { tokens: written, operatorAfter } of shellSegments(tokens)) {
+    const words = skipCommandLeaders(stripRedirectTokens(written));
+    openBlocks = Math.max(0, openBlocks + words.blocks);
     definesFunction ||= words.definesFunction;
     const { verb, args } = segmentCommand(words.tokens);
     const moved = nextCwd(verb, args, state, homeDir);
     // Any GIT_DIR= or GIT_WORK_TREE= outside a command prefix (`export`, `declare -x`, a bare assignment) points this and every later git elsewhere.
     if (moved === undefined && setsGitLocation(words.tokens, verb)) state = { ...state, grantCwd: undefined };
-    segments.push({ tokens: segment.tokens, command: words.tokens, verb, args, state, moves: moved !== undefined });
+    segments.push({ tokens: written, command: words.tokens, verb, args, state, moves: moved !== undefined });
     if (moved !== undefined) {
-      const uncertain = openBlocks > 0 || definesFunction || operatorBefore === "||" || operatorBefore === "|" || segment.operatorAfter === "|";
-      state = uncertain ? { ...moved, grantCwd: undefined } : moved;
+      state = cdMayNotApply(operatorBefore, operatorAfter, openBlocks > 0 || definesFunction) ? { ...moved, grantCwd: undefined } : moved;
       movedInAndChain ||= operatorBefore === "&&";
-    }
-    if (movedInAndChain && segment.operatorAfter !== undefined && segment.operatorAfter !== "&&") {
+    } else if (verb === "eval" && CHANGES_DIRECTORY.test(args.join(" "))) {
       state = { ...state, grantCwd: undefined };
-      movedInAndChain = false;
     }
-    operatorBefore = segment.operatorAfter;
-    if (segment.operatorAfter === BACKGROUND_OPERATOR) state = listStart;
-    if (segment.operatorAfter === BACKGROUND_OPERATOR || segment.operatorAfter === ";") listStart = state;
+    const chainEnds = operatorAfter !== undefined && operatorAfter !== "&&";
+    if (chainEnds && movedInAndChain) state = { ...state, grantCwd: undefined };
+    if (chainEnds) movedInAndChain = false;
+    if (operatorAfter === BACKGROUND_OPERATOR) state = listStart;
+    if (operatorAfter === BACKGROUND_OPERATOR || operatorAfter === ";") listStart = state;
+    operatorBefore = operatorAfter;
   }
   return { segments, end: state };
 }

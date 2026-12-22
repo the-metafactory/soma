@@ -282,8 +282,8 @@ command can point itself somewhere the guard cannot resolve (`cd $X`, `cd ~user`
 a path with a backtick, `cd -`, `popd`, a bare or `+N` `pushd`, `git --git-dir`,
 `git --work-tree`, or `GIT_DIR=` or `GIT_WORK_TREE=` anywhere in the command:
 a prefix, `export`, `declare -x` or a bare assignment), the match has no known directory and only a grant without
-`cwd` covers it. The same holds after a `cd` in an `if`, a loop, a
-`case` or a function body, after a `cd` that `&&` or `||` may skip
+`cwd` covers it. The same holds after a `cd` in `{ }`, an `if`, a
+loop, a `case`, a function body or the text of an `eval`, after a `cd` that `&&` or `||` may skip
 (`a && cd b; …`), and after one in a pipe. A `cd` inside `( )` or `$( )`, or in a list that ends in `&`,
 counts for the commands beside it there and moves nothing after it. A script
 that changes directory and a variable exported before the tool call are not

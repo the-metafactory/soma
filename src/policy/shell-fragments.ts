@@ -34,9 +34,9 @@ export function splitShellFragments(source: string): { outer: string; fragments:
   return { outer: outer + source.slice(end), fragments };
 }
 
-/** Words that open a block whose commands run only sometimes, and the words that close one. */
-const BLOCK_OPENERS: readonly string[] = ["if", "while", "until", "for", "select", "case"];
-const BLOCK_CLOSERS: readonly string[] = ["fi", "done", "esac"];
+/** Words that open a block, whose commands may be skipped or run in a subshell, and the words that close one. */
+const BLOCK_OPENERS: readonly string[] = ["{", "if", "while", "until", "for", "select", "case"];
+const BLOCK_CLOSERS: readonly string[] = ["}", "fi", "done", "esac"];
 /** Reserved words that may stand before a command. */
 const COMMAND_LEADERS: readonly string[] = ["{", "!", "if", "then", "elif", "else", "while", "until", "do"];
 const FUNCTION_HEAD = /^[A-Za-z_][\w-]*\(\)\{?$/u;
