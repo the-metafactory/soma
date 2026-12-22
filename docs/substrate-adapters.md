@@ -453,8 +453,10 @@ limited to fields observed in `~/.grok/bundled/`; the unconfirmed agent
 
 Hooks live in `~/.grok/hooks/*.json`. Grok's hook platform is fail-open — a tool
 runs if its hook errors — so the `PreToolUse` hook, once loaded, turns every
-failure into a printed deny, and its entry sets `failClosed`, with which Grok
-1.0.116 denies the call when the hook crashes or runs into its timeout. A hook
+failure into a printed deny. When `~/.grok/version.json` names Grok 1.0.116 or
+later, the entry also sets `failClosed`, with which Grok denies the call when the
+hook crashes or runs into its timeout. On an older or unknown version, which might
+reject the field, such a call still runs; reproject after updating Grok. A hook
 file that is missing leaves calls unguarded; `soma doctor` reports it. It makes one `soma policy guard --substrate grok` call per tool
 call and only translates: the payload in, the decision out. An `ask` becomes a
 deny, and a payload without a tool name or with a tool input that is not an

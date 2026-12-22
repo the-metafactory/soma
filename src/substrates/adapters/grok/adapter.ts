@@ -77,6 +77,8 @@ interface GrokHomeProjectionOptions {
   grokHome?: string;
   /** The bun the hooks run; omitted → the validated bun on this machine. */
   bunPath?: string;
+  /** The installed grok reads `failClosed` on a hook entry; omitted → the entry goes without. */
+  readsFailClosed?: boolean;
 }
 
 /**
@@ -238,11 +240,11 @@ const GROK_HOOK_TIMEOUT_SECONDS = 30;
  *   - SessionEnd never fired in probes (headless exit, ACP
  *     disconnect); it is registered best-effort alongside Stop, and
  *     nothing load-bearing hangs on either.
- *   - PreToolUse registers the policy hook with `failClosed`: without it
- *     Grok lets the call run when the hook crashes or times out. Grok
- *     1.0.116 documents the field; 0.2.38 was not tested with it.
+ *   - PreToolUse registers the policy hook with `failClosed` where grok
+ *     reads it: without it Grok lets the call run when the hook crashes or
+ *     times out.
  */
-function renderGrokHooksJson(grokHome: string, bunPath: string): string {
+function renderGrokHooksJson(grokHome: string, bunPath: string, readsFailClosed: boolean): string {
   const hook = (verb: string) => ({
     type: "command",
     command: grokHookCommand(grokHome, bunPath, verb),
@@ -257,7 +259,7 @@ function renderGrokHooksJson(grokHome: string, bunPath: string): string {
         // Fail-closed policy enforcement — the only blocking event grok
         // has. Deny shape {"decision":"deny"} on stdout is honored
         // regardless of exit code; --yolo does not bypass it.
-        PreToolUse: [{ matcher: GROK_PRE_TOOL_USE_MATCHER, hooks: [{ ...hook(GROK_PRE_TOOL_USE_VERB), failClosed: true }] }],
+        PreToolUse: [{ matcher: GROK_PRE_TOOL_USE_MATCHER, hooks: [{ ...hook(GROK_PRE_TOOL_USE_VERB), ...(readsFailClosed ? { failClosed: true } : {}) }] }],
         PostToolUse: [{ matcher: GROK_ALGORITHM_UPDATED_MATCHER, hooks: [hook("algorithm-updated")] }],
         // Compaction refresh — persist Algorithm state before the context
         // cut, re-point the model at the projected startup context after
@@ -610,7 +612,7 @@ export function projectGrokHome(input: ProjectionInput, somaHome: string, option
       // Working method (principles + playbooks): omitted when the home has no installed the-algorithm skill.
       ...workingMethodFile(input, "skills/soma/principles.md"),
       // JSON cannot carry comments; hooks registration stays unwrapped.
-      { path: "hooks/soma-lifecycle.json", content: renderGrokHooksJson(grokHome, bunPath) },
+      { path: "hooks/soma-lifecycle.json", content: renderGrokHooksJson(grokHome, bunPath, options.readsFailClosed ?? false) },
       // Shipped verbatim; the install-time facts live in the colocated
       // config (same split as codex, soma#73). executable:true is
       // harmless POSIX parity — Grok invokes via the explicit bunPath.
