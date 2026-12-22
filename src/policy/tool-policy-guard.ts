@@ -92,6 +92,9 @@ function toolActionFor(normalizedToolName: string): SomaToolPolicyAction {
       return "read";
     case "write":
     case "notebookedit":
+    case "edit":
+    case "multiedit":
+      // Only a `write` check looks at the text a call adds; `modify` guards the path alone.
       return "write";
     case "bash":
     case "shell":
@@ -99,7 +102,7 @@ function toolActionFor(normalizedToolName: string): SomaToolPolicyAction {
       // `write` check compares that target's source with its destination.
       return "write";
     default:
-      // edit and multiedit mutate.
+      // No other tool has a write target to check.
       return "modify";
   }
 }
