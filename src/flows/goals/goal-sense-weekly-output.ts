@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { realpath, stat } from "node:fs/promises";
-import { resolve } from "node:path";
+import { lstat, realpath, stat } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import { isEnoent, isInsidePath } from "../../core/index";
 import { WEEK_PLACEHOLDER, weekdayName, weeklyOutputParams, type WeeklyOutputParams } from "./goal-kinds/weekly-output";
 import { localDate, localInstant, resolveTimezone } from "./workdays";
@@ -39,6 +39,8 @@ export interface WeeklyOutputCheck {
   /** The template with the week filled in, relative to the soma home. */
   relativePath: string;
   present: boolean;
+  /** The one place presence becomes a goal state: present on-track, absent off-track. */
+  state: GoalSenseValue;
 }
 
 /** A refusal this module states itself, safe to quote: it names no absolute path. */
@@ -66,9 +68,36 @@ export function dueWeek(dueWeekday: number, dueTime: string, timeZone: string, i
   return { week: isoDate(day), due };
 }
 
+function assertInsideHome(realPath: string, realHome: string): void {
+  if (!isInsidePath(realPath, realHome)) throw new WeeklyOutputReadError("output path resolves outside the soma home");
+}
+
+/**
+ * An absent file is a measurement only when the place it would be stays in
+ * the soma home: the nearest existing ancestor's real path must be inside it,
+ * and no dangling symlink may stand in the file's place.
+ */
+async function assertAbsenceInsideHome(home: string, target: string, realHome: string): Promise<void> {
+  try {
+    await lstat(target);
+  } catch (error) {
+    if (!isEnoent(error)) throw error;
+    for (let ancestor = dirname(target); isInsidePath(ancestor, home); ancestor = dirname(ancestor)) {
+      try {
+        assertInsideHome(await realpath(ancestor), realHome);
+        return;
+      } catch (failure) {
+        if (!isEnoent(failure)) throw failure;
+      }
+    }
+    throw new WeeklyOutputReadError("output path resolves outside the soma home");
+  }
+  throw new WeeklyOutputReadError("output path is a dangling symlink");
+}
+
 /**
  * Whether the latest due week's file exists. Absent is a measurement; any
- * other failure, a symlink out of the soma home or a non-file throws.
+ * other failure, a path that leads out of the soma home or a non-file throws.
  */
 export async function checkWeeklyOutput(
   params: Pick<WeeklyOutputParams, "path" | "due_weekday" | "due_time">,
@@ -88,14 +117,13 @@ export async function checkWeeklyOutput(
   try {
     realTarget = await realpath(target);
   } catch (error) {
-    if (isEnoent(error)) return { week, due, relativePath, present: false };
-    throw error;
+    if (!isEnoent(error)) throw error;
+    await assertAbsenceInsideHome(home, target, realHome);
+    return { week, due, relativePath, present: false, state: "off-track" };
   }
-  if (!isInsidePath(realTarget, realHome) || realTarget === realHome) {
-    throw new WeeklyOutputReadError("output path resolves outside the soma home");
-  }
+  assertInsideHome(realTarget, realHome);
   if (!(await stat(realTarget)).isFile()) throw new WeeklyOutputReadError("output path is not a regular file");
-  return { week, due, relativePath, present: true };
+  return { week, due, relativePath, present: true, state: "on-track" };
 }
 
 /** Name the failure without quoting an absolute path. */
@@ -125,7 +153,7 @@ export async function runWeeklyOutputSensor(
   let error: string | undefined;
   try {
     const check = await checkWeeklyOutput(p, timezone, deps.somaHome, instant);
-    measured = { check, value: check.present ? "on-track" : "off-track" };
+    measured = { check, value: check.state };
   } catch (failure) {
     error = `soma goal sense weekly-output: output read failed: ${readFailureReason(failure)}`;
   }

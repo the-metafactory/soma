@@ -57,7 +57,7 @@ export const weeklyOutputKind = {
     const timezone = resolveTimezone(p.timezone, deps.timezone);
     const { checkWeeklyOutput } = await import("../goal-sense-weekly-output");
     const check = await checkWeeklyOutput(p, timezone, deps.somaHome, (deps.now ?? (() => new Date()))());
-    return { state: check.present ? "on-track" : "off-track",
+    return { state: check.state,
       summary: `${check.relativePath} ${check.present ? "present" : "missing"} for the week of ${check.week} (${timezone})` };
   },
   stateRuleTemplate: "The {path} file of the latest week whose due time ({due_weekday} {due_time} in {timezone}) has passed exists: on-track; missing: off-track; failed read: no state.",

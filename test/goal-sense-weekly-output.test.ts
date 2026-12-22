@@ -20,6 +20,12 @@ const options = { goal: "G8", path: "outputs/G8-{week}.md", due_weekday: 5, due_
 // Friday 2026-12-11, 22:00 in Zurich (CET, UTC+1) is 21:00Z.
 const AFTER_DUE = new Date("2026-12-11T21:00:00Z");
 
+/** CLI tests inject no soma home, so the one from --soma-home is the one read. */
+function cliDeps(deps: WeeklyOutputSensorDeps): Partial<WeeklyOutputSensorDeps> {
+  const { somaHome: _home, ...rest } = deps;
+  return rest;
+}
+
 async function fixture(now: Date = AFTER_DUE, files: string[] = []) {
   const root = await mkdtemp(join(tmpdir(), "soma-weekly-output-"));
   roots.push(root);
@@ -117,14 +123,23 @@ test.each(traversals)("path template %j is refused before the clock, the file or
   }
 });
 
-test("a symlink out of the soma home fails without state and without quoting a path", async () => {
+test.each([
+  { name: "a directory symlink out of the soma home, file present", link: "outputs", file: true, reason: "resolves outside the soma home" },
+  { name: "a directory symlink out of the soma home, file absent", link: "outputs", file: false, reason: "resolves outside the soma home" },
+  { name: "a nested directory symlink out of the soma home, file absent", link: "outputs", file: false, path: "outputs/deep/G8-{week}.md", reason: "resolves outside the soma home" },
+  { name: "a dangling file symlink out of the soma home", link: "outputs/G8-2026-12-07.md", file: false, reason: "is a dangling symlink" },
+])("$name fails without state and without quoting a path", async ({ link, file, path, reason }) => {
   const h = await fixture();
   const outside = join(h.root, "outside");
   await mkdir(outside);
-  await writeFile(join(outside, "G8-2026-12-07.md"), "elsewhere\n");
-  await symlink(outside, join(h.somaHome, "outputs"));
-  const result = await runWeeklyOutputSensor(options, h.deps);
-  expect(result).toMatchObject({ exitCode: 1, error: "soma goal sense weekly-output: output read failed: output path resolves outside the soma home" });
+  if (file) await writeFile(join(outside, "G8-2026-12-07.md"), "elsewhere\n");
+  if (link === "outputs") await symlink(outside, join(h.somaHome, "outputs"));
+  else {
+    await mkdir(join(h.somaHome, "outputs"));
+    await symlink(join(outside, "G8-2026-12-07.md"), join(h.somaHome, link));
+  }
+  const result = await runWeeklyOutputSensor({ ...options, ...(path === undefined ? {} : { path }) }, h.deps);
+  expect(result).toMatchObject({ exitCode: 1, error: `soma goal sense weekly-output: output read failed: output path ${reason}` });
   expect(result).not.toHaveProperty("value");
   expect(h.events[0].input.payload).toMatchObject({ outcome: "failed", serves: { goal: "G8" } });
   expect(h.events[0].input.payload).not.toHaveProperty("state");
@@ -155,11 +170,11 @@ test.each([
 test("CLI dispatch reads under --soma-home and keeps a failure's exit 1", async () => {
   const h = await fixture(AFTER_DUE, ["outputs/G8-2026-12-07.md"]);
   const flags = ["goal", "sense", "weekly-output", "--goal", "G8", "--path", "outputs/G8-{week}.md", "--due-weekday", "5", "--due-time", "22:00", "--timezone", "Europe/Zurich"];
-  expect(await runGoalCli(parseGoalArgs([...flags, "--soma-home", h.somaHome]), { weeklyOutputSensor: h.deps }))
+  expect(await runGoalCli(parseGoalArgs([...flags, "--soma-home", h.somaHome]), { weeklyOutputSensor: cliDeps(h.deps) }))
     .toContain("G8: on-track (outputs/G8-2026-12-07.md present");
   const broken = await fixture();
   await mkdir(join(broken.somaHome, "outputs", "G8-2026-12-07.md"), { recursive: true });
-  const error = await runGoalCli(parseGoalArgs([...flags, "--soma-home", broken.somaHome]), { weeklyOutputSensor: broken.deps })
+  const error = await runGoalCli(parseGoalArgs([...flags, "--soma-home", broken.somaHome]), { weeklyOutputSensor: cliDeps(broken.deps) })
     .catch((failure: unknown) => failure);
   expect(error).toBeInstanceOf(SomaCliError);
   expect((error as SomaCliError).exitCode).toBe(1);
@@ -170,7 +185,7 @@ test("CLI without --timezone uses config.yaml's timezone", async () => {
   const h = await fixture(new Date("2026-12-12T02:30:00Z"), ["outputs/G8-2026-11-30.md"]);
   await writeFile(join(h.somaHome, "config.yaml"), "timezone: America/New_York\n");
   const flags = ["goal", "sense", "weekly-output", "--goal", "G8", "--path", "outputs/G8-{week}.md", "--due-weekday", "5", "--due-time", "22:00"];
-  expect(await runGoalCli(parseGoalArgs([...flags, "--soma-home", h.somaHome]), { weeklyOutputSensor: h.deps }))
+  expect(await runGoalCli(parseGoalArgs([...flags, "--soma-home", h.somaHome]), { weeklyOutputSensor: cliDeps(h.deps) }))
     .toContain("present for the week of 2026-11-30, due Friday 22:00 America/New_York");
 });
 
