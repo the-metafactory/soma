@@ -163,15 +163,21 @@ test("grok install renders a Windows-safe bare-exec hook surface", async () => {
     for (const event of ["SessionStart", "UserPromptSubmit", "Stop", "SessionEnd", "PreCompact", "PostCompact"]) {
       expect(hooksJson.hooks[event][0].matcher).toBeUndefined();
     }
-    // Empirical tool names (2026-06-10 enumeration probe, grok 0.2.38):
-    // matchers are ANCHORED full-match regex and the real edit tools are
-    // Write/StrReplace — not the docs' `search_replace` alias.
+    // The names of grok 0.2.38 and of grok 1.0.116, whose hooks report
+    // `search_replace` where 0.2.38 reported `StrReplace`.
     expect(hooksJson.hooks.PostToolUse[0].matcher).toBe(GROK_ALGORITHM_UPDATED_MATCHER);
-    expect(GROK_ALGORITHM_UPDATED_MATCHER).toBe("Write|StrReplace");
+    expect(GROK_ALGORITHM_UPDATED_MATCHER.split("|")).toEqual(expect.arrayContaining(["Write", "StrReplace", "write", "search_replace", "hashline_edit"]));
+    expect(GROK_ALGORITHM_UPDATED_MATCHER.split("|")).not.toContain("run_terminal_command");
     // the fail-closed policy hook covers the verified
     // read/write/shell tool names from the enumeration table.
     expect(hooksJson.hooks.PreToolUse[0].matcher).toBe(GROK_PRE_TOOL_USE_MATCHER);
-    expect(GROK_PRE_TOOL_USE_MATCHER).toBe("Shell|Read|Write|StrReplace");
+    expect(GROK_PRE_TOOL_USE_MATCHER.split("|")).toEqual(
+      expect.arrayContaining(["Shell", "Read", "Write", "StrReplace", "run_terminal_command", "read_file", "search_replace", "write", "hashline_edit", "EditNotebook", "Delete"]),
+    );
+    // Any other character would make Grok read the list as an unanchored regex.
+    expect(GROK_PRE_TOOL_USE_MATCHER).toMatch(/^[A-Za-z_|]+$/);
+    // Grok lets the call run when a hook crashes or times out, unless told not to.
+    expect(hooksJson.hooks.PreToolUse[0].hooks[0].failClosed).toBe(true);
 
     const verbs = new Set<string>();
     for (const entries of Object.values(hooksJson.hooks)) {

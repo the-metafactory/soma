@@ -110,7 +110,7 @@ test.each([
   ["codex", "allows the edit", guardStub("allow", 1), "does not check apply_patch"],
   ["codex", "fails", 'if (process.argv[2] === "policy") process.exit(1);\n', "policy guard failed (exit 1)"],
   ["codex", "gives no answer", "export const cli = 1;\n", "gave no answer"],
-  ["grok", "allows the edit", guardStub("allow", 1), "does not check StrReplace"],
+  ["grok", "allows the edit", guardStub("allow", 1), "does not check search_replace"],
 ] as const)("refuses to roll %s back to a runtime whose guard %s", async (target, _name, older, reason) => {
   const { source, home } = await fixture();
   await writeFile(join(source, "src", "cli.ts"), older);
