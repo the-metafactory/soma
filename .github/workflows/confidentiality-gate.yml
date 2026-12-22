@@ -41,14 +41,14 @@ permissions:
   contents: read
 jobs:
   gate:
-    uses: the-metafactory/metafactory-actions/.github/workflows/confidentiality-gate.yml@94f76b1e191c430289ec2516746ef23623e9b7c4
+    uses: the-metafactory/metafactory-actions/.github/workflows/confidentiality-gate.yml@c1aaee00df7116e2293e18751225c8ed60594652
     permissions:
       contents: read
     with:
       # engine_sha MUST equal the uses:@<sha> pin above so the engine stays
       # byte-matched to the gate (reusable contract M-8; a REQUIRED input —
       # the reusable fails closed without it).
-      engine_sha: 94f76b1e191c430289ec2516746ef23623e9b7c4
+      engine_sha: c1aaee00df7116e2293e18751225c8ed60594652
       require_denylist: false
     secrets:
       # Explicit named secrets only — never `secrets: inherit` (that hands every
