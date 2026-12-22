@@ -116,6 +116,37 @@ test("writeCodexSessionDigestFromTranscript refuses nested transcript paths by d
   });
 });
 
+test("a transcript in Codex's dated layout produces a digest (#1461)", async () => {
+  await withTempSoma(async ({ somaHome, transcriptRoot }) => {
+    const day = join(transcriptRoot, "2026", "12", "22");
+    const sessionId = "00000000-0000-7000-8000-000000000001";
+    const transcriptPath = join(day, `rollout-2026-12-22T10-00-00-${sessionId}.jsonl`);
+    await mkdir(day, { recursive: true });
+    await writeFile(transcriptPath, CODEX_TRANSCRIPT, "utf8");
+
+    const result = await writeCodexSessionDigestFromTranscript({ somaHome, now: NOW, sessionId, transcriptPath, transcriptRoot });
+
+    expect(result.outcome).toBe("written");
+  });
+});
+
+test.each([
+  ["a month folder", ["2026", "12"]],
+  ["a folder below the day", ["2026", "12", "22", "extra"]],
+  ["three folders that are not a date", ["one", "two", "three"]],
+])("only the dated layout may be nested: %s is refused", async (_name, folders) => {
+  await withTempSoma(async ({ somaHome, transcriptRoot }) => {
+    const folder = join(transcriptRoot, ...folders);
+    const transcriptPath = join(folder, "rollout-2026-12-22T10-00-00-s.jsonl");
+    await mkdir(folder, { recursive: true });
+    await writeFile(transcriptPath, CODEX_TRANSCRIPT, "utf8");
+
+    const result = await writeCodexSessionDigestFromTranscript({ somaHome, now: NOW, sessionId: "s", transcriptPath, transcriptRoot });
+
+    expect(result.outcome).toBe("refused");
+  });
+});
+
 test("lifecycle session-end registers Codex fallback and reports digest outcome", async () => {
   await withTempSoma(async ({ root, somaHome, transcriptRoot }) => {
     const transcriptPath = join(transcriptRoot, `${SESSION}.jsonl`);
