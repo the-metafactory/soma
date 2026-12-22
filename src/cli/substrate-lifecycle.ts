@@ -24,7 +24,8 @@ import type { SomaInstallPlan } from "../flows/onboarding/types";
 import { type ProjectionInput } from "../home/types";
 import { type InstallSubstrate } from "../policy/types";
 import { SomaCliError } from "./errors";
-import { readOption } from "./parse-utils";
+import { HOME_FLAGS, flagError, flagTable, flagUsage, lastSwitch, parseFlags, refuseUnknown, type FlagOptions } from "./flags";
+
 type InstallCliOptions = SomaInstallOptions &
   Partial<Pick<ClaudeCodeInstallOptions, "modeClassifier" | "policyGuard" | "claudeMd" | "feedbackCapture">>;
 
@@ -90,12 +91,34 @@ export const INSTALL_SUBSTRATES = [...PROJECTION_LIFECYCLE_SUBSTRATES, "anthropi
 
 const substrateList = INSTALL_SUBSTRATES.join("|");
 const projectionLifecycleSubstrateList = PROJECTION_LIFECYCLE_SUBSTRATES.join("|");
-const installOptions = "[--dry-run] [--apply] [--workspace [--public-safe]] [--code-only] [--no-mode-classifier] [--no-policy-guard] [--no-feedback-capture] [--claude-md] [--skills <name[,name…]>] [--home-dir <dir>] [--soma-home <dir>] [--substrate-home <dir>]";
-// Shared by uninstall and projection verbs for common workspace/home flags.
-const workspaceVerbOptions = "[--workspace] [--home-dir <dir>] [--soma-home <dir>] [--substrate-home <dir>]";
-const projectionVerbOptions = "[--workspace] [--code-only] [--home-dir <dir>] [--soma-home <dir>] [--substrate-home <dir>]";
-const uninstallOptions = workspaceVerbOptions;
-const REPROJECT_ALL_USAGE = "Usage: soma reproject --all [--code-only] [--home-dir <dir>] [--soma-home <dir>]  (every substrate projected in its default home)";
+
+/** Plan or apply: the last one given wins, and none means plan. */
+export const MODE_FLAGS = flagTable({ "--dry-run": {}, "--apply": {} });
+export const TARGET_HOME_FLAGS = flagTable({ ...HOME_FLAGS, "--substrate-home": { value: "<dir>" } });
+const WORKSPACE_FLAGS = flagTable({ "--workspace": {} });
+const CODE_ONLY_FLAGS = flagTable({ "--code-only": {} });
+const PUBLIC_SAFE_FLAGS = flagTable({ "--public-safe": {} });
+const CLAUDE_CODE_FLAGS = flagTable({ "--no-mode-classifier": {}, "--no-policy-guard": {}, "--no-feedback-capture": {}, "--claude-md": {} });
+/** Kept for old callers: these hooks are on by default (soma#369), so the usage leaves the flags out. */
+const DEFAULT_ON_FLAGS = flagTable({ "--mode-classifier": {}, "--policy-guard": {}, "--feedback-capture": {} });
+const SKILLS_FLAGS = flagTable({ "--skills": { value: "<name[,name…]>", once: true, parse: parseSkillNames } });
+const UNINSTALL_FLAGS = flagTable({ ...WORKSPACE_FLAGS, ...TARGET_HOME_FLAGS });
+const PROJECTION_FLAGS = flagTable({ ...WORKSPACE_FLAGS, ...CODE_ONLY_FLAGS, ...TARGET_HOME_FLAGS });
+const INSTALL_FLAGS = flagTable({ ...MODE_FLAGS, ...PUBLIC_SAFE_FLAGS, ...CLAUDE_CODE_FLAGS, ...DEFAULT_ON_FLAGS, ...PROJECTION_FLAGS });
+
+export const SUBSTRATE_LIFECYCLE_FLAGS = {
+  install: flagTable({ ...INSTALL_FLAGS, ...SKILLS_FLAGS }),
+  uninstall: UNINSTALL_FLAGS,
+  reproject: PROJECTION_FLAGS,
+  "reproject --all": flagTable({ ...CODE_ONLY_FLAGS, ...HOME_FLAGS }),
+  upgrade: PROJECTION_FLAGS,
+  export: flagTable({ "--out": { value: "<dir>" }, ...PUBLIC_SAFE_FLAGS, ...HOME_FLAGS }),
+};
+
+const installOptions = `${flagUsage(MODE_FLAGS)} [--workspace ${flagUsage(PUBLIC_SAFE_FLAGS)}] ${flagUsage({ ...CODE_ONLY_FLAGS, ...CLAUDE_CODE_FLAGS, ...SKILLS_FLAGS, ...TARGET_HOME_FLAGS })}`;
+const uninstallOptions = flagUsage(UNINSTALL_FLAGS);
+const projectionVerbOptions = flagUsage(PROJECTION_FLAGS);
+const REPROJECT_ALL_USAGE = `Usage: soma reproject --all ${flagUsage(SUBSTRATE_LIFECYCLE_FLAGS["reproject --all"])}  (every substrate projected in its default home)`;
 
 function lifecycleUsage(command: string, target: string, options: string): string {
   return `Usage: soma ${command} ${target} ${options}`;
@@ -134,7 +157,7 @@ export const SUBSTRATE_LIFECYCLE_COMMAND_HELP: Record<
     usage: lifecycleUsage("upgrade", `<${projectionLifecycleSubstrateList}>`, projectionVerbOptions),
   },
   export: {
-    usage: lifecycleUsage("export", `<${substrateList}>`, "[--out <dir>] [--public-safe] [--home-dir <dir>] [--soma-home <dir>]"),
+    usage: lifecycleUsage("export", `<${substrateList}>`, flagUsage(SUBSTRATE_LIFECYCLE_FLAGS.export)),
   },
   daemon: {
     usage: "Usage: soma daemon  (not yet implemented - placeholder reserves the runtime mode)",
@@ -184,55 +207,19 @@ function resolveJoin(...parts: string[]): string {
   return parts.join("/").replace(/\/+/g, "/");
 }
 
-function parseSubstrateLifecycleOptions<TOptions extends SomaInstallOptions = SomaInstallOptions>(
+/** The options every projection verb shares. An absent switch stays absent. */
+function lifecycleOptions(
   substrate: InstallSubstrate,
-  rest: string[],
-  extra: (arg: string, index: number, options: TOptions) => boolean,
-  parserOptions: { allowCodeOnly?: boolean } = {},
-): { workspace: boolean; options: TOptions } {
-  const options = {} as TOptions;
-  let workspace = false;
-  let substrateHomeExplicit = false;
-
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-
-    switch (arg) {
-      case "--workspace":
-        workspace = true;
-        continue;
-      case "--code-only":
-        if (parserOptions.allowCodeOnly !== true) break;
-        options.codeOnly = true;
-        continue;
-      case "--home-dir":
-        options.homeDir = readOption(rest, index, arg);
-        index += 1;
-        continue;
-      case "--soma-home":
-        options.somaHome = readOption(rest, index, arg);
-        index += 1;
-        continue;
-      case "--substrate-home":
-        options.substrateHome = readOption(rest, index, arg);
-        substrateHomeExplicit = true;
-        index += 1;
-        continue;
-    }
-
-    if (extra(arg, index, options)) continue;
-
-    throw new Error(`Unknown option: ${arg}`);
-  }
-
-  if (workspace && !substrateHomeExplicit) {
-    options.substrateHome = workspaceSubstrateHome(substrate);
-  }
-  if (workspace && installSpecWithHooksFor(substrate).workspaceProjection !== undefined) {
-    options.workspace = true;
-  }
-
-  return { workspace, options };
+  { workspace, codeOnly, homeDir, somaHome, substrateHome }: FlagOptions<typeof UNINSTALL_FLAGS> & { codeOnly?: boolean },
+): SomaInstallOptions {
+  const target = substrateHome ?? (workspace ? workspaceSubstrateHome(substrate) : undefined);
+  return {
+    ...(homeDir !== undefined && { homeDir }),
+    ...(somaHome !== undefined && { somaHome }),
+    ...(target !== undefined && { substrateHome: target }),
+    ...(codeOnly && { codeOnly }),
+    ...(workspace && installSpecWithHooksFor(substrate).workspaceProjection !== undefined && { workspace }),
+  };
 }
 
 export function parseInstallArgs(args: string[]): ParsedInstallArgs {
@@ -242,53 +229,20 @@ export function parseInstallArgs(args: string[]): ParsedInstallArgs {
     throw new Error(commandUsage("install"));
   }
 
-  // `--skills` carries a value, which the shared lifecycle parser (boolean
-  // extras only) can't consume — pull it out first, then parse the remainder.
-  const { value: skillsCsv, rest } = extractValueFlag(rawRest, "--skills");
-  const skills = skillsCsv === undefined ? [] : parseSkillNames(skillsCsv);
-
-  let apply = false;
-  const { workspace, options } = parseSubstrateLifecycleOptions<InstallCliOptions>(substrate, rest, (arg, _index, parsedOptions) => {
-    switch (arg) {
-      case "--dry-run":
-        apply = false;
-        return true;
-      case "--apply":
-        apply = true;
-        return true;
-      // soma#369: mode classifier + policy guard are default-on. The explicit
-      // enable flags are accepted for back-compat but behaviorally inert: they
-      // only set the (already-default) `true` when no value is set yet, so a
-      // `--no-*` flag ALWAYS wins regardless of order and the enable flag can
-      // never flip an opt-out (sage#379). They remain recognized so the
-      // non-claude-code guard below still rejects them.
-      case "--mode-classifier":
-        parsedOptions.modeClassifier ??= true;
-        return true;
-      case "--no-mode-classifier":
-        parsedOptions.modeClassifier = false;
-        return true;
-      case "--policy-guard":
-        parsedOptions.policyGuard ??= true;
-        return true;
-      case "--no-policy-guard":
-        parsedOptions.policyGuard = false;
-        return true;
-      case "--claude-md":
-        parsedOptions.claudeMd = true;
-        return true;
-      case "--feedback-capture":
-        parsedOptions.feedbackCapture ??= true;
-        return true;
-      case "--public-safe":
-        parsedOptions.publicSafe = true;
-        return true;
-      case "--no-feedback-capture":
-        parsedOptions.feedbackCapture = false;
-        return true;
-    }
-    return false;
-  }, { allowCodeOnly: true });
+  // `--skills` is taken out first, so its refusals come before any other.
+  const rest: string[] = [];
+  const { skills = [] } = parseFlags(SKILLS_FLAGS, rawRest, flagError, (argument) => { rest.push(argument); });
+  const flags = parseFlags(INSTALL_FLAGS, rest, flagError, refuseUnknown);
+  const { workspace } = flags;
+  const options: InstallCliOptions = {
+    ...lifecycleOptions(substrate, flags),
+    // A --no- flag wins over its enable flag in either order (sage#379).
+    ...((flags.modeClassifier || flags.noModeClassifier) && { modeClassifier: !flags.noModeClassifier }),
+    ...((flags.policyGuard || flags.noPolicyGuard) && { policyGuard: !flags.noPolicyGuard }),
+    ...((flags.feedbackCapture || flags.noFeedbackCapture) && { feedbackCapture: !flags.noFeedbackCapture }),
+    ...(flags.claudeMd && { claudeMd: true }),
+    ...(flags.publicSafe && { publicSafe: true }),
+  };
   if (options.modeClassifier !== undefined && substrate !== "claude-code") {
     throw new Error("--mode-classifier / --no-mode-classifier is only supported for claude-code installs.");
   }
@@ -311,18 +265,7 @@ export function parseInstallArgs(args: string[]): ParsedInstallArgs {
     if (options.claudeMd === true) throw new Error("--public-safe cannot be combined with --claude-md.");
   }
 
-  return { command, substrate, apply, workspace, skills, options };
-}
-
-/** Pull a `--flag <value>` pair out of an arg list, returning the value and the remaining args. */
-function extractValueFlag(args: string[], flag: string): { value?: string; rest: string[] } {
-  const index = args.indexOf(flag);
-  if (index === -1) return { rest: args };
-  const value = args[index + 1] as string | undefined;
-  if (!value || value.startsWith("--")) {
-    throw new Error(`${flag} requires a value.`);
-  }
-  return { value, rest: [...args.slice(0, index), ...args.slice(index + 2)] };
+  return { command, substrate, apply: lastSwitch(MODE_FLAGS, rest) === "--apply", workspace, skills, options };
 }
 
 function parseSkillNames(csv: string): string[] {
@@ -363,10 +306,8 @@ function parseLifecycleVerbArgs(
     throw new Error(commandUsage(verb));
   }
 
-  const { workspace, options } = parseSubstrateLifecycleOptions(parsedSubstrate, rest, () => false, {
-    allowCodeOnly: verb === "reproject" || verb === "upgrade",
-  });
-  return { substrate: parsedSubstrate, workspace, options };
+  const flags = parseFlags(SUBSTRATE_LIFECYCLE_FLAGS[verb], rest, flagError, refuseUnknown);
+  return { substrate: parsedSubstrate, workspace: flags.workspace, options: lifecycleOptions(parsedSubstrate, flags) };
 }
 
 export function parseUninstallArgs(args: string[]): ParsedUninstallArgs {
@@ -383,19 +324,11 @@ export function parseReprojectArgs(args: string[]): ParsedReprojectArgs {
 export function parseReprojectCommandArgs(args: string[]): ParsedReprojectArgs | ParsedReprojectAllArgs {
   const [command, first, ...rest] = args;
   if (command !== "reproject" || first !== "--all") return parseReprojectArgs(args);
-  const options: ParsedReprojectAllArgs["options"] = {};
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-    if (arg === "--code-only") options.codeOnly = true;
-    else if (arg === "--home-dir" || arg === "--soma-home") {
-      options[arg === "--home-dir" ? "homeDir" : "somaHome"] = readOption(rest, index, arg);
-      index += 1;
-    } else {
-      // --workspace and --substrate-home name one substrate's home; --all covers many.
-      throw new Error(`Unknown option for reproject --all: ${arg}\n${REPROJECT_ALL_USAGE}`);
-    }
-  }
-  return { command: "reproject-all", options };
+  const { codeOnly, ...homes } = parseFlags(SUBSTRATE_LIFECYCLE_FLAGS["reproject --all"], rest, flagError, (argument) => {
+    // --workspace and --substrate-home name one substrate's home; --all covers many.
+    throw new Error(`Unknown option for reproject --all: ${argument}\n${REPROJECT_ALL_USAGE}`);
+  });
+  return { command: "reproject-all", options: { ...homes, ...(codeOnly && { codeOnly }) } };
 }
 
 export function parseUpgradeArgs(args: string[]): ParsedUpgradeArgs {
@@ -410,34 +343,8 @@ export function parseExportArgs(args: string[]): ParsedExportArgs {
     throw new Error(commandUsage("export"));
   }
 
-  const options: SomaInstallOptions = {};
-  let out: string | undefined;
-
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-
-    switch (arg) {
-      case "--out":
-        out = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--home-dir":
-        options.homeDir = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        options.somaHome = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--public-safe":
-        options.publicSafe = true;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-
-  return { command, substrate, out, options };
+  const { out, publicSafe, ...homes } = parseFlags(SUBSTRATE_LIFECYCLE_FLAGS.export, rest, flagError, refuseUnknown);
+  return { command, substrate, out, options: { ...homes, ...(publicSafe && { publicSafe }) } };
 }
 
 export function parseDaemonArgs(args: string[]): ParsedDaemonArgs {
