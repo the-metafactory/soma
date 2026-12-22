@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `soma goal sense weekly-output` and the `weekly-output` goal kind check
+  that a weekly job wrote its file under the soma home: present after the
+  week's due weekday and time is `on-track`, absent is `off-track`, and a
+  failed read publishes no state. The path template must stay inside the
+  soma home.
+
 ## [0.36.0] - 2026-12-20
 
 ### Added

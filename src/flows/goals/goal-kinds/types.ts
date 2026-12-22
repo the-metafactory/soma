@@ -12,6 +12,8 @@ export type GoalBaseline = z.output<typeof goalBaselineSchema>;
 /** Read dependencies only: no goal state, run ledger, bus or output surface. */
 export interface GoalBaselineDeps {
   homeDir?: string;
+  /** The soma home that a kind reading files under it resolves against. */
+  somaHome?: string;
   journalPath?: string;
   /** config.yaml's `timezone`; a kind falls back to the system zone, then UTC. */
   timezone?: string;
