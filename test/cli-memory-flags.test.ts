@@ -6,25 +6,25 @@ const HOMES = "[--home-dir <dir>] [--soma-home <dir>]";
 
 /** Written out, not derived, so a change to how usage is built shows up here. The prose after the flags is left out. */
 const USAGE: Record<keyof typeof MEMORY_COMMAND_HELP.subcommands, string> = {
-  intend: `--trigger <phrase> [--trigger <phrase> ...] --body <text> --origin <principal|assistant> (--project <key> | --global) [--expires <YYYY-MM-DD>] ${HOMES}. Interactive`,
+  intend: `--trigger <phrase>... --body <text> --origin <principal|assistant> (--project <key> | --global) [--expires <YYYY-MM-DD>] ${HOMES}. Interactive`,
   intentions: `[--all] ${HOMES}. Lists`,
   "cancel-intention": `<id> [--session <id>] ${HOMES}. Appends`,
   "fire-intentions": `[--session <id>] [--cwd <dir>] ${HOMES} < prompt. Reads`,
-  search: `[query] [--query <text>] [--limit <n>] ${HOMES}`,
+  search: `[query] [--query <text>] [--limit <n>] [--include-state] ${HOMES}`,
   recall: `<query> [--query <text>] [--limit <n>] [--include-legacy] ${HOMES}. Note-aware`,
-  promote: `--from-run <run-id> --store <learning|knowledge|relationship|work> --title <text> --principal-authority --lesson <text> --applies-when <text> --evidence <pointer> [--evidence <pointer> ...] [--substrate <s>] ${HOMES}. --principal-authority is required`,
-  write: `--trigger <principal-correction|import> --body <text> (create: --id <slug> --type <semantic|procedural> [--force | --upsert]) (--merge <id> | --supersede <id>) [--principal-authority] [--project <key>] [--source-of-truth <ref>] [--links a,b] [--recall-trigger <text>] [--review <text>] [--provenance <import|tool:name>] [--substrate <s>] ${HOMES}. Trust`,
+  promote: `--from-run <run-id> --store <learning|knowledge|relationship|work> --title <text> --principal-authority --lesson <text> --applies-when <text> --evidence <pointer>... [--substrate <s>] ${HOMES}. --principal-authority is required`,
+  write: `--trigger <principal-correction|import> --body <text> (create: --id <slug> --type <semantic|procedural> [--force|--upsert]) (--merge <id> | --supersede <id>) [--principal-authority] [--project <key>] [--source-of-truth <ref>] [--links a,b] [--recall-trigger <text>] [--review <text>] [--provenance <import|tool:name>] [--substrate <s>] ${HOMES}. Trust`,
   verify: `<id> [--id <id>] [--principal-authority] [--substrate <s>] ${HOMES}. Verifying`,
   used: `<id> [--id <id>] [--substrate <s>] ${HOMES}. #427`,
   reindex: `${HOMES}. Rebuild`,
-  reproject: `[--substrate <id>] ${HOMES} [--substrate-home <dir>]. The SessionStart-style`,
+  reproject: `[--substrate <s>] ${HOMES} [--substrate-home <dir>]. The SessionStart-style`,
   digest: `--session <id> --body <text> [--substrate <s>] ${HOMES}. Write`,
   action: `--slug <slug> --planned-action <text> --approval <proposed|approved|rejected|auto> [--outcome <text>] [--session <id>] [--substrate <s>] ${HOMES}. Log`,
   consolidate: `[--dry-run] [--gc-state] [--substrate <s>] ${HOMES}. Deterministic`,
   audit: `[--replication-stale-hours <n>] ${HOMES}. Deterministic`,
   report: `[--out <path>] ${HOMES}. Writes`,
-  backfill: `[--from <dir>] [--type <semantic|procedural>] [--project <key>] [--dry-run] ${HOMES}. Bulk-import`,
-  quarantine: `list [--limit <n>] | approve <id> --principal-authority [--body <text>] [--id <new-id>] | archive <id> [--substrate <s>] ${HOMES}. Triage`,
+  backfill: `[--from <dir>] [--type <semantic|procedural>] [--project <key>] [--dry-run] [--substrate <s>] ${HOMES}. Bulk-import`,
+  quarantine: `list [--limit <n>] ${HOMES} | approve <id> --principal-authority [--body <text>] [--id <new-id>] [--substrate <s>] ${HOMES} | archive <id> [--substrate <s>] ${HOMES}. Triage`,
 };
 
 test("memory usage text", () => {
@@ -64,7 +64,7 @@ const COMPLETE: { verb: string[]; flags: string[]; options: Record<string, unkno
       "--links", " a, ,b,", "--recall-trigger", "t", "--review", "v", "--provenance", "tool:x", ...SUBSTRATE_ARGS,
     ],
     options: {
-      mode: "create", trigger: "import", body: "x", id: "i", type: "semantic", force: true, principalAuthority: true, project: "p", sourceOfTruth: "r",
+      mode: "create", trigger: "import", body: "x", id: "i", type: "semantic", force: true, upsert: false, principalAuthority: true, project: "p", sourceOfTruth: "r",
       links: ["a", "b"], hook: "t", review: "v", provenance: "tool:x", ...SUBSTRATE_OPTIONS,
     },
   },
@@ -190,6 +190,11 @@ test("the verbs with one positional argument refuse a second", () => {
     expect(refusal([...args])).toBe(message);
   }
   expect(parseMemoryArgs(["memory", "search", "a", "--query", "b"])).toEqual({ command: "memory", action: "search", options: { query: "b" } });
+});
+
+test("search and recall refuse their include flag as the value of another flag", () => {
+  expect(refusal(["search", "--query", "--include-state", "q"])).toBe("--query requires a value.");
+  expect(refusal(["recall", "q", "--limit", "--include-legacy", "5"])).toBe("--limit requires a value.");
 });
 
 test("--help is help right after the verb and an unknown option anywhere else", async () => {
