@@ -180,7 +180,7 @@ describe("judge", () => {
 describe("lifecycle and precompact", () => {
   test("usage", () => {
     const lifecycle = LIFECYCLE_COMMAND_HELP.usage;
-    expect(lifecycle).toStartWith("Usage: soma lifecycle <session-start|algorithm-updated|algorithm-observed|session-end|session-digest> [--home-dir <dir>] [--soma-home <dir>] [--substrate <id>] [--session-id <id>] [--cwd <dir>] [--git-branch <branch>] [--work-registry-lock-timeout-ms <ms>]\n  --home-dir resolves");
+    expect(lifecycle).toStartWith("Usage: soma lifecycle <session-start|algorithm-updated|algorithm-observed|session-end|session-digest> [--home-dir <dir>] [--soma-home <dir>] [--substrate <id>] [--session-id <id>] [--cwd <dir>] [--git-branch <branch>] [--work-registry-lock-timeout-ms <ms>] [--transcript <path>] [--subagent-id <id>] [--subagent-type <type>]\n  Only session-end and session-digest use --transcript, --subagent-id and --subagent-type.\n  --home-dir resolves");
     expect(LIFECYCLE_COMMAND_HELP.subcommands).toEqual({
       "session-start": lifecycle, "algorithm-updated": lifecycle, "algorithm-observed": lifecycle, "session-end": lifecycle, "session-digest": lifecycle,
     });
