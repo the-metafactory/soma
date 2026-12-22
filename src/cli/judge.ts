@@ -1,7 +1,7 @@
 import { JUDGE_REGISTRY, labelJudgment, summarizeJudgments } from "../router/index";
 import { judgeLedgerPath, readJudgmentLabels, readJudgments, type PrincipalJudgmentLabel } from "../core/index";
 import { defaultSomaHome } from "../core/index";
-import { readOption } from "./parse-utils";
+import { HOME_FLAGS, flagError, flagTable, flagUsage, parseFlags } from "./flags";
 
 type JudgeCliAction = "stats" | "registry" | "label";
 
@@ -16,44 +16,39 @@ export type ParsedJudgeArgs = {
   };
 } & ({ action: "stats" | "registry" } | { action: "label"; judgmentId: string; verdict: PrincipalJudgmentLabel["verdict"] });
 
+const JSON_FLAGS = flagTable({ "--json": {} });
+// `registry` reads the same flags as `stats` and has a use for --json only.
+const STATS_FLAGS = flagTable({ "--caller": { value: "<id>" }, "--since": { value: "<YYYY-MM-DD>" }, ...JSON_FLAGS, ...HOME_FLAGS });
+const RIGHT_FLAGS = flagTable({ "--right": { required: "by-caller" } });
+const WRONG_FLAGS = flagTable({ "--wrong": { required: "by-caller" } });
+const LABEL_FLAGS = flagTable({ ...JSON_FLAGS, ...HOME_FLAGS });
+
 export const JUDGE_COMMAND_HELP: { usage: string; subcommands: Record<JudgeCliAction, string> } = {
   usage: "Usage: soma judge <stats|registry|label> ...",
   subcommands: {
-    stats: "Usage: soma judge stats [--caller <id>] [--since <YYYY-MM-DD>] [--json] [--home-dir <dir>] [--soma-home <dir>]",
-    registry: "Usage: soma judge registry [--json]",
-    label: "Usage: soma judge label <judgment-id> <--right|--wrong> [--json] [--home-dir <dir>] [--soma-home <dir>] (requires SOMA_PRINCIPAL)",
+    stats: `Usage: soma judge stats ${flagUsage(STATS_FLAGS)}`,
+    registry: `Usage: soma judge registry ${flagUsage(JSON_FLAGS)}`,
+    label: `Usage: soma judge label <judgment-id> (${flagUsage(RIGHT_FLAGS)} | ${flagUsage(WRONG_FLAGS)}) ${flagUsage(LABEL_FLAGS)} (requires SOMA_PRINCIPAL)`,
   },
 };
 
-function parseLabelArgs(rest: string[]): ParsedJudgeArgs & { action: "label" } {
-  const [judgmentId, ...args] = rest;
-  if (!judgmentId || judgmentId.startsWith("--")) throw new Error(JUDGE_COMMAND_HELP.subcommands.label);
-  const options: ParsedJudgeArgs["options"] = {};
-  let verdict: PrincipalJudgmentLabel["verdict"] | undefined;
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-    switch (arg) {
-      case "--right":
-      case "--wrong":
-        if (verdict !== undefined) throw new Error(JUDGE_COMMAND_HELP.subcommands.label);
-        verdict = arg === "--right" ? "right" : "wrong";
-        break;
-      case "--home-dir":
-        options.homeDir = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        options.somaHome = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--json":
-        options.json = true;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}\n${JUDGE_COMMAND_HELP.subcommands.label}`);
-    }
-  }
-  if (!verdict) throw new Error(JUDGE_COMMAND_HELP.subcommands.label);
+function refuseUnknown(action: JudgeCliAction): (argument: string) => never {
+  return (argument) => { throw new Error(`Unknown option: ${argument}\n${JUDGE_COMMAND_HELP.subcommands[action]}`); };
+}
+
+function parseLabelArgs([judgmentId, ...args]: string[]): ParsedJudgeArgs {
+  const usage = JUDGE_COMMAND_HELP.subcommands.label;
+  if (!judgmentId || judgmentId.startsWith("--")) throw new Error(usage);
+  const refuse = refuseUnknown("label");
+  const verdicts: PrincipalJudgmentLabel["verdict"][] = [];
+  // A second verdict is refused where it stands, before a later argument can be quoted.
+  const options = parseFlags(LABEL_FLAGS, args, flagError, (argument) => {
+    if (argument !== "--right" && argument !== "--wrong") refuse(argument);
+    if (verdicts.length > 0) throw new Error(usage);
+    verdicts.push(argument === "--right" ? "right" : "wrong");
+  });
+  const verdict = verdicts.at(0);
+  if (verdict === undefined) throw new Error(usage);
   return { command: "judge", action: "label", options, judgmentId, verdict };
 }
 
@@ -65,36 +60,7 @@ export function parseJudgeArgs(args: string[]): ParsedJudgeArgs {
   }
 
   if (action === "label") return parseLabelArgs(rest);
-  const options: ParsedJudgeArgs["options"] = {};
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-
-    switch (arg) {
-      case "--home-dir":
-        options.homeDir = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        options.somaHome = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--caller":
-        options.caller = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--since":
-        options.since = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--json":
-        options.json = true;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}\n${JUDGE_COMMAND_HELP.subcommands[action]}`);
-    }
-  }
-
-  return { command, action, options };
+  return { command, action, options: parseFlags(STATS_FLAGS, rest, flagError, refuseUnknown(action)) };
 }
 
 export async function runJudgeCli(parsed: ParsedJudgeArgs): Promise<string> {

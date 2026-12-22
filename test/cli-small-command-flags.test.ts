@@ -155,7 +155,7 @@ describe("judge", () => {
       subcommands: {
         stats: "Usage: soma judge stats [--caller <id>] [--since <YYYY-MM-DD>] [--json] [--home-dir <dir>] [--soma-home <dir>]",
         registry: "Usage: soma judge registry [--json]",
-        label: "Usage: soma judge label <judgment-id> <--right|--wrong> [--json] [--home-dir <dir>] [--soma-home <dir>] (requires SOMA_PRINCIPAL)",
+        label: "Usage: soma judge label <judgment-id> (--right | --wrong) [--json] [--home-dir <dir>] [--soma-home <dir>] (requires SOMA_PRINCIPAL)",
       },
     });
     for (const args of ["judge", "judge bogus"]) expect(refusal(args)).toBe(JUDGE_COMMAND_HELP.usage);
@@ -165,7 +165,7 @@ describe("judge", () => {
   });
 
   test("a label takes an id and one verdict", () => {
-    for (const args of ["", " --right", " known", " known --json", " known --right --wrong", " known --right --right", " known --wrong --wrong"]) {
+    for (const args of ["", " --right", " known", " known --json", " known --right --wrong", " known --right --right", " known --wrong --wrong", " known --right --wrong private"]) {
       expect(refusal(`judge label${args}`)).toBe(JUDGE_COMMAND_HELP.subcommands.label);
     }
     expect(refusal("judge label", "", "--right")).toBe(JUDGE_COMMAND_HELP.subcommands.label);
