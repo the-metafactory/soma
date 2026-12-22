@@ -42,3 +42,11 @@ test("only a FlagFault becomes a usage error", () => {
   const refusing = flagTable({ "--name": { value: "<text>", parse: (): string => { throw new FlagFault("invalid", "--name is taken"); } } });
   expect(() => parseFlags(refusing, ["--name", "a"], report)).toThrow("soma sample: --name is taken. Usage:");
 });
+
+test("a command can take the arguments that are not in its table", () => {
+  const others: string[] = [];
+  const options = parseFlags(TABLE, ["first", "--name", "a", "--else", "-x", "--dry-run", "last"], report, (argument) => { others.push(argument); });
+  expect(options).toMatchObject({ name: "a", dryRun: true });
+  expect(others).toEqual(["first", "--else", "-x", "last"]);
+  expect(() => parseFlags(TABLE, ["--name", "a", "stray"], report, (argument) => { throw new TypeError(argument); })).toThrow(new TypeError("stray"));
+});

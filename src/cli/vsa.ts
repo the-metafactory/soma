@@ -1,7 +1,6 @@
 import { mkdir, readFile, rename, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import {
-  VSA_APPEND_FIELDS,
   VsaFileReadError,
   VsaReconcileConflictError,
   appendVsaEntry,
@@ -29,7 +28,8 @@ import { checkProjectVsa } from "../vsa/vsa-project";
 import { evaluateVsaReadBeforeEditGate, SOMA_SESSION_ENV, vsaGateActorFromEnv, vsaGateCallFromToolInput } from "../policy/index";
 import { datePrefixSlug, isEnoent } from "../core/index";
 import { ALGORITHM_PHASES, type AlgorithmPhase } from "../core/types";
-import { optionValue, readOption } from "./parse-utils";
+import { HOME_FLAGS, flagTable, flagUsage, parseFlags, type FlagOptions } from "./flags";
+import { optionValue } from "./parse-utils";
 
 /**
  * `soma vsa <action>` CLI surface (#36). Thin shell over the library
@@ -42,11 +42,6 @@ export interface VsaCliResult {
   text: string;
 }
 
-export interface VsaCliOptions {
-  homeDir?: string;
-  somaHome?: string;
-}
-
 export async function runVsaCli(rawArgs: string[]): Promise<VsaCliResult> {
   const args = [...rawArgs];
   const action = args.shift();
@@ -56,11 +51,11 @@ export async function runVsaCli(rawArgs: string[]): Promise<VsaCliResult> {
   try {
     switch (action) {
       case "list":
-        return await runList(parseFlags(args));
+        return await runList(args);
       case "show":
         return await runShow(args);
       case "active":
-        return await runActive(parseFlags(args));
+        return await runActive(args);
       case "use":
         return await runUse(args);
       case "scaffold":
@@ -88,48 +83,62 @@ export async function runVsaCli(rawArgs: string[]): Promise<VsaCliResult> {
   }
 }
 
-interface ParsedFlags {
-  options: VsaCliOptions;
-  flags: Record<string, string | boolean>;
+const DRY_RUN_FLAGS = flagTable({ "--dry-run": {}, ...HOME_FLAGS });
+const LIST_FLAGS = flagTable({ "--phase": { value: "<phase>" }, "--active-only": {}, ...HOME_FLAGS });
+const ACTIVE_FLAGS = flagTable({ "--json": {}, ...HOME_FLAGS });
+const SCAFFOLD_FLAGS = flagTable({
+  "--slug": { value: "<name>", required: "by-caller" },
+  "--effort": { value: "<E1|E2|E3|E4|E5>", required: "by-caller" },
+  "--goal": { value: "<text>", required: "by-caller" },
+  "--force": {},
+  "--dry-run": {},
+});
+const DECISION_FLAGS = flagTable({ "--text": { value: "<text>", required: "by-caller" } });
+const CHANGELOG_FLAGS = flagTable({
+  "--conjectured": { value: "<text>", required: "by-caller" },
+  "--refuted-by": { value: "<text>", required: "by-caller" },
+  "--learned": { value: "<text>", required: "by-caller" },
+  "--criterion-now": { value: "<text>", required: "by-caller" },
+});
+const VERIFICATION_FLAGS = flagTable({
+  "--criterion": { value: "<id>", required: "by-caller" },
+  "--probe": { value: "<type>", required: "by-caller" },
+  "--evidence": { value: "<text>", required: "by-caller" },
+});
+const APPEND_FLAGS = flagTable({ "--phase": { value: "<phase>" }, "--dry-run": {} });
+const RECONCILE_FLAGS = flagTable({
+  "--on-conflict": { value: "<error|prefer-master|prefer-feature>" },
+  "--dry-run": {},
+  "--json": {},
+});
+const GATE_FLAGS = flagTable({
+  "--cwd": { value: "<dir>", required: "by-caller" },
+  "--tool-name": { value: "<name>", required: "by-caller" },
+  "--tool-input-env": { value: "<name>", required: "by-caller" },
+  "--session-id": { value: "<id>" },
+  ...HOME_FLAGS,
+  "--json": {},
+});
+
+/** Every verb accepts the flags of all verbs and ignores the ones it does not use. */
+const VSA_FLAGS = flagTable({
+  ...DRY_RUN_FLAGS, ...LIST_FLAGS, ...ACTIVE_FLAGS, ...SCAFFOLD_FLAGS, ...DECISION_FLAGS, ...CHANGELOG_FLAGS,
+  ...VERIFICATION_FLAGS, ...APPEND_FLAGS, ...RECONCILE_FLAGS, ...GATE_FLAGS,
+});
+
+interface ParsedVsaArgs {
+  options: FlagOptions<typeof HOME_FLAGS>;
+  flags: Omit<FlagOptions<typeof VSA_FLAGS>, "homeDir" | "somaHome">;
   positional: string[];
 }
 
-const VALUE_FLAGS: ReadonlySet<string> = new Set([
-  "--home-dir",
-  "--soma-home",
-  "--slug",
-  "--effort",
-  "--goal",
-  "--phase",
-  "--on-conflict",
-  "--cwd",
-  "--tool-name",
-  "--tool-input-env",
-  "--session-id",
-  ...Object.values(VSA_APPEND_FIELDS).flat().map((field) => `--${field}`),
-]);
-
-function parseFlags(args: string[]): ParsedFlags {
-  const options: VsaCliOptions = {};
-  const flags: Record<string, string | boolean> = {};
+function parseVsaFlags(args: string[]): ParsedVsaArgs {
   const positional: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (VALUE_FLAGS.has(arg)) {
-      const value = readOption(args, i, arg);
-      if (arg === "--home-dir") options.homeDir = value;
-      else if (arg === "--soma-home") options.somaHome = value;
-      else flags[arg.slice(2)] = value;
-      i += 1;
-    } else if (arg === "--active-only" || arg === "--dry-run" || arg === "--force" || arg === "--json") {
-      flags[arg.slice(2)] = true;
-    } else if (arg.startsWith("--")) {
-      throw new Error(`Unknown flag: '${arg}'.`);
-    } else {
-      positional.push(arg);
-    }
-  }
-  return { options, flags, positional };
+  const { homeDir, somaHome, ...flags } = parseFlags(VSA_FLAGS, args, (fault) => new Error(`${fault.message}.`), (argument) => {
+    if (argument.startsWith("--")) throw new Error(`Unknown flag: '${argument}'.`);
+    positional.push(argument);
+  });
+  return { options: { homeDir, somaHome }, flags, positional };
 }
 
 function requirePositionalSlug(args: string[], action: string): string | { error: string } {
@@ -145,10 +154,10 @@ function requirePositionalSlug(args: string[], action: string): string | { error
  * VsaCliResult to bubble straight up. Extracted to keep show/use/check/
  * archive consistent and reduce duplication (Sage round-2 suggestion).
  */
-function parseSlugAction(args: string[], action: string): { slug: string; parsed: ParsedFlags } | VsaCliResult {
+function parseSlugAction(args: string[], action: string): { slug: string; parsed: ParsedVsaArgs } | VsaCliResult {
   const slugOrError = requirePositionalSlug(args, action);
   if (typeof slugOrError !== "string") return { exitCode: 1, text: slugOrError.error };
-  return { slug: slugOrError, parsed: parseFlags(args.slice(1)) };
+  return { slug: slugOrError, parsed: parseVsaFlags(args.slice(1)) };
 }
 
 /**
@@ -159,20 +168,17 @@ function parseSlugAction(args: string[], action: string): { slug: string; parsed
 export const VSA_USAGE_HEADER = "Usage: soma vsa <list|show|active|use|scaffold|check|append|reconcile|archive|skill|gate> [options]";
 
 export const VSA_SUBCOMMAND_HELP: Record<string, string> = {
-  list: "Usage: soma vsa list [--phase <phase>] [--active-only] [--home-dir <dir>] [--soma-home <dir>]",
-  show: "Usage: soma vsa show <slug> [--home-dir <dir>] [--soma-home <dir>]",
-  active: "Usage: soma vsa active [--json] [--home-dir <dir>] [--soma-home <dir>]",
-  use: "Usage: soma vsa use <slug> [--dry-run] [--home-dir <dir>] [--soma-home <dir>]",
-  scaffold:
-    "Usage: soma vsa scaffold --slug <name> --effort <E1|E2|E3|E4|E5> --goal <text> [--force] [--dry-run]",
-  check: "Usage: soma vsa check <slug> [--home-dir <dir>] [--soma-home <dir>] | soma vsa check --project <repo-dir|VSA.md>",
-  append:
-    "Usage: soma vsa append <slug> decision --text <text> | changelog --conjectured <text> --refuted-by <text> --learned <text> --criterion-now <text> | verification --criterion <id> --probe <type> --evidence <text> [--phase <phase>] [--dry-run]",
-  reconcile:
-    "Usage: soma vsa reconcile <slug> <feature-vsa-path> [--on-conflict <error|prefer-master|prefer-feature>] [--dry-run] [--json]",
-  archive: "Usage: soma vsa archive <slug> [--dry-run] [--home-dir <dir>] [--soma-home <dir>]",
-  skill: "Usage: soma vsa skill upgrade [--dry-run] [--home-dir <dir>] [--soma-home <dir>]",
-  gate: "Usage: soma vsa gate --cwd <dir> --tool-name <name> --tool-input-env <name> [--session-id <id>] [--home-dir <dir>] [--soma-home <dir>] [--json]",
+  list: `Usage: soma vsa list ${flagUsage(LIST_FLAGS)}`,
+  show: `Usage: soma vsa show <slug> ${flagUsage(HOME_FLAGS)}`,
+  active: `Usage: soma vsa active ${flagUsage(ACTIVE_FLAGS)}`,
+  use: `Usage: soma vsa use <slug> ${flagUsage(DRY_RUN_FLAGS)}`,
+  scaffold: `Usage: soma vsa scaffold ${flagUsage(SCAFFOLD_FLAGS)}`,
+  check: `Usage: soma vsa check <slug> ${flagUsage(HOME_FLAGS)} | soma vsa check --project <repo-dir|VSA.md>`,
+  append: `Usage: soma vsa append <slug> decision ${flagUsage(DECISION_FLAGS)} | changelog ${flagUsage(CHANGELOG_FLAGS)} | verification ${flagUsage(VERIFICATION_FLAGS)} ${flagUsage(APPEND_FLAGS)}`,
+  reconcile: `Usage: soma vsa reconcile <slug> <feature-vsa-path> ${flagUsage(RECONCILE_FLAGS)}`,
+  archive: `Usage: soma vsa archive <slug> ${flagUsage(DRY_RUN_FLAGS)}`,
+  skill: `Usage: soma vsa skill upgrade ${flagUsage(DRY_RUN_FLAGS)}`,
+  gate: `Usage: soma vsa gate ${flagUsage(GATE_FLAGS)}`,
 };
 
 const VSA_USAGE = [
@@ -187,19 +193,18 @@ const VSA_USAGE = [
   "",
 ].join("\n");
 
-async function runList(parsed: ParsedFlags): Promise<VsaCliResult> {
-  const entries = await listVsas(parsed.options);
-  const phase = typeof parsed.flags.phase === "string" ? parsed.flags.phase : null;
-  const activeOnly = parsed.flags["active-only"] === true;
+async function runList(args: string[]): Promise<VsaCliResult> {
+  const { options, flags: { phase, activeOnly } } = parseVsaFlags(args);
+  const entries = await listVsas(options);
   // --active-only narrows to the currently-active VSA (per
   // memory/STATE/active.json), NOT all non-complete VSAs (Sage
   // round-1 important). If no active slug is set, the result is empty.
   const activeSlug = activeOnly
-    ? (await getActiveVsa(parsed.options))?.activeSlug ?? null
+    ? (await getActiveVsa(options))?.activeSlug ?? null
     : null;
   const filtered = entries.filter((e) => {
     if (activeOnly && e.slug !== activeSlug) return false;
-    if (phase !== null && e.phase !== phase) return false;
+    if (phase !== undefined && e.phase !== phase) return false;
     return true;
   });
   if (filtered.length === 0) {
@@ -233,12 +238,13 @@ async function runShow(args: string[]): Promise<VsaCliResult> {
   }
 }
 
-async function runActive(parsed: ParsedFlags): Promise<VsaCliResult> {
-  const state = await getActiveVsa(parsed.options);
+async function runActive(args: string[]): Promise<VsaCliResult> {
+  const { options, flags } = parseVsaFlags(args);
+  const state = await getActiveVsa(options);
   if (state?.activeSlug == null) {
     return { exitCode: 1, text: "no active VSA\n" };
   }
-  if (parsed.flags.json === true) {
+  if (flags.json) {
     return { exitCode: 0, text: `${JSON.stringify(state, null, 2)}\n` };
   }
   return { exitCode: 0, text: `${state.activeSlug}\n` };
@@ -257,7 +263,7 @@ async function runUse(args: string[]): Promise<VsaCliResult> {
     }
     throw error;
   }
-  if (parsed.flags["dry-run"] === true) {
+  if (parsed.flags.dryRun) {
     const current = await getActiveVsa(parsed.options);
     const currentSlug = current?.activeSlug ?? "(none)";
     return {
@@ -274,29 +280,28 @@ async function runUse(args: string[]): Promise<VsaCliResult> {
 }
 
 async function runScaffold(args: string[]): Promise<VsaCliResult> {
-  const parsed = parseFlags(args);
-  const slug = typeof parsed.flags.slug === "string" ? datePrefixSlug(parsed.flags.slug) : null;
-  const effort = typeof parsed.flags.effort === "string" ? parsed.flags.effort.toUpperCase() as EffortTier : null;
-  const goal = typeof parsed.flags.goal === "string" ? parsed.flags.goal : null;
-  if (slug === null) return { exitCode: 1, text: "soma vsa scaffold requires --slug.\n" };
-  if (effort === null) return { exitCode: 1, text: "soma vsa scaffold requires --effort.\n" };
-  if (goal === null) return { exitCode: 1, text: "soma vsa scaffold requires --goal.\n" };
+  const { options, flags: { goal, force, dryRun, ...flags } } = parseVsaFlags(args);
+  const slug = flags.slug === undefined ? undefined : datePrefixSlug(flags.slug);
+  const effort = flags.effort?.toUpperCase() as EffortTier | undefined;
+  if (slug === undefined) return { exitCode: 1, text: "soma vsa scaffold requires --slug.\n" };
+  if (effort === undefined) return { exitCode: 1, text: "soma vsa scaffold requires --effort.\n" };
+  if (goal === undefined) return { exitCode: 1, text: "soma vsa scaffold requires --goal.\n" };
   if (!listAvailableTiers().includes(effort)) {
     return { exitCode: 1, text: `Invalid effort tier: '${effort}'. Must be one of ${listAvailableTiers().join(", ")}.\n` };
   }
-  const somaHome = resolveSomaHome(parsed.options);
+  const somaHome = resolveSomaHome(options);
   const targetPath = vsaPath(somaHome, slug);
   const exists = await stat(targetPath).then(() => true, () => false);
-  if (exists && parsed.flags.force !== true) {
+  if (exists && !force) {
     return { exitCode: 1, text: `VSA already exists: '${slug}'. Use --force to overwrite.\n` };
   }
-  if (parsed.flags["dry-run"] === true) {
+  if (dryRun) {
     return {
       exitCode: 0,
       text: `[dry-run] Would scaffold ${slug} (${effort}) → ${targetPath}\n`,
     };
   }
-  const { path } = await scaffoldVsa({ ...parsed.options, slug, effort, goal });
+  const { path } = await scaffoldVsa({ ...options, slug, effort, goal });
   return { exitCode: 0, text: `Scaffolded ${slug} (${effort}) → ${path}\n` };
 }
 
@@ -355,7 +360,7 @@ async function runArchive(args: string[]): Promise<VsaCliResult> {
   // round-2 suggestion).
   const active = await getActiveVsa(parsed.options);
   const wasActive = active?.activeSlug === slug;
-  if (parsed.flags["dry-run"] === true) {
+  if (parsed.flags.dryRun) {
     const activeNote = wasActive ? " (would also clear active state)" : "";
     return { exitCode: 0, text: `[dry-run] Would archive ${slug} → ${archived}${activeNote}\n` };
   }
@@ -378,13 +383,13 @@ async function runSkill(args: string[]): Promise<VsaCliResult> {
     const sub = args.length === 0 ? "" : args[0];
     return { exitCode: 2, text: `Unknown soma vsa skill action: '${sub}'. Use 'upgrade'.\n` };
   }
-  const parsed = parseFlags(args.slice(1));
-  if (parsed.flags["dry-run"] === true) {
+  const { options, flags } = parseVsaFlags(args.slice(1));
+  if (flags.dryRun) {
     return { exitCode: 0, text: `[dry-run] Would re-run VSA skill installer.\n` };
   }
   // Loaded here, not at the top: `soma vsa gate` runs on every hooked edit and must not pay for the installers.
   const { installVsaSkill } = await import("../substrates/index");
-  const result = await installVsaSkill({ ...parsed.options, force: true });
+  const result = await installVsaSkill({ ...options, force: true });
   return {
     exitCode: 0,
     text: `VSA skill upgraded: ${result.action} (source ${result.sourceVersion}, runtime ${result.runtimeVersion ?? "(none)"})${removedNote(result.filesRemoved)}\n`,
@@ -399,20 +404,18 @@ async function runAppend(args: string[]): Promise<VsaCliResult> {
   if (kind === undefined || !isVsaAppendKind(kind)) {
     return { exitCode: 1, text: `soma vsa append requires an entry kind: decision, changelog or verification.\n${VSA_SUBCOMMAND_HELP.append}\n` };
   }
-  const phase = parsed.flags.phase;
-  if (typeof phase === "string" && !isAlgorithmPhase(phase)) {
+  const { phase, dryRun, text, conjectured, refutedBy, learned, criterionNow, criterion, probe, evidence } = parsed.flags;
+  if (phase !== undefined && !isAlgorithmPhase(phase)) {
     return { exitCode: 1, text: `Invalid phase: '${phase}'. Must be one of ${ALGORITHM_PHASES.join(", ")}.\n` };
   }
-  const fields: Partial<Record<VsaAppendField, string>> = {};
-  for (const field of VSA_APPEND_FIELDS[kind]) {
-    const value = parsed.flags[field];
-    if (typeof value === "string") fields[field] = value;
-  }
-  const dryRun = parsed.flags["dry-run"] === true;
+  // appendVsaEntry reads the fields of its kind and ignores the others.
+  const fields: Record<VsaAppendField, string | undefined> = {
+    text, conjectured, "refuted-by": refutedBy, learned, "criterion-now": criterionNow, criterion, probe, evidence,
+  };
   try {
     const appended = await appendVsaEntry(slug, kind, fields, {
       ...parsed.options,
-      phase: typeof phase === "string" ? phase : undefined,
+      phase,
       dryRun,
     });
     const verb = dryRun ? "[dry-run] Would append" : "Appended";
@@ -443,9 +446,7 @@ async function runReconcile(args: string[]): Promise<VsaCliResult> {
     if (error instanceof VsaFileReadError) return { exitCode: 1, text: `${error.message}\n` };
     throw error;
   }
-  const onConflict = typeof parsed.flags["on-conflict"] === "string" ? parsed.flags["on-conflict"] : undefined;
-  const dryRun = parsed.flags["dry-run"] === true;
-  const json = parsed.flags.json === true;
+  const { onConflict, dryRun, json } = parsed.flags;
   try {
     const merged = await reconcileVsa(slug, feature, {
       ...parsed.options,
@@ -492,11 +493,8 @@ function renderReconcile(
 
 /** `soma vsa gate`: the read-the-VSA gate for hooks that shell out (Codex, Grok). Allow and deny exit 0; the hook denies on any other exit. */
 async function runGate(args: string[]): Promise<VsaCliResult> {
-  const { options, flags } = parseFlags(args);
-  const cwd = flags.cwd;
-  const toolName = flags["tool-name"];
-  const inputEnv = flags["tool-input-env"];
-  if (typeof cwd !== "string" || !isAbsolute(cwd) || typeof toolName !== "string" || typeof inputEnv !== "string") {
+  const { options, flags: { cwd, toolName, toolInputEnv: inputEnv, sessionId, json } } = parseVsaFlags(args);
+  if (cwd === undefined || !isAbsolute(cwd) || toolName === undefined || inputEnv === undefined) {
     return { exitCode: 2, text: `soma vsa gate requires an absolute --cwd, --tool-name and --tool-input-env.\n${VSA_SUBCOMMAND_HELP.gate}\n` };
   }
 
@@ -506,14 +504,13 @@ async function runGate(args: string[]): Promise<VsaCliResult> {
     throw new Error(`Invalid --tool-input-env ${inputEnv}: requires a JSON object.`);
   }
 
-  const sessionId = typeof flags["session-id"] === "string" ? flags["session-id"] : process.env[SOMA_SESSION_ENV];
   const result = await evaluateVsaReadBeforeEditGate({
     somaHome: resolveSomaHome(options),
-    sessionId,
+    sessionId: sessionId ?? process.env[SOMA_SESSION_ENV],
     actor: vsaGateActorFromEnv(process.env),
     cwd,
     toolName,
     ...vsaGateCallFromToolInput(input as Record<string, unknown>),
   });
-  return { exitCode: 0, text: flags.json === true ? `${JSON.stringify(result)}\n` : `${result.decision}: ${result.reason}\n` };
+  return { exitCode: 0, text: json ? `${JSON.stringify(result)}\n` : `${result.decision}: ${result.reason}\n` };
 }
