@@ -115,6 +115,38 @@ describe.each(SUBSTRATES)("$name session digest", ({ write, root, nested, transc
     expect((await run(join(rootDir(), ...nested, "absent.jsonl"))).outcome).toBe(missing);
   });
 
+  test("refuses every symlink below the root", async () => {
+    const path = join(rootDir(), ...nested, "t.jsonl");
+    const outside = await put(join(homeDir, "outside", "t.jsonl"));
+
+    await mkdir(dirname(path), { recursive: true });
+    await symlink(outside, path);
+    expect((await run(path)).outcome).toBe("refused");
+
+    await rm(dirname(path), { recursive: true });
+    await symlink(dirname(outside), dirname(path));
+    expect((await run(path)).outcome).toBe("refused");
+
+    await rm(dirname(path));
+    await put(join(rootDir(), "store", "t.jsonl"));
+    await symlink(join(rootDir(), "store"), dirname(path));
+    expect((await run(path)).outcome).toBe("refused");
+  });
+
+  test("reads the path it checked, not the one a symlink and `..` lead to", async () => {
+    await mkdir(join(homeDir, "outside", "deep"), { recursive: true });
+    await put(join(homeDir, "outside", "t.jsonl"));
+    await mkdir(rootDir(), { recursive: true });
+    await symlink(join(homeDir, "outside", "deep"), join(rootDir(), "link"));
+    await writeFile(join(rootDir(), "t.jsonl"), "", "utf8");
+    expect((await run(`${rootDir()}/link/../t.jsonl`)).outcome).toBe("skipped");
+  });
+
+  test("refuses a directory named like a transcript", async () => {
+    await mkdir(join(rootDir(), ...nested, "t.jsonl"), { recursive: true });
+    expect((await run(join(rootDir(), ...nested, "t.jsonl"))).outcome).toBe("refused");
+  });
+
   test("reads through a root that is itself a symlink", async () => {
     const store = join(homeDir, "store");
     await put(join(store, ...nested, "t.jsonl"));

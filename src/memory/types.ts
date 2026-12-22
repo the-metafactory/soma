@@ -418,10 +418,10 @@ export interface SomaMemoryDigestOptions {
   provenance?: string;
 }
 
-// The Claude Code SessionEnd transcript-fallback types (ClaudeSessionDigestOptions/
-// Result) are adapter-owned — see src/substrates/adapters/claude-code/session-digest.ts. Core
+// The SessionEnd transcript fallback is adapter-owned — see
+// src/substrates/adapters/shared/session-digest.ts. Core
 // stays substrate-neutral: it exposes only `writeSessionDigest` (ready body + hook
-// marker) and `hasSessionDigest`; the Claude JSONL format never enters core.
+// marker) and `hasSessionDigest`; no transcript format enters core.
 
 export interface SomaMemoryDigestResult {
   somaHome: string;

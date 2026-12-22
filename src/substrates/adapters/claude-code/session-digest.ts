@@ -1,20 +1,13 @@
-import { constants as fsConstants } from "node:fs";
-import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { hasSessionDigest, writeSessionDigest } from "../../../memory/memory-episodic";
-import { registerSessionEndTranscriptHandler, type SessionEndDigestOutcome } from "../../../home/lifecycle-registry";
-import type { SomaMemoryDigestResult } from "../../../memory/types";
-import type { SubstrateId } from "../../../core/types";
+import { digestText, registerSessionDigest, type DigestBuilder } from "../shared/session-digest";
 
 /**
  * Claude Code SessionEnd digest FALLBACK (M5b) — adapter-owned.
  *
  * The transcript FORMAT (Claude Code session JSONL) is a substrate concept, so its
  * extraction lives here, NOT in the substrate-neutral core (docs/architecture.md#Core).
- * Core exposes only `writeSessionDigest` (takes a ready body + `hook:` marker) and the
- * neutral `hasSessionDigest` dedup check; this module turns a Claude transcript into a
- * body deterministically (no LLM) and writes it via core.
+ * This module turns a Claude transcript into a body deterministically (no LLM);
+ * `../shared/session-digest` checks the path, dedups and writes it via core.
  */
 
 const PROMPT_LINE_MAX_CHARS = 120;
@@ -210,12 +203,12 @@ function parseTranscriptLine(raw: string): ClassifiedEntry | undefined {
 }
 
 /**
- * Extract a bounded outcome record from Claude Code JSONL without a model.
+ * Build a bounded outcome record from Claude Code JSONL without a model.
  * Intent/final quote the first/last genuine prompt and last assistant text; touched
- * pointers come only from tool inputs. Wrapper-only sessions return undefined.
+ * pointers come only from tool inputs. Wrapper-only sessions render undefined.
  * Malformed JSON, sidechains, metadata and tool results are excluded.
  */
-export function extractDigestBodyFromTranscript(transcript: string): string | undefined {
+function newDigest(): DigestBuilder {
   let firstPrompt: string | undefined;
   let lastPrompt = "";
   let lastAssistant: string | undefined;
@@ -223,9 +216,9 @@ export function extractDigestBodyFromTranscript(transcript: string): string | un
   const touched = new Set<string>();
   const toolCounts = new Map<string, number>();
 
-  for (const raw of transcript.split("\n")) {
+  const addLine = (raw: string): void => {
     const entry = parseTranscriptLine(raw);
-    if (entry === undefined) continue;
+    if (entry === undefined) return;
     cwd = entry.cwd ?? cwd;
     if (entry.kind === "prompt") {
       firstPrompt ??= entry.text;
@@ -238,149 +231,46 @@ export function extractDigestBodyFromTranscript(transcript: string): string | un
         for (const item of toolTouches(tool, cwd)) touched.add(item);
       }
     }
-  }
-
-  if (firstPrompt === undefined) return undefined;
-  const topTools = [...toolCounts.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .slice(0, 5)
-    .map(([name, n]) => `${name}×${n}`)
-    .join(", ");
-
-  // Quote excerpts as data, with room for both parts of the final state. These are
-  // lossy pointers, not a claim that the last assistant text proves success.
-  const intentPrefix = "- intent: ";
-  const finalPrefix = "- final: prompt=";
-  const assistantLabel = "; assistant=";
-  const budget = PROMPT_LINE_MAX_CHARS - finalPrefix.length - assistantLabel.length;
-  const prompt = quotedExcerpt(lastPrompt, Math.floor(budget / 2));
-  const lines = [
-    `${intentPrefix}${quotedExcerpt(firstPrompt, PROMPT_LINE_MAX_CHARS - intentPrefix.length)}`,
-    touchedLine([...touched]),
-    `${finalPrefix}${prompt}${assistantLabel}${quotedExcerpt(lastAssistant ?? "(no assistant text)", budget - prompt.length)}`,
-    cleanLine(`- tools: ${topTools || "none"}`),
-  ];
-  return lines.filter((line) => line !== undefined).join("\n");
-}
-
-/** Options for the Claude Code SessionEnd digest fallback. */
-export interface ClaudeSessionDigestOptions {
-  homeDir?: string;
-  somaHome?: string;
-  substrate?: SubstrateId;
-  now?: Date;
-  /** The session this digest summarizes. */
-  sessionId: string;
-  /** Path to the Claude Code session transcript (JSONL). VALIDATED against transcriptRoot. */
-  transcriptPath: string;
-  /**
-   * The directory the transcript MUST live under — a hook-controlled path is only read
-   * if it resolves inside this root and ends in `.jsonl`. Defaults to
-   * `$SOMA_CLAUDE_TRANSCRIPT_ROOT` or `~/.claude/projects` (Claude Code's transcript
-   * store). Injected by tests to point at a fixture dir.
-   */
-  transcriptRoot?: string;
-  /** Claude Code sub-agent markers from the hook payload — when set, the digest is suppressed. */
-  subagentId?: string;
-  subagentType?: string;
-  /** Force the primary (write) path even for a sub-agent-marked invocation. */
-  forcePrimary?: boolean;
-  /** Force treating the invocation as a sub-agent (suppress) — takes precedence over forcePrimary. */
-  forceSubagent?: boolean;
-}
-
-/** Outcome of the transcript-fallback digest. Each cause is distinguished. */
-export interface ClaudeSessionDigestResult {
-  outcome: SessionEndDigestOutcome;
-  /** The core digest result when a write/dedup happened; absent otherwise. */
-  digest?: SomaMemoryDigestResult;
-  /** Human-readable reason (always set). */
-  reason: string;
-}
-
-/** True when the hook payload CARRIES a sub-agent marker (agent id or type). NOTE:
- *  suppression depends on the payload actually supplying these — an unmarked sub-agent
- *  invocation is NOT detected here and falls through to the write path. Detection is
- *  only as complete as the substrate's markers. */
-function hasSubagentMarker(options: ClaudeSessionDigestOptions): boolean {
-  return (options.subagentId ?? "").trim().length > 0 || (options.subagentType ?? "").trim().length > 0;
-}
-
-/**
- * SessionEnd fallback (M5b): write a deterministic digest from a Claude transcript.
- * Suppresses MARKED sub-agent sessions (ADR 0014 — via subagentId/subagentType in the hook
- * payload; an unmarked sub-agent is not detected); no-ops when a digest already exists (the
- * one-per-session gate — checked BEFORE reading the transcript, so the common primary
- * path does no wasted work); skips a session with no genuine prompt; reports an
- * unreadable transcript distinctly. NEVER throws for an absent/unreadable transcript — a hook must not block
- * a session. Best-effort, not a guarantee.
- */
-export async function writeSessionDigestFromTranscript(options: ClaudeSessionDigestOptions): Promise<ClaudeSessionDigestResult> {
-  // forceSubagent has precedence over forcePrimary (the type promises "regardless").
-  if (options.forceSubagent === true) {
-    return { outcome: "suppressed", reason: "forced sub-agent (ADR 0014) — no fallback digest written" };
-  }
-  if (options.forcePrimary !== true && hasSubagentMarker(options)) {
-    return { outcome: "suppressed", reason: "sub-agent session (ADR 0014) — no fallback digest written" };
-  }
-
-  // Path containment: transcriptPath is HOOK-CONTROLLED, so validate it before reading —
-  // a forged/confused payload must not read an arbitrary local file into recall. Require
-  // an absolute `.jsonl` path resolving inside the Claude transcript root.
-  const root = resolve(options.transcriptRoot ?? process.env.SOMA_CLAUDE_TRANSCRIPT_ROOT ?? join(options.homeDir ?? homedir(), ".claude", "projects"));
-  const target = resolve(options.transcriptPath);
-  const rel = relative(root, target);
-  if (!isAbsolute(options.transcriptPath) || !target.endsWith(".jsonl") || rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
-    return { outcome: "refused", reason: `transcript path is outside the allowed transcript root or not a .jsonl file: ${options.transcriptPath}` };
-  }
-
-  // Dedup BEFORE reading the transcript — an assistant-authored digest (the primary
-  // path) makes the whole transcript read/parse unnecessary.
-  if (await hasSessionDigest({ homeDir: options.homeDir, somaHome: options.somaHome, sessionId: options.sessionId })) {
-    return { outcome: "duplicate", reason: "a digest already exists for this session — no-op (no transcript read)" };
-  }
-
-  // Read WITHOUT following a final-component symlink (a symlinked transcript could point
-  // outside the validated root).
-  const transcript = await readFile(options.transcriptPath, { encoding: "utf8", flag: fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW }).catch(() => undefined);
-  if (transcript === undefined) {
-    return { outcome: "unreadable", reason: `transcript could not be read at ${options.transcriptPath}` };
-  }
-  const body = extractDigestBodyFromTranscript(transcript);
-  if (body === undefined) {
-    return { outcome: "skipped", reason: "transcript has no genuine principal prompt for a fallback digest" };
-  }
-
-  // Governance: this is the GOVERNED M5 memory-write path — schema validation, the
-  // one-per-session gate, provenance validation, and a memory.digest event. That is the
-  // write governance for memory CONTENT. It is NOT the PostToolUse tool-activity
-  // writeback QUEUE (substrate telemetry); a session digest is memory content, so it is
-  // authored through the memory API, not the telemetry writeback pipeline.
-  const digest = await writeSessionDigest({
-    homeDir: options.homeDir,
-    somaHome: options.somaHome,
-    substrate: options.substrate,
-    now: options.now,
-    sessionId: options.sessionId,
-    body,
-    lifecycleEvent: "session-end", // → the note's M0 `hook:` field
-    // Distinct provenance: recall surfaces the raw provenance TOKEN
-    // (`tool:claude-session-end`) in its banner rather than the default `conversation`,
-    // so a reader CAN tell this body is machine-extracted — the banner shows the token,
-    // not a rendered "machine-authored" label.
-    provenance: "tool:claude-session-end",
-  });
-  // A race could still have another writer win between the dedup check and here.
-  return {
-    outcome: digest.created ? "written" : "duplicate",
-    digest,
-    reason: digest.created ? "wrote a deterministic session-end fallback digest" : "a digest already exists for this session — no-op",
   };
+
+  const render = (): string | undefined => {
+    if (firstPrompt === undefined) return undefined;
+    const topTools = [...toolCounts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 5)
+      .map(([name, n]) => `${name}×${n}`)
+      .join(", ");
+
+    // Quote excerpts as data, with room for both parts of the final state. These are
+    // lossy pointers, not a claim that the last assistant text proves success.
+    const intentPrefix = "- intent: ";
+    const finalPrefix = "- final: prompt=";
+    const assistantLabel = "; assistant=";
+    const budget = PROMPT_LINE_MAX_CHARS - finalPrefix.length - assistantLabel.length;
+    const prompt = quotedExcerpt(lastPrompt, Math.floor(budget / 2));
+    const lines = [
+      `${intentPrefix}${quotedExcerpt(firstPrompt, PROMPT_LINE_MAX_CHARS - intentPrefix.length)}`,
+      touchedLine([...touched]),
+      `${finalPrefix}${prompt}${assistantLabel}${quotedExcerpt(lastAssistant ?? "(no assistant text)", budget - prompt.length)}`,
+      cleanLine(`- tools: ${topTools || "none"}`),
+    ];
+    return lines.filter((line) => line !== undefined).join("\n");
+  };
+
+  return { addLine, render };
 }
 
-// Dependency inversion: register this adapter's transcript fallback with core
-// lifecycle at module load. Core never imports this adapter — it looks the handler up
-// by substrate. Importing this module (CLI side-effect / tests) triggers registration.
-registerSessionEndTranscriptHandler("claude-code", (input) =>
-  writeSessionDigestFromTranscript(input).then((r) => ({ outcome: r.outcome, path: r.digest?.path })),
-);
+export function extractDigestBodyFromTranscript(transcript: string): string | undefined {
+  return digestText(transcript, newDigest());
+}
+
+
+export const writeSessionDigestFromTranscript = registerSessionDigest({
+  substrate: "claude-code",
+  label: "Claude Code",
+  provenance: "tool:claude-session-end",
+  transcriptRoot: (homeDir) => process.env.SOMA_CLAUDE_TRANSCRIPT_ROOT ?? join(homeDir, ".claude", "projects"),
+  allowsFolders: () => true,
+  missingTranscript: "unreadable",
+  newDigest,
+});
