@@ -12,13 +12,15 @@ interface ShellFragment {
   /** The span in the source, the delimiters included. */
   start: number;
   end: number;
+  /** The span is a word, or part of one, of the command around it; a comment and a heredoc body are not. */
+  isWord: boolean;
 }
 
 /** Stands for a fragment in the command around it: one word whose value is unknown. */
 const FRAGMENT_PLACEHOLDER = "$(…)";
 
 /**
- * `code` is the command without its comments. In `outer` one word also stands
+ * `code` is the command without its comments and heredoc bodies. In `outer` one word also stands
  * for each fragment, so what a subshell does, such as a `cd`, is not read as
  * part of the command around it. `before` is the part of `outer` ahead of the
  * fragment.
@@ -28,13 +30,13 @@ export function splitShellFragments(source: string): { code: string; outer: stri
   let outer = "";
   let end = 0;
   const fragments: { text: string; before: string }[] = [];
-  for (const { text, start, end: next } of nestedShellFragments(source)) {
-    code += source.slice(end, text === undefined ? start : next);
+  for (const { text, start, end: next, isWord } of nestedShellFragments(source)) {
+    code += source.slice(end, isWord ? next : start);
     outer += source.slice(end, start);
     end = next;
     if (text === undefined) continue;
     fragments.push({ text, before: outer });
-    outer += FRAGMENT_PLACEHOLDER;
+    if (isWord) outer += FRAGMENT_PLACEHOLDER;
   }
   return { code: code + source.slice(end), outer: outer + source.slice(end), fragments };
 }
@@ -178,11 +180,10 @@ function scanCommands(source: string, start: number, end: number, closes: boolea
     if (word !== undefined && !word.startsWith("#")) position.word(word);
     inWord = !/[\s;&|()<>]/u.test(char);
     const processSubstitution = matchAt(PROCESS_SUBSTITUTION, source, index);
-    if (char === "\\") index += 2;
+    const afterExpansion = readExpansionAt(source, index, end, false, found);
+    if (afterExpansion !== undefined) index = afterExpansion;
     else if (char === "'") index = skipSingleQuotes(source, index, end);
-    else if (char === '"') index = scanExpansions(source, index + 1, end, '"', found);
-    else if (source.startsWith("${", index)) index = scanExpansions(source, index + 2, end, "}", found);
-    else if (isExpansion(source, index)) index = readExpansion(source, index, end, found);
+    else if (char === '"') index = scanExpansions(source, index + 1, end, '"', true, found);
     else if (processSubstitution !== undefined) {
       index = readParenthesis(source, index, index + processSubstitution.length - 1, end, found);
       inWord = true;
@@ -197,7 +198,7 @@ function scanCommands(source: string, start: number, end: number, closes: boolea
     } else if (char === ")" && closes) return index + 1;
     else if (char === "#" && startsWord) {
       const next = lineEnd(source, index, end);
-      found?.push({ text: undefined, start: index, end: next });
+      found?.push({ text: undefined, start: index, end: next, isWord: false });
       index = next;
       inWord = false;
     } else if (char === "<" || char === ">") {
@@ -219,42 +220,47 @@ function matchAt(pattern: RegExp, source: string, index: number): string | undef
   return pattern.exec(source)?.[0];
 }
 
-/** Read text in which the shell only expands: a double-quoted string, a `${ }` or an unquoted heredoc body. */
-function scanExpansions(source: string, start: number, end: number, closer: '"' | "}" | undefined, found?: ShellFragment[]): number {
+/**
+ * Read text in which the shell only expands: a double-quoted string, a `${ }`
+ * or an unquoted heredoc body. In a `${ }` outside double quotes, single quotes
+ * quote; elsewhere they are plain characters.
+ */
+function scanExpansions(source: string, start: number, end: number, closer: '"' | "}" | undefined, inQuotes: boolean, found?: ShellFragment[]): number {
   let index = start;
   while (index < end) {
-    if (source[index] === "\\") index += 2;
-    else if (source[index] === closer) return index + 1;
-    else if (source.startsWith("${", index)) index = scanExpansions(source, index + 2, end, "}", found);
-    else if (closer === "}" && source[index] === '"') index = scanExpansions(source, index + 1, end, '"', found);
-    else if (isExpansion(source, index)) index = readExpansion(source, index, end, found);
+    const char = source[index];
+    const afterExpansion = readExpansionAt(source, index, end, inQuotes, found);
+    if (afterExpansion !== undefined) index = afterExpansion;
+    else if (char === closer) return index + 1;
+    else if (char === '"' && closer === "}") index = scanExpansions(source, index + 1, end, '"', true, found);
+    else if (char === "'" && !inQuotes) index = skipSingleQuotes(source, index, end);
     else index += 1;
   }
   return end;
 }
 
-function isExpansion(source: string, index: number): boolean {
-  return source[index] === "`" || (source[index] === "$" && matchAt(COMMAND_SUBSTITUTION, source, index) !== undefined);
-}
-
-function readExpansion(source: string, index: number, end: number, found?: ShellFragment[]): number {
+/** The index after an escaped character, a `${ }`, a `$( )` or backticks, or undefined when none starts here. */
+function readExpansionAt(source: string, index: number, end: number, inQuotes: boolean, found?: ShellFragment[]): number | undefined {
+  if (source[index] === "\\") return index + 2;
   if (source[index] === "`") return readBackticks(source, index, end, found);
-  const opener = matchAt(COMMAND_SUBSTITUTION, source, index) ?? "";
-  return readParenthesis(source, index, index + opener.length - 1, end, found);
+  if (source[index] !== "$") return undefined;
+  if (source[index + 1] === "{") return scanExpansions(source, index + 2, end, "}", inQuotes, found);
+  const opener = matchAt(COMMAND_SUBSTITUTION, source, index);
+  return opener === undefined ? undefined : readParenthesis(source, index, index + opener.length - 1, end, found);
 }
 
 function readParenthesis(source: string, start: number, open: number, end: number, found?: ShellFragment[]): number {
   const next = scanCommands(source, open + 1, end, true);
   const text = source.slice(open + 1, source[next - 1] === ")" ? next - 1 : next);
   // The `()` of a function definition holds no command.
-  if (text.trim() !== "") found?.push({ text, start, end: next });
+  if (text.trim() !== "") found?.push({ text, start, end: next, isWord: true });
   return next;
 }
 
 function readBackticks(source: string, open: number, end: number, found?: ShellFragment[]): number {
   let close = open + 1;
   while (close < end && source[close] !== "`") close += source[close] === "\\" ? 2 : 1;
-  found?.push({ text: source.slice(open + 1, Math.min(close, end)).replace(/\\([$\\`])/gu, "$1"), start: open, end: Math.min(close + 1, end) });
+  found?.push({ text: source.slice(open + 1, Math.min(close, end)).replace(/\\([$\\`])/gu, "$1"), start: open, end: Math.min(close + 1, end), isWord: true });
   return close + 1;
 }
 
@@ -283,9 +289,10 @@ function readHeredocOpener(source: string, index: number, heredocs: Heredoc[]): 
 }
 
 /**
- * Skip the bodies of the heredocs a line opened. A literal body still in the
- * source feeds a command that may run it (`stripDataHeredocBodies` blanks the
- * others), so it is read as shell code of its own.
+ * Read the bodies of the heredocs a line opened. A body still in the source
+ * feeds a command that may run it (`stripDataHeredocBodies` blanks the others),
+ * so it is shell code of its own. The shell also runs the substitutions in an
+ * unquoted body, whatever quotes stand around them.
  */
 function readHeredocBodies(source: string, start: number, end: number, heredocs: readonly Heredoc[], found?: ShellFragment[]): number {
   let index = start;
@@ -300,9 +307,17 @@ function readHeredocBodies(source: string, start: number, end: number, heredocs:
       index = Math.min(next + 1, end);
       if (isLast) break;
     }
-    if (found === undefined) continue;
-    if (heredoc.literal) scanCommands(source, bodyStart, bodyEnd, false, found);
-    else scanExpansions(source, bodyStart, bodyEnd, undefined, found);
+    if (found === undefined || bodyStart === bodyEnd) continue;
+    const expansions: ShellFragment[] = [];
+    if (!heredoc.literal) scanExpansions(source, bodyStart, bodyEnd, undefined, true, expansions);
+    let text = "";
+    let copied = bodyStart;
+    for (const expansion of expansions) {
+      text += source.slice(copied, expansion.start) + FRAGMENT_PLACEHOLDER;
+      copied = expansion.end;
+    }
+    found.push({ text: text + source.slice(copied, bodyEnd), start: bodyStart, end: bodyEnd, isWord: false });
+    found.push(...expansions.map((expansion) => ({ text: expansion.text, start: bodyEnd, end: bodyEnd, isWord: false })));
   }
   return index;
 }
