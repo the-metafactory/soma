@@ -759,6 +759,19 @@ test("a nested push is checked against the directory it runs in", async () => {
     ["/work/other", `case a in b) true; cd /work/repo;; esac; ${push}`, "ask"],
     ["/work/other", `f() { true; cd /work/repo; }; ${push}`, "ask"],
     ["/work/repo", `if true; then ls; fi; ${push}`, "allow"],
+    // A cd that && or || may skip, and one that a pipe runs in a subshell.
+    ["/work/other", `false && cd /work/repo; ${push}`, "ask"],
+    ["/work/other", `false && cd /work/repo || ${push}`, "ask"],
+    ["/work/other", `true || cd /work/repo; ${push}`, "ask"],
+    ["/work/other", `true || cd /work/repo && ${push}`, "ask"],
+    ["/work/other", `cd /work/repo | true; ${push}`, "ask"],
+    ["/work/other", `true | cd /work/repo; ${push}`, "ask"],
+    ["/work/other", `true | cd /work/repo && ${push}`, "ask"],
+    ["/work/other", `false && cd /work/repo; echo "$(${push})"`, "ask"],
+    ["/work/other", `ls && cd /work/repo && ${push}`, "allow"],
+    ["/work/other", `ls && cd /work/repo && echo "$(${push})"`, "allow"],
+    ["/work/other", `cd /work/repo || exit 1; ${push}`, "allow"],
+    ["/work/other", `cd /work/repo; ls | head; ${push} | tail -3`, "allow"],
   ] as const) {
     expect([cwd, command, (await evaluatePermissionGate({ ...ctx, ...bash(command), cwd })).decision]).toEqual([cwd, command, decision]);
   }
