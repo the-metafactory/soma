@@ -16,7 +16,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { invocationCwd } from "../core/index";
 import type { BehaviorPolicy } from "./behavior-policy";
 import type { RuntimePolicyDecision } from "./types";
-import { BACKGROUND_OPERATOR, commandTokens, SHELL_STRING_RUNNER_SET, shellCommandName, shellSegments, shellStringArgument, skipCommandPrefixes, stripDataHeredocBodies, tokenizeCommand } from "./runtime-policy";
+import { BACKGROUND_OPERATOR, commandTokens, runsShell, SHELL_STRING_RUNNER_SET, shellCommandName, shellSegments, shellStringArgument, skipCommandPrefixes, stripDataHeredocBodies, tokenizeCommand } from "./runtime-policy";
 import { skipCommandLeaders, splitShellFragments } from "./shell-fragments";
 
 export const PERMISSIONS_TABLE_RELATIVE_PATH = "policy/permissions.json";
@@ -889,7 +889,7 @@ export function classifyPermissionActions(options: PermissionGateOptions, table?
   if (typeof command !== "string" || command.trim() === "") return matches;
 
   const run: ShellRun = { options, tablePath, table, matches, segments: 0 };
-  classifyShellCommand(run, command, { pathCwd: callCwd, grantCwd: callCwd }, { indirect: false, ranCommand: false });
+  classifyShellCommand(run, command, { pathCwd: callCwd, grantCwd: callCwd }, { indirect: false, reachesShell: false, ranCommand: false });
   return matches;
 }
 
@@ -906,6 +906,8 @@ interface ShellRun {
 interface ShellContext {
   /** The command around this one is `commandIsIndirect`. */
   indirect: boolean;
+  /** The command around this one `runsShell`, so a heredoc in here may be shell code. */
+  reachesShell: boolean;
   /** A command other than a directory change ran before this one: it may have moved HEAD. */
   ranCommand: boolean;
 }
@@ -983,8 +985,9 @@ function setsGitLocation(tokens: string[], verb: string): boolean {
 function classifyShellCommand(run: ShellRun, command: string, start: CwdState, context: ShellContext): void {
   const { homeDir } = run.options;
   // A heredoc body fed to a data sink (`cat <<EOF > notes.md`) is text, not commands.
-  const source = stripDataHeredocBodies(command);
+  const source = context.reachesShell ? command : stripDataHeredocBodies(command);
   const { code, outer, fragments } = splitShellFragments(source);
+  const reachesShell = context.reachesShell || runsShell(outer);
   const indirect = context.indirect || commandIsIndirect(commandTokens(source));
   // This check reads words wherever they stand, so it sees the whole text, fragments included.
   for (const { tokens } of shellSegments(commandTokens(maskGhRepoWords(code)))) {
@@ -997,10 +1000,10 @@ function classifyShellCommand(run: ShellRun, command: string, start: CwdState, c
     classifySegment(run, segment, ranCommand);
     ranCommand = true;
     const nested = shellStringArgument(segment.command);
-    if (nested) classifyShellCommand(run, nested, segment.state, { indirect, ranCommand });
+    if (nested) classifyShellCommand(run, nested, segment.state, { indirect, reachesShell, ranCommand });
   }
   for (const { text, before } of fragments) {
-    classifyShellCommand(run, text, placeSegments(commandTokens(before), start, homeDir).end, { indirect, ranCommand: context.ranCommand || /[^\s;&|{]/u.test(before) });
+    classifyShellCommand(run, text, placeSegments(commandTokens(before), start, homeDir).end, { indirect, reachesShell, ranCommand: context.ranCommand || /[^\s;&|{]/u.test(before) });
   }
 }
 

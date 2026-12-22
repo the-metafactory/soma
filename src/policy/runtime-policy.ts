@@ -757,6 +757,20 @@ export function shellStringArgument(tokens: string[]): string | undefined {
   return flag === -1 ? undefined : args[flag + 1];
 }
 
+/**
+ * Some part of the command runs a shell. A heredoc in a nested command may then
+ * reach that shell (`bash <(cat <<EOF …)`, `x=$(cat <<EOF …); eval "$x"`), so
+ * its body is not plain text.
+ */
+export function runsShell(command: string): boolean {
+  return shellSegments(commandTokens(command)).some(({ tokens }) => {
+    const words = skipCommandLeaders(tokens).tokens;
+    const first = words.at(skipCommandPrefixes(words));
+    if (first === "." || first === "source") return true;
+    return words.some((word, index) => SHELL_STRING_RUNNER_SET.has(shellCommandName(word)) || (word === "rtk" && words.at(index + 1) === "run"));
+  });
+}
+
 // A heredoc body is DATA fed to a command's stdin — but only when the consumer
 // can be NAMED as a data sink. The classification is an allow-list of sinks, not
 // a deny-list of interpreters: a deny-list has to be complete to be safe, and
@@ -1217,11 +1231,10 @@ function nestedCommands(fragments: { text: string }[], segments: { tokens: strin
  * secret-bearing path, unless the pipe chain it feeds ends in a redactor.
  * Non-printing verbs (`cp`, `tar`, `source`, `nats-server -t`) never fire.
  */
-function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandInspectionConfig, depth = 0): RuntimePolicyFinding[] {
+function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandInspectionConfig, depth = 0, inShell = false): RuntimePolicyFinding[] {
   // Data-heredoc bodies are stdin, not arguments: `cat <<'EOF' > notes.md`
   // whose body mentions `.env` reads nothing (#540).
-  const stripped = stripDataHeredocBodies(command);
-  const { outer, fragments } = splitShellFragments(stripped);
+  const { outer, fragments } = splitShellFragments(inShell ? command : stripDataHeredocBodies(command));
   const segments = shellSegments(commandTokens(outer)).map((segment) => ({
     ...segment,
     tokens: skipCommandLeaders(segment.tokens).tokens,
@@ -1238,8 +1251,9 @@ function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandI
   });
 
   if (findings.length === 0 && depth < SECRET_READ_MAX_DEPTH) {
+    const reachesShell = inShell || runsShell(outer);
     for (const inner of nestedCommands(fragments, segments)) {
-      const nested = inspectSecretReadCommand(inner, config, depth + 1);
+      const nested = inspectSecretReadCommand(inner, config, depth + 1, reachesShell);
       if (nested.length > 0) return nested;
     }
   }
