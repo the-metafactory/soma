@@ -35,8 +35,7 @@ function valueFlags<Flag extends string>(args: string[], ...flags: Flag[]): Part
   args.forEach((arg, index) => {
     const flag = flags.find((name) => name === arg);
     if (flag === undefined) return;
-    const value = readOption(args, index, flag);
-    values[flag] ??= value;
+    values[flag] = readOption(args, index, flag);
   });
   return values;
 }

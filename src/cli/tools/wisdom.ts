@@ -46,7 +46,7 @@ function stripCommon(args: string[], valueFlags: readonly string[]): string[] {
 
 function parseThreshold(args: string[]): number | undefined {
   const values = args.flatMap((arg, index) => arg === "--threshold" ? [readOption(args, index, arg)] : []);
-  return values.length === 0 ? undefined : normalizeSimilarityThreshold(Number(values[0]), "--threshold");
+  return values.length === 0 ? undefined : normalizeSimilarityThreshold(Number(values.at(-1)), "--threshold");
 }
 
 function parseUpdateArgs(args: string[]): { domain: string; type: WisdomObservationType; observation: string } {

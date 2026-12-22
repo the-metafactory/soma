@@ -218,6 +218,15 @@ describe("tools accept", () => {
     expect(frame).not.toContain("dropped");
   });
 
+  test("the last value of a repeated flag", async () => {
+    expect(await run("opinion", "add", "S", "--category", "technical", "--category", "work_style")).toBe("added opinion: S (work_style, 0.50)\n");
+    await run("opinion", "evidence", "S", "--counter", "a", "--counter", "b");
+    expect(await run("opinion", "show", "S")).toContain('"description": "b"');
+    expect(await run("metrics", "--single", "nope", "--single", "events")).toBe("0\n");
+    expect(await refusal(["learning", "harvest", "--recent", "1", "--recent", "nope", ...homes])).toBe("--recent must be a non-negative finite number.");
+    expect(await refusal(["wisdom", "health", "--threshold", "0.5", "--threshold", "2", ...homes])).toBe("--threshold must be a number between 0 and 1.");
+  });
+
   test("--threshold and --dry-run", async () => {
     expect(await run("wisdom", "synthesize", "--threshold", "0.5", "--dry-run")).toBe("wisdom synthesize: 0 cross-frame principle(s), 0 frame(s)\n");
     expect(await run("wisdom", "health")).toContain("\nhealth: ");
