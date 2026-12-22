@@ -307,10 +307,13 @@ async function handlePreToolUse(config, input) {
       "--json",
     ];
     if (cwd !== undefined) args.push("--cwd", cwd);
+    const env = { SOMA_RUNTIME_POLICY_TOOL_INPUT: JSON.stringify(normalized.toolInput) };
+    // The read-the-VSA stage keys its receipt on the session (vsa-read-gate.ts).
+    if (isUsablePath(input.conversationId)) env.SOMA_SESSION_ID = input.conversationId;
 
     const result = await runWorker(
       join(config.trustedSomaRepo, "src", "cli", "policy-worker.ts"),
-      { args, env: { SOMA_RUNTIME_POLICY_TOOL_INPUT: JSON.stringify(normalized.toolInput) } },
+      { args, env },
       config.trustedSomaRepo,
       GUARD_TIMEOUT_MS,
     );
