@@ -3,6 +3,41 @@ import { GRAPH_COMMAND_HELP, parseGraphArgs } from "../src/cli/graph";
 
 type GraphVerb = keyof typeof GRAPH_COMMAND_HELP.subcommands;
 
+const OUTPUT = "[--json] [--calls]";
+const STORE = `[--repo <forge>:<host>/<path>] ${OUTPUT}`;
+const READS = "[--read-repo <forge>:<host>/<path>]... [--read-namespace <gitlab>:<host>/<path>]...";
+const SCOPED_STORE = `[--repo <forge>:<host>/<path>] ${READS} ${OUTPUT}`;
+const SPEC_USAGE = "--title <text> --autonomy <auto|propose|approve> --checkpoint <id>";
+const NODE_USAGE = "[--kind <k>] [--label <name>]... [--body <text>|--body-file <path>] [--probe <json>]... [--budget-tokens <n>] [--budget-invocations <n>] [--budget-minutes <n>]";
+
+/** Written out, not derived, so a change to how usage is built shows up here. The prose after the flags is left out. */
+const USAGE: Record<GraphVerb, string> = {
+  maps: `--root <forge>:<host>/<path>#<iid>... ${READS} ${OUTPUT} — takes 1 to 100 roots, and at least one --read-repo or --read-namespace`,
+  list: `[--repo <forge>:<host>/<path>] [--root <id>] [--state open|closed|all] [--limit <n>] [--cursor <opaque>] ${READS} ${OUTPUT} — one bounded page`,
+  frontier: `<root> ${SCOPED_STORE}`,
+  node: `<id> [--section <name,...>]... ${SCOPED_STORE}`,
+  edit: `<id> ([--title <text>] [--body-file <path>] | [--spawn-children-per-node <n>] [--spawn-open-nodes <n>] | --spawn-budget none) ${STORE} — needs at least one change`,
+  claim: `<id> [--identity <login>] ${STORE}`,
+  release: `<id> [--identity <login>] ${STORE} — identity-bound`,
+  abandon: `<id> --reason-file <path> [--identity <login>] ${STORE} — close a node`,
+  add: `<root> ${SPEC_USAGE} ${NODE_USAGE} [--blocked-by <ref>]... [--over-budget <reason>] [--isc <ISC-n>... | --isc-none <reason>] [--once <marker> [--dry-run]] ${STORE} — a --kind build body`,
+  link: `<id> [--blocked-by <ref>]... [--parent <id>] ${STORE} — needs --blocked-by, --parent or both`,
+  chart: `${SPEC_USAGE} [--serves G<n>] [--home-project <group/project>] [--spawn-children-per-node <n>] [--spawn-open-nodes <n>] ${NODE_USAGE} [--once <marker> [--dry-run]] ${STORE} — GitLab requires --home-project`,
+  close: `<id> (--resolution-file <path> | --proposal-comment <id> | --propose (--body <text>|--body-file <path>)) [--gist <one line>] [--ci <checkRunId>@<headSha>] [--checkpoint <id>] [--evidence <json>]... [--identity <login>] [--dry-run [--run-probes]] ${STORE} — --resolution-file may`,
+  audit: `<root> [--scope build-brief-not-ready] ${SCOPED_STORE} [--verbose] — scoped audits`,
+  decisions: `<root> [--write] ${SCOPED_STORE} — --write takes neither`,
+  rule: `<id> (--text <ruling>|--text-file <path>) ${STORE} — append`,
+  "file-proposal": `<proposal_ref> ${OUTPUT} — file the node`,
+};
+
+test("graph usage text", () => {
+  for (const [verb, usage] of Object.entries(USAGE)) {
+    expect(GRAPH_COMMAND_HELP.subcommands[verb as GraphVerb]).toStartWith(`Usage: soma graph ${verb} ${usage}`);
+  }
+  expect(Object.keys(USAGE)).toEqual(Object.keys(GRAPH_COMMAND_HELP.subcommands));
+  expect(GRAPH_COMMAND_HELP.usage).toBe(`Usage: soma graph <${Object.keys(USAGE).join("|")}> ...`);
+});
+
 const SHARED = ["--repo", "o/r", "--json", "--calls"];
 const SHARED_OPTIONS = { repo: "o/r", json: true, calls: true };
 const ALLOWED = { forge: "github", host: "github.com", path: "o/r" } as const;
@@ -168,17 +203,19 @@ test("a value of the wrong shape is refused", () => {
   for (const [args, message] of refused) expect(refusal(...args)).toBe(message);
 });
 
-test("a flag that belongs to another verb is refused", () => {
+test("a flag that belongs to another verb is refused before its value is read", () => {
   const rootOnly = "serves belongs on the root only (D10); use soma graph chart --serves G<n>";
   const caps = "spawnBudget belongs on the map root only; set it with soma graph chart or soma graph edit <root>.";
-  expect(refusal("add", "7", "--serves", "G5")).toBe(rootOnly);
-  expect(refusal("link", "7", "--serves", "G5")).toBe(rootOnly);
-  expect(refusal("add", "7", "--spawn-children-per-node", "5")).toBe(caps);
-  expect(refusal("add", "7", "--spawn-open-nodes", "5")).toBe(caps);
-  expect(refusal("chart", "--isc", "ISC-1")).toBe("--isc belongs on soma graph add: a map root cites no criterion.");
-  expect(refusal("chart", "--isc-none", "r")).toBe("--isc-none belongs on soma graph add: a map root cites no criterion.");
-  expect(refusal("chart", "--over-budget", "r")).toBe("soma graph chart has no parent, so --over-budget does not apply.");
-  expect(refusal("chart", ...SPEC, "--blocked-by", "5")).toBe("soma graph chart does not support --blocked-by");
+  for (const value of [[], ["1"]]) {
+    expect(refusal("add", "7", "--serves", ...value)).toBe(rootOnly);
+    expect(refusal("link", "7", "--serves", ...value)).toBe(rootOnly);
+    expect(refusal("add", "7", "--spawn-children-per-node", ...value)).toBe(caps);
+    expect(refusal("add", "7", "--spawn-open-nodes", ...value)).toBe(caps);
+    expect(refusal("chart", "--isc", ...value)).toBe("--isc belongs on soma graph add: a map root cites no criterion.");
+    expect(refusal("chart", "--isc-none", ...value)).toBe("--isc-none belongs on soma graph add: a map root cites no criterion.");
+    expect(refusal("chart", "--over-budget", ...value)).toBe("soma graph chart has no parent, so --over-budget does not apply.");
+    expect(refusal("chart", "--blocked-by", ...value)).toBe("soma graph chart does not support --blocked-by");
+  }
   for (const verb of ["edit", "claim", "release", "abandon", "add", "link", "close", "rule", "file-proposal"]) {
     expect(refusal(verb, "7", "--read-repo", "github:github.com/o/r")).toBe("Unknown option: --read-repo");
   }
@@ -204,6 +241,7 @@ test("the checks after the flags are read", () => {
     [["add", "7", "--dry-run", "--once", "m"], "soma graph add is missing required option: --title."],
     [["chart", "--dry-run", "--once", "m"], "soma graph chart --once needs a --label: the first label scopes the marker lookup."],
     [["add", "7", "--title", "t", "--checkpoint", "c"], "soma graph add is missing required option: --autonomy."],
+    [["chart"], "soma graph add is missing required option: --title."],
     [["chart", "--title", "t", "--autonomy", "auto"], "soma graph add is missing required option: --checkpoint. A node without one can never close, and no verb attaches one later."],
     [["link", "7"], "soma graph link is missing required option: --blocked-by or --parent."],
     [["close", "7", "--propose"], "soma graph close --propose needs --body or --body-file."],

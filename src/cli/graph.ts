@@ -89,7 +89,6 @@ import {
   checkSpawnBudget,
   spawnReport,
   type SpawnBudget,
-  type SpawnCap,
   type FrontierRank,
   type SpawnExcess,
   type SpawnReport,
@@ -125,7 +124,7 @@ import { ISC_ID, VSA_FILE, bodyIscCitation, citedBody, iscCitationRefusal, kindN
 
 import { invocationCwd } from "../core/index";
 import { SomaCliError } from "./errors";
-import { readOption } from "./parse-utils";
+import { flagError, flagTable, flagUsage, oneOfUsage, parseFlags, type FlagFault, type FlagOptions, type FlagTable } from "./flags";
 import { GOAL_ID_PATTERN, readGoalStatus, warnServes, type ServesOptions } from "../goal-reference";
 
 const SOMA_VERSION: string = packageJson.version;
@@ -141,31 +140,147 @@ const MAX_MAP_ROOTS = 100;
 
 const EVIDENCE_KINDS: readonly WorkGraphEvidenceKind[] = ["specified", "probed", "tested", "judged", "approved"];
 
-const GRAPH_OUTPUT_OPTIONS = "[--json] [--calls]";
+const REPO_REF = "<forge>:<host>/<path>";
+const OUTPUT_FLAGS = flagTable({ "--json": {}, "--calls": {} });
+const REPO_FLAGS = flagTable({ "--repo": { value: REPO_REF } });
+const SHARED_FLAGS = flagTable({ ...REPO_FLAGS, ...OUTPUT_FLAGS });
+const READ_SCOPE_FLAGS = flagTable({
+  "--read-repo": { value: REPO_REF, repeat: true, parse: parseRepoRef },
+  "--read-namespace": { value: "<gitlab>:<host>/<path>", repeat: true, parse: parseReadNamespace },
+});
+const SCOPED_FLAGS = flagTable({ ...REPO_FLAGS, ...READ_SCOPE_FLAGS, ...OUTPUT_FLAGS });
+const IDENTITY_FLAGS = flagTable({ "--identity": { value: "<login>" } });
+const BODY_FLAGS = flagTable({ "--body": { value: "<text>" }, "--body-file": { value: "<path>" } });
+const DRY_RUN_FLAGS = flagTable({ "--dry-run": {} });
+const BLOCKED_BY_FLAGS = flagTable({ "--blocked-by": { value: "<ref>", repeat: true } });
+const CONTENT_FLAGS = flagTable({
+  "--title": { value: "<text>", parse: nonBlank("--title") },
+  "--body-file": { value: "<path>", parse: nonBlank("--body-file") },
+});
+const SPAWN_CAP_FLAGS = flagTable({
+  "--spawn-children-per-node": { value: "<n>", parse: positiveInteger("--spawn-children-per-node") },
+  "--spawn-open-nodes": { value: "<n>", parse: positiveInteger("--spawn-open-nodes") },
+});
+const CLEAR_SPAWN_FLAGS = flagTable({ "--spawn-budget": { value: "none", required: "by-caller", parse: parseClearedSpawnBudget } });
+const NODE_SPEC_FLAGS = flagTable({
+  "--title": { value: "<text>", required: "by-caller" },
+  "--autonomy": { value: "<auto|propose|approve>", required: "by-caller" },
+  "--checkpoint": { value: "<id>", required: "by-caller" },
+});
+const NODE_DETAIL_FLAGS = flagTable({ "--kind": { value: "<k>" }, "--label": { value: "<name>", repeat: true } });
+const NODE_CONTRACT_FLAGS = flagTable({
+  "--probe": { value: "<json>", repeat: true, parse: (value) => parseJsonOption(value, "--probe") },
+  "--budget-tokens": { value: "<n>", parse: positiveInteger("--budget-tokens") },
+  "--budget-invocations": { value: "<n>", parse: positiveInteger("--budget-invocations") },
+  "--budget-minutes": { value: "<n>", parse: positiveInteger("--budget-minutes") },
+});
+// `add` reads --home-project too, but its usage leaves it out: every store refuses it on a child node.
+const HOME_PROJECT_FLAGS = flagTable({ "--home-project": { value: "<group/project>" } });
+const ONCE_FLAGS = flagTable({ "--once": { value: "<marker>", parse: parseOnceMarker } });
+const NEW_NODE_FLAGS = flagTable({
+  ...NODE_SPEC_FLAGS, ...NODE_DETAIL_FLAGS, ...BODY_FLAGS, ...NODE_CONTRACT_FLAGS, ...HOME_PROJECT_FLAGS, ...ONCE_FLAGS, ...DRY_RUN_FLAGS, ...SHARED_FLAGS,
+});
+const OVER_BUDGET_FLAGS = flagTable({ "--over-budget": { value: "<reason>", parse: parseOverBudgetReason } });
+const ISC_FLAGS = flagTable({
+  "--isc": { value: "<ISC-n>", repeat: true, parse: parseIscId },
+  "--isc-none": { value: "<reason>", parse: parseIscNoneReason },
+});
+const SERVES_FLAGS = flagTable({ "--serves": { value: "G<n>", parse: parseServes } });
+const RESOLUTION_FLAGS = flagTable({ "--resolution-file": { value: "<path>", required: "by-caller" } });
+const PROPOSAL_FLAGS = flagTable({ "--proposal-comment": { value: "<id>", required: "by-caller" } });
+const PROPOSE_FLAGS = flagTable({ "--propose": { required: "by-caller" } });
+const CLOSE_DETAIL_FLAGS = flagTable({
+  "--gist": { value: "<one line>", parse: parseGist },
+  "--ci": { value: "<checkRunId>@<headSha>", parse: parseCiRun },
+  "--checkpoint": { value: "<id>" },
+  "--evidence": { value: "<json>", repeat: true, parse: parseEvidenceOption },
+  ...IDENTITY_FLAGS,
+});
+const RUN_PROBES_FLAGS = flagTable({ "--run-probes": {} });
+const RULING_FLAGS = flagTable({ "--text": { value: "<ruling>" }, "--text-file": { value: "<path>" } });
+
+const GRAPH_FLAGS = {
+  maps: flagTable({ "--root": { value: `${REPO_REF}#<iid>`, required: "by-caller", repeat: true, parse: parseMapRoot }, ...READ_SCOPE_FLAGS, ...OUTPUT_FLAGS }),
+  list: flagTable({
+    ...REPO_FLAGS,
+    "--root": { value: "<id>" },
+    "--state": { value: NODE_LIST_STATES.join("|"), parse: parseListState },
+    "--limit": { value: "<n>", parse: parseListLimit },
+    "--cursor": { value: "<opaque>", parse: parseCursor },
+    ...READ_SCOPE_FLAGS,
+    ...OUTPUT_FLAGS,
+  }),
+  frontier: SCOPED_FLAGS,
+  node: flagTable({ "--section": { value: "<name,...>", repeat: true, parse: parseSectionNames }, ...SCOPED_FLAGS }),
+  edit: flagTable({ ...CONTENT_FLAGS, ...SPAWN_CAP_FLAGS, ...CLEAR_SPAWN_FLAGS, ...SHARED_FLAGS }),
+  claim: flagTable({ ...IDENTITY_FLAGS, ...SHARED_FLAGS }),
+  release: flagTable({ ...IDENTITY_FLAGS, ...SHARED_FLAGS }),
+  abandon: flagTable({ "--reason-file": { value: "<path>", required: true, parse: nonBlank("--reason-file") }, ...IDENTITY_FLAGS, ...SHARED_FLAGS }),
+  add: flagTable({ ...NEW_NODE_FLAGS, ...BLOCKED_BY_FLAGS, ...OVER_BUDGET_FLAGS, ...ISC_FLAGS }),
+  link: flagTable({ ...BLOCKED_BY_FLAGS, "--parent": { value: "<id>" }, ...SHARED_FLAGS }),
+  chart: flagTable({ ...NEW_NODE_FLAGS, ...SERVES_FLAGS, ...SPAWN_CAP_FLAGS }),
+  close: flagTable({
+    ...RESOLUTION_FLAGS, ...PROPOSAL_FLAGS, ...PROPOSE_FLAGS, ...BODY_FLAGS, ...CLOSE_DETAIL_FLAGS, ...DRY_RUN_FLAGS, ...RUN_PROBES_FLAGS, ...SHARED_FLAGS,
+  }),
+  audit: flagTable({ "--scope": { value: "build-brief-not-ready", parse: parseAuditScope }, ...SCOPED_FLAGS, "--verbose": {} }),
+  decisions: flagTable({ "--write": {}, ...SCOPED_FLAGS }),
+  rule: flagTable({ ...RULING_FLAGS, ...SHARED_FLAGS }),
+  "file-proposal": OUTPUT_FLAGS,
+} satisfies Record<GraphAction, FlagTable>;
+
+const SERVES_ON_ROOT_ONLY = "serves belongs on the root only (D10); use soma graph chart --serves G<n>";
+
+/** Flags a caller may expect on a verb that does not take them, with the reason it does not. */
+const MISPLACED_FLAGS: Partial<Record<GraphAction, ReadonlyMap<string, string>>> = {
+  add: new Map([
+    ["--serves", SERVES_ON_ROOT_ONLY],
+    ...Object.keys(SPAWN_CAP_FLAGS).map((flag): [string, string] => [flag, "spawnBudget belongs on the map root only; set it with soma graph chart or soma graph edit <root>."]),
+  ]),
+  link: new Map([["--serves", SERVES_ON_ROOT_ONLY]]),
+  chart: new Map([
+    ...Object.keys(ISC_FLAGS).map((flag): [string, string] => [flag, `${flag} belongs on soma graph add: a map root cites no criterion.`]),
+    ["--over-budget", "soma graph chart has no parent, so --over-budget does not apply."],
+    ["--blocked-by", "soma graph chart does not support --blocked-by"],
+  ]),
+};
+
+function verbUsage(action: GraphAction, flags = flagUsage(GRAPH_FLAGS[action])): string {
+  return `Usage: soma graph ${action} ${flags}`;
+}
+
+/** Alternatives of which the verb needs exactly one: `(--a <x>|--b <y>)`. */
+function needOneUsage(table: FlagTable): string {
+  return `(${oneOfUsage(table).slice(1, -1)})`;
+}
+
+const NEW_NODE_USAGE = `${flagUsage(NODE_DETAIL_FLAGS)} ${oneOfUsage(BODY_FLAGS)} ${flagUsage(NODE_CONTRACT_FLAGS)}`;
+const ISC_USAGE = `[--isc ${ISC_FLAGS["--isc"].value}... | --isc-none ${ISC_FLAGS["--isc-none"].value}]`;
+const ONCE_USAGE = `[--once ${ONCE_FLAGS["--once"].value} ${flagUsage(DRY_RUN_FLAGS)}]`;
+const CLOSE_SOURCE_USAGE = `(${flagUsage(RESOLUTION_FLAGS)} | ${flagUsage(PROPOSAL_FLAGS)} | ${flagUsage(PROPOSE_FLAGS)} ${needOneUsage(BODY_FLAGS)})`;
 
 export const GRAPH_COMMAND_HELP: { usage: string; subcommands: Record<GraphAction, string> } = {
-  usage: "Usage: soma graph <maps|list|frontier|node|edit|claim|release|abandon|add|link|chart|close|audit|decisions|rule|file-proposal> ...",
+  usage: `Usage: soma graph <${GRAPH_ACTIONS.join("|")}> ...`,
   subcommands: {
-    maps: `Usage: soma graph maps --root <forge>:<host>/<path>#<iid>... --read-repo <forge>:<host>/<path>... [--read-namespace <gitlab>:<host>/<path>]... ${GRAPH_OUTPUT_OPTIONS}`,
-    list: `Usage: soma graph list [--repo <forge>:<host>/<path>] [--root <id>] [--state open|closed|all] [--limit <n>] [--cursor <opaque>] [--read-repo <forge>:<host>/<path>]... [--read-namespace <gitlab>:<host>/<path>]... ${GRAPH_OUTPUT_OPTIONS} — one bounded page of nodes from one repository or one root's subtree; --state defaults to open, --limit to 50 and refuses above 100`,
-    frontier: `Usage: soma graph frontier <root> [--repo <forge>:<host>/<path>] [--read-repo <forge>:<host>/<path>]... [--read-namespace <gitlab>:<host>/<path>]... ${GRAPH_OUTPUT_OPTIONS}`,
-    node: `Usage: soma graph node <id> [--section <name,...>]... [--repo <forge>:<host>/<path>] [--read-repo <forge>:<host>/<path>]... [--read-namespace <gitlab>:<host>/<path>]... ${GRAPH_OUTPUT_OPTIONS}`,
-    edit: `Usage: soma graph edit <id> [--title <text>] [--body-file <path>] | [--spawn-children-per-node <n>] [--spawn-open-nodes <n>] | [--spawn-budget none] [--repo <forge>:<host>/<path>] ${GRAPH_OUTPUT_OPTIONS} — the spawn flags set or change the caps on a map root (caps not named are kept); --spawn-budget none clears them`,
-    claim: `Usage: soma graph claim <id> [--identity <login>] [--repo <forge>:<host>/<path>] ${GRAPH_OUTPUT_OPTIONS}`,
-    release:
-      `Usage: soma graph release <id> [--identity <login>] [--repo <forge>:<host>/<path>] ${GRAPH_OUTPUT_OPTIONS} — identity-bound self-release: abandon your own claim (only ever unassigns the acting identity)`,
+    maps: `${verbUsage("maps")} — takes 1 to ${MAX_MAP_ROOTS} roots, and at least one --read-repo or --read-namespace`,
+    list: `${verbUsage("list")} — one bounded page of nodes from one repository or one root's subtree; --state defaults to open, --limit to ${NODE_LIST_DEFAULT_LIMIT} and refuses above ${NODE_LIST_MAX_LIMIT}`,
+    frontier: verbUsage("frontier", `<root> ${flagUsage(GRAPH_FLAGS.frontier)}`),
+    node: verbUsage("node", `<id> ${flagUsage(GRAPH_FLAGS.node)}`),
+    edit: `${verbUsage("edit", `<id> (${flagUsage(CONTENT_FLAGS)} | ${flagUsage(SPAWN_CAP_FLAGS)} | ${flagUsage(CLEAR_SPAWN_FLAGS)}) ${flagUsage(SHARED_FLAGS)}`)} — needs at least one change, from one group only; the spawn flags set or change the caps on a map root (caps not named are kept); --spawn-budget none clears them`,
+    claim: verbUsage("claim", `<id> ${flagUsage(GRAPH_FLAGS.claim)}`),
+    release: `${verbUsage("release", `<id> ${flagUsage(GRAPH_FLAGS.release)}`)} — identity-bound self-release: abandon your own claim (only ever unassigns the acting identity)`,
     abandon:
-      `Usage: soma graph abandon <id> --reason-file <path> [--identity <login>] [--repo <forge>:<host>/<path>] ${GRAPH_OUTPUT_OPTIONS} — close a node whose work was deliberately not done: closed as not planned, with an \`abandoned\` receipt carrying the reason; runs no probes, keeps dependents blocked, and only the acting identity that holds (or nobody holds) the node may do it`,
-    add: `Usage: soma graph add <root> --title <text> --autonomy <auto|propose|approve> --checkpoint <id> [--kind <k>] [--label <name>]... [--body <text>|--body-file <path>] [--probe <json>]... [--blocked-by <ref>]... [--budget-tokens <n>] [--budget-invocations <n>] [--budget-minutes <n>] [--over-budget <reason>] [--isc <ISC-n>]... | [--isc-none <reason>] [--once <marker> [--dry-run]] [--repo <forge>:<host>/<path>] ${GRAPH_OUTPUT_OPTIONS} — a --kind build body needs the "## Deliverable" and "## Acceptance criteria" headings, and no body of any kind may carry [NEEDS CLARIFICATION]; otherwise nothing is filed (build-brief-not-ready). A --kind build node is refused (repository-mismatch) when a "Repository: <owner>/<name>" line under "## Touches", in its body or else its parent's, names another repository than the one it would be filed in. A task or build node in a repo whose default branch has a root VSA.md needs --isc naming each criterion it moves (a "- [ ] ISC-n:" line there) or --isc-none with the reason none fits; the body then opens with "Serves: ISC-n." or "ISC: none (<reason>)", and a body that already has such a line counts without either flag. Refuses when the parent already has its map root's declared children-per-node cap of children, or the map is at its declared open-node cap; --over-budget files anyway and records the reason under "## Over budget" in the body. With --once, nothing is filed when a node under the first --label, authored by you, ends with <marker>; otherwise <marker> becomes the body's last line. --dry-run only reports that node, found or not, with its parent or null, and writes nothing; when none is found it still applies the repository-mismatch refusal`,
-    link: `Usage: soma graph link <id> [--blocked-by <ref>]... [--parent <id>] [--repo <forge>:<host>/<path>] ${GRAPH_OUTPUT_OPTIONS} — add blocking edges to an existing node, then (with --parent) attach an unattached one; a <ref> may name another repo on the same forge (owner/name#N), a parent may not`,
-    chart: `Usage: soma graph chart --title <text> --autonomy <auto|propose|approve> --checkpoint <id> [--serves G<n>] [--home-project <group/project> (required on GitLab)] [--spawn-children-per-node <n>] [--spawn-open-nodes <n>] [--label <name>]... [--body <text>|--body-file <path>] [--once <marker> [--dry-run]] [--repo <forge>:<host>/<path>] ${GRAPH_OUTPUT_OPTIONS} — with --once, nothing is charted when a node under the first --label, authored by you, ends with <marker>, and that node is printed with "existing": true; otherwise <marker> becomes the body's last line. --dry-run only reports that node, found or not, and writes nothing`,
+      `${verbUsage("abandon", `<id> ${flagUsage(GRAPH_FLAGS.abandon)}`)} — close a node whose work was deliberately not done: closed as not planned, with an \`abandoned\` receipt carrying the reason; runs no probes, keeps dependents blocked, and only the acting identity that holds (or nobody holds) the node may do it`,
+    add:
+      `${verbUsage("add", `<root> ${flagUsage(NODE_SPEC_FLAGS)} ${NEW_NODE_USAGE} ${flagUsage(BLOCKED_BY_FLAGS)} ${flagUsage(OVER_BUDGET_FLAGS)} ${ISC_USAGE} ${ONCE_USAGE} ${flagUsage(SHARED_FLAGS)}`)} — a --kind build body needs the "## Deliverable" and "## Acceptance criteria" headings, and no body of any kind may carry [NEEDS CLARIFICATION]; otherwise nothing is filed (build-brief-not-ready). A --kind build node is refused (repository-mismatch) when a "Repository: <owner>/<name>" line under "## Touches", in its body or else its parent's, names another repository than the one it would be filed in. A task or build node in a repo whose default branch has a root VSA.md needs --isc naming each criterion it moves (a "- [ ] ISC-n:" line there) or --isc-none with the reason none fits; the body then opens with "Serves: ISC-n." or "ISC: none (<reason>)", and a body that already has such a line counts without either flag. Refuses when the parent already has its map root's declared children-per-node cap of children, or the map is at its declared open-node cap; --over-budget files anyway and records the reason under "## Over budget" in the body. With --once, nothing is filed when a node under the first --label, authored by you, ends with <marker>; otherwise <marker> becomes the body's last line. --dry-run only reports that node, found or not, with its parent or null, and writes nothing; when none is found it still applies the repository-mismatch refusal`,
+    link: `${verbUsage("link", `<id> ${flagUsage(GRAPH_FLAGS.link)}`)} — needs --blocked-by, --parent or both: add blocking edges to an existing node, then (with --parent) attach an unattached one; a <ref> may name another repo on the same forge (owner/name#N), a parent may not`,
+    chart:
+      `${verbUsage("chart", `${flagUsage(NODE_SPEC_FLAGS)} ${flagUsage(SERVES_FLAGS)} ${flagUsage(HOME_PROJECT_FLAGS)} ${flagUsage(SPAWN_CAP_FLAGS)} ${NEW_NODE_USAGE} ${ONCE_USAGE} ${flagUsage(SHARED_FLAGS)}`)} — GitLab requires --home-project; with --once, nothing is charted when a node under the first --label, authored by you, ends with <marker>, and that node is printed with "existing": true; otherwise <marker> becomes the body's last line. --dry-run only reports that node, found or not, and writes nothing`,
     close:
-      `Usage: soma graph close <id> --resolution-file <path> [--gist <one line>] [--ci <checkRunId>@<headSha>] [--propose --body <text>|--body-file <path>] [--proposal-comment <id>] [--checkpoint <id>] [--evidence <json>]... [--identity <login>] [--dry-run [--run-probes]] [--repo <forge>:<host>/<path>] ${GRAPH_OUTPUT_OPTIONS} — a dry run lists command probes without running them; --run-probes runs them`,
-    audit: `Usage: soma graph audit <root> [--scope build-brief-not-ready] [--repo <forge>:<host>/<path>] [--read-repo <forge>:<host>/<path>]... [--read-namespace <gitlab>:<host>/<path>]... ${GRAPH_OUTPUT_OPTIONS} [--verbose] — scoped audits omit unchecked findings; --verbose also lists the probe-registry entries open nodes use`,
-    decisions: `Usage: soma graph decisions <root> [--write] [--repo <forge>:<host>/<path>] [--read-repo <forge>:<host>/<path>]... [--read-namespace <gitlab>:<host>/<path>]... ${GRAPH_OUTPUT_OPTIONS}`,
-    rule: `Usage: soma graph rule <id> (--text <ruling>|--text-file <path>) [--repo <forge>:<host>/<path>] ${GRAPH_OUTPUT_OPTIONS} — append a dated ruling under the node body's ## Rulings section, before its typed block; append-only`,
-    "file-proposal":
-      `Usage: soma graph file-proposal <proposal_ref> ${GRAPH_OUTPUT_OPTIONS} — file the node a <soma-home>/proposals/<ref>.md proposal describes under its landing map; a second run returns the node already filed`,
+      `${verbUsage("close", `<id> ${CLOSE_SOURCE_USAGE} ${flagUsage(CLOSE_DETAIL_FLAGS)} [--dry-run ${flagUsage(RUN_PROBES_FLAGS)}] ${flagUsage(SHARED_FLAGS)}`)} — --resolution-file may also accompany --proposal-comment, and a dry run needs neither; --propose posts the body as a proposal comment and closes nothing; a dry run lists command probes without running them; --run-probes runs them`,
+    audit: `${verbUsage("audit", `<root> ${flagUsage(GRAPH_FLAGS.audit)}`)} — scoped audits omit unchecked findings; --verbose also lists the probe-registry entries open nodes use`,
+    decisions: `${verbUsage("decisions", `<root> ${flagUsage(GRAPH_FLAGS.decisions)}`)} — --write takes neither --read-repo nor --read-namespace`,
+    rule: `${verbUsage("rule", `<id> ${needOneUsage(RULING_FLAGS)} ${flagUsage(SHARED_FLAGS)}`)} — append a dated ruling under the node body's ## Rulings section, before its typed block; append-only`,
+    "file-proposal": `${verbUsage("file-proposal", `<proposal_ref> ${flagUsage(OUTPUT_FLAGS)}`)} — file the node a <soma-home>/proposals/<ref>.md proposal describes under its landing map; a second run returns the node already filed`,
   },
 };
 
@@ -349,35 +464,24 @@ function isGraphAction(value: string | undefined): value is GraphAction {
   return value !== undefined && (GRAPH_ACTIONS as readonly string[]).includes(value);
 }
 
-function readShared(options: GraphSharedOptions, args: string[], index: number, arg: string): number | undefined {
-  switch (arg) {
-    case "--repo":
-      options.repo = readOption(args, index, arg);
-      return index + 1;
-    case "--calls":
-      options.calls = true;
-      return index;
-    case "--json":
-      options.json = true;
-      return index;
-    default:
-      return undefined;
-  }
+/** The entries that have a value, or undefined when none has. */
+function givenOnly<Values extends object>(values: Values): { [Key in keyof Values]?: Exclude<Values[Key], undefined> } | undefined {
+  const given = Object.entries(values).filter(([, value]) => value !== undefined);
+  return given.length === 0 ? undefined : Object.fromEntries(given) as { [Key in keyof Values]?: Exclude<Values[Key], undefined> };
 }
 
-const SPAWN_CAP_FLAGS: Readonly<Record<string, SpawnCap>> = { "--spawn-children-per-node": "childrenPerNode", "--spawn-open-nodes": "openNodes" };
-
-function readSpawnCapFlag(args: string[], index: number, arg: string): SpawnBudget | undefined {
-  const cap = Object.hasOwn(SPAWN_CAP_FLAGS, arg) ? SPAWN_CAP_FLAGS[arg] : undefined;
-  return cap === undefined ? undefined : { [cap]: readPositiveInteger(args, index, arg) };
+function positiveInteger(flag: string): (value: string) => number {
+  return (value) => {
+    if (!/^[1-9]\d*$/.test(value)) throw new Error(`${flag} must be a positive integer.`);
+    return Number(value);
+  };
 }
 
-function readPositiveInteger(args: string[], index: number, arg: string): number {
-  const raw = readOption(args, index, arg);
-  if (!/^[1-9]\d*$/.test(raw)) {
-    throw new Error(`${arg} must be a positive integer.`);
-  }
-  return Number(raw);
+function nonBlank(flag: string): (value: string) => string {
+  return (value) => {
+    if (!value.trim()) throw new Error(`${flag} must not be empty.`);
+    return value;
+  };
 }
 
 function parseJsonOption(raw: string, arg: string): unknown {
@@ -424,7 +528,7 @@ const ONCE_MARKER_MAX = 300;
 const onceNeedsLabel = (verb: OnceVerb): string => `soma graph ${verb} --once needs a --label: the first label scopes the marker lookup.`;
 const dryRunNeedsOnce = (verb: OnceVerb): string => `soma graph ${verb} --dry-run needs --once: a dry run only reports the node already filed under that marker.`;
 
-function readOnceMarker(value: string): string {
+function parseOnceMarker(value: string): string {
   const marker = value.trim();
   if (marker.length === 0 || marker.length > ONCE_MARKER_MAX || /[\r\n]/u.test(marker)) {
     throw new Error(`--once must be one line of 1-${ONCE_MARKER_MAX} characters.`);
@@ -432,276 +536,175 @@ function readOnceMarker(value: string): string {
   return marker;
 }
 
-function parseAddArgs(target: string, rest: string[], chart = false): ParsedGraphAddArgs {
-  const options: ParsedGraphAddArgs["options"] = { spec: {}, blockedBy: [] };
-  const probes: unknown[] = [];
-  const labels: string[] = [];
-  const budget: Record<string, number> = {};
-  let spawnBudget: SpawnBudget = {};
-  let onceMarker: string | undefined;
-  const iscIds: string[] = [];
-  let iscNone: string | undefined;
-  const verb: OnceVerb = chart ? "chart" : "add";
+function parseServes(value: string): string {
+  if (!GOAL_ID_PATTERN.test(value)) throw new Error("--serves must match G<n> (^G\\d+$)");
+  return value;
+}
 
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-    const shared = readShared(options, rest, index, arg);
-    if (shared !== undefined) {
-      index = shared;
-      continue;
-    }
+function parseIscId(value: string): string {
+  const id = value.trim();
+  if (!ISC_ID.test(id)) throw new Error(`--isc must match ISC-<n> or ISC-<n>.<m>, got ${JSON.stringify(id)}.`);
+  return id;
+}
 
-    const spawnCap = readSpawnCapFlag(rest, index, arg);
-    if (spawnCap !== undefined) {
-      if (!chart) throw new Error("spawnBudget belongs on the map root only; set it with soma graph chart or soma graph edit <root>.");
-      spawnBudget = { ...spawnBudget, ...spawnCap };
-      index += 1;
-      continue;
-    }
+function parseIscNoneReason(value: string): string {
+  const reason = value.replace(/\s+/gu, " ").trim();
+  if (reason.length === 0) throw new Error("--isc-none needs a non-empty reason.");
+  return reason;
+}
 
-    switch (arg) {
-      case "--serves": {
-        if (!chart) throw new Error("serves belongs on the root only (D10); use soma graph chart --serves G<n>");
-        const serves = readOption(rest, index, arg);
-        if (!GOAL_ID_PATTERN.test(serves)) throw new Error("--serves must match G<n> (^G\\d+$)");
-        options.spec.serves = serves;
-        index += 1;
-        break;
-      }
-      case "--title":
-        options.spec.title = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--autonomy":
-        options.spec.autonomy = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--kind":
-        options.spec.kind = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--home-project":
-        options.spec.storeData = { homeProject: readOption(rest, index, arg) };
-        index += 1;
-        break;
-      case "--body":
-        options.spec.body = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--body-file":
-        options.spec.bodyFile = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--checkpoint":
-        options.spec.checkpointId = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--probe":
-        probes.push(parseJsonOption(readOption(rest, index, arg), arg));
-        index += 1;
-        break;
-      case "--blocked-by":
-        options.blockedBy.push(readOption(rest, index, arg));
-        index += 1;
-        break;
-      case "--label":
-        labels.push(readOption(rest, index, arg));
-        index += 1;
-        break;
-      case "--once":
-        onceMarker = readOnceMarker(readOption(rest, index, arg));
-        index += 1;
-        break;
-      case "--dry-run":
-        options.dryRun = true;
-        break;
-      case "--budget-tokens":
-        budget.tokens = readPositiveInteger(rest, index, arg);
-        index += 1;
-        break;
-      case "--budget-invocations":
-        budget.agentInvocations = readPositiveInteger(rest, index, arg);
-        index += 1;
-        break;
-      case "--budget-minutes":
-        budget.wallClockMin = readPositiveInteger(rest, index, arg);
-        index += 1;
-        break;
-      case "--isc": {
-        if (chart) throw new Error("--isc belongs on soma graph add: a map root cites no criterion.");
-        const id = readOption(rest, index, arg).trim();
-        if (!ISC_ID.test(id)) throw new Error(`--isc must match ISC-<n> or ISC-<n>.<m>, got ${JSON.stringify(id)}.`);
-        iscIds.push(id);
-        index += 1;
-        break;
-      }
-      case "--isc-none": {
-        if (chart) throw new Error("--isc-none belongs on soma graph add: a map root cites no criterion.");
-        const reason = readOption(rest, index, arg).replace(/\s+/gu, " ").trim();
-        if (reason.length === 0) throw new Error("--isc-none needs a non-empty reason.");
-        iscNone = reason;
-        index += 1;
-        break;
-      }
-      case "--over-budget": {
-        if (chart) throw new Error("soma graph chart has no parent, so --over-budget does not apply.");
-        const reason = readOption(rest, index, arg).trim();
-        if (reason.length === 0) throw new Error("--over-budget needs a non-empty reason.");
-        options.overBudget = reason;
-        index += 1;
-        break;
-      }
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
+function parseOverBudgetReason(value: string): string {
+  const reason = value.trim();
+  if (reason.length === 0) throw new Error("--over-budget needs a non-empty reason.");
+  return reason;
+}
+
+function parseClearedSpawnBudget(value: string): null {
+  if (value !== "none") throw new Error("--spawn-budget takes only none; set caps with --spawn-children-per-node and --spawn-open-nodes.");
+  return null;
+}
+
+function parseGist(value: string): string {
+  const gist = value.trim();
+  if (gist.length === 0 || gist.includes("\n")) {
+    throw new Error("--gist must be one non-empty line — it is the map index's entry, not the resolution.");
   }
+  return gist;
+}
 
-  if (iscIds.length > 0 && iscNone !== undefined) throw new Error("Pass --isc or --isc-none, not both.");
-  if (iscIds.length > 0) options.isc = { ids: [...new Set(iscIds)] };
-  if (iscNone !== undefined) options.isc = { none: iscNone };
-  if (probes.length > 0) options.spec.probes = probes;
-  if (labels.length > 0) options.spec.labels = labels;
-  if (Object.keys(budget).length > 0) options.spec.budget = budget;
-  if (Object.keys(spawnBudget).length > 0) options.spec.spawnBudget = spawnBudget;
+function parseCiRun(value: string): { checkRunId: string; headSha: string } {
+  const at = value.lastIndexOf("@");
+  if (at <= 0 || at === value.length - 1) throw new Error("--ci must be <checkRunId>@<headSha>");
+  return { checkRunId: value.slice(0, at), headSha: value.slice(at + 1) };
+}
+
+function parseReadNamespace(value: string): RepoRef {
+  const namespace = parseRepoRef(value);
+  if (namespace.forge !== "gitlab") throw new Error("Read namespaces require GitLab refs");
+  return namespace;
+}
+
+function parseMapRoot(value: string): string {
+  return formatQualifiedNodeRef(parseQualifiedNodeRef(value));
+}
+
+function parseListState(value: string): NodeListState {
+  const state = NODE_LIST_STATES.find((known) => known === value);
+  if (state === undefined) throw new Error(`--state must be one of ${NODE_LIST_STATES.join(", ")}, not ${JSON.stringify(value)}.`);
+  return state;
+}
+
+function parseListLimit(value: string): number {
+  const limit = positiveInteger("--limit")(value);
+  // Refused, not clamped: a caller that asked for 500 rows and silently got
+  // 100 would believe it had read everything it asked for.
+  if (limit > NODE_LIST_MAX_LIMIT) throw new Error(`--limit must be ${NODE_LIST_MAX_LIMIT} or fewer; a page nobody can hold is not a page.`);
+  return limit;
+}
+
+function parseCursor(value: string): string {
+  if (value.trim().length === 0) throw new Error("--cursor must not be empty; pass the previous page's next verbatim.");
+  return value;
+}
+
+function parseSectionNames(value: string): string[] {
+  const names = value.split(",").map((name) => name.trim());
+  if (names.some((name) => !name)) throw new Error("--section needs non-empty section names.");
+  return names;
+}
+
+function parseAuditScope(value: string): "build-brief-not-ready" {
+  if (value !== "build-brief-not-ready") throw new Error(`Unknown audit scope: ${value}. Expected build-brief-not-ready.`);
+  return value;
+}
+
+type VerbFlags<Action extends GraphAction> = FlagOptions<(typeof GRAPH_FLAGS)[Action]>;
+
+function readVerbFlags<Action extends GraphAction>(
+  action: Action, args: readonly string[], report: (fault: FlagFault) => Error = flagError,
+): VerbFlags<Action> {
+  const table: (typeof GRAPH_FLAGS)[Action] = GRAPH_FLAGS[action];
+  return parseFlags(table, args, report, (argument) => {
+    throw new Error(MISPLACED_FLAGS[action]?.get(argument) ?? `Unknown option: ${argument}`);
+  });
+}
+
+/** Gather the read flags into the scope the stores take; without one, the read is unscoped. */
+function withReadScope<Options extends FlagOptions<typeof READ_SCOPE_FLAGS>>(
+  { readRepo, readNamespace, ...options }: Options,
+): Omit<Options, "readRepo" | "readNamespace"> & { readScope?: GraphReadScope } {
+  if (readRepo.length === 0 && readNamespace.length === 0) return options;
+  return { ...options, readScope: { repositories: readRepo, namespaces: readNamespace } };
+}
+
+function spawnCapsGiven(flags: FlagOptions<typeof SPAWN_CAP_FLAGS>): SpawnBudget | undefined {
+  return givenOnly({ childrenPerNode: flags.spawnChildrenPerNode, openNodes: flags.spawnOpenNodes });
+}
+
+/** The options `add` and `chart` share. `rootFields` are the spec fields only a map root has. */
+function newNodeOptions(verb: OnceVerb, flags: FlagOptions<typeof NEW_NODE_FLAGS>, rootFields: { serves?: string; spawnBudget?: SpawnBudget } = {}): ParsedGraphChartArgs["options"] {
+  const { repo, json, calls, dryRun, once: marker, label: labels } = flags;
   // An add dry run without a label still checks the repository, so runAdd raises the label error after that check.
-  const unlabelledAddDryRun = onceMarker !== undefined && labels.length === 0 && verb === "add" && options.dryRun === true;
-  if (onceMarker !== undefined && !unlabelledAddDryRun) {
-    const label = labels.at(0);
-    if (label === undefined) throw new Error(onceNeedsLabel(verb));
-    options.once = { marker: onceMarker, label };
-  }
-  if (options.dryRun === true && options.once === undefined && !unlabelledAddDryRun) throw new Error(dryRunNeedsOnce(verb));
-  if (options.spec.title === undefined) {
-    throw new Error("soma graph add is missing required option: --title.");
-  }
-  if (options.spec.autonomy === undefined) {
-    throw new Error("soma graph add is missing required option: --autonomy.");
-  }
+  const label = labels.at(0);
+  if (marker !== undefined && label === undefined && !(verb === "add" && dryRun)) throw new Error(onceNeedsLabel(verb));
+  if (dryRun && marker === undefined) throw new Error(dryRunNeedsOnce(verb));
+  if (flags.title === undefined) throw new Error("soma graph add is missing required option: --title.");
+  if (flags.autonomy === undefined) throw new Error("soma graph add is missing required option: --autonomy.");
   // Required at creation because no verb attaches one later: a node closes only
   // through its checkpoint's completion gate, so a checkpoint-less node is a
   // node that can never close — three of map #495's scaffold nodes shipped that
   // way and every one needed its node block hand-edited on the tracker, which is
   // exactly the raw write the verbs exist to prevent.
-  if (options.spec.checkpointId === undefined) {
+  if (flags.checkpoint === undefined) {
     throw new Error(
       "soma graph add is missing required option: --checkpoint. A node without one can never close, and no verb attaches one later.",
     );
   }
-
-  return { command: "graph", action: "add", target, options };
+  const spec = givenOnly({
+    title: flags.title,
+    autonomy: flags.autonomy,
+    checkpointId: flags.checkpoint,
+    kind: flags.kind,
+    body: flags.body,
+    bodyFile: flags.bodyFile,
+    storeData: givenOnly({ homeProject: flags.homeProject }),
+    probes: flags.probe.length > 0 ? flags.probe : undefined,
+    labels: labels.length > 0 ? labels : undefined,
+    budget: givenOnly({ tokens: flags.budgetTokens, agentInvocations: flags.budgetInvocations, wallClockMin: flags.budgetMinutes }),
+    ...rootFields,
+  }) ?? {};
+  return { repo, json, calls, dryRun, spec, once: marker === undefined || label === undefined ? undefined : { marker, label } };
 }
 
-function parseLinkArgs(target: string, rest: string[]): ParsedGraphLinkArgs {
-  const options: ParsedGraphLinkArgs["options"] = { blockedBy: [] };
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-    const shared = readShared(options, rest, index, arg);
-    if (shared !== undefined) {
-      index = shared;
-      continue;
-    }
-    if (arg === "--serves") {
-      throw new Error("serves belongs on the root only (D10); use soma graph chart --serves G<n>");
-    } else if (arg === "--parent") {
-      options.parent = readOption(rest, index, arg);
-    } else if (arg === "--blocked-by") {
-      options.blockedBy.push(readOption(rest, index, arg));
-    } else {
-      throw new Error(`Unknown option: ${arg}`);
-    }
-    index += 1;
-  }
+function parseAddArgs(target: string, args: readonly string[]): ParsedGraphAddArgs {
+  const { blockedBy, overBudget, isc, iscNone, ...flags } = readVerbFlags("add", args);
+  if (isc.length > 0 && iscNone !== undefined) throw new Error("Pass --isc or --isc-none, not both.");
+  const citation: IscCitation | undefined = isc.length > 0 ? { ids: [...new Set(isc)] } : iscNone === undefined ? undefined : { none: iscNone };
+  return { command: "graph", action: "add", target, options: { ...newNodeOptions("add", flags), blockedBy, overBudget, isc: citation } };
+}
+
+function parseLinkArgs(target: string, args: readonly string[]): ParsedGraphLinkArgs {
+  const options = readVerbFlags("link", args);
   if (options.blockedBy.length === 0 && options.parent === undefined) throw new Error("soma graph link is missing required option: --blocked-by or --parent.");
   return { command: "graph", action: "link", target, options };
 }
 
-function parseChartArgs(rest: string[]): ParsedGraphChartArgs {
-  const parsed = parseAddArgs("__chart__", rest, true);
-  if (parsed.options.blockedBy.length > 0) throw new Error("soma graph chart does not support --blocked-by");
-  const { blockedBy: _blockedBy, overBudget: _overBudget, ...options } = parsed.options;
-  return { command: "graph", action: "chart", options };
+function parseChartArgs(args: readonly string[]): ParsedGraphChartArgs {
+  const { serves, ...flags } = readVerbFlags("chart", args);
+  return { command: "graph", action: "chart", options: newNodeOptions("chart", flags, { serves, spawnBudget: spawnCapsGiven(flags) }) };
 }
 
-function parseCloseArgs(target: string, rest: string[]): ParsedGraphCloseArgs {
-  const options: ParsedGraphCloseArgs["options"] = { evidence: [] };
+function parseCloseArgs(target: string, args: readonly string[]): ParsedGraphCloseArgs {
+  const { checkpoint: checkpointId, ...flags } = readVerbFlags("close", args);
+  const options = { ...flags, checkpointId };
 
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-    const shared = readShared(options, rest, index, arg);
-    if (shared !== undefined) {
-      index = shared;
-      continue;
-    }
-
-    switch (arg) {
-      case "--propose":
-        options.propose = true;
-        break;
-      case "--body":
-        options.body = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--body-file":
-        options.bodyFile = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--resolution-file":
-        options.resolutionFile = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--gist": {
-        const gist = readOption(rest, index, arg).trim();
-        if (gist.length === 0 || gist.includes("\n")) {
-          throw new Error("--gist must be one non-empty line — it is the map index's entry, not the resolution.");
-        }
-        options.gist = gist;
-        index += 1;
-        break;
-      }
-      case "--proposal-comment":
-        options.proposalComment = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--checkpoint":
-        options.checkpointId = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--ci": {
-        const value = readOption(rest, index, arg);
-        const at = value.lastIndexOf("@");
-        if (at <= 0 || at === value.length - 1) {
-          throw new Error("--ci must be <checkRunId>@<headSha>");
-        }
-        options.ci = { checkRunId: value.slice(0, at), headSha: value.slice(at + 1) };
-        index += 1;
-        break;
-      }
-      case "--identity":
-        options.identity = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--evidence":
-        options.evidence.push(parseEvidenceOption(readOption(rest, index, arg)));
-        index += 1;
-        break;
-      case "--dry-run":
-        options.dryRun = true;
-        break;
-      case "--run-probes":
-        options.runProbes = true;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-
-  if (options.propose === true && options.body === undefined && options.bodyFile === undefined) {
+  if (options.propose && options.body === undefined && options.bodyFile === undefined) {
     throw new Error("soma graph close --propose needs --body or --body-file.");
   }
   // `--propose` posts a public comment and returns before the dry-run branch is
   // ever reached, so the two together would write exactly what `--dry-run`
   // promises not to. Refuse the combination rather than silently honouring one.
-  if (options.propose === true && options.dryRun === true) {
+  if (options.propose && options.dryRun) {
     throw new Error(
       "soma graph close --propose cannot be combined with --dry-run: proposing posts a comment, which is a write.",
     );
@@ -709,7 +712,7 @@ function parseCloseArgs(target: string, rest: string[]): ParsedGraphCloseArgs {
   // Refused rather than ignored, the way `--propose --dry-run` is: a close always
   // runs every probe, so the flag would do nothing there, and a caller who typed
   // it believed otherwise.
-  if (options.runProbes === true && options.dryRun !== true) {
+  if (options.runProbes && !options.dryRun) {
     throw new Error(
       "soma graph close --run-probes needs --dry-run: a close always runs its probes; the flag makes a dry run run them too.",
     );
@@ -717,7 +720,7 @@ function parseCloseArgs(target: string, rest: string[]): ParsedGraphCloseArgs {
   // Refused rather than silently preferring one: `--propose`'s body already *is*
   // the resolution (#556), so passing both asks for the same prose twice and the
   // author cannot tell which copy the close will use.
-  if (options.propose === true && options.resolutionFile !== undefined) {
+  if (options.propose && options.resolutionFile !== undefined) {
     throw new Error(
       "soma graph close --propose cannot be combined with --resolution-file: the proposal body is the resolution.",
     );
@@ -726,94 +729,51 @@ function parseCloseArgs(target: string, rest: string[]): ParsedGraphCloseArgs {
   return { command: "graph", action: "close", target, options };
 }
 
-function parseRuleArgs(target: string, rest: string[]): ParsedGraphRuleArgs {
-  const options: ParsedGraphRuleArgs["options"] = {};
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-    const shared = readShared(options, rest, index, arg);
-    if (shared !== undefined) {
-      index = shared;
-      continue;
-    }
-    if (arg === "--text") options.text = readOption(rest, index, arg);
-    else if (arg === "--text-file") options.textFile = readOption(rest, index, arg);
-    else throw new Error(`Unknown option: ${arg}`);
-    index += 1;
-  }
+function parseRuleArgs(target: string, args: readonly string[]): ParsedGraphRuleArgs {
+  const options = readVerbFlags("rule", args);
   if ((options.text === undefined) === (options.textFile === undefined)) {
     throw new Error(`soma graph rule needs exactly one of --text or --text-file.\n${GRAPH_COMMAND_HELP.subcommands.rule}`);
   }
   return { command: "graph", action: "rule", target, options };
 }
 
-function readScopeOption(options: GraphSharedOptions, args: string[], index: number): boolean {
-  const arg = args[index];
-  if (arg !== "--read-repo" && arg !== "--read-namespace") return false;
-  const repo = parseRepoRef(readOption(args, index, arg));
-  if (arg === "--read-namespace" && repo.forge !== "gitlab") throw new Error("Read namespaces require GitLab refs");
-  const scope = options.readScope ?? { repositories: [], namespaces: [] };
-  options.readScope = arg === "--read-repo" ? { ...scope, repositories: [...scope.repositories, repo] } : { ...scope, namespaces: [...(scope.namespaces ?? []), repo] };
-  return true;
+function parseMapsArgs(args: readonly string[]): ParsedGraphMapsArgs {
+  const { root: roots, readScope, ...options } = withReadScope(readVerbFlags("maps", args));
+  if (roots.length === 0 || roots.length > MAX_MAP_ROOTS || readScope === undefined) throw new Error(GRAPH_COMMAND_HELP.subcommands.maps);
+  return { command: "graph", action: "maps", options: { ...options, roots: [...new Set(roots)], readScope } };
 }
 
-function parseMapsArgs(args: string[]): ParsedGraphMapsArgs {
-  const options: GraphSharedOptions = {};
-  const roots: string[] = [];
-  for (let index = 0; index < args.length; index += 1) {
-    if (readScopeOption(options, args, index)) { index += 1; continue; }
-    if (args[index] === "--root") {
-      roots.push(formatQualifiedNodeRef(parseQualifiedNodeRef(readOption(args, index, "--root"))));
-      index += 1;
-    } else if (args[index] === "--json") options.json = true;
-    else if (args[index] === "--calls") options.calls = true;
-    else throw new Error(`Unknown option: ${args[index]}`);
-  }
-  if (roots.length === 0 || roots.length > MAX_MAP_ROOTS || options.readScope === undefined) throw new Error(GRAPH_COMMAND_HELP.subcommands.maps);
-  return { command: "graph", action: "maps", options: { roots: [...new Set(roots)], readScope: options.readScope, json: options.json, ...(options.calls === undefined ? {} : { calls: options.calls }) } };
+function parseListArgs(args: readonly string[]): ParsedGraphListArgs {
+  const { state = "open", limit = NODE_LIST_DEFAULT_LIMIT, ...options } = withReadScope(readVerbFlags("list", args));
+  return { command: "graph", action: "list", options: { ...options, state, limit } };
 }
 
-function parseListArgs(args: string[]): ParsedGraphListArgs {
-  const options: ParsedGraphListArgs["options"] = { state: "open", limit: NODE_LIST_DEFAULT_LIMIT };
-  for (let index = 0; index < args.length; index += 1) {
-    if (readScopeOption(options, args, index)) { index += 1; continue; }
-    const arg = args[index];
-    const shared = readShared(options, args, index, arg);
-    if (shared !== undefined) { index = shared; continue; }
-    switch (arg) {
-      case "--root":
-        options.root = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--state": {
-        const state = readOption(args, index, arg);
-        if (!(NODE_LIST_STATES as readonly string[]).includes(state)) {
-          throw new Error(`--state must be one of ${NODE_LIST_STATES.join(", ")}, not ${JSON.stringify(state)}.`);
-        }
-        options.state = state as NodeListState;
-        index += 1;
-        break;
-      }
-      case "--limit": {
-        const limit = readPositiveInteger(args, index, arg);
-        // Refused, not clamped: a caller that asked for 500 rows and silently got
-        // 100 would believe it had read everything it asked for.
-        if (limit > NODE_LIST_MAX_LIMIT) throw new Error(`--limit must be ${NODE_LIST_MAX_LIMIT} or fewer; a page nobody can hold is not a page.`);
-        options.limit = limit;
-        index += 1;
-        break;
-      }
-      case "--cursor": {
-        const cursor = readOption(args, index, arg);
-        if (cursor.trim().length === 0) throw new Error("--cursor must not be empty; pass the previous page's next verbatim.");
-        options.cursor = cursor;
-        index += 1;
-        break;
-      }
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-  return { command: "graph", action: "list", options };
+function parseNodeArgs(target: string, args: readonly string[]): ParsedGraphNodeArgs {
+  const { section, ...options } = withReadScope(readVerbFlags("node", args));
+  const sections = section.length === 0 ? undefined : [...new Set(section.flat())];
+  return { command: "graph", action: "node", target, options: { ...options, sections } };
+}
+
+function parseEditArgs(target: string, args: readonly string[]): ParsedGraphEditArgs {
+  const { spawnBudget: cleared, spawnChildrenPerNode, spawnOpenNodes, ...options } = readVerbFlags("edit", args);
+  const caps = spawnCapsGiven({ spawnChildrenPerNode, spawnOpenNodes });
+  if (cleared === null && caps !== undefined) throw new Error("--spawn-budget none cannot be combined with a spawn cap.");
+  const spawnBudget = cleared === null ? null : caps;
+  const editsContent = options.title !== undefined || options.bodyFile !== undefined;
+  if (!editsContent && spawnBudget === undefined) throw new Error(GRAPH_COMMAND_HELP.subcommands.edit);
+  if (editsContent && spawnBudget !== undefined) throw new Error("soma graph edit changes the spawn budget or the content, not both in one call.");
+  return { command: "graph", action: "edit", target, options: { ...options, spawnBudget } };
+}
+
+function parseAbandonArgs(target: string, args: readonly string[]): ParsedGraphAbandonArgs {
+  const options = readVerbFlags("abandon", args, (fault) => fault.kind === "required" ? new Error(GRAPH_COMMAND_HELP.subcommands.abandon) : flagError(fault));
+  return { command: "graph", action: "abandon", target, options };
+}
+
+function parseDecisionsArgs(target: string, args: readonly string[]): ParsedGraphDecisionsArgs {
+  const options = withReadScope(readVerbFlags("decisions", args));
+  if (options.write && options.readScope) throw new Error("Scoped graph reads cannot write decisions");
+  return { command: "graph", action: "decisions", target, options };
 }
 
 export function parseGraphArgs(args: string[]): ParsedGraphArgs {
@@ -825,103 +785,38 @@ export function parseGraphArgs(args: string[]): ParsedGraphArgs {
 
   if (action === "maps") return parseMapsArgs(args.slice(2));
   if (action === "list") return parseListArgs(args.slice(2));
-  if (action === "chart") return parseChartArgs([target, ...rest]);
+  if (action === "chart") return parseChartArgs(args.slice(2));
 
   const resolvedTarget = requireTarget(action, target);
 
-  if (action === "add") return parseAddArgs(resolvedTarget, rest);
-  if (action === "link") return parseLinkArgs(resolvedTarget, rest);
-  if (action === "close") return parseCloseArgs(resolvedTarget, rest);
-  if (action === "rule") return parseRuleArgs(resolvedTarget, rest);
-  if (action === "file-proposal") {
-    const unknown = rest.find((arg) => arg !== "--json" && arg !== "--calls");
-    if (unknown !== undefined) throw new Error(`Unknown option: ${unknown}`);
-    return { command, action, target: resolvedTarget, options: { ...(rest.includes("--json") ? { json: true } : {}), ...(rest.includes("--calls") ? { calls: true } : {}) } };
+  switch (action) {
+    case "add":
+      return parseAddArgs(resolvedTarget, rest);
+    case "link":
+      return parseLinkArgs(resolvedTarget, rest);
+    case "close":
+      return parseCloseArgs(resolvedTarget, rest);
+    case "rule":
+      return parseRuleArgs(resolvedTarget, rest);
+    case "node":
+      return parseNodeArgs(resolvedTarget, rest);
+    case "edit":
+      return parseEditArgs(resolvedTarget, rest);
+    case "abandon":
+      return parseAbandonArgs(resolvedTarget, rest);
+    case "decisions":
+      return parseDecisionsArgs(resolvedTarget, rest);
+    case "frontier":
+      return { command, action, target: resolvedTarget, options: withReadScope(readVerbFlags(action, rest)) };
+    case "audit":
+      return { command, action, target: resolvedTarget, options: withReadScope(readVerbFlags(action, rest)) };
+    case "claim":
+      return { command, action, target: resolvedTarget, options: readVerbFlags(action, rest) };
+    case "release":
+      return { command, action, target: resolvedTarget, options: readVerbFlags(action, rest) };
+    case "file-proposal":
+      return { command, action, target: resolvedTarget, options: readVerbFlags(action, rest) };
   }
-
-  const options: GraphSharedOptions & { identity?: string; reasonFile?: string; title?: string; bodyFile?: string; spawnBudget?: SpawnBudget | null; write?: boolean; sections?: string[]; scope?: "build-brief-not-ready"; verbose?: boolean } = {};
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-    if (isScopedReadAction(action) && readScopeOption(options, rest, index)) { index += 1; continue; }
-    const shared = readShared(options, rest, index, arg);
-    if (shared !== undefined) {
-      index = shared;
-      continue;
-    }
-    if (action === "edit" && (arg === "--title" || arg === "--body-file")) {
-      const value = readOption(rest, index, arg);
-      if (!value.trim()) throw new Error(`${arg} must not be empty.`);
-      if (arg === "--title") options.title = value;
-      else options.bodyFile = value;
-      index += 1;
-      continue;
-    }
-    const spawnCap = action === "edit" ? readSpawnCapFlag(rest, index, arg) : undefined;
-    if (spawnCap !== undefined) {
-      if (options.spawnBudget === null) throw new Error("--spawn-budget none cannot be combined with a spawn cap.");
-      options.spawnBudget = { ...options.spawnBudget, ...spawnCap };
-      index += 1;
-      continue;
-    }
-    if (action === "edit" && arg === "--spawn-budget") {
-      if (readOption(rest, index, arg) !== "none") throw new Error("--spawn-budget takes only none; set caps with --spawn-children-per-node and --spawn-open-nodes.");
-      if (options.spawnBudget !== undefined && options.spawnBudget !== null) throw new Error("--spawn-budget none cannot be combined with a spawn cap.");
-      options.spawnBudget = null;
-      index += 1;
-      continue;
-    }
-    if (arg === "--section" && action === "node") {
-      const names = readOption(rest, index, arg).split(",").map((name) => name.trim());
-      if (names.some((name) => !name)) throw new Error("--section needs non-empty section names.");
-      options.sections = [...new Set([...(options.sections ?? []), ...names])];
-      index += 1;
-      continue;
-    }
-    if (arg === "--reason-file" && action === "abandon") {
-      const value = readOption(rest, index, arg);
-      if (!value.trim()) throw new Error("--reason-file must not be empty.");
-      options.reasonFile = value;
-      index += 1;
-      continue;
-    }
-    if (arg === "--identity" && (action === "claim" || action === "release" || action === "abandon")) {
-      options.identity = readOption(rest, index, arg);
-      index += 1;
-      continue;
-    }
-    if (arg === "--write" && action === "decisions") {
-      options.write = true;
-      continue;
-    }
-    if (arg === "--verbose" && action === "audit") {
-      options.verbose = true;
-      continue;
-    }
-    if (arg === "--scope" && action === "audit") {
-      const scope = readOption(rest, index, arg);
-      if (scope !== "build-brief-not-ready") throw new Error(`Unknown audit scope: ${scope}. Expected build-brief-not-ready.`);
-      options.scope = scope;
-      index += 1;
-      continue;
-    }
-    throw new Error(`Unknown option: ${arg}`);
-  }
-
-  if (action === "edit" && options.title === undefined && options.bodyFile === undefined && options.spawnBudget === undefined) throw new Error(GRAPH_COMMAND_HELP.subcommands.edit);
-  if (action === "edit" && options.spawnBudget !== undefined && (options.title !== undefined || options.bodyFile !== undefined)) {
-    throw new Error("soma graph edit changes the spawn budget or the content, not both in one call.");
-  }
-  if (action === "claim") return { command, action, target: resolvedTarget, options };
-  if (action === "release") return { command, action, target: resolvedTarget, options };
-  if (action === "abandon") {
-    if (options.reasonFile === undefined) throw new Error(GRAPH_COMMAND_HELP.subcommands.abandon);
-    return { command, action, target: resolvedTarget, options: { ...options, reasonFile: options.reasonFile } };
-  }
-  if (action === "decisions") {
-    if (options.write && options.readScope) throw new Error("Scoped graph reads cannot write decisions");
-    return { command, action, target: resolvedTarget, options };
-  }
-  return { command, action, target: resolvedTarget, options };
 }
 
 // ---------------------------------------------------------------------------
