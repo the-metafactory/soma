@@ -84,13 +84,21 @@ function optionName(flag: string): string {
   return flag.slice(2).replace(/-(.)/g, (_match, letter: string) => letter.toUpperCase());
 }
 
-function readFlags(table: FlagTable, args: readonly string[]): Record<string, unknown> {
+/** Refuse an argument that is not in the table. */
+function unsupported(): never {
+  throw new FlagFault("unknown", "unsupported argument");
+}
+
+function readFlags(table: FlagTable, args: readonly string[], other: (argument: string) => void): Record<string, unknown> {
   const specs = new Map(Object.entries(table));
   const given = new Map<string, unknown[]>();
   for (let index = 0; index < args.length; index += 1) {
     const flag = args[index];
     const spec = specs.get(flag);
-    if (spec === undefined) throw new FlagFault("unknown", "unsupported argument");
+    if (spec === undefined) {
+      other(flag);
+      continue;
+    }
     const values = given.get(flag) ?? [];
     given.set(flag, values);
     const raw = optionValue(args, index) ?? (spec.value === undefined || spec.emptyWhenMissing ? "" : undefined);
@@ -118,12 +126,15 @@ function readFlags(table: FlagTable, args: readonly string[]): Record<string, un
 /**
  * Read `args` against the table. Every refusal goes through `report`, which
  * turns the fault into the command's error; `usageErrors` is the usual one.
+ * `other` gets each argument that is not in the table, in order, to collect or
+ * to refuse with the command's own error; by default it is refused.
  */
 export function parseFlags<Table extends FlagTable>(
   table: Table, args: readonly string[], report: (fault: FlagFault) => Error,
+  other: (argument: string) => void = unsupported,
 ): FlagOptions<Table> {
   try {
-    return readFlags(table, args) as FlagOptions<Table>;
+    return readFlags(table, args, other) as FlagOptions<Table>;
   } catch (error) {
     throw error instanceof FlagFault ? report(error) : error;
   }
