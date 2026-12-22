@@ -4,7 +4,7 @@
 import { checkSomaPolicy, checkSomaPolicyBatch } from "../policy/policy-audit";
 import { promoteInboundContent, scanInboundContent } from "../policy/inbound-security";
 import { inspectRuntimePolicy, RUNTIME_POLICY_SURFACES } from "../policy/runtime-policy";
-import { evaluateToolCallPolicyGuard, type ToolCallPolicyGuardOptions } from "../policy/tool-policy-guard";
+import { evaluateToolCallPolicyGuard, nativeWritePaths, type ToolCallPolicyGuardOptions } from "../policy/tool-policy-guard";
 import {
   assistantSessionMarker,
   evaluatePermissionGate,
@@ -510,11 +510,13 @@ async function withPermissionGate(result: RuntimeInspection, parsed: ParsedPolic
   if (!isAbsolute(cwd)) {
     return { ...result, decision: "deny", reason: `Soma permissions table refuses a tool call without an absolute working directory (got ${JSON.stringify(cwd)}).` };
   }
+  const toolInput = toolCall.input ?? {};
   const gate = await evaluatePermissionGate({
     somaHome: result.somaHome,
     ...(parsed.options.homeDir === undefined ? {} : { homeDir: parsed.options.homeDir }),
     toolName: toolCall.toolName,
-    toolInput: toolCall.input ?? {},
+    toolInput,
+    writePaths: nativeWritePaths({ substrate: parsed.options.substrate, toolName: toolCall.toolName, toolInput }),
     cwd,
   });
   return gate.decision === "allow" ? result : { ...result, decision: gate.decision, reason: gate.reason };

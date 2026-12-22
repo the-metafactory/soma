@@ -174,7 +174,7 @@ function readCanonicalToolCall(options: ToolCallPolicyGuardOptions, cwd: string)
 }
 
 /** The patch text itself when the payload was a bare string, which hooks pass on as `{ raw }`. */
-function patchInput({ rawToolInput, toolInput }: ToolCallPolicyGuardOptions): string | Record<string, unknown> {
+function patchInput({ rawToolInput, toolInput }: Pick<ToolCallPolicyGuardOptions, "rawToolInput" | "toolInput">): string | Record<string, unknown> {
   if (typeof rawToolInput === "string") return rawToolInput;
   const isWrappedString = typeof toolInput.raw === "string" && Object.keys(toolInput).length === 1;
   return isWrappedString ? (toolInput.raw as string) : toolInput;
@@ -184,6 +184,23 @@ function patchInput({ rawToolInput, toolInput }: ToolCallPolicyGuardOptions): st
 function patchPaths(input: string | Record<string, unknown>): string[] {
   const texts = typeof input === "string" ? [input] : Object.values(input).filter((value) => typeof value === "string");
   return vsaGateCallFromToolInput({ patch: texts.join("\n") }).targetPaths;
+}
+
+/**
+ * The files an edit names in its substrate's own dialect, or undefined when the
+ * dialect names no such edit tool. An edit counts for every path it names: which
+ * key the tool obeys is the substrate's choice.
+ */
+export function nativeWritePaths(
+  options: Pick<ToolCallPolicyGuardOptions, "toolName" | "toolInput" | "rawToolInput"> & { substrate?: SubstrateId },
+): string[] | undefined {
+  const dialect = options.substrate === undefined ? undefined : TOOL_DIALECTS[options.substrate];
+  if (dialect === undefined || !Object.hasOwn(dialect.targetExtractors, options.toolName)) return undefined;
+  const kind = dialect.targetExtractors[options.toolName];
+  if (kind === "shell") return undefined;
+  if (kind === "apply-patch") return patchPaths(patchInput(options));
+  const dialectPaths = dialect.keys.filePath.map((key) => options.toolInput[key]).filter((path) => typeof path === "string").filter((path) => path !== "");
+  return [...new Set([...dialectPaths, ...vsaGateCallFromToolInput(options.toolInput).targetPaths])];
 }
 
 /**
@@ -208,12 +225,8 @@ function readNativeToolCall(options: ToolCallPolicyGuardOptions, cwd: string): T
       extractors.extractInboundContentTargets(config, payload).map((target) => target.filePath),
   };
 
-  const named = vsaGateCallFromToolInput(options.toolInput);
-  if (kind === undefined || kind === "shell") return { ...facts, vsa: named };
-
-  // An edit counts for every path it names: which key the tool obeys is the substrate's choice.
-  const dialectPaths = keys.filePath.map((key) => options.toolInput[key]).filter((path) => typeof path === "string").filter((path) => path !== "");
-  const writePaths = kind === "apply-patch" ? patchPaths(input) : [...new Set([...dialectPaths, ...named.targetPaths])];
+  const writePaths = nativeWritePaths(options);
+  if (writePaths === undefined) return { ...facts, vsa: vsaGateCallFromToolInput(options.toolInput) };
   return { ...facts, writePaths, vsa: { targetPaths: writePaths } };
 }
 

@@ -18,7 +18,7 @@ Whether or not the file exists, the policy guard denies a session's tool call
 that runs `soma policy grant` or `soma policy revoke` (directly, through
 `rtk`, a package runner, `bun run soma`, `arc run soma` or `bun src/cli.ts`),
 so no session can grant itself. It also denies a Write, Edit, MultiEdit or
-NotebookEdit of the file, and a shell redirect, `tee`, `cp`, `install`, `ln`,
+NotebookEdit of the file, or the substrate's own edit tool where it differs, and a shell redirect, `tee`, `cp`, `install`, `ln`,
 `sed -i`, `perl -i` or `truncate` that targets it or the `policy/` directory.
 An `mv` or `rm` of the file or of any directory that holds it is denied too,
 since a missing table turns the gate off. Relative paths resolve against the
@@ -167,12 +167,10 @@ Every substrate with a tool-call guard runs the same gate:
 | Codex, Grok | the PreToolUse hook runs `soma policy inspect --surface tool_call --permissions-cwd <dir>`, which folds the gate into the runtime inspection it already runs, so no extra process starts |
 | Pi.dev | the projected `soma-path-guard.ts` extension calls `evaluatePermissionGate` after the runtime inspection |
 
-Called with `--substrate codex`, `grok` or `pi-dev`, `soma policy guard` knows
-that substrate's own edit tools, so it also gates a Codex `apply_patch` (every
-file it names, move destinations included) and a Grok `StrReplace`. The
-inspection the Codex and Grok hooks still run knows only the tool names listed
-under "Where it lives": those two tools pass it until the hooks call the guard
-(#1460). `src/policy/tool-dialects.ts` maps each substrate to its tool names and
+Called with `--substrate codex`, `grok` or `pi-dev`, `soma policy guard` and
+`soma policy inspect --permissions-cwd` know that substrate's own edit tools, so
+the gate also covers a Codex `apply_patch` (every file it names, move
+destinations included) and a Grok `StrReplace`. `src/policy/tool-dialects.ts` maps each substrate to its tool names and
 input keys, and `test/policy/tool-dialect-hook-parity.test.ts` checks that the
 guard is never looser than the substrate's own chain.
 
