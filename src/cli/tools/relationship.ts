@@ -1,6 +1,6 @@
 import { reflectRelationship } from "../../tools/relationship/index";
-import { HOME_FLAGS, flagTable, flagUsage } from "../flags";
-import { oneOfUsage, readKnownFlags } from "./tool-flags";
+import { HOME_FLAGS, flagTable, flagUsage, oneOfUsage } from "../flags";
+import { readKnownFlags } from "./tool-flags";
 
 const SCOPE_FLAGS = flagTable({ "--opinions-only": {}, "--milestones-only": {} });
 const RUN_FLAGS = flagTable({ "--dry-run": {}, ...HOME_FLAGS });

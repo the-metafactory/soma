@@ -41,8 +41,10 @@ function settle<T>(fn: () => T): { value: T } | { error: string } {
 
 function classifyOptionsOf(args: string[]) {
   return settle(() => {
-    const { homeDir, somaHome, prompt, substrate, json, record, session } = parseAlgorithmArgs(args).options;
-    return Object.fromEntries(Object.entries({ homeDir, somaHome, prompt, substrate, json, record, session }).filter(([, v]) => v !== undefined));
+    const parsed = parseAlgorithmArgs(args);
+    if (parsed.action !== "classify") throw new Error("not a classify command");
+    const { homeDir, somaHome, prompt, substrate, json, record, session } = parsed.options;
+    return { homeDir, somaHome, prompt, substrate, json, record, session };
   });
 }
 

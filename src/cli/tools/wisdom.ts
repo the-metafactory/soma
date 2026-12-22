@@ -1,7 +1,7 @@
 import { classifyDomains, listFrames, normalizeSimilarityThreshold, synthesizeWisdom, updateFrame } from "../../tools/wisdom/index";
 import type { WisdomObservationType } from "../../tools/wisdom/index";
-import { HOME_FLAGS, flagTable, flagUsage, parseFlags } from "../flags";
-import { flagError, readHomes, readKnownFlags } from "./tool-flags";
+import { HOME_FLAGS, flagError, flagTable, flagUsage, parseFlags } from "../flags";
+import { readHomes, readKnownFlags } from "./tool-flags";
 
 const UPDATE_FLAGS = flagTable({
   "--domain": { value: "<domain>", required: "by-caller" },
