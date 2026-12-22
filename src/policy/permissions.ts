@@ -252,8 +252,12 @@ function grantRefusal(action: PermissionAction, decision: PermissionDecision | u
   return `"${action}" is not in the table, so it is denied whatever the grants say. Add it as ask by hand first.`;
 }
 
+/** Resolves once the principal proved presence for the edit `reason` names, else rejects with the verb's message (src/policy/principal-presence.ts). Called just before the write. */
+export type ConfirmPrincipalPresence = (reason: string) => Promise<void>;
+
 export interface PermissionGrantRequest {
   action: PermissionAction;
+  confirmPrincipalPresence: ConfirmPrincipalPresence;
   /** An absolute directory; the grant covers tool calls in it or below it. Absent: every directory. */
   cwd?: string;
   ttlMs?: number;
@@ -283,7 +287,7 @@ async function withTableEditLock<T>(somaHome: string, edit: () => Promise<T>): P
     } catch (error) {
       if ((error as { code?: unknown }).code !== "EEXIST") throw error;
       if (Date.now() - started >= TABLE_EDIT_LOCK_TIMEOUT_MS) {
-        throw new Error(`Another grant or revoke holds ${lockPath}. If none is running, remove that directory and retry.`, { cause: error });
+        throw new Error(`Another grant or revoke holds ${lockPath}, perhaps while it waits for Touch ID. If none is running, remove that directory and retry.`, { cause: error });
       }
       await new Promise((settle) => setTimeout(settle, 20));
     }
@@ -299,6 +303,9 @@ async function appendGrant(somaHome: string, request: PermissionGrantRequest): P
   const { path, raw, table } = await readTableForEdit(somaHome);
   const decision = table.actions[request.action];
   if (decision !== "ask") throw new Error(grantRefusal(request.action, decision));
+  const ttl = request.ttlMs === undefined ? "no expiry" : `for ${request.ttlMs % 3_600_000 === 0 ? `${request.ttlMs / 3_600_000}h` : `${Math.round(request.ttlMs / 60_000)}m`}`;
+  await request.confirmPrincipalPresence(`Soma: grant ${presenceTerms(request.action, request.cwd, ttl, request.note)}`);
+  // The TTL runs from the confirmation, so a slow prompt does not shorten or expire the grant.
   const now = request.now ?? new Date();
   const grant: PermissionGrant = {
     action: request.action,
@@ -320,6 +327,12 @@ export interface PermissionRevokeRequest {
   expired?: boolean;
   homeDir?: string;
   now?: Date;
+  confirmPrincipalPresence: ConfirmPrincipalPresence;
+}
+
+/** A grant for the presence prompt: the directory and note quoted and the expiry always stated, so no directory name can read as a duration. */
+function presenceTerms(action: PermissionAction, cwd: string | undefined, expiry: string, note: string | undefined): string {
+  return `${action} in ${cwd === undefined ? "any directory" : JSON.stringify(cwd)}, ${expiry}${note === undefined ? "" : `, note ${JSON.stringify(note)}`}`;
 }
 
 /** Remove the grants that match every given filter. Writes nothing when none matches. */
@@ -340,6 +353,8 @@ async function removeGrants(somaHome: string, request: PermissionRevokeRequest):
   const removed = table.grants.filter(matches);
   if (removed.length === 0) return { path, removed, kept: table.grants.length };
   const kept = rawGrants.filter((_grant, index) => !matches(table.grants[index]));
+  const terms = removed.map((grant) => presenceTerms(grant.action, grant.cwd, grant.until === undefined ? "no expiry" : `until ${grant.until}`, grant.note));
+  await request.confirmPrincipalPresence(`Soma: revoke ${terms.length === 1 ? terms[0] : `${terms.length} grants: ${terms.join("; ")}`}`);
   await writeTableAtomically(path, { ...raw, grants: kept });
   return { path, removed, kept: kept.length };
 }
