@@ -18,6 +18,7 @@ const EVIDENCE_FLAGS = flagTable({
   "--confirmation": { value: "<description>" },
   "--contradiction": { value: "<description>" },
 }) satisfies Record<`--${EvidenceType}`, unknown>;
+const EVIDENCE_TYPES = Object.keys(EVIDENCE_FLAGS).map((flag) => flag.slice(2) as EvidenceType);
 const METRICS_FLAGS = flagTable({ "--shell": {}, "--single": { value: "<key>" }, ...HOME_FLAGS });
 
 const HOMES = flagUsage(HOME_FLAGS);
@@ -116,9 +117,8 @@ export async function runOpinionCli(args: string[]): Promise<string> {
   if (action === "evidence") {
     const statement = local[1];
     if (!statement) throw new Error(`Usage: soma opinion evidence <statement> ${EVIDENCE_CHOICE} <description>`);
-    const types: EvidenceType[] = ["supporting", "counter", "confirmation", "contradiction"];
     const given = readKnownFlags({ ...EVIDENCE_FLAGS, ...HOME_FLAGS }, args);
-    const type = types.find((candidate) => given[candidate] !== undefined);
+    const type = EVIDENCE_TYPES.find((candidate) => given[candidate] !== undefined);
     const description = type && given[type];
     if (!type || !description) throw new Error("Opinion evidence requires --supporting, --counter, --confirmation, or --contradiction.");
     const result = await addOpinionEvidence(statement, type, description, options);

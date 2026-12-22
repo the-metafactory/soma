@@ -31,16 +31,16 @@ export const WISDOM_COMMAND_HELP = {
 /** `--observation` takes every word up to the next flag, and a home flag between the words does not end it. */
 function joinObservation(args: string[]): string[] {
   const joined: string[] = [];
-  let observation = -1;
+  let observation: number | undefined;
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (Object.hasOwn(HOME_FLAGS, arg)) {
       index += 1;
       joined.push(arg, args[index]);
     } else if (arg.startsWith("--")) {
-      const next = joined.push(arg);
-      observation = arg === "--observation" ? next : -1;
-    } else if (arg && joined[observation]) {
+      joined.push(arg);
+      observation = arg === "--observation" ? joined.length : undefined;
+    } else if (arg && observation !== undefined && joined[observation]) {
       joined[observation] += ` ${arg}`;
     } else {
       joined.push(arg);
