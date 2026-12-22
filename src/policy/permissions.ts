@@ -926,6 +926,9 @@ interface PlacedSegment {
 /** Text that `eval` runs in this shell and that changes its directory, or may: it holds a value known only at run time. */
 const MAY_CHANGE_DIRECTORY = /\b(?:cd|pushd|popd)\b|[$`]/u;
 
+/** First words of a `cd` that every shell runs itself. zsh runs `command cd` as a program, which moves nothing. */
+const SHELL_CD: ReadonlySet<string> = new Set(["cd", "pushd", "popd", "builtin"]);
+
 /** A `cd` that `||` may skip, that a pipe runs in a subshell, or that stands in a block, may leave the shell where it was. */
 function cdMayNotApply(operatorBefore: string | undefined, operatorAfter: string | undefined, inBlock: boolean): boolean {
   return inBlock || operatorBefore === "||" || operatorBefore === "|" || operatorAfter === "|";
@@ -934,8 +937,9 @@ function cdMayNotApply(operatorBefore: string | undefined, operatorAfter: string
 /**
  * Each segment with the directories it runs in, and the directories after the
  * last one. The directory for grants is unknown after a `cd` that may not
- * apply; after `a && cd b` it is known only as far as the `&&` chain goes. A
- * list that ends in `&` runs in a subshell and moves nothing after it.
+ * apply; after `a && cd b` it is known only as far as the `&&` chain goes. So
+ * it is after a `cd` in a list that ends in `&`: bash runs the whole list in a
+ * subshell, zsh only its last command.
  */
 function placeSegments(tokens: string[], start: CwdState, homeDir: string | undefined): { segments: PlacedSegment[]; end: CwdState } {
   const segments: PlacedSegment[] = [];
@@ -955,7 +959,7 @@ function placeSegments(tokens: string[], start: CwdState, homeDir: string | unde
     if (moved === undefined && setsGitLocation(words.tokens, verb)) state = { ...state, grantCwd: undefined };
     segments.push({ tokens: written, command: words.tokens, verb, args, state, moves: moved !== undefined });
     if (moved !== undefined) {
-      state = cdMayNotApply(operatorBefore, operatorAfter, openBlocks > 0 || definesFunction) ? { ...moved, grantCwd: undefined } : moved;
+      state = cdMayNotApply(operatorBefore, operatorAfter, openBlocks > 0 || definesFunction || !SHELL_CD.has(words.tokens[0])) ? { ...moved, grantCwd: undefined } : moved;
       movedInAndChain ||= operatorBefore === "&&";
     } else if (verb === "eval" && MAY_CHANGE_DIRECTORY.test(args.join(" "))) {
       state = { ...state, grantCwd: undefined };
@@ -964,7 +968,7 @@ function placeSegments(tokens: string[], start: CwdState, homeDir: string | unde
     if (chainEnds && movedInAndChain) state = { ...state, grantCwd: undefined };
     if (chainEnds) movedInAndChain = false;
     // Inside a block a `;` or `&` ends no list out here, and a `cd` there has already made the directory unknown.
-    if (openBlocks === 0 && operatorAfter === BACKGROUND_OPERATOR) state = listStart;
+    if (openBlocks === 0 && operatorAfter === BACKGROUND_OPERATOR) state = state.grantCwd === listStart.grantCwd ? listStart : { ...listStart, grantCwd: undefined };
     if (openBlocks === 0 && (operatorAfter === BACKGROUND_OPERATOR || operatorAfter === ";")) listStart = state;
     operatorBefore = operatorAfter;
   }
@@ -980,12 +984,12 @@ function classifyShellCommand(run: ShellRun, command: string, start: CwdState, c
   const { homeDir } = run.options;
   // A heredoc body fed to a data sink (`cat <<EOF > notes.md`) is text, not commands.
   const source = stripDataHeredocBodies(command);
+  const { code, outer, fragments } = splitShellFragments(source);
   const indirect = context.indirect || commandIsIndirect(commandTokens(source));
   // This check reads words wherever they stand, so it sees the whole text, fragments included.
-  for (const { tokens } of shellSegments(commandTokens(maskGhRepoWords(source)))) {
+  for (const { tokens } of shellSegments(commandTokens(maskGhRepoWords(code)))) {
     if (invokesTableWriteVerb(stripRedirectTokens(tokens), indirect)) run.matches.push({ action: "permissions-table-edit", detail: tokens.join(" ") });
   }
-  const { outer, fragments } = splitShellFragments(source);
   let { ranCommand } = context;
   for (const segment of placeSegments(commandTokens(outer), start, homeDir).segments) {
     run.segments += 1;

@@ -18,22 +18,25 @@ interface ShellFragment {
 const FRAGMENT_PLACEHOLDER = "$(…)";
 
 /**
- * The command without its comments and with each fragment replaced by one word, and the fragments, each
- * with the replaced text that comes before it. What a subshell does, such as a
- * `cd`, is then not read as part of the command around it.
+ * `code` is the command without its comments. In `outer` one word also stands
+ * for each fragment, so what a subshell does, such as a `cd`, is not read as
+ * part of the command around it. `before` is the part of `outer` ahead of the
+ * fragment.
  */
-export function splitShellFragments(source: string): { outer: string; fragments: { text: string; before: string }[] } {
+export function splitShellFragments(source: string): { code: string; outer: string; fragments: { text: string; before: string }[] } {
+  let code = "";
   let outer = "";
   let end = 0;
   const fragments: { text: string; before: string }[] = [];
   for (const { text, start, end: next } of nestedShellFragments(source)) {
+    code += source.slice(end, text === undefined ? start : next);
     outer += source.slice(end, start);
     end = next;
     if (text === undefined) continue;
     fragments.push({ text, before: outer });
     outer += FRAGMENT_PLACEHOLDER;
   }
-  return { outer: outer + source.slice(end), fragments };
+  return { code: code + source.slice(end), outer: outer + source.slice(end), fragments };
 }
 
 /** Words that open a block, whose commands may be skipped or run in a subshell, and the words that close one. */
