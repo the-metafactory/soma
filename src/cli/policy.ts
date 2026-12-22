@@ -30,7 +30,6 @@ import type { InboundContentScanOptions, RuntimePolicyConfigChange, RuntimePolic
 // only `policy probes` needs the work-graph code, so it imports it on use (#1448).
 import type { DeclaredCommand, ProbeRegistry } from "../graph/index";
 import { FlagFault, HOME_FLAGS, flagError, flagTable, flagUsage, oneOfUsage, parseFlags, refuseUnknown, requireTogether } from "./flags";
-import { readOption } from "./parse-utils";
 import { parseSubstrate } from "./substrate";
 
 export interface ParsedPolicyCheckArgs {
@@ -129,6 +128,17 @@ const DESTINATION_FLAGS = flagTable({ "--destination": { value: "<path>", requir
 const TARGETS_FLAGS = flagTable({ "--targets-env": { value: "<name>", required: "by-caller" } });
 const SOURCE_FLAGS = flagTable({ "--source": { value: "<path>" } });
 const INBOUND_FLAGS = flagTable({ "--source-uri": { value: "<uri>" }, ...EVENT_FLAGS });
+const TOOL_CALL_FLAGS = flagTable({
+  "--tool-name": { value: "<name>", required: "by-caller" },
+  "--tool-input-env": { value: "<name>", required: "by-caller", parse: (name) => envObject("--tool-input-env", name) },
+});
+const SURFACE_FLAGS = flagTable({ "--surface": { value: `<${RUNTIME_POLICY_SURFACES.join("|")}>`, required: "by-caller", parse: policySurface } });
+const PROMPT_FLAGS = flagTable({ "--prompt": { value: "<text>" }, "--prompt-env": { value: "<name>", parse: (name) => envText("--prompt-env", name) } });
+const PERMISSIONS_CWD_FLAGS = flagTable({ "--permissions-cwd": { value: "<dir>" } });
+const REQUEST_FLAGS = flagTable({
+  "--permission-request-env": { value: "<name>", parse: (name) => envObject("--permission-request-env", name, true) as unknown as RuntimePolicyPermissionRequest },
+  "--config-change-env": { value: "<name>", parse: (name) => envObject("--config-change-env", name, true) as unknown as RuntimePolicyConfigChange },
+});
 
 /** A new table for each parse, because a name belongs to the path before it. */
 function protectedPathFlags() {
@@ -159,6 +169,15 @@ export const POLICY_FLAGS = {
   check: flagTable({ ...ACTION_FLAGS, ...DESTINATION_FLAGS, ...TARGETS_FLAGS, ...CONTENT_FLAGS, ...SOURCE_FLAGS, ...protectedPathFlags(), ...PRIVATE_ROOT_FLAGS, ...EVENT_FLAGS }),
   scan: flagTable({ "--path": { value: "<path>" }, ...CONTENT_FLAGS, ...INBOUND_FLAGS }),
   promote: flagTable({ "--path": { value: "<path>" }, ...CONTENT_FLAGS, ...INBOUND_FLAGS }),
+  inspect: flagTable({ ...SURFACE_FLAGS, ...PROMPT_FLAGS, ...TOOL_CALL_FLAGS, ...PERMISSIONS_CWD_FLAGS, ...REQUEST_FLAGS, ...EVENT_FLAGS }),
+  guard: flagTable({
+    "--substrate": { value: "<id>", required: "by-caller", parse: parseSubstrate },
+    ...TOOL_CALL_FLAGS,
+    "--cwd": { value: "<dir>", required: "by-caller" },
+    ...PRIVATE_ROOT_FLAGS,
+    "--record": EVENT_FLAGS["--record"],
+    ...COMMON_FLAGS,
+  }),
   probes: flagTable({ "--repo": { value: "<forge>:<host>/<path>" }, ...COMMON_FLAGS }),
   permissions: COMMON_FLAGS,
   grant: flagTable({ ...GRANT_CWD_FLAGS, "--ttl": { value: "<minutes>m|<hours>h", parse: parseGrantTtl }, "--note": { value: "<text>" }, ...COMMON_FLAGS }),
@@ -170,9 +189,8 @@ const POLICY_CHECK_USAGE =
 const POLICY_SCAN_USAGE = `Usage: soma policy scan [--path <path>] ${oneOfUsage(CONTENT_FLAGS)} ${flagUsage(INBOUND_FLAGS)}. Needs --path, --content or --content-env.`;
 const POLICY_PROMOTE_USAGE = `Usage: soma policy promote --path <path> ${oneOfUsage(CONTENT_FLAGS)} ${flagUsage(INBOUND_FLAGS)}`;
 const POLICY_INSPECT_USAGE =
-  "Usage: soma policy inspect --surface <prompt|tool_call|permission_request|config_change|governance_event> [--prompt <text>|--prompt-env <name>] [--tool-name <name> --tool-input-env <name> [--permissions-cwd <dir>]] [--permission-request-env <name>] [--config-change-env <name>] [--substrate <id>] [--record <all|deny|none>] [--json]";
-const POLICY_GUARD_USAGE =
-  "Usage: soma policy guard --substrate <id> --tool-name <name> --tool-input-env <name> --cwd <dir> [--soma-home <dir>] [--home-dir <dir>] [--private-root <dir>]… [--record <all|deny|none>] [--json]";
+  `Usage: soma policy inspect ${flagUsage(SURFACE_FLAGS)} ${oneOfUsage(PROMPT_FLAGS)} [${flagUsage(TOOL_CALL_FLAGS)} ${flagUsage(PERMISSIONS_CWD_FLAGS)}] ${flagUsage(REQUEST_FLAGS)} ${flagUsage(EVENT_FLAGS)}`;
+const POLICY_GUARD_USAGE = `Usage: soma policy guard ${flagUsage(POLICY_FLAGS.guard)}`;
 const POLICY_PROBES_USAGE = `Usage: soma policy probes ${flagUsage(POLICY_FLAGS.probes)}`;
 
 export const POLICY_PERMISSIONS_USAGE = `Usage: soma policy permissions [list|check-behavior] ${flagUsage(POLICY_FLAGS.permissions)}`;
@@ -208,6 +226,28 @@ function envText(flag: string, name: string): string {
   const text = process.env[name];
   if (text === undefined) throw new Error(`${flag} ${name} is not set.`);
   return text;
+}
+
+/** Only `quoteFault` adds the JSON error, which can quote the variable's text. */
+function envObject(flag: string, name: string, quoteFault = false): Record<string, unknown> {
+  const text = envText(flag, name);
+  let value: unknown;
+  let fault: SyntaxError | undefined;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    fault = error;
+  }
+  if (quoteFault && fault) throw new Error(`${flag} ${name} must contain a JSON object: ${fault.message}`, { cause: fault });
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${flag} ${name} must contain a JSON object.`);
+  return value as Record<string, unknown>;
+}
+
+function policySurface(value: string): RuntimePolicySurface {
+  const surface = RUNTIME_POLICY_SURFACES.find((known) => known === value);
+  if (surface === undefined) throw new FlagFault("invalid", "--surface must be one of prompt, tool_call, permission_request, config_change, or governance_event");
+  return surface;
 }
 
 export function parsePolicyArgs(args: string[]): ParsedPolicyArgs {
@@ -263,75 +303,11 @@ function parsePolicyCheckArgs(command: "policy", action: "check", rest: string[]
 }
 
 function parsePolicyGuardArgs(command: "policy", action: "guard", rest: string[]): ParsedPolicyGuardArgs {
-  const options: Partial<ToolCallPolicyGuardOptions> = { privateRoots: [] };
-  let json = false;
-
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-    switch (arg) {
-      case "--home-dir":
-        options.homeDir = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        options.somaHome = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--substrate":
-        options.substrate = parseSubstrate(readOption(rest, index, arg));
-        index += 1;
-        break;
-      case "--cwd":
-        options.cwd = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--tool-name":
-        options.toolName = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--tool-input-env": {
-        const envName = readOption(rest, index, arg);
-        const envInput = process.env[envName];
-        if (envInput === undefined) throw new Error(`--tool-input-env ${envName} is not set.`);
-        let input: unknown;
-        try {
-          input = JSON.parse(envInput);
-        } catch {
-          throw new Error(`--tool-input-env ${envName} must contain a JSON object.`);
-        }
-        if (!input || typeof input !== "object" || Array.isArray(input)) {
-          throw new Error(`--tool-input-env ${envName} must contain a JSON object.`);
-        }
-        options.toolInput = input as Record<string, unknown>;
-        index += 1;
-        break;
-      }
-      case "--private-root":
-        options.privateRoots = [...(options.privateRoots ?? []), readOption(rest, index, arg)];
-        index += 1;
-        break;
-      case "--record": {
-        const value = readOption(rest, index, arg);
-        if (value !== "all" && value !== "deny" && value !== "none") {
-          throw new Error("--record must be one of all, deny, or none.");
-        }
-        options.record = value;
-        index += 1;
-        break;
-      }
-      case "--json":
-        json = true;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-
-  if (!options.substrate) throw new Error("soma policy guard is missing required option: --substrate.");
-  if (!options.toolName) throw new Error("soma policy guard is missing required option: --tool-name.");
-  if (!options.toolInput) throw new Error("soma policy guard requires --tool-input-env.");
-
-  return { command, action, options: options as ToolCallPolicyGuardOptions, json };
+  const { substrate, toolName, toolInputEnv: toolInput, privateRoot: privateRoots, json, ...options } = parseFlags(POLICY_FLAGS.guard, rest, flagError, refuseUnknown);
+  if (substrate === undefined) throw new Error("soma policy guard is missing required option: --substrate.");
+  if (toolName === undefined) throw new Error("soma policy guard is missing required option: --tool-name.");
+  if (toolInput === undefined) throw new Error("soma policy guard requires --tool-input-env.");
+  return { command, action, options: { ...options, substrate, toolName, toolInput, privateRoots }, json };
 }
 
 function isPermissionsView(value: string | undefined): value is PolicyPermissionsView {
@@ -665,153 +641,31 @@ function parsePolicyPromoteArgs(command: "policy", action: "promote", rest: stri
 }
 
 function parsePolicyInspectArgs(command: "policy", action: "inspect", rest: string[]): ParsedPolicyInspectArgs {
-  const options: Partial<RuntimePolicyInspectOptions> = {};
-  let json = false;
-  let permissionsCwd: string | undefined;
+  const { surface, prompt: typed, promptEnv, toolName, toolInputEnv: input, permissionsCwd, permissionRequestEnv: permissionRequest, configChangeEnv: configChange, json, ...options } =
+    parseFlags(POLICY_FLAGS.inspect, rest, flagError, refuseUnknown);
+  const prompt = lastOf(rest, "--prompt", typed, promptEnv);
 
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-
-    switch (arg) {
-      case "--permissions-cwd":
-        permissionsCwd = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--home-dir":
-        options.homeDir = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        options.somaHome = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--substrate":
-        options.substrate = parseSubstrate(readOption(rest, index, arg));
-        index += 1;
-        break;
-      case "--surface": {
-        const surface = readOption(rest, index, arg);
-        if (!RUNTIME_POLICY_SURFACES.includes(surface as RuntimePolicySurface)) {
-          throw new Error("--surface must be one of prompt, tool_call, permission_request, config_change, or governance_event.");
-        }
-        options.surface = surface as RuntimePolicySurface;
-        index += 1;
-        break;
-      }
-      case "--prompt":
-        options.prompt = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--prompt-env": {
-        const envName = readOption(rest, index, arg);
-        const envPrompt = process.env[envName];
-        if (envPrompt === undefined) {
-          throw new Error(`--prompt-env ${envName} is not set.`);
-        }
-        options.prompt = envPrompt;
-        index += 1;
-        break;
-      }
-      case "--tool-name":
-        options.toolCall = { ...(options.toolCall ?? { toolName: "" }), toolName: readOption(rest, index, arg) };
-        index += 1;
-        break;
-      case "--tool-input-env": {
-        const envName = readOption(rest, index, arg);
-        const envInput = process.env[envName];
-        if (envInput === undefined) {
-          throw new Error(`--tool-input-env ${envName} is not set.`);
-        }
-        let input: unknown;
-        try {
-          input = JSON.parse(envInput);
-        } catch {
-          throw new Error(`--tool-input-env ${envName} must contain a JSON object.`);
-        }
-        if (!input || typeof input !== "object" || Array.isArray(input)) {
-          throw new Error(`--tool-input-env ${envName} must contain a JSON object.`);
-        }
-        options.toolCall = { ...(options.toolCall ?? { toolName: "" }), input: input as Record<string, unknown> };
-        index += 1;
-        break;
-      }
-      case "--config-change-env": {
-        const envName = readOption(rest, index, arg);
-        const envInput = process.env[envName];
-        if (envInput === undefined) {
-          throw new Error(`--config-change-env ${envName} is not set.`);
-        }
-        let input: unknown;
-        try {
-          input = JSON.parse(envInput);
-        } catch (err: unknown) {
-          const detail = err instanceof Error ? err.message : String(err);
-          throw new Error(`--config-change-env ${envName} must contain a JSON object: ${detail}`, { cause: err });
-        }
-        if (!input || typeof input !== "object" || Array.isArray(input)) {
-          throw new Error(`--config-change-env ${envName} must contain a JSON object.`);
-        }
-        options.configChange = input as RuntimePolicyConfigChange;
-        index += 1;
-        break;
-      }
-      case "--permission-request-env": {
-        const envName = readOption(rest, index, arg);
-        const envInput = process.env[envName];
-        if (envInput === undefined) {
-          throw new Error(`--permission-request-env ${envName} is not set.`);
-        }
-        let input: unknown;
-        try {
-          input = JSON.parse(envInput);
-        } catch (err: unknown) {
-          const detail = err instanceof Error ? err.message : String(err);
-          throw new Error(`--permission-request-env ${envName} must contain a JSON object: ${detail}`, { cause: err });
-        }
-        if (!input || typeof input !== "object" || Array.isArray(input)) {
-          throw new Error(`--permission-request-env ${envName} must contain a JSON object.`);
-        }
-        options.permissionRequest = input as RuntimePolicyPermissionRequest;
-        index += 1;
-        break;
-      }
-      case "--record": {
-        const value = readOption(rest, index, arg);
-        if (value !== "all" && value !== "deny" && value !== "none") {
-          throw new Error("--record must be one of all, deny, or none.");
-        }
-        options.record = value;
-        index += 1;
-        break;
-      }
-      case "--json":
-        json = true;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-
-  if (!options.surface) {
+  if (surface === undefined) {
     throw new Error("soma policy inspect is missing required option: --surface.");
   }
-  if (options.surface === "prompt" && options.prompt === undefined) {
+  if (surface === "prompt" && prompt === undefined) {
     throw new Error("soma policy inspect --surface prompt requires --prompt or --prompt-env.");
   }
-  if (options.surface === "tool_call" && (!options.toolCall?.toolName || !options.toolCall.input)) {
+  if (surface === "tool_call" && (toolName === undefined || input === undefined)) {
     throw new Error("soma policy inspect --surface tool_call requires --tool-name and --tool-input-env.");
   }
-  if (options.surface === "config_change" && !options.configChange) {
+  if (surface === "config_change" && configChange === undefined) {
     throw new Error("soma policy inspect --surface config_change requires --config-change-env.");
   }
-  if (options.surface === "permission_request" && !options.permissionRequest) {
+  if (surface === "permission_request" && permissionRequest === undefined) {
     throw new Error("soma policy inspect --surface permission_request requires --permission-request-env.");
   }
-  if (permissionsCwd !== undefined && options.surface !== "tool_call") {
+  if (permissionsCwd !== undefined && surface !== "tool_call") {
     throw new Error("soma policy inspect --permissions-cwd applies only to --surface tool_call.");
   }
 
-  return { command, action, options: options as RuntimePolicyInspectOptions, ...(permissionsCwd === undefined ? {} : { permissionsCwd }), json };
+  const toolCall = toolName === undefined && input === undefined ? undefined : { toolName: toolName ?? "", ...whenSet({ input }) };
+  return { command, action, options: { ...options, surface, ...whenSet({ prompt, toolCall, configChange, permissionRequest }) }, ...whenSet({ permissionsCwd }), json };
 }
 
 function formatInboundScanResult(result: Awaited<ReturnType<typeof scanInboundContent>>): string {
