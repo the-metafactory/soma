@@ -1,7 +1,7 @@
-import { runInferenceCli } from "./tools/inference";
-import { runLearningCli, runMetricsCli, runOpinionCli, runSessionCli } from "./tools/learning";
+import { INFERENCE_COMMAND_HELP, runInferenceCli } from "./tools/inference";
+import { LEARNING_COMMAND_HELP, runLearningCli, runMetricsCli, runOpinionCli, runSessionCli } from "./tools/learning";
 import { RELATIONSHIP_REFLECT_USAGE, runRelationshipCli } from "./tools/relationship";
-import { runWisdomCli } from "./tools/wisdom";
+import { WISDOM_COMMAND_HELP, runWisdomCli } from "./tools/wisdom";
 
 export interface ParsedInferenceArgs {
   command: "inference";
@@ -18,50 +18,15 @@ export type ParsedToolArgs = ParsedInferenceArgs | ParsedRawToolArgs;
 export const TOOL_COMMANDS = ["inference", "learning", "opinion", "metrics", "session", "relationship", "wisdom"] as const;
 
 export const TOOL_COMMAND_HELP: Record<ParsedToolArgs["command"], { usage: string; subcommands?: Record<string, string> }> = {
-  inference: {
-    usage:
-      "Usage: soma inference [--level <fast|standard|smart>] [--mode <inference|advisor>] [--backend <auto|claude-code|anthropic-api>] [--allow-network] [--json] [--timeout <ms>] [--auto-state] [--home-dir <dir>] [--soma-home <dir>] [prompt...]",
-  },
-  learning: {
-    usage: "Usage: soma learning <synthesize|capture-failure|harvest> ...",
-    subcommands: {
-      synthesize: "Usage: soma learning synthesize [--week|--month|--all] [--dry-run] [--home-dir <dir>] [--soma-home <dir>]",
-      "capture-failure": "Usage: soma learning capture-failure <transcript-path> <rating> <summary> [detailed-context] [--allow-remote-inference] [--home-dir <dir>] [--soma-home <dir>]",
-      harvest: "Usage: soma learning harvest [--recent <n>|--all|--session <id>] [--session-dir <dir>] [--dry-run] [--home-dir <dir>] [--soma-home <dir>] (default: work registry; --session-dir: raw transcript JSONL)",
-    },
-  },
-  opinion: {
-    usage: "Usage: soma opinion <add|evidence|list|show> ...",
-    subcommands: {
-      add: "Usage: soma opinion add <statement> [--category <communication|technical|relationship|work_style>] [--home-dir <dir>] [--soma-home <dir>]",
-      evidence: "Usage: soma opinion evidence <statement> (--supporting|--counter|--confirmation|--contradiction) <description> [--home-dir <dir>] [--soma-home <dir>]",
-      list: "Usage: soma opinion list [--home-dir <dir>] [--soma-home <dir>]",
-      show: "Usage: soma opinion show <statement> [--home-dir <dir>] [--soma-home <dir>]",
-    },
-  },
-  metrics: {
-    usage: "Usage: soma metrics [--shell] [--single <key>] [--home-dir <dir>] [--soma-home <dir>]",
-  },
-  session: {
-    usage: "Usage: soma session <create|decision|work|blocker|next|handoff|resume|list|complete> ...",
-  },
+  inference: INFERENCE_COMMAND_HELP,
+  ...LEARNING_COMMAND_HELP,
   relationship: {
     usage: RELATIONSHIP_REFLECT_USAGE,
     subcommands: {
       reflect: RELATIONSHIP_REFLECT_USAGE,
     },
   },
-  wisdom: {
-    usage: "Usage: soma wisdom <classify|list|update|synthesize|health> ...",
-    subcommands: {
-      classify: "Usage: soma wisdom classify <text> [--home-dir <dir>] [--soma-home <dir>]",
-      list: "Usage: soma wisdom list [--home-dir <dir>] [--soma-home <dir>]",
-      update:
-        "Usage: soma wisdom update --domain <domain> --type <principle|contextual-rule|prediction|anti-pattern|evolution> --observation <text> [--home-dir <dir>] [--soma-home <dir>]",
-      synthesize: "Usage: soma wisdom synthesize [--dry-run] [--threshold <0..1>] [--home-dir <dir>] [--soma-home <dir>]",
-      health: "Usage: soma wisdom health [--dry-run] [--threshold <0..1>] [--home-dir <dir>] [--soma-home <dir>]",
-    },
-  },
+  wisdom: WISDOM_COMMAND_HELP,
 };
 
 const TOOL_RUNNERS: Record<ParsedToolArgs["command"], (args: string[]) => Promise<string> | string> = {

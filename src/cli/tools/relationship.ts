@@ -1,22 +1,11 @@
 import { reflectRelationship } from "../../tools/relationship/index";
-import type { RelationshipReflectOptions } from "../../tools/relationship/index";
+import { HOME_FLAGS, flagTable, flagUsage } from "../flags";
+import { oneOfUsage, readKnownFlags } from "./tool-flags";
 
-export const RELATIONSHIP_REFLECT_USAGE = "Usage: soma relationship reflect [--opinions-only|--milestones-only] [--dry-run] [--home-dir <dir>] [--soma-home <dir>]";
+const SCOPE_FLAGS = flagTable({ "--opinions-only": {}, "--milestones-only": {} });
+const RUN_FLAGS = flagTable({ "--dry-run": {}, ...HOME_FLAGS });
 
-function readOption(args: string[], index: number, name: string): string {
-  const value = args[index + 1];
-  if (!value || value.startsWith("--")) throw new Error(`${name} requires a value.`);
-  return value;
-}
-
-function commonOptions(args: string[]): RelationshipReflectOptions {
-  const options: RelationshipReflectOptions = {};
-  for (let index = 0; index < args.length; index += 1) {
-    if (args[index] === "--home-dir") options.homeDir = readOption(args, index, "--home-dir");
-    if (args[index] === "--soma-home") options.somaHome = readOption(args, index, "--soma-home");
-  }
-  return options;
-}
+export const RELATIONSHIP_REFLECT_USAGE = `Usage: soma relationship reflect ${oneOfUsage(SCOPE_FLAGS)} ${flagUsage(RUN_FLAGS)}`;
 
 export async function runRelationshipCli(args: string[]): Promise<string> {
   const action = args[0];
@@ -24,12 +13,7 @@ export async function runRelationshipCli(args: string[]): Promise<string> {
   if (args.includes("--opinions-only") && args.includes("--milestones-only")) {
     throw new Error("--opinions-only and --milestones-only cannot be combined.");
   }
-  const result = await reflectRelationship({
-    ...commonOptions(args),
-    opinionsOnly: args.includes("--opinions-only"),
-    milestonesOnly: args.includes("--milestones-only"),
-    dryRun: args.includes("--dry-run"),
-  });
+  const result = await reflectRelationship(readKnownFlags({ ...SCOPE_FLAGS, ...RUN_FLAGS }, args));
   return [
     `relationship reflect: ${result.notes.length} note(s)`,
     `opinion updates: ${result.opinionUpdates.length}`,

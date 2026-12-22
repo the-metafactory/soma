@@ -1,52 +1,59 @@
 import { harvestSessions } from "../../flows/lifecycle/index";
 import { addOpinion, addOpinionEvidence, captureFailure, completeSessionProgress, createSessionProgress, formatCountsShell, getSomaCounts, listOpinions, listSessionProgress, recordSessionBlocker, recordSessionDecision, recordSessionHandoff, recordSessionNextStep, recordSessionWork, resumeSessionProgress, showOpinion, synthesizeLearningPatterns } from "../../tools/learning/index";
-import type { EvidenceType, LearningToolOptions, OpinionCategory } from "../../tools/learning/index";
+import type { EvidenceType, OpinionCategory } from "../../tools/learning/index";
+import { HOME_FLAGS, flagTable, flagUsage, parseFlags } from "../flags";
+import { flagError, oneOfUsage, readHomes, readKnownFlags } from "./tool-flags";
 
-function readOption(args: string[], index: number, name: string): string {
-  const value = args[index + 1];
-  if (!value || value.startsWith("--")) throw new Error(`${name} requires a value.`);
-  return value;
-}
+const PERIOD_FLAGS = flagTable({ "--week": {}, "--month": {}, "--all": {} });
+const DRY_RUN_FLAGS = flagTable({ "--dry-run": {} });
+const CAPTURE_FLAGS = flagTable({ "--allow-remote-inference": {} });
+const SELECTION_FLAGS = flagTable({ "--recent": { value: "<n>", parse: Number }, "--all": {}, "--session": { value: "<id>" } });
+const SOURCE_FLAGS = flagTable({ "--session-dir": { value: "<dir>" }, ...DRY_RUN_FLAGS });
+const ADD_FLAGS = flagTable({
+  "--category": { value: "<communication|technical|relationship|work_style>", parse: (value) => value as OpinionCategory },
+});
+const EVIDENCE_FLAGS = flagTable({
+  "--supporting": { value: "<description>" },
+  "--counter": { value: "<description>" },
+  "--confirmation": { value: "<description>" },
+  "--contradiction": { value: "<description>" },
+}) satisfies Record<`--${EvidenceType}`, unknown>;
+const METRICS_FLAGS = flagTable({ "--shell": {}, "--single": { value: "<key>" }, ...HOME_FLAGS });
 
-function commonOptions(args: string[]): LearningToolOptions {
-  const options: LearningToolOptions = {};
-  for (let index = 0; index < args.length; index += 1) {
-    if (args[index] === "--home-dir") options.homeDir = readOption(args, index, "--home-dir");
-    if (args[index] === "--soma-home") options.somaHome = readOption(args, index, "--soma-home");
-  }
-  return options;
-}
+const HOMES = flagUsage(HOME_FLAGS);
+const CAPTURE_USAGE = `Usage: soma learning capture-failure <transcript-path> <rating> <summary> [detailed-context] ${flagUsage(CAPTURE_FLAGS)}`;
+const ADD_USAGE = `Usage: soma opinion add <statement> ${flagUsage(ADD_FLAGS)}`;
+const EVIDENCE_CHOICE = Object.keys(EVIDENCE_FLAGS).join("|");
+const SHOW_USAGE = "Usage: soma opinion show <statement>";
 
-function stripCommon(args: string[]): string[] {
-  const stripped: string[] = [];
-  for (let index = 0; index < args.length; index += 1) {
-    if (args[index] === "--home-dir" || args[index] === "--soma-home") {
-      index += 1;
-      continue;
-    }
-    stripped.push(args[index]);
-  }
-  return stripped;
-}
-
-/** Every occurrence must have a value, also one that is not used. */
-function valueFlags<Flag extends string>(args: string[], ...flags: Flag[]): Partial<Record<Flag, string>> {
-  const values: Partial<Record<Flag, string>> = {};
-  args.forEach((arg, index) => {
-    const flag = flags.find((name) => name === arg);
-    if (flag === undefined) return;
-    values[flag] = readOption(args, index, flag);
-  });
-  return values;
-}
+export const LEARNING_COMMAND_HELP = {
+  learning: {
+    usage: "Usage: soma learning <synthesize|capture-failure|harvest> ...",
+    subcommands: {
+      synthesize: `Usage: soma learning synthesize ${oneOfUsage(PERIOD_FLAGS)} ${flagUsage(DRY_RUN_FLAGS)} ${HOMES}`,
+      "capture-failure": `${CAPTURE_USAGE} ${HOMES}`,
+      harvest: `Usage: soma learning harvest ${oneOfUsage(SELECTION_FLAGS)} ${flagUsage(SOURCE_FLAGS)} ${HOMES} (default: work registry; --session-dir: raw transcript JSONL)`,
+    },
+  },
+  opinion: {
+    usage: "Usage: soma opinion <add|evidence|list|show> ...",
+    subcommands: {
+      add: `${ADD_USAGE} ${HOMES}`,
+      evidence: `Usage: soma opinion evidence <statement> (${EVIDENCE_CHOICE}) <description> ${HOMES}`,
+      list: `Usage: soma opinion list ${HOMES}`,
+      show: `${SHOW_USAGE} ${HOMES}`,
+    },
+  },
+  metrics: { usage: `Usage: soma metrics ${flagUsage(METRICS_FLAGS)}` },
+  session: { usage: "Usage: soma session <create|decision|work|blocker|next|handoff|resume|list|complete> ..." },
+};
 
 export async function runLearningCli(args: string[]): Promise<string> {
-  const options = commonOptions(args);
-  const local = stripCommon(args);
+  const { homes: options, local } = readHomes(args);
   const action = local[0];
   if (action === "synthesize") {
-    const period = local.includes("--month") ? "month" : local.includes("--all") ? "all" : "week";
-    const result = await synthesizeLearningPatterns(period, { ...options, dryRun: local.includes("--dry-run") });
+    const { month, all, dryRun } = readKnownFlags({ ...PERIOD_FLAGS, ...DRY_RUN_FLAGS }, local);
+    const result = await synthesizeLearningPatterns(month ? "month" : all ? "all" : "week", { ...options, dryRun });
     return [
       `soma learning synthesize - ${result.period}`,
       `ratings: ${result.totalRatings}`,
@@ -58,10 +65,11 @@ export async function runLearningCli(args: string[]): Promise<string> {
     ].join("\n");
   }
   if (action === "capture-failure") {
-    const allowRemoteInference = local.includes("--allow-remote-inference");
-    const [transcriptPath, ratingValue, sentimentSummary, detailedContext] = local.slice(1).filter((item) => item !== "--allow-remote-inference");
+    const positional: string[] = [];
+    const { allowRemoteInference } = parseFlags(CAPTURE_FLAGS, local.slice(1), flagError, (argument) => { positional.push(argument); });
+    const [transcriptPath, ratingValue, sentimentSummary, detailedContext] = positional;
     if (!transcriptPath || !ratingValue || !sentimentSummary) {
-      throw new Error("Usage: soma learning capture-failure <transcript-path> <rating> <summary> [detailed-context] [--allow-remote-inference]");
+      throw new Error(CAPTURE_USAGE);
     }
     const rating = Number(ratingValue);
     if (!Number.isFinite(rating)) {
@@ -78,41 +86,40 @@ export async function runLearningCli(args: string[]): Promise<string> {
     return result.path ? `${result.path}\n` : "failure capture skipped\n";
   }
   if (action === "harvest") {
-    const values = valueFlags(args, "--recent", "--session", "--session-dir");
-    const recent = values["--recent"] === undefined ? undefined : Number(values["--recent"]);
+    const { recent, all, session, sessionDir, dryRun } = readKnownFlags({ ...SELECTION_FLAGS, ...SOURCE_FLAGS, ...HOME_FLAGS }, args);
     if (recent !== undefined && (!Number.isFinite(recent) || recent < 0)) {
       throw new Error("--recent must be a non-negative finite number.");
     }
     const learnings = await harvestSessions({
       ...options,
       recent,
-      all: local.includes("--all"),
-      dryRun: local.includes("--dry-run"),
-      sessionId: values["--session"],
-      sessionDir: values["--session-dir"],
+      all,
+      dryRun,
+      sessionId: session,
+      sessionDir,
     });
     return `soma learning harvest - ${learnings.length} learning(s)\n${learnings.map((learning) => learning.path ?? `${learning.category}/${learning.type}/${learning.sessionId}`).join("\n")}${learnings.length ? "\n" : ""}`;
   }
-  throw new Error("Usage: soma learning <synthesize|capture-failure|harvest> ...");
+  throw new Error(LEARNING_COMMAND_HELP.learning.usage);
 }
 
 export async function runOpinionCli(args: string[]): Promise<string> {
-  const options = commonOptions(args);
-  const local = stripCommon(args);
+  const { homes: options, local } = readHomes(args);
   const action = local[0];
   if (action === "add") {
     const statement = local[1];
-    if (!statement) throw new Error("Usage: soma opinion add <statement> [--category <communication|technical|relationship|work_style>]");
-    const opinion = await addOpinion(statement, (valueFlags(args, "--category")["--category"] ?? "relationship") as OpinionCategory, options);
+    if (!statement) throw new Error(ADD_USAGE);
+    const { category } = readKnownFlags({ ...ADD_FLAGS, ...HOME_FLAGS }, args);
+    const opinion = await addOpinion(statement, category, options);
     return `added opinion: ${opinion.statement} (${opinion.category}, ${opinion.confidence.toFixed(2)})\n`;
   }
   if (action === "evidence") {
     const statement = local[1];
-    if (!statement) throw new Error("Usage: soma opinion evidence <statement> --supporting|--counter|--confirmation|--contradiction <description>");
+    if (!statement) throw new Error(`Usage: soma opinion evidence <statement> ${EVIDENCE_CHOICE} <description>`);
     const types: EvidenceType[] = ["supporting", "counter", "confirmation", "contradiction"];
-    const values = valueFlags(args, ...types.map((type) => `--${type}` as const));
-    const type = types.find((candidate) => values[`--${candidate}`] !== undefined);
-    const description = type && values[`--${type}`];
+    const given = readKnownFlags({ ...EVIDENCE_FLAGS, ...HOME_FLAGS }, args);
+    const type = types.find((candidate) => given[candidate] !== undefined);
+    const description = type && given[type];
     if (!type || !description) throw new Error("Opinion evidence requires --supporting, --counter, --confirmation, or --contradiction.");
     const result = await addOpinionEvidence(statement, type, description, options);
     return `updated opinion: ${result.opinion.statement}\nconfidence: ${result.oldConfidence.toFixed(2)} -> ${result.opinion.confidence.toFixed(2)}\n`;
@@ -123,31 +130,29 @@ export async function runOpinionCli(args: string[]): Promise<string> {
   }
   if (action === "show") {
     const statement = local[1];
-    if (!statement) throw new Error("Usage: soma opinion show <statement>");
+    if (!statement) throw new Error(SHOW_USAGE);
     const opinion = await showOpinion(statement, options);
     if (!opinion) throw new Error(`Opinion not found: ${statement}`);
     return JSON.stringify(opinion, null, 2) + "\n";
   }
-  throw new Error("Usage: soma opinion <add|evidence|list|show> ...");
+  throw new Error(LEARNING_COMMAND_HELP.opinion.usage);
 }
 
 export async function runMetricsCli(args: string[]): Promise<string> {
-  const options = commonOptions(args);
-  const local = stripCommon(args);
-  const single = valueFlags(args, "--single")["--single"];
+  const { homes: options } = readHomes(args);
+  const { shell, single } = readKnownFlags(METRICS_FLAGS, args);
   const counts = await getSomaCounts(options);
   if (single !== undefined) {
     const key = single as keyof typeof counts;
     if (!(key in counts)) throw new Error(`Unknown metric: ${key}`);
     return `${counts[key]}\n`;
   }
-  if (local.includes("--shell")) return formatCountsShell(counts);
+  if (shell) return formatCountsShell(counts);
   return JSON.stringify(counts) + "\n";
 }
 
 export async function runSessionCli(args: string[]): Promise<string> {
-  const options = commonOptions(args);
-  const local = stripCommon(args);
+  const { homes: options, local } = readHomes(args);
   const [action, project, ...rest] = local;
   if (action === "create" && project) {
     const progress = await createSessionProgress(project, rest, options);
@@ -164,5 +169,5 @@ export async function runSessionCli(args: string[]): Promise<string> {
     const records = await listSessionProgress(options);
     return `${records.map((record) => `${record.project} ${record.status} ${record.updated}`).join("\n")}${records.length ? "\n" : ""}`;
   }
-  throw new Error("Usage: soma session <create|decision|work|blocker|next|handoff|resume|list|complete> ...");
+  throw new Error(LEARNING_COMMAND_HELP.session.usage);
 }
