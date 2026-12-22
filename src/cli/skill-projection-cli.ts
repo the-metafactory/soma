@@ -1,7 +1,7 @@
 import { planProjectSkill, planUnprojectSkill, projectSkill, unprojectSkill, type ProjectSkillOptions, type SkillProjectionPlan, type SkillProjectionResult, type UnprojectSkillOptions } from "../substrates/index";
-import { INSTALL_SUBSTRATES, isInstallSubstrate } from "./substrate-lifecycle";
+import { INSTALL_SUBSTRATES, MODE_FLAGS, TARGET_HOME_FLAGS, isInstallSubstrate } from "./substrate-lifecycle";
 import { type InstallSubstrate } from "../policy/types";
-import { readOption } from "./parse-utils";
+import { flagError, flagTable, flagUsage, lastSwitch, parseFlags, refuseUnknown } from "./flags";
 
 export interface ParsedProjectSkillArgs {
   command: "project-skill";
@@ -20,7 +20,13 @@ export interface ParsedUnprojectSkillArgs {
 }
 
 const SUBSTRATE_LIST = INSTALL_SUBSTRATES.join("|");
-const SKILL_OPTIONS = "[--substrate <id[,id…]>] [--dry-run] [--apply] [--force] [--home-dir <dir>] [--soma-home <dir>] [--substrate-home <dir>]";
+export const SKILL_PROJECTION_FLAGS = flagTable({
+  "--substrate": { value: "<id[,id…]>", parse: parseSubstrateCsv },
+  ...MODE_FLAGS,
+  "--force": {},
+  ...TARGET_HOME_FLAGS,
+});
+const SKILL_OPTIONS = flagUsage(SKILL_PROJECTION_FLAGS);
 
 export const PROJECT_SKILL_COMMAND_HELP = {
   usage: `Usage: soma project-skill <skill-dir> ${SKILL_OPTIONS}  (--substrate defaults to claude-code; ${SUBSTRATE_LIST})`,
@@ -54,44 +60,18 @@ function parseSkillArgs(verb: string, usage: string, args: string[]): SkillCommo
     throw new Error(usage);
   }
 
-  const options: { homeDir?: string; somaHome?: string; substrateHome?: string; force?: boolean } = {};
-  let substrates: InstallSubstrate[] = ["claude-code"];
-  let apply = false;
-
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-    switch (arg) {
-      case "--substrate":
-        substrates = parseSubstrateCsv(readOption(rest, index, arg));
-        index += 1;
-        continue;
-      case "--home-dir":
-        options.homeDir = readOption(rest, index, arg);
-        index += 1;
-        continue;
-      case "--soma-home":
-        options.somaHome = readOption(rest, index, arg);
-        index += 1;
-        continue;
-      case "--substrate-home":
-        options.substrateHome = readOption(rest, index, arg);
-        index += 1;
-        continue;
-      case "--force":
-        options.force = true;
-        continue;
-      case "--apply":
-        apply = true;
-        continue;
-      case "--dry-run":
-        apply = false;
-        continue;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-
-  return { positional, substrates, apply, options };
+  const { substrate: substrates = ["claude-code"], homeDir, somaHome, substrateHome, force } = parseFlags(SKILL_PROJECTION_FLAGS, rest, flagError, refuseUnknown);
+  return {
+    positional,
+    substrates,
+    apply: lastSwitch(MODE_FLAGS, rest) === "--apply",
+    options: {
+      ...(homeDir !== undefined && { homeDir }),
+      ...(somaHome !== undefined && { somaHome }),
+      ...(substrateHome !== undefined && { substrateHome }),
+      ...(force && { force }),
+    },
+  };
 }
 
 export function parseProjectSkillArgs(args: string[]): ParsedProjectSkillArgs {
