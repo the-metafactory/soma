@@ -82,15 +82,15 @@ test("grok uninstall round-trips a real install", async () => {
 test("grok uninstall removes hook files an earlier version projected, but not a user's file of that name", async () => {
   await withTempDir("soma-grok-uninstall-retired-", async (homeDir) => {
     await installSomaForGrok({ homeDir });
-    const hooksDir = join(homeDir, ".grok", "hooks");
+    const grokHome = join(homeDir, ".grok");
     const [[foreign], ...retired] = Object.entries(GROK_RETIRED_HOOK_FILE_MARKERS);
-    for (const [file, marker] of retired) await writeFile(join(hooksDir, file), `// ${marker}\n`, "utf8");
-    await writeFile(join(hooksDir, foreign), "// hand-written\n", "utf8");
+    for (const [file, marker] of retired) await writeFile(join(grokHome, file), `// ${marker}\n`, "utf8");
+    await writeFile(join(grokHome, foreign), "// hand-written\n", "utf8");
 
     await uninstallSomaForGrok({ homeDir });
 
-    for (const [file] of retired) expect(await pathGone(join(hooksDir, file))).toBe(true);
-    expect(await readFile(join(hooksDir, foreign), "utf8")).toContain("hand-written");
+    for (const [file] of retired) expect(await pathGone(join(grokHome, file))).toBe(true);
+    expect(await readFile(join(grokHome, foreign), "utf8")).toContain("hand-written");
   });
 });
 

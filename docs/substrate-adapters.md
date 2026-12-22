@@ -450,8 +450,9 @@ limited to fields observed in `~/.grok/bundled/`; the unconfirmed agent
 `skills:` key is never emitted.
 
 Hooks live in `~/.grok/hooks/*.json`. Grok's hook platform is fail-open — a tool
-runs if its hook errors — so the `PreToolUse` hook turns every failure into a
-printed deny. It makes one `soma policy guard --substrate grok` call per tool
+runs if its hook errors — so the `PreToolUse` hook, once loaded, turns every
+failure into a printed deny. A hook file that is missing or that Grok kills at
+its timeout leaves calls unguarded; `soma doctor` reports a missing file. It makes one `soma policy guard --substrate grok` call per tool
 call and only translates: the payload in, the decision out. An `ask` becomes a
 deny, and a payload without a tool name or with a tool input that is not an
 object is denied unasked. An edit in a project with a `VSA.md` whose payload has

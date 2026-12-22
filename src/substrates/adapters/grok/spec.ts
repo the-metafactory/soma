@@ -37,12 +37,12 @@ export const GROK_STATIC_PROJECTION_FILES = [
  * removes them after it writes the current files; an uninstall removes them too.
  */
 export const GROK_RETIRED_HOOK_FILE_MARKERS: Record<string, string> = {
-  "grok-policy-targets.mjs": "extractWriteTargets",
-  "shell-policy-core.mjs": "soma:grok:shell-policy-core",
-  "policy-marker.mjs": "hasSomaPolicyPrivateMarker",
+  "hooks/grok-policy-targets.mjs": "extractWriteTargets",
+  "hooks/shell-policy-core.mjs": "soma:grok:shell-policy-core",
+  "hooks/policy-marker.mjs": "hasSomaPolicyPrivateMarker",
 };
 
-export const GROK_RETIRED_HOOK_FILES: readonly string[] = Object.keys(GROK_RETIRED_HOOK_FILE_MARKERS).map((file) => `hooks/${file}`);
+export const GROK_RETIRED_HOOK_FILES: readonly string[] = Object.keys(GROK_RETIRED_HOOK_FILE_MARKERS);
 
 /** Written by the shared lifecycle-projection step, not the bundle. */
 export const GROK_LIFECYCLE_FILES = [GROK_STARTUP_CONTEXT_PATH, GROK_SOMA_REPO_POINTER_PATH] as const;
@@ -71,6 +71,7 @@ export const grokInstallFacts: InstallSpecFacts<"grok"> = {
   defaultHome: GROK_DEFAULT_HOME,
   homeFiles: GROK_HOME_FILES,
   obsoleteHomeFiles: GROK_RETIRED_HOOK_FILES,
+  obsoleteHomeFileMarkers: GROK_RETIRED_HOOK_FILE_MARKERS,
   skillsLoaderDir: skillsLoaderUnder(),
   skillsLoading: "on-demand",
   skillsDiscovery: "catalog",

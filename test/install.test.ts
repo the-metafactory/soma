@@ -398,16 +398,19 @@ test("soma#329: cursor reproject removes a stale .cursor/rules/soma/TELOS.md", a
   });
 });
 
-test("soma#1460: codex reinstall removes the hook modules the policy guard replaced", async () => {
+test("soma#1460: codex reinstall removes the hook modules the policy guard replaced and keeps a user's own file of that name", async () => {
   await withTempHome(async (homeDir) => {
     const hooks = join(homeDir, ".codex/hooks");
-    const retired = ["codex-policy-hook.mjs", "codex-policy-targets.mjs", "policy-marker.mjs"];
+    const files = {
+      "codex-policy-hook.mjs": 'import { extractWriteTargets } from "./codex-policy-targets.mjs";\n',
+      "codex-policy-targets.mjs": "export function extractWriteTargets() {}\n",
+      "policy-marker.mjs": "export const mine = true;\n",
+      "own-hook.mjs": "export {};\n",
+    };
     await mkdir(hooks, { recursive: true });
-    for (const name of [...retired, "own-hook.mjs"]) await writeFile(join(hooks, name), "export {};\n", "utf8");
+    for (const [name, content] of Object.entries(files)) await writeFile(join(hooks, name), content, "utf8");
     await installSomaForCodex({ runtimeSourceRoot: STUB_RUNTIME_SOURCE, homeDir });
-    const left = await readdir(hooks);
-    expect(left.filter((name) => retired.includes(name))).toEqual([]);
-    expect(left).toContain("own-hook.mjs");
+    expect((await readdir(hooks)).filter((name) => name in files).sort()).toEqual(["own-hook.mjs", "policy-marker.mjs"]);
   });
 });
 

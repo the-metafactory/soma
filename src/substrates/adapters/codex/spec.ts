@@ -29,12 +29,19 @@ export const CODEX_HOME_FILES = [
   "config.toml",
 ] as const;
 
+/** Hook files earlier versions projected, before `soma policy guard` took over their checks (soma#1460), each with the string that marks it as Soma's. */
+const CODEX_RETIRED_HOOK_FILE_MARKERS: Record<string, string> = {
+  "hooks/codex-policy-hook.mjs": "codex-policy-targets",
+  "hooks/codex-policy-targets.mjs": "extractWriteTargets",
+  "hooks/policy-marker.mjs": "hasSomaPolicyPrivateMarker",
+};
+
 export const codexInstallFacts: InstallSpecFacts<"codex"> = {
   substrate: "codex",
   defaultHome: CODEX_DEFAULT_HOME,
   homeFiles: CODEX_HOME_FILES,
-  // The checks these files carried run in `soma policy guard` (soma#1460).
-  obsoleteHomeFiles: ["hooks/codex-policy-hook.mjs", "hooks/codex-policy-targets.mjs", "hooks/policy-marker.mjs"],
+  obsoleteHomeFiles: Object.keys(CODEX_RETIRED_HOOK_FILE_MARKERS),
+  obsoleteHomeFileMarkers: CODEX_RETIRED_HOOK_FILE_MARKERS,
   // Owned (Soma-exclusive) dir — see ownedSubtrees JSDoc. (hooks/ + skills/ are shared.)
   ownedSubtrees: ["memories/soma"],
   skillsLoaderDir: skillsLoaderUnder(),

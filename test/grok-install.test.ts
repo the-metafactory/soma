@@ -246,15 +246,16 @@ test("every grok hook file's uninstall marker is present in its rendered asset b
 
 test("a grok install removes the hook files earlier versions projected and keeps a user's own", async () => {
   await withTempDir("soma-grok-retired-hooks-", async (homeDir) => {
-    const hooksDir = join(homeDir, ".grok", "hooks");
-    await mkdir(hooksDir, { recursive: true });
-    for (const file of [...Object.keys(GROK_RETIRED_HOOK_FILE_MARKERS), "mine.mjs"]) await writeFile(join(hooksDir, file), "// earlier\n", "utf8");
+    const grokHome = join(homeDir, ".grok");
+    const [[foreign], ...retired] = Object.entries(GROK_RETIRED_HOOK_FILE_MARKERS);
+    await mkdir(join(grokHome, "hooks"), { recursive: true });
+    await writeFile(join(grokHome, foreign), "// mine\n", "utf8");
+    for (const [file, marker] of retired) await writeFile(join(grokHome, file), `// ${marker}\n`, "utf8");
 
     await installSomaForGrok({ homeDir });
 
-    const left = await readdir(hooksDir);
-    expect(left.filter((file) => file in GROK_RETIRED_HOOK_FILE_MARKERS)).toEqual([]);
-    expect(left).toContain("mine.mjs");
+    const left = (await readdir(join(grokHome, "hooks"))).map((file) => `hooks/${file}`);
+    expect(left.filter((file) => file in GROK_RETIRED_HOOK_FILE_MARKERS)).toEqual([foreign]);
   });
 });
 

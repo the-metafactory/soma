@@ -76,7 +76,7 @@ async function shouldRemoveGrokTarget(target: string): Promise<boolean> {
   try {
     const parent = basename(dirname(target));
     if (parent === "hooks") {
-      const marker = { ...GROK_HOOK_FILE_MARKERS, ...GROK_RETIRED_HOOK_FILE_MARKERS }[basename(target)];
+      const marker = GROK_HOOK_FILE_MARKERS[basename(target)] ?? GROK_RETIRED_HOOK_FILE_MARKERS[`hooks/${basename(target)}`];
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- Record lookup by a runtime key: undefined is reachable
       return marker !== undefined && (await readFile(target, "utf8")).includes(marker);
     }

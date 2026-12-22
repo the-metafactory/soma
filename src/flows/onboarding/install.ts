@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { assertPublicSafeInstallTarget, installSubstrateHomeProjection, type ClaudeCodeInstallOptions, pruneLegacyVsaSkill, installBundledSkillsIntoHome, installVsaSkillProjection, isUnderOrEqual, reconcileOwnedDir, isGuardedRuntimeSubstrate, prepareRuntimeSource, type RuntimeArtifactTarget, stageRuntimeArtifacts, SomaInstallExecution, type ImplementedUninstallSpec, type LifecycleProjectionSpec, type SubstrateInstallSpec, type UninstallContext, allInstallSpecs, defaultSubstrateHome, installSpecWithHooksFor, loadOfficialSkillFiles, projectSkills, scanRegistrySkills, type InstalledSkill, type SomaInstallOptions, type SomaInstallResult, type UninstallableSkillReport } from "../../substrates/index";
 import { type InstallSubstrate } from "../../policy/types";
@@ -390,7 +390,19 @@ async function projectRegistrySkills(
 // frozen copy alongside the new one on every upgrade.
 async function removeObsoleteHomeFiles(spec: SubstrateInstallSpec, substrateRoot: string): Promise<void> {
   for (const relativePath of spec.obsoleteHomeFiles ?? []) {
-    await rm(resolve(substrateRoot, relativePath), { recursive: true, force: true });
+    const path = resolve(substrateRoot, relativePath);
+    const marker = spec.obsoleteHomeFileMarkers?.[relativePath];
+    if (marker !== undefined && !(await fileContains(path, marker))) continue;
+    await rm(path, { recursive: true, force: true });
+  }
+}
+
+async function fileContains(path: string, text: string): Promise<boolean> {
+  try {
+    return (await readFile(path, "utf8")).includes(text);
+  } catch (error) {
+    if (isEnoent(error)) return false;
+    throw error;
   }
 }
 
