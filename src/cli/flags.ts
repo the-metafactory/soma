@@ -99,6 +99,15 @@ export function positiveInteger(flag: string): (value: string) => number {
   };
 }
 
+/** Name every missing flag at once, and give the values back as set. */
+export function requireTogether<Values extends Record<`--${string}`, unknown>>(
+  command: string, values: Values,
+): { [Flag in keyof Values]: NonNullable<Values[Flag]> } {
+  const missing = Object.keys(values).filter((flag) => values[flag as keyof Values] === undefined);
+  if (missing.length > 0) throw new Error(`soma ${command} is missing required option(s): ${missing.join(", ")}.`);
+  return values as { [Flag in keyof Values]: NonNullable<Values[Flag]> };
+}
+
 /** An `other` for `parseFlags` that, unlike the default, quotes the refused argument. */
 export function refuseUnknown(argument: string): never {
   throw new Error(`Unknown option: ${argument}`);

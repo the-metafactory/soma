@@ -32,14 +32,14 @@ export const JUDGE_COMMAND_HELP: { usage: string; subcommands: Record<JudgeCliAc
   },
 };
 
-function refuseUnknown(action: JudgeCliAction): (argument: string) => never {
+function refuseWithUsage(action: JudgeCliAction): (argument: string) => never {
   return (argument) => { throw new Error(`Unknown option: ${argument}\n${JUDGE_COMMAND_HELP.subcommands[action]}`); };
 }
 
 function parseLabelArgs([judgmentId, ...args]: string[]): ParsedJudgeArgs {
   const usage = JUDGE_COMMAND_HELP.subcommands.label;
   if (!judgmentId || judgmentId.startsWith("--")) throw new Error(usage);
-  const refuse = refuseUnknown("label");
+  const refuse = refuseWithUsage("label");
   const verdicts: PrincipalJudgmentLabel["verdict"][] = [];
   // A second verdict is refused where it stands, before a later argument can be quoted.
   const options = parseFlags(LABEL_FLAGS, args, flagError, (argument) => {
@@ -60,7 +60,7 @@ export function parseJudgeArgs(args: string[]): ParsedJudgeArgs {
   }
 
   if (action === "label") return parseLabelArgs(rest);
-  return { command, action, options: parseFlags(STATS_FLAGS, rest, flagError, refuseUnknown(action)) };
+  return { command, action, options: parseFlags(STATS_FLAGS, rest, flagError, refuseWithUsage(action)) };
 }
 
 export async function runJudgeCli(parsed: ParsedJudgeArgs): Promise<string> {

@@ -1,6 +1,6 @@
 import { captureSomaResult, isSomaResultEventKind, searchSomaResults } from "../flows/lifecycle/index";
 import { SOMA_RESULT_EVENT_KINDS, type SomaResultCaptureOptions, type SomaResultCaptureResult, type SomaResultEventKind, type SomaResultSearchOptions, type SomaResultSearchResult } from "../flows/lifecycle/types";
-import { HOME_FLAGS, flagError, flagTable, flagUsage, parseFlags, refuseUnknown } from "./flags";
+import { HOME_FLAGS, flagError, flagTable, flagUsage, parseFlags, refuseUnknown, requireTogether } from "./flags";
 import { parseSubstrate } from "./substrate";
 
 export interface ParsedResultCaptureArgs {
@@ -68,14 +68,14 @@ function parseLimit(value: string): number {
 
 function parseResultCaptureArgs(args: string[]): SomaResultCaptureOptions {
   const { substrate, source, summary, artifactPath, ...options } = parseFlags(CAPTURE_FLAGS, args, flagError, refuseUnknown);
-
-  if (substrate === undefined || source === undefined || summary === undefined) {
-    const required = { "--substrate": substrate, "--source": source, "--summary": summary };
-    const missing = Object.entries(required).filter(([, value]) => value === undefined).map(([flag]) => flag);
-    throw new Error(`soma result capture is missing required option(s): ${missing.join(", ")}.`);
-  }
-
-  return { ...options, substrate, source, summary, artifactPaths: artifactPath.length > 0 ? artifactPath : undefined };
+  const given = requireTogether("result capture", { "--substrate": substrate, "--source": source, "--summary": summary });
+  return {
+    ...options,
+    substrate: given["--substrate"],
+    source: given["--source"],
+    summary: given["--summary"],
+    artifactPaths: artifactPath.length > 0 ? artifactPath : undefined,
+  };
 }
 
 function parseResultSearchArgs(args: string[]): SomaResultSearchOptions {

@@ -53,7 +53,7 @@ interface MemoryReprojectOptions {
   substrate?: SubstrateId;
   substrateHome?: string;
 }
-import { FlagFault, HOME_FLAGS, flagError, flagTable, flagUsage, oneOfUsage, parseFlags, positiveInteger, refuseUnknown, type FlagOptions, type FlagTable } from "./flags";
+import { FlagFault, HOME_FLAGS, flagError, flagTable, flagUsage, oneOfUsage, parseFlags, positiveInteger, refuseUnknown, requireTogether, type FlagOptions, type FlagTable } from "./flags";
 import { parseSubstrate } from "./substrate";
 import { SomaCliError } from "./errors";
 
@@ -466,15 +466,6 @@ function usageRefusal(action: MemoryAction): (fault: FlagFault) => Error {
   return (fault) => fault.kind === "unknown" || fault.kind === "required" ? usageError(action) : flagError(fault);
 }
 
-/** Name every missing flag at once, and give the values back as set. */
-function requireTogether<Values extends Record<`--${string}`, unknown>>(
-  command: string, values: Values,
-): { [Flag in keyof Values]: NonNullable<Values[Flag]> } {
-  const missing = Object.keys(values).filter((flag) => values[flag as keyof Values] === undefined);
-  if (missing.length > 0) throw new Error(`soma memory ${command} is missing required option(s): ${missing.join(", ")}.`);
-  return values as { [Flag in keyof Values]: NonNullable<Values[Flag]> };
-}
-
 /** The refusals of a verb with one positional argument: a dash-led argument is unknown, any other is one too many. */
 function refuseArgument(command: string, noun: string, unknown = "Unknown option"): (argument: string) => Error {
   return (argument) => new Error(argument.startsWith("-")
@@ -539,13 +530,13 @@ function parseMemoryFireIntentionsArgs(args: string[]): FireIntentionsCliOptions
 
 function parseMemoryDigestArgs(args: string[]): SomaMemoryDigestOptions {
   const { session, body, ...options } = parseFlags(DIGEST_FLAGS, args, flagError, refuseUnknown);
-  const given = requireTogether("digest", { "--session": session, "--body": body });
+  const given = requireTogether("memory digest", { "--session": session, "--body": body });
   return { ...options, sessionId: given["--session"], body: given["--body"] };
 }
 
 function parseMemoryActionArgs(args: string[]): SomaMemoryActionOptions {
   const { slug, plannedAction, approval, session, ...options } = parseFlags(ACTION_FLAGS, args, flagError, refuseUnknown);
-  const given = requireTogether("action", { "--slug": slug, "--planned-action": plannedAction, "--approval": approval });
+  const given = requireTogether("memory action", { "--slug": slug, "--planned-action": plannedAction, "--approval": approval });
   return { ...options, sessionId: session, slug: given["--slug"], plannedAction: given["--planned-action"], approval: given["--approval"] };
 }
 
@@ -566,7 +557,7 @@ function parseMemoryRecallArgs(args: string[]): SomaMemoryRecallOptions {
 
 function parseMemoryPromoteArgs(args: string[]): SomaMemoryPromotionOptions {
   const { fromRun, store, title, ...options } = parseFlags(PROMOTE_FLAGS, args, flagError, refuseUnknown);
-  const given = requireTogether("promote", { "--from-run": fromRun, "--store": store, "--title": title });
+  const given = requireTogether("memory promote", { "--from-run": fromRun, "--store": store, "--title": title });
   // The promotion itself refuses a missing lesson, recall condition, evidence or authority.
   return { ...options, fromRun: given["--from-run"], store: given["--store"], title: given["--title"] } as SomaMemoryPromotionOptions;
 }
@@ -614,7 +605,7 @@ function parseMemoryWriteArgs(args: string[]): SomaMemoryWriteOptions {
   }
   // create + supersede both mint a new note and need id + type.
   const mode = supersede === undefined ? "create" : "supersede";
-  requireTogether(mode, { "--id": fields.id, "--type": fields.type });
+  requireTogether(`memory ${mode}`, { "--id": fields.id, "--type": fields.type });
   return { ...options, mode, ...(supersede !== undefined ? { targetId: supersede } : {}) };
 }
 
