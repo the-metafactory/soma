@@ -102,7 +102,7 @@ export async function runOpinionCli(args: string[]): Promise<string> {
   const action = local[0];
   if (action === "add") {
     const statement = local[1];
-    if (!statement) throw new Error("Usage: soma opinion add <statement> [--category <category>]");
+    if (!statement) throw new Error("Usage: soma opinion add <statement> [--category <communication|technical|relationship|work_style>]");
     const opinion = await addOpinion(statement, (valueFlags(args, "--category")["--category"] ?? "relationship") as OpinionCategory, options);
     return `added opinion: ${opinion.statement} (${opinion.category}, ${opinion.confidence.toFixed(2)})\n`;
   }

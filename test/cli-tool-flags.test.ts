@@ -18,7 +18,7 @@ test("tool usage text", () => {
       usage: "Usage: soma learning <synthesize|capture-failure|harvest> ...",
       subcommands: {
         synthesize: `Usage: soma learning synthesize [--week|--month|--all] [--dry-run] ${HOMES}`,
-        "capture-failure": `Usage: soma learning capture-failure <transcript-path> <rating> <summary> [detailed-context] ${HOMES}`,
+        "capture-failure": `Usage: soma learning capture-failure <transcript-path> <rating> <summary> [detailed-context] [--allow-remote-inference] ${HOMES}`,
         harvest: `Usage: soma learning harvest [--recent <n>|--all|--session <id>] [--session-dir <dir>] [--dry-run] ${HOMES} (default: work registry; --session-dir: raw transcript JSONL)`,
       },
     },
@@ -128,7 +128,7 @@ test("missing or unknown actions and arguments answer with their usage", async (
     [["learning", "--all", "harvest"], "Usage: soma learning <synthesize|capture-failure|harvest> ..."],
     [["learning", "capture-failure", "t", "--allow-remote-inference", "1"], "Usage: soma learning capture-failure <transcript-path> <rating> <summary> [detailed-context] [--allow-remote-inference]"],
     [["opinion", "private text"], "Usage: soma opinion <add|evidence|list|show> ..."],
-    [["opinion", "add"], "Usage: soma opinion add <statement> [--category <category>]"],
+    [["opinion", "add"], "Usage: soma opinion add <statement> [--category <communication|technical|relationship|work_style>]"],
     [["opinion", "evidence"], "Usage: soma opinion evidence <statement> --supporting|--counter|--confirmation|--contradiction <description>"],
     [["opinion", "evidence", "private text"], "Opinion evidence requires --supporting, --counter, --confirmation, or --contradiction."],
     [["opinion", "show"], "Usage: soma opinion show <statement>"],
