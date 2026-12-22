@@ -889,7 +889,7 @@ export function classifyPermissionActions(options: PermissionGateOptions, table?
   if (typeof command !== "string" || command.trim() === "") return matches;
 
   const run: ShellRun = { options, tablePath, table, matches, segments: 0 };
-  classifyShellCommand(run, command, { pathCwd: callCwd, grantCwd: callCwd }, { indirect: false, heredocsAreCode: false, runsShell: runsShell(command), ranCommand: false });
+  classifyShellCommand(run, command, { pathCwd: callCwd, grantCwd: callCwd }, { isShellCode: true, indirect: false, heredocsAreCode: false, runsShell: runsShell(command), ranCommand: false });
   return matches;
 }
 
@@ -904,6 +904,8 @@ interface ShellRun {
 }
 
 interface ShellContext {
+  /** A shell parses this very text; a heredoc body may be another language, and the text of an `eval` is only approximate. */
+  isShellCode: boolean;
   /** The command around this one is `commandIsIndirect`. */
   indirect: boolean;
   /** This command is nested in one that `runsShell`, so a heredoc in here may be shell code. */
@@ -927,8 +929,8 @@ interface PlacedSegment {
   moves: boolean;
 }
 
-/** Text that `eval` or a `${ …; }` runs in this shell and that changes its directory, or may: it holds a value known only at run time. */
-const MAY_CHANGE_DIRECTORY = /\b(?:cd|pushd|popd)\b|[$`]/u;
+/** Text that `eval` or a `${ …; }` runs in this shell and that changes its directory or git's, or may: it holds a value known only at run time. */
+const MAY_CHANGE_DIRECTORY = /\b(?:cd|pushd|popd|GIT_DIR|GIT_WORK_TREE)\b|[$`]/u;
 
 /** First words of a `cd` that every shell runs itself. zsh runs `command cd` as a program, which moves nothing. */
 const SHELL_CD: ReadonlySet<string> = new Set(["cd", "pushd", "popd", "builtin"]);
@@ -988,7 +990,7 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
   const { homeDir } = run.options;
   // A heredoc body fed to a data sink (`cat <<EOF > notes.md`) is text, not commands.
   const source = context.heredocsAreCode ? command : stripDataHeredocBodies(command);
-  const { code, outer, fragments } = splitShellFragments(source);
+  const { code, outer, fragments } = splitShellFragments(source, context.isShellCode);
   const mayMoveShell = fragments.some(({ text, inShell }) => inShell && MAY_CHANGE_DIRECTORY.test(text));
   const start = mayMoveShell ? { ...callerState, grantCwd: undefined } : callerState;
   const indirect = context.indirect || commandIsIndirect(commandTokens(source));
@@ -1004,10 +1006,10 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
     classifySegment(run, segment, ranCommand);
     ranCommand = true;
     const nested = shellStringArgument(segment.command);
-    if (nested) classifyShellCommand(run, nested, segment.state, { ...nestedContext, ranCommand });
+    if (nested) classifyShellCommand(run, nested, segment.state, { ...nestedContext, isShellCode: false, ranCommand });
   }
-  for (const { text, before } of fragments) {
-    classifyShellCommand(run, text, placeSegments(commandTokens(before), start, homeDir).end, { ...nestedContext, ranCommand: context.ranCommand || /[^\s;&|{]/u.test(before) });
+  for (const { text, before, isBody } of fragments) {
+    classifyShellCommand(run, text, placeSegments(commandTokens(before), start, homeDir).end, { ...nestedContext, isShellCode: context.isShellCode && !isBody, ranCommand: context.ranCommand || /[^\s;&|{]/u.test(before) });
   }
 }
 

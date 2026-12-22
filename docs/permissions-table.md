@@ -290,10 +290,11 @@ in a pipe or in a list that ends in `&`, and after `command cd`. A `cd` inside
 it. A script that changes directory and a variable exported before the tool call
 are not seen. Those stay under the prose rule and the principal's review.
 
-A command that bash and zsh read differently, because of a single quote inside a
-quoted `"${ }"`, is refused when the two readings end in different places. A
-heredoc inside another command counts as plain text only when nothing in the
-tool call runs a shell.
+A command with a quote or bracket that never closes is refused: the shell could
+not run it, or the guard misread it. A command that bash and zsh read
+differently, because of a single quote inside a quoted `"${ }"`, is refused when
+the two readings end in different places. A heredoc inside another command
+counts as plain text only when nothing in the tool call runs a shell.
 
 ## Pushes to the default branch
 

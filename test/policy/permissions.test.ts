@@ -990,7 +990,7 @@ test("#1473: reading a command stays fast however many variables a quoted word h
   // Bun gives up on a runaway match after about half a second, so one call would not show it on a fast host.
   for (let call = 0; call < 10; call += 1) {
     editsTable(`echo "${variables}$(date)"`);
-    editsTable(`echo "${variables}`);
+    expect(() => editsTable(`echo "${variables}`)).toThrow("never closes");
   }
   expect(performance.now() - start).toBeLessThan(1_500);
 });

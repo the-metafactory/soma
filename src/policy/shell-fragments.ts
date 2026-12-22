@@ -17,27 +17,40 @@ interface ShellSpan {
   standIn: string;
   /** The commands run in the shell itself, not a subshell, so a `cd` in them moves it: `${ …; }`. */
   inShell?: boolean;
+  /** The commands are a heredoc body, which need not be shell code. */
+  isBody?: boolean;
 }
 
 /** Stands for a nested command in the command around it: one word whose value is unknown. */
 const FRAGMENT_PLACEHOLDER = "$(…)";
+
+export interface ShellFragment {
+  text: string;
+  before: string;
+  inShell: boolean;
+  isBody: boolean;
+}
 
 /**
  * `code` is the command without its comments and heredoc bodies. In `outer` one
  * word also stands for each fragment, so what a subshell does, such as a `cd`,
  * is not read as part of the command around it. `before` is the part of `outer`
  * ahead of the fragment.
+ *
+ * With `mustClose`, a quote or bracket that never closes throws: the shell
+ * cannot run such a command, or it was read wrongly here.
  */
-export function splitShellFragments(source: string): { code: string; outer: string; fragments: { text: string; before: string; inShell: boolean }[] } {
+export function splitShellFragments(source: string, mustClose = false): { code: string; outer: string; fragments: ShellFragment[] } {
   let code = "";
   let outer = "";
   let end = 0;
-  const fragments: { text: string; before: string; inShell: boolean }[] = [];
+  const fragments: ShellFragment[] = [];
   const spans: ShellSpan[] = [];
-  new ShellReader(source).commands(0, source.length, undefined, spans);
-  for (const { start, end: next, commands, standIn, inShell = false } of spans) {
+  const read = new ShellReader(source).commands(0, source.length, undefined, spans);
+  if (mustClose && read > source.length) throw new Error("A quote or bracket in the command never closes, so the command cannot be judged.");
+  for (const { start, end: next, commands, standIn, inShell = false, isBody = false } of spans) {
     const between = source.slice(end, start);
-    if (commands !== undefined) fragments.push({ text: commands, before: outer + between, inShell });
+    if (commands !== undefined) fragments.push({ text: commands, before: outer + between, inShell, isBody });
     code += between + (standIn === FRAGMENT_PLACEHOLDER ? source.slice(start, next) : standIn);
     outer += between + standIn;
     end = next;
@@ -119,12 +132,14 @@ const FUNCTION_PARENTHESES = /\([ \t]*\)/y;
 /**
  * Where the reader stands, as far as `case` needs it: the `)` after a pattern
  * closes nothing, and `case` and `esac` are reserved only where a command or a
- * pattern may start.
+ * pattern may start. Another reserved word may follow the end of a block
+ * (`fi }`).
  */
 class CasePosition {
   openCases = 0;
   pattern = false;
   commandStart = true;
+  private inTest = false;
   private previous: string | undefined;
   private awaits: "subject" | "in" | "function name" | undefined;
 
@@ -138,13 +153,18 @@ class CasePosition {
     else if (awaits === "in") {
       this.pattern = word === "in";
       if (this.pattern) this.openCases += 1;
+    } else if (this.inTest) {
+      this.inTest = word !== "]]";
+      this.commandStart = !this.inTest;
     } else if (word === "esac" && this.openCases > 0 && (commandStart || this.pattern)) {
       this.openCases -= 1;
       this.pattern = false;
+      this.commandStart = true;
     } else if (commandStart && !this.pattern) {
       if (word === "case") this.awaits = "subject";
       else if (word === "function") this.awaits = "function name";
-      else this.commandStart = isCommandLeader(word, previous);
+      else if (word === "[[") this.inTest = true;
+      else this.commandStart = isCommandLeader(word, previous) || BLOCK_CLOSERS.includes(word);
     }
   }
 
@@ -182,7 +202,8 @@ interface ExpansionContext {
 
 /**
  * Finds the nested commands of a text. Each reading method takes where to start
- * and where the text ends, and returns the next index.
+ * and where the text ends, and returns the next index,
+ * which is past the end when a closer is missing.
  */
 class ShellReader {
   /** By the index of a `${` in quotes: whether single quotes quote in it, and where it ends. */
@@ -190,7 +211,7 @@ class ShellReader {
 
   constructor(private readonly source: string) {}
 
-  /** Read shell code up to `end`, or past the `)` or `}` that closes it. */
+  /** Read shell code up to `end`, or past the `)` or `}` that closes it. Returns `end + 1` when that or anything in it never closes. */
   commands(start: number, end: number, closer: ")" | "}" | undefined, found: Found): number {
     const { source } = this;
     const heredocs: Heredoc[] = [];
@@ -228,7 +249,8 @@ class ShellReader {
       } else if (char === "(") {
         const isFunction = this.match(FUNCTION_PARENTHESES, index) !== undefined;
         index = startsWord ? this.parenthesis(index, index, end, found) : this.commands(index + 1, end, ")", found);
-        if (isFunction) position.startCommand();
+        // A reserved word may follow a subshell: `{ (ls) }`.
+        if (isFunction || startsWord) position.startCommand();
       } else if (char === ")" && closer === ")") return index + 1;
       else if (char === "#" && startsWord) {
         const next = this.lineEnd(index, end);
@@ -246,7 +268,7 @@ class ShellReader {
       }
     }
     if (closer !== undefined && position.openCases > 0) throw new Error("A `case` inside a nested command does not end, so the command cannot be judged.");
-    return end;
+    return closer === undefined && index <= end ? end : end + 1;
   }
 
   /** Read text in which the shell only expands. Returns `end + 1` when its closer is missing. */
@@ -268,7 +290,7 @@ class ShellReader {
   /** The index after an escaped character, a `${ }`, a `$( )` or backticks, or undefined when none starts here. */
   private expansion(index: number, end: number, inQuotes: boolean, found: Found): number | undefined {
     const { source } = this;
-    if (source[index] === "\\") return index + 2;
+    if (source[index] === "\\") return Math.min(index + 2, end);
     if (source[index] === "`") return this.backticks(index, end, found);
     if (source[index] !== "$") return undefined;
     const inShell = this.match(SHELL_SUBSTITUTION, index);
@@ -310,17 +332,17 @@ class ShellReader {
 
   private parenthesis(start: number, open: number, end: number, found: Found): number {
     const next = this.commands(open + 1, end, ")", undefined);
-    const commands = this.source.slice(open + 1, this.source[next - 1] === ")" ? next - 1 : next);
+    const commands = this.source.slice(open + 1, Math.min(next - 1, end));
     // The `()` of a function definition holds no command.
-    if (commands.trim() !== "") found?.push({ start, end: next, commands, standIn: FRAGMENT_PLACEHOLDER });
+    if (commands.trim() !== "") found?.push({ start, end: Math.min(next, end), commands, standIn: FRAGMENT_PLACEHOLDER });
     return next;
   }
 
   /** Read a `${ …; }` or `${| …; }`, whose commands bash 5.3 runs in the shell itself. */
   private shellSubstitution(start: number, body: number, end: number, found: Found): number {
     const next = this.commands(body, end, "}", undefined);
-    const commands = this.source.slice(body, this.source[next - 1] === "}" ? next - 1 : next);
-    found?.push({ start, end: next, commands, standIn: FRAGMENT_PLACEHOLDER, inShell: true });
+    const commands = this.source.slice(body, Math.min(next - 1, end));
+    found?.push({ start, end: Math.min(next, end), commands, standIn: FRAGMENT_PLACEHOLDER, inShell: true });
     return next;
   }
 
@@ -330,18 +352,18 @@ class ShellReader {
     while (close < end && source[close] !== "`") close += source[close] === "\\" ? 2 : 1;
     const commands = source.slice(open + 1, Math.min(close, end)).replace(/\\([$\\`])/gu, "$1");
     found?.push({ start: open, end: Math.min(close + 1, end), commands, standIn: FRAGMENT_PLACEHOLDER });
-    return close + 1;
+    return Math.min(close, end) + 1;
   }
 
   private singleQuoted(open: number, end: number): number {
     const { source } = this;
     if (source[open - 1] !== "$") {
       const close = source.indexOf("'", open + 1);
-      return close === -1 ? end : close + 1;
+      return close === -1 || close >= end ? end + 1 : close + 1;
     }
     let index = open + 1;
     while (index < end && source[index] !== "'") index += source[index] === "\\" ? 2 : 1;
-    return index + 1;
+    return Math.min(index, end) + 1;
   }
 
   private heredocOpener(index: number, heredocs: Heredoc[]): number {
@@ -368,7 +390,7 @@ class ShellReader {
       if (found === undefined || bodyStart === bodyEnd) continue;
       const nested: ShellSpan[] = [];
       if (!heredoc.literal) this.expansions(bodyStart, bodyEnd, IN_HEREDOC, nested);
-      found.push({ start: bodyStart, end: bodyEnd, commands: replaceSpans(this.source, bodyStart, bodyEnd, nested), standIn: "" }, ...withoutPlace(nested, bodyEnd));
+      found.push({ start: bodyStart, end: bodyEnd, commands: replaceSpans(this.source, bodyStart, bodyEnd, nested), standIn: "", isBody: true }, ...withoutPlace(nested, bodyEnd));
     }
     return index;
   }
