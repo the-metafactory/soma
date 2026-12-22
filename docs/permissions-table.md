@@ -171,8 +171,11 @@ Called with `--substrate codex`, `grok` or `pi-dev`, `soma policy guard` and
 `soma policy inspect --permissions-cwd` know that substrate's own edit tools, so
 the gate also covers a Codex `apply_patch` (every file it names, move
 destinations included) and a Grok `StrReplace`. `src/policy/tool-dialects.ts` maps each substrate to its tool names and
-input keys, and `test/policy/tool-dialect-hook-parity.test.ts` checks that the
-guard is never looser than the substrate's own chain.
+input keys, and `test/policy/tool-dialect-hook-parity.test.ts` runs a sample of
+calls through each substrate's own chain and the guard, and fails when the guard
+allows one the chain denies. One gap is known and not in the sample: Pi.dev's
+chain also blocks writes to protected paths and calls whose destination it
+cannot parse, and the guard does not.
 
 `test/policy/permissions-hook-parity.test.ts` drives an outbound send the table
 omits, an in-session `soma policy grant` and an ordinary command through all
