@@ -679,6 +679,13 @@ const NESTED_FORMS: readonly ((command: string) => string)[] = [
   (command) => `{ ${command}; }`,
   (command) => `if true; then ${command}; fi`,
   (command) => `for i in 1; do ${command}; done`,
+  (command) => `case x in x) ${command};; esac`,
+  (command) => `case x in y) true;; x) ${command};; esac`,
+  (command) => `f() { ${command}; }; f`,
+  (command) => `f () { true; ${command}; }; f`,
+  (command) => `function f { ${command}; }; f`,
+  (command) => `cat <<END-OF\nit's\nEND-OF\n(${command})`,
+  (command) => `cat <<'END OF'\n( it's\nEND OF\n(${command})`,
   (command) => `bash -c '${command}'`,
   (command) => `eval '${command}'`,
   (command) => `true&${command}`,
@@ -739,6 +746,19 @@ test("a nested push is checked against the directory it runs in", async () => {
     ["/work/other", `cd /work/repo & echo "$(${push})"`, "ask"],
     ["/work/other", `if false; then cd /work/repo; fi; ${push}`, "ask"],
     ["/work/repo", `sleep 1 & ${push}`, "allow"],
+    // A cd inside a subshell, a block or a function body.
+    ["/work/other", `(true && cd /work/repo && ls); ${push}`, "ask"],
+    ["/work/other", `( true; cd /work/repo; ); ${push}`, "ask"],
+    ["/work/other", `(true\ncd /work/repo\n)\n${push}`, "ask"],
+    ["/work/other", `(true; cd /work/repo; ls); echo "$(${push})"`, "ask"],
+    ["/work/other", `x=$(true; cd /work/repo; ls); ${push}`, "ask"],
+    ["/work/other", `x=\`true; cd /work/repo; ls\`; ${push}`, "ask"],
+    ["/work/other", `(true; cd /work/repo; ${push})`, "allow"],
+    ["/work/other", `if false; then true; cd /work/repo; fi; ${push}`, "ask"],
+    ["/work/other", `for i in $x; do true; cd /work/repo; done; ${push}`, "ask"],
+    ["/work/other", `case a in b) true; cd /work/repo;; esac; ${push}`, "ask"],
+    ["/work/other", `f() { true; cd /work/repo; }; ${push}`, "ask"],
+    ["/work/repo", `if true; then ls; fi; ${push}`, "allow"],
   ] as const) {
     expect([cwd, command, (await evaluatePermissionGate({ ...ctx, ...bash(command), cwd })).decision]).toEqual([cwd, command, decision]);
   }
@@ -749,6 +769,8 @@ test("reading nested commands stays fast on a long command", () => {
   editsTable("echo " + '"$(echo '.repeat(200) + "x" + ')"'.repeat(200));
   editsTable('echo "$(date)" & '.repeat(500));
   editsTable('echo "' + "$(".repeat(300));
+  editsTable("eval $(".repeat(40) + "x" + ")".repeat(40));
+  editsTable('eval "$('.repeat(40) + "x" + ')"'.repeat(40));
   expect(performance.now() - start).toBeLessThan(3_000);
 });
 
