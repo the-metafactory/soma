@@ -7,7 +7,8 @@
  * same way. A fragment that never closes runs to the end of the text.
  */
 interface ShellFragment {
-  text: string;
+  /** The commands inside, or undefined for a comment. */
+  text: string | undefined;
   /** The span in the source, the delimiters included. */
   start: number;
   end: number;
@@ -17,20 +18,21 @@ interface ShellFragment {
 const FRAGMENT_PLACEHOLDER = "$(…)";
 
 /**
- * The command with each fragment replaced by one word, and the fragments, each
+ * The command without its comments and with each fragment replaced by one word, and the fragments, each
  * with the replaced text that comes before it. What a subshell does, such as a
  * `cd`, is then not read as part of the command around it.
  */
 export function splitShellFragments(source: string): { outer: string; fragments: { text: string; before: string }[] } {
   let outer = "";
   let end = 0;
-  const fragments = nestedShellFragments(source).map((fragment) => {
-    outer += source.slice(end, fragment.start);
-    const before = outer;
+  const fragments: { text: string; before: string }[] = [];
+  for (const { text, start, end: next } of nestedShellFragments(source)) {
+    outer += source.slice(end, start);
+    end = next;
+    if (text === undefined) continue;
+    fragments.push({ text, before: outer });
     outer += FRAGMENT_PLACEHOLDER;
-    end = fragment.end;
-    return { text: fragment.text, before };
-  });
+  }
   return { outer: outer + source.slice(end), fragments };
 }
 
@@ -60,14 +62,28 @@ export function skipCommandLeaders(tokens: string[]): CommandWords {
     if (word === undefined) break;
     if (BLOCK_OPENERS.includes(word)) blocks += 1;
     if (BLOCK_CLOSERS.includes(word)) blocks -= 1;
-    const functionHead = word === "function" || tokens.at(index + 1) === "()" ? 2 : FUNCTION_HEAD.test(word) ? 1 : 0;
+    const functionHead = functionHeadLength(tokens, index);
     if (functionHead > 0) definesFunction = true;
-    const casePattern = word === "case" && tokens[index + 2] === "in" ? 3 : CASE_PATTERN.test(word.replaceAll(FRAGMENT_PLACEHOLDER, "x")) ? 1 : 0;
-    const skipped = functionHead || casePattern || (word === "time" && tokens.at(index + 1) === "-p" ? 2 : COMMAND_LEADERS.includes(word) ? 1 : 0);
+    const skipped = functionHead || casePatternLength(tokens, index) || reservedWordLength(tokens, index);
     if (skipped === 0) break;
     index += skipped;
   }
   return { tokens: tokens.slice(index), blocks, definesFunction };
+}
+
+function functionHeadLength(tokens: string[], index: number): number {
+  if (tokens[index] === "function" || tokens.at(index + 1) === "()") return 2;
+  return FUNCTION_HEAD.test(tokens[index]) ? 1 : 0;
+}
+
+function casePatternLength(tokens: string[], index: number): number {
+  if (tokens[index] === "case" && tokens.at(index + 2) === "in") return 3;
+  return CASE_PATTERN.test(tokens[index].replaceAll(FRAGMENT_PLACEHOLDER, "x")) ? 1 : 0;
+}
+
+function reservedWordLength(tokens: string[], index: number): number {
+  if (tokens[index] === "time" && tokens.at(index + 1) === "-p") return 2;
+  return COMMAND_LEADERS.includes(tokens[index]) ? 1 : 0;
 }
 
 interface Heredoc {
@@ -78,16 +94,18 @@ interface Heredoc {
 }
 
 const HEREDOC_OPENER = /<<(?<dash>-?)[ \t]*(?:(?<quote>['"])(?<quoted>[^\n]*?)\k<quote>|(?<escape>\\?)(?<word>[^\s;&|<>()'"\\`\d][^\s;&|<>()'"\\`]*))/y;
-/** What may stand before a `(` that opens a subshell, or a `#` that opens a comment. */
-const COMMAND_BREAK = /[\s;&|()]/u;
-
 function nestedShellFragments(source: string): ShellFragment[] {
   const found: ShellFragment[] = [];
   scanCommands(source, 0, source.length, false, found);
   return found;
 }
 
-const WORD = /[^\s;&|()<>]+/y;
+/** The shell drops a backslash and the newline after it, also in the middle of a word or an operator. */
+const LINE_CONTINUATION = "\\\n";
+const WORD = /(?:\\\n|[^\s;&|()<>])+/y;
+const COMMAND_SUBSTITUTION = /\$(?:\\\n)*\(/y;
+const PROCESS_SUBSTITUTION = /[<>](?:\\\n)*\(/y;
+const ARM_END = /;(?:\\\n)*[;&]/y;
 const FUNCTION_PARENTHESES = /\([ \t]*\)/y;
 
 /**
@@ -120,6 +138,11 @@ class CasePosition {
     }
   }
 
+  /** A reserved word cannot follow a redirect. */
+  redirect(): void {
+    this.commandStart = false;
+  }
+
   /** After `;`, `&`, `|`, a newline or the `()` of a function. */
   startCommand(): void {
     this.commandStart = true;
@@ -140,17 +163,27 @@ function scanCommands(source: string, start: number, end: number, closes: boolea
   const heredocs: Heredoc[] = [];
   const position = new CasePosition();
   let index = start;
+  let inWord = false;
   while (index < end) {
+    if (source.startsWith(LINE_CONTINUATION, index)) {
+      index += 2;
+      continue;
+    }
     const char = source[index];
-    const startsWord = index === start || COMMAND_BREAK.test(source[index - 1]);
-    const word = startsWord ? matchAt(WORD, source, index) : undefined;
+    const startsWord = !inWord;
+    const word = startsWord ? matchAt(WORD, source, index)?.replaceAll(LINE_CONTINUATION, "") : undefined;
     if (word !== undefined && !word.startsWith("#")) position.word(word);
+    inWord = !/[\s;&|()<>]/u.test(char);
+    const processSubstitution = matchAt(PROCESS_SUBSTITUTION, source, index);
     if (char === "\\") index += 2;
     else if (char === "'") index = skipSingleQuotes(source, index, end);
-    else if (char === '"') index = scanExpansions(source, index + 1, end, true, found);
+    else if (char === '"') index = scanExpansions(source, index + 1, end, '"', found);
+    else if (source.startsWith("${", index)) index = scanExpansions(source, index + 2, end, "}", found);
     else if (isExpansion(source, index)) index = readExpansion(source, index, end, found);
-    else if ((char === "<" || char === ">") && source[index + 1] === "(") index = readParenthesis(source, index, index + 1, end, found);
-    else if (char === "(" && position.pattern) index += 1;
+    else if (processSubstitution !== undefined) {
+      index = readParenthesis(source, index, index + processSubstitution.length - 1, end, found);
+      inWord = true;
+    } else if (char === "(" && position.pattern) index += 1;
     else if (char === ")" && position.pattern) {
       position.endPattern();
       index += 1;
@@ -159,11 +192,17 @@ function scanCommands(source: string, start: number, end: number, closes: boolea
       index = startsWord ? readParenthesis(source, index, index, end, found) : scanCommands(source, index + 1, end, true, found);
       if (isFunction) position.startCommand();
     } else if (char === ")" && closes) return index + 1;
-    else if (char === "#" && startsWord) index = lineEnd(source, index, end);
-    else if (source.startsWith("<<<", index)) index += 3;
-    else if (source.startsWith("<<", index)) index = readHeredocOpener(source, index, heredocs);
-    else {
-      if (source.startsWith(";;", index) || source.startsWith(";&", index)) position.endArm();
+    else if (char === "#" && startsWord) {
+      const next = lineEnd(source, index, end);
+      found?.push({ text: undefined, start: index, end: next });
+      index = next;
+      inWord = false;
+    } else if (char === "<" || char === ">") {
+      position.redirect();
+      if (source.startsWith("<<<", index)) index += 3;
+      else index = source.startsWith("<<", index) ? readHeredocOpener(source, index, heredocs) : index + 1;
+    } else {
+      if (matchAt(ARM_END, source, index) !== undefined) position.endArm();
       if (";&|\n".includes(char)) position.startCommand();
       index = char === "\n" ? readHeredocBodies(source, index + 1, end, heredocs.splice(0), found) : index + 1;
     }
@@ -177,12 +216,14 @@ function matchAt(pattern: RegExp, source: string, index: number): string | undef
   return pattern.exec(source)?.[0];
 }
 
-/** Read text in which the shell only expands: a double-quoted string or an unquoted heredoc body. */
-function scanExpansions(source: string, start: number, end: number, quoteCloses: boolean, found?: ShellFragment[]): number {
+/** Read text in which the shell only expands: a double-quoted string, a `${ }` or an unquoted heredoc body. */
+function scanExpansions(source: string, start: number, end: number, closer: '"' | "}" | undefined, found?: ShellFragment[]): number {
   let index = start;
   while (index < end) {
     if (source[index] === "\\") index += 2;
-    else if (source[index] === '"' && quoteCloses) return index + 1;
+    else if (source[index] === closer) return index + 1;
+    else if (source.startsWith("${", index)) index = scanExpansions(source, index + 2, end, "}", found);
+    else if (closer === "}" && source[index] === '"') index = scanExpansions(source, index + 1, end, '"', found);
     else if (isExpansion(source, index)) index = readExpansion(source, index, end, found);
     else index += 1;
   }
@@ -190,11 +231,13 @@ function scanExpansions(source: string, start: number, end: number, quoteCloses:
 }
 
 function isExpansion(source: string, index: number): boolean {
-  return source[index] === "`" || source.startsWith("$(", index);
+  return source[index] === "`" || (source[index] === "$" && matchAt(COMMAND_SUBSTITUTION, source, index) !== undefined);
 }
 
 function readExpansion(source: string, index: number, end: number, found?: ShellFragment[]): number {
-  return source[index] === "`" ? readBackticks(source, index, end, found) : readParenthesis(source, index, index + 1, end, found);
+  if (source[index] === "`") return readBackticks(source, index, end, found);
+  const opener = matchAt(COMMAND_SUBSTITUTION, source, index) ?? "";
+  return readParenthesis(source, index, index + opener.length - 1, end, found);
 }
 
 function readParenthesis(source: string, start: number, open: number, end: number, found?: ShellFragment[]): number {
@@ -256,7 +299,7 @@ function readHeredocBodies(source: string, start: number, end: number, heredocs:
     }
     if (found === undefined) continue;
     if (heredoc.literal) scanCommands(source, bodyStart, bodyEnd, false, found);
-    else scanExpansions(source, bodyStart, bodyEnd, false, found);
+    else scanExpansions(source, bodyStart, bodyEnd, undefined, found);
   }
   return index;
 }

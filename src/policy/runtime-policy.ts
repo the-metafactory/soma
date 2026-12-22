@@ -650,22 +650,17 @@ interface TokenizeOptions {
   newlineAsSeparator?: boolean;
   /** Keep `<`, `>` and `>>` as tokens (cleanup strips them) so a redirect target can be told from an argument. */
   keepRedirects?: boolean;
-  /** End a command at an unquoted `&`, which starts the next one without a blank (`true&git push`). */
-  splitBackground?: boolean;
 }
 
-/** What `splitBackground` returns for `&`. No command text holds a NUL, so a quoted `"&"` stays an argument. */
+/** What `commandTokens` returns for `&`. No command text holds a NUL, so a quoted `"&"` stays an argument. */
 export const BACKGROUND_OPERATOR = "\0&";
 
 export function tokenizeCommand(command: string, options: TokenizeOptions = {}): string[] {
   const source = options.newlineAsSeparator ? command.replace(/\\\n/gu, " ") : command;
-  // `2>&1`, `&>file` and `\&` start no command.
-  const word = options.splitBackground ? String.raw`(?<background>(?<![<>\\])&(?![&>]))|(?:\\&|[^\s|;<>&])+|&[^\s|;<>&]*` : String.raw`[^\s|;<>]+`;
-  const pattern = new RegExp(String.raw`"([^"]*)"|'([^']*)'|&&|\|\||[|;<>]{1,2}${options.newlineAsSeparator ? String.raw`|\n` : ""}|${word}`, "gu");
+  const pattern = new RegExp(String.raw`"([^"]*)"|'([^']*)'|&&|\|\||[|;<>]{1,2}${options.newlineAsSeparator ? String.raw`|\n` : ""}|[^\s|;<>]+`, "gu");
   return [...source.matchAll(pattern)]
     .map((match) => {
-      if (match[0] === "\n" || (options.splitBackground && match[0] === ";;")) return ";";
-      if (match.groups?.background !== undefined) return BACKGROUND_OPERATOR;
+      if (match[0] === "\n") return ";";
       if (options.keepRedirects && /^(?:<|>|>>)$/u.test(match[0])) return match[0];
       return cleanShellToken(match[1] || match[2] || match[0]);
     })
@@ -720,9 +715,31 @@ export function skipCommandPrefixes(tokens: string[]): number {
   return index;
 }
 
-/** The tokens the permissions gate and the secret-read check judge a command by. */
+// A word runs on through its quoted parts (`x="a b"`). A quote that never closes is an ordinary character. `2>&1` and `&>file` start no command.
+const COMMAND_TOKEN = /&&|\|\||[|;<>]{1,2}|\n|(?<background>(?<![<>])&(?![&>]))|(?:\\[\s\S]|\$?'(?:(?<=\$')(?:[^'\\]|\\[\s\S])*|(?<!\$')[^']*)'|"(?:[^"\\]|\\[\s\S])*"|[^\s|;<>&"'\\]|["'\\])+|&[^\s|;<>&]*/gu;
+const QUOTED_PART = /\\([\s\S])|\$'((?:[^'\\]|\\[\s\S])*)'|'([^']*)'|"((?:[^"\\]|\\[\s\S])*)"/gu;
+
+/** A word as the command receives it, without its quotes and escapes. */
+function unquoteWord(word: string): string {
+  return word.replace(QUOTED_PART, (_, escaped?: string, ansi?: string, single?: string, double?: string) =>
+    escaped ?? single ?? ansi?.replace(/\\(['"\\])/gu, "$1") ?? double?.replace(/\\(["$`\\])/gu, "$1") ?? "");
+}
+
+/**
+ * The tokens the permissions gate and the secret-read check judge a command by:
+ * words without their quotes, redirects, and the operators that end a command
+ * (a newline and `;;` as `;`).
+ */
 export function commandTokens(text: string): string[] {
-  return tokenizeCommand(text, { newlineAsSeparator: true, keepRedirects: true, splitBackground: true });
+  const joined = text.replace(/\\([\s\S])/gu, (pair, char: string) => (char === "\n" ? "" : pair));
+  return [...joined.matchAll(COMMAND_TOKEN)]
+    .map((match) => {
+      if (match[0] === "\n" || match[0] === ";;") return ";";
+      if (match.groups?.background !== undefined) return BACKGROUND_OPERATOR;
+      if (/^(?:<|>|>>)$/u.test(match[0])) return match[0];
+      return cleanShellToken(unquoteWord(match[0]));
+    })
+    .filter(Boolean);
 }
 
 /** Commands that run a string argument as shell code. */
