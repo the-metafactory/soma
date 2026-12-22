@@ -2,8 +2,7 @@ import { advisor, inference } from "../../tools/inference/index";
 import { createAutoInferenceBackend } from "../../tools/index";
 import { createAnthropicApiBackend } from "../../tools/index";
 import { createClaudeCodeBackend } from "../../tools/index";
-import { FlagFault, HOME_FLAGS, flagTable, flagUsage, parseFlags } from "../flags";
-import { flagError } from "./tool-flags";
+import { FlagFault, HOME_FLAGS, flagError, flagTable, flagUsage, parseFlags } from "../flags";
 import type { InferenceBackend, InferenceLevel, InferenceMode, InferenceOptions } from "../../tools/inference/index";
 
 type InferenceCliBackendKind = "auto" | "claude-code" | "anthropic-api";

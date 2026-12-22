@@ -1,8 +1,8 @@
 import { harvestSessions } from "../../flows/lifecycle/index";
 import { addOpinion, addOpinionEvidence, captureFailure, completeSessionProgress, createSessionProgress, formatCountsShell, getSomaCounts, listOpinions, listSessionProgress, recordSessionBlocker, recordSessionDecision, recordSessionHandoff, recordSessionNextStep, recordSessionWork, resumeSessionProgress, showOpinion, synthesizeLearningPatterns } from "../../tools/learning/index";
 import type { EvidenceType, OpinionCategory } from "../../tools/learning/index";
-import { HOME_FLAGS, flagTable, flagUsage, parseFlags } from "../flags";
-import { flagError, oneOfUsage, readHomes, readKnownFlags } from "./tool-flags";
+import { HOME_FLAGS, flagError, flagTable, flagUsage, oneOfUsage, parseFlags } from "../flags";
+import { readHomes, readKnownFlags } from "./tool-flags";
 
 const PERIOD_FLAGS = flagTable({ "--week": {}, "--month": {}, "--all": {} });
 const DRY_RUN_FLAGS = flagTable({ "--dry-run": {} });

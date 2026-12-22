@@ -53,10 +53,9 @@ interface MemoryReprojectOptions {
   substrate?: SubstrateId;
   substrateHome?: string;
 }
-import { FlagFault, HOME_FLAGS, flagTable, flagUsage, parseFlags, type FlagOptions, type FlagTable } from "./flags";
+import { FlagFault, HOME_FLAGS, flagError, flagTable, flagUsage, oneOfUsage, parseFlags, type FlagOptions, type FlagTable } from "./flags";
 import { parseSubstrate } from "./substrate";
 import { SomaCliError } from "./errors";
-import { flagError, oneOfUsage } from "./tools/tool-flags";
 
 export interface ParsedMemorySearchArgs {
   command: "memory";

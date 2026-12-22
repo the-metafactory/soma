@@ -43,12 +43,12 @@ import { datePrefixSlug } from "../core/index";
 import { defaultEvidenceKind, getCriteria, getGoal } from "../vsa/index";
 import { getRunPhase } from "../algorithm/algorithm-lifecycle";
 import { renderAlgorithmRun } from "../algorithm/algorithm-render";
-import { readOption } from "./parse-utils";
+import { HOME_FLAGS, flagError, flagTable, flagUsage, oneOfUsage, parseFlags, type FlagOptions, type FlagTable } from "./flags";
 import { parseSubstrate } from "./substrate";
 import type { RunLedgerDeps, RunOutcome } from "../flows/goals/index";
 import { resolveSubstrateSessionEnv } from "../substrates/adapters/session-env";
 import { ALGORITHM_REFERENCE_VERDICTS } from "../algorithm/types";
-import type { AlgorithmEffortTier, AlgorithmPhase, EvidenceKind, SubstrateId } from "../core/types";
+import { ALGORITHM_EFFORT_TIERS, type AlgorithmEffortTier, type AlgorithmPhase, type EvidenceKind, type SubstrateId } from "../core/types";
 import type { AlgorithmBatchOperation, AlgorithmPlanStep, AlgorithmRun, AlgorithmReference, AlgorithmReferenceVerdict, AlgorithmRunInput } from "../algorithm/types";
 
 export const ALGORITHM_ACTIONS = [
@@ -78,114 +78,217 @@ export const ALGORITHM_ACTIONS = [
 
 export type AlgorithmCliAction = (typeof ALGORITHM_ACTIONS)[number];
 
+const RUN_FLAGS = flagTable({ "--id": { value: "<run-id>", required: "by-caller" } });
+const SUBSTRATE_FLAGS = flagTable({ "--substrate": { value: "<id>", parse: parseSubstrate }, ...HOME_FLAGS });
+const TEXT_FLAGS = flagTable({ "--text": { value: "<text>", required: "by-caller" } });
+const EVIDENCE_FLAGS = flagTable({ "--evidence": { value: "<text>", required: "by-caller" } });
+const EVIDENCE_KIND_FLAGS = flagTable({ "--evidence-kind": { value: "<specified|probed|tested>", parse: parseEvidenceKind } });
+const PROMPT_FLAGS = flagTable({ "--prompt": { value: "<text>", required: "by-caller" }, "--json": {} });
+const RECORD_FLAGS = flagTable({ "--session": { value: "<id>" }, ...SUBSTRATE_FLAGS });
+const CAPABILITY_FLAGS = flagTable({ "--capability": { value: "<name>", required: "by-caller", repeat: true } });
+const REASON_FLAGS = flagTable({ "--reason": { value: "<text>", required: "by-caller" } });
+const REGISTRY_FLAGS = flagTable({ "--list": { required: "by-caller" }, "--json": {} });
+const SELECTION_FLAGS = flagTable({
+  ...RUN_FLAGS,
+  ...CAPABILITY_FLAGS,
+  "--phase": { value: "<phase>", parse: (value) => parseAlgorithmPhase(value, "--phase") },
+  "--reason": { value: "<text>" },
+});
+const STEP_FLAGS = flagTable({ ...RUN_FLAGS, "--step-id": { value: "<id>", required: "by-caller" } });
+const STEP_STATUS_FLAGS = flagTable({
+  "--status": { value: "<open|done|blocked>", required: "by-caller", parse: parseStepStatus },
+  "--evidence": { value: "<text>" },
+});
+const NODE_FLAGS = flagTable({ "--node": { value: "<node-id>", required: "by-caller" } });
+const SYNC_FLAGS = flagTable({ "--sync": { required: "by-caller" } });
+const REPO_FLAGS = flagTable({ "--repo": { value: "<forge>:<host>/<path>" } });
+const SIGNAL_FLAGS = flagTable({
+  ...RUN_FLAGS,
+  "--missed-early-step": { value: "<text>" },
+  "--missed-verify-or-parallel": { value: "<text>" },
+  "--highest-value-move": { value: "<text>" },
+  "--satisfaction": { value: "<0-10>", parse: parseSatisfaction },
+});
+const BUDGET_FLAGS = flagTable({ "--within-budget": {}, "--over-budget": {} });
+const OPERATION_FLAGS = flagTable({
+  "--op": { value: "<kind:...>", required: "by-caller", repeat: true, parse: (value) => [parseBatchOperation(value)] },
+  "--ops-json": { value: "<json>", repeat: true, parse: parseBatchOperationsJson },
+});
+
+const ALGORITHM_FLAGS = {
+  new: flagTable({
+    "--prompt": { value: "<text>", required: "by-caller" },
+    "--intent": { value: "<text>", required: "by-caller" },
+    "--current-state": { value: "<text>", required: "by-caller" },
+    "--goal": { value: "<text>", required: "by-caller" },
+    "--criterion": { value: "<id:text>", required: "by-caller", repeat: true, parse: parseCriterion },
+    "--anti-criterion": { value: "<id:text>", repeat: true, parse: parseCriterion },
+    "--effort": { value: `<${ALGORITHM_EFFORT_TIERS.join("|")}>`, parse: parseEffort },
+    "--id": { value: "<run-id>" },
+    ...SUBSTRATE_FLAGS,
+  }),
+  // parseAlgorithmClassifyArgs reads the same flags by hand: the hook's worker loads that module on every prompt, without ./flags.
+  classify: flagTable({ ...PROMPT_FLAGS, "--record": {}, ...RECORD_FLAGS }),
+  list: HOME_FLAGS,
+  show: flagTable({ ...RUN_FLAGS, "--render": {}, ...HOME_FLAGS }),
+  capabilities: flagTable({ ...REGISTRY_FLAGS, ...SELECTION_FLAGS, ...SUBSTRATE_FLAGS }),
+  invoke: flagTable({ ...RUN_FLAGS, ...CAPABILITY_FLAGS, ...EVIDENCE_FLAGS, ...SUBSTRATE_FLAGS }),
+  "remove-capability": flagTable({ ...RUN_FLAGS, ...CAPABILITY_FLAGS, ...REASON_FLAGS, ...SUBSTRATE_FLAGS }),
+  plan: flagTable({
+    ...RUN_FLAGS,
+    "--step": { value: "<id:criteria:text>", required: "by-caller", repeat: true, parse: parsePlanStep },
+    ...SUBSTRATE_FLAGS,
+  }),
+  observe: flagTable({
+    ...RUN_FLAGS,
+    "--claim": { value: "<text>", required: "by-caller" },
+    ...EVIDENCE_FLAGS,
+    ...EVIDENCE_KIND_FLAGS,
+    ...SUBSTRATE_FLAGS,
+  }),
+  decision: flagTable({ ...RUN_FLAGS, ...TEXT_FLAGS, ...SUBSTRATE_FLAGS }),
+  change: flagTable({ ...RUN_FLAGS, ...TEXT_FLAGS, ...SUBSTRATE_FLAGS }),
+  ref: flagTable({
+    ...RUN_FLAGS,
+    "--code": { value: "<F1>", required: "by-caller" },
+    ...TEXT_FLAGS,
+    "--label": { value: "<what it labels>" },
+    ...SUBSTRATE_FLAGS,
+  }),
+  resolve: flagTable({
+    ...RUN_FLAGS,
+    "--code": { value: "<F1>", required: "by-caller" },
+    "--verdict": { value: `<${ALGORITHM_REFERENCE_VERDICTS.join("|")}>`, required: "by-caller", parse: parseReferenceVerdict },
+    "--note": { value: "<text>" },
+    ...SUBSTRATE_FLAGS,
+  }),
+  step: flagTable({ ...STEP_FLAGS, ...STEP_STATUS_FLAGS, ...NODE_FLAGS, ...SYNC_FLAGS, ...REPO_FLAGS, ...SUBSTRATE_FLAGS }),
+  verify: flagTable({
+    ...RUN_FLAGS,
+    "--criterion-id": { value: "<id>", required: "by-caller" },
+    "--status": { value: "<passed|failed|dropped|deferred-probe>", required: "by-caller", parse: parseCriterionStatus },
+    ...EVIDENCE_FLAGS,
+    ...EVIDENCE_KIND_FLAGS,
+    ...SUBSTRATE_FLAGS,
+  }),
+  learn: flagTable({ ...RUN_FLAGS, ...TEXT_FLAGS, ...SUBSTRATE_FLAGS }),
+  reflect: flagTable({ ...SIGNAL_FLAGS, ...BUDGET_FLAGS, ...SUBSTRATE_FLAGS }),
+  reflections: flagTable({ "--id": { value: "<run-id>" }, "--digest": {}, "--pai-source": { value: "<jsonl-path>" }, ...HOME_FLAGS }),
+  batch: flagTable({
+    ...RUN_FLAGS,
+    "--op": { ...OPERATION_FLAGS["--op"], emptyWhenMissing: true, parse: batchParser("--op", OPERATION_FLAGS["--op"].parse) },
+    "--ops-json": { ...OPERATION_FLAGS["--ops-json"], emptyWhenMissing: true, parse: batchParser("--ops-json", OPERATION_FLAGS["--ops-json"].parse) },
+    ...SUBSTRATE_FLAGS,
+  }),
+  advance: flagTable({ ...RUN_FLAGS, ...SUBSTRATE_FLAGS }),
+  resume: flagTable({
+    ...RUN_FLAGS,
+    "--until-phase": { value: "<phase>", required: "by-caller", parse: (value) => parseAlgorithmPhase(value, "--until-phase") },
+    ...SUBSTRATE_FLAGS,
+  }),
+  "sync-from-isa": flagTable({
+    "--isa": { value: "<path>", required: "by-caller" },
+    "--substrate": { value: "<id>", required: "by-caller", parse: parseSubstrate },
+    "--promote-on-complete": {},
+    "--principal-authority": {},
+    "--lesson": { value: "<text>" },
+    "--applies-when": { value: "<text>" },
+    "--evidence": { value: "<pointer>", repeat: true },
+    ...HOME_FLAGS,
+  }),
+} satisfies Record<AlgorithmCliAction, FlagTable>;
+
+/** Refused on every verb whose table lacks them. */
+const VERB_ONLY_FLAGS: ReadonlySet<string> = new Set([
+  "--node", "--sync", "--repo", "--status", "--code", "--label", "--verdict", "--note", "--lesson", "--applies-when",
+]);
+
+/** Any other flag is read, and checked, on every verb; a verb whose table lacks it ignores the value. */
+const SHARED_FLAGS: FlagTable = {
+  ...Object.fromEntries(
+    Object.values<FlagTable>(ALGORITHM_FLAGS).flatMap((table) => Object.entries(table)).filter(([flag]) => !VERB_ONLY_FLAGS.has(flag)),
+  ),
+  ...OPERATION_FLAGS,
+};
+
+function verbUsage(action: AlgorithmCliAction, flags = flagUsage(ALGORITHM_FLAGS[action])): string {
+  return `Usage: soma algorithm ${action} ${flags}`;
+}
+
+/** These verbs read the first --capability only. */
+function oneCapabilityUsage(action: "invoke" | "remove-capability"): string {
+  return verbUsage(action, flagUsage({ ...ALGORITHM_FLAGS[action], "--capability": { value: "<name>", required: "by-caller" } }));
+}
+
 export const ALGORITHM_COMMAND_HELP: { usage: string; subcommands: Record<AlgorithmCliAction, string> } = {
   usage: `Usage: soma algorithm <${ALGORITHM_ACTIONS.join("|")}> ...`,
   subcommands: {
-    new: "Usage: soma algorithm new --prompt <text> --intent <text> --current-state <text> --goal <text> --criterion <id:text> [--effort <E1|E2|E3|E4|E5>] [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>]",
-    classify: "Usage: soma algorithm classify --prompt <text> [--json] [--record [--session <id>] [--substrate <id>] [--soma-home <dir>]]",
-    batch: "Usage: soma algorithm batch --id <run-id> --op <kind:...> [--op <kind:...>] [--substrate <id>]\nVerify: --op \"verify:<criterion-id>:<passed|failed|dropped|deferred-probe>[+specified|+probed|+tested]:<evidence>\". A passed result requires +probed or +tested.",
-    list: "Usage: soma algorithm list [--home-dir <dir>] [--soma-home <dir>]",
-    show: "Usage: soma algorithm show --id <run-id> [--render] [--home-dir <dir>] [--soma-home <dir>]. --render prints the phase banner (the closing summary once the run is complete) from run state.",
-    capabilities: "Usage: soma algorithm capabilities (--list [--substrate <id>] [--json] | --id <run-id> --capability <name> [--phase <phase>] [--reason <text>]) [--home-dir <dir>] [--soma-home <dir>]. --list shows the resolved registry (the closed vocabulary for THIS machine) plus any rows that resolved to nothing, and fails when a table row is malformed. Selecting a name outside the registry fails.",
-    invoke: "Usage: soma algorithm invoke --id <run-id> --capability <name> --evidence <text> [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>]",
-    "remove-capability": "Usage: soma algorithm remove-capability --id <run-id> --capability <name> --reason <text> [--home-dir <dir>] [--soma-home <dir>]",
-    plan: "Usage: soma algorithm plan --id <run-id> --step <id:criteria:text> [--home-dir <dir>] [--soma-home <dir>]",
-    observe:
-      "Usage: soma algorithm observe --id <run-id> --claim <text> --evidence <text> [--evidence-kind <probed|tested|specified>] [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>] (kind defaults to specified; assert probed/tested to clear the OBSERVE floor)",
-    decision: "Usage: soma algorithm decision --id <run-id> --text <text> [--home-dir <dir>] [--soma-home <dir>]",
-    change: "Usage: soma algorithm change --id <run-id> --text <text> [--home-dir <dir>] [--soma-home <dir>]",
+    new: verbUsage("new"),
+    classify: verbUsage("classify", `${flagUsage(PROMPT_FLAGS)} [--record ${flagUsage(RECORD_FLAGS)}]`),
+    batch: `${verbUsage("batch")}\nVerify: --op "verify:<criterion-id>:<passed|failed|dropped|deferred-probe>[+specified|+probed|+tested]:<evidence>". A passed result requires +probed or +tested.`,
+    list: verbUsage("list"),
+    show: `${verbUsage("show")}. --render prints the phase banner (the closing summary once the run is complete) from run state.`,
+    capabilities:
+      `${verbUsage("capabilities", `(${flagUsage(REGISTRY_FLAGS)} | ${flagUsage(SELECTION_FLAGS)}) ${flagUsage(SUBSTRATE_FLAGS)}`)}. ` +
+      "--list shows the resolved registry (the closed vocabulary for THIS machine) plus any rows that resolved to nothing, and fails when a table row is malformed. Selecting a name outside the registry fails.",
+    invoke: oneCapabilityUsage("invoke"),
+    "remove-capability": oneCapabilityUsage("remove-capability"),
+    plan: verbUsage("plan"),
+    observe: `${verbUsage("observe")} (kind defaults to specified; assert probed/tested to clear the OBSERVE floor)`,
+    decision: verbUsage("decision"),
+    change: verbUsage("change"),
     ref:
-      "Usage: soma algorithm ref --id <run-id> --code <F1> --text <text> [--label <what it labels>] [--home-dir <dir>] [--soma-home <dir>]. " +
+      `${verbUsage("ref")}. ` +
       "Records a conversational reference point so a later `keep D1` resolves to a durable row. `C` and `P` are reserved (VSA criteria, plan steps); `D` codes also append to the run's decisions.",
-    resolve:
-      "Usage: soma algorithm resolve --id <run-id> --code <F1> --verdict <kept|rejected|answered|done|dropped> [--note <text>] [--home-dir <dir>] [--soma-home <dir>]",
+    resolve: verbUsage("resolve"),
     step:
-      "Usage: soma algorithm step --id <run-id> --step-id <id> (--status <open|done|blocked> [--evidence <text>] | (--node <node-id> | --sync) [--repo <forge>:<host>/<path>]). " +
+      `${verbUsage("step", `${flagUsage(STEP_FLAGS)} (${flagUsage(STEP_STATUS_FLAGS)} | (${flagUsage(NODE_FLAGS)} | ${flagUsage(SYNC_FLAGS)}) ${flagUsage(REPO_FLAGS)}) ${flagUsage(SUBSTRATE_FLAGS)}`)}. ` +
       "--node bridges the step to a work-graph node and derives its status from it; --sync re-derives an already-bridged step. " +
       "The bridged arm takes NEITHER --status nor --evidence — both are derived from the node, which is the step's one authoritative home (docs/work-graph.md §2.7).",
-    verify: "Usage: soma algorithm verify --id <run-id> --criterion-id <id> --status <passed|failed|dropped|deferred-probe> --evidence <text> [--evidence-kind <specified|probed|tested>] [--substrate <id>]",
-    learn: "Usage: soma algorithm learn --id <run-id> --text <text> [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>]",
+    verify: verbUsage("verify"),
+    learn: verbUsage("learn"),
     reflect:
-      "Usage: soma algorithm reflect --id <run-id> [--missed-early-step <text>] [--missed-verify-or-parallel <text>] [--highest-value-move <text>] [--satisfaction <0-10>] [--within-budget|--over-budget] [--substrate <id>] (at least one smarterRun signal required; gate-flags are computed from the run)",
+      `${verbUsage("reflect", `${flagUsage(SIGNAL_FLAGS)} ${oneOfUsage(BUDGET_FLAGS)} ${flagUsage(SUBSTRATE_FLAGS)}`)} ` +
+      "(at least one smarterRun signal required; gate-flags are computed from the run)",
     reflections:
-      "Usage: soma algorithm reflections [--id <run-id>] [--digest] [--pai-source <jsonl-path>] [--home-dir <dir>] [--soma-home <dir>] (--id lists one run's reflections; --digest ranks the cross-run improvement backlog, optionally folding in a PAI reflections jsonl)",
-    advance: "Usage: soma algorithm advance --id <run-id> [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>]",
-    resume: "Usage: soma algorithm resume --id <run-id> --until-phase <phase> [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>]",
+      `${verbUsage("reflections")} ` +
+      "(--id lists one run's reflections; --digest ranks the cross-run improvement backlog, optionally folding in a PAI reflections jsonl)",
+    advance: verbUsage("advance"),
+    resume: verbUsage("resume"),
     "sync-from-isa":
-      "Usage: soma algorithm sync-from-isa --isa <path> --substrate <id> [--soma-home <dir>] [--home-dir <dir>] [--promote-on-complete] [--principal-authority] [--lesson <text>] [--applies-when <text>] [--evidence <pointer> ...]. " +
+      `${verbUsage("sync-from-isa")}. ` +
       "--promote-on-complete requires --principal-authority (a deliberate, logged escalation) to mint the promotion's principal-trust durable note — omitting it refuses (fail-closed). Promotion requires an explicit lesson (at most 600 characters), recall trigger and evidence; at most 3 lessons per run across all stores.",
   },
 };
 
-export interface ParsedAlgorithmArgs {
-  command: "algorithm";
-  action: AlgorithmCliAction;
-  options: AlgorithmCliOptions;
+type VerbOptions<Action extends AlgorithmCliAction> = FlagOptions<(typeof ALGORITHM_FLAGS)[Action]>;
+
+/** The verbs whose options are more than what their table yields. */
+interface ComposedOptions {
+  new: FlagOptions<typeof HOME_FLAGS> & { run: AlgorithmRunInput };
+  reflect: Omit<VerbOptions<"reflect">, "withinBudget" | "overBudget"> & { withinBudget?: boolean };
+  batch: Omit<VerbOptions<"batch">, "op" | "opsJson"> & { operations: AlgorithmBatchOperation[] };
 }
 
-interface AlgorithmCliOptions {
-  homeDir?: string;
-  somaHome?: string;
-  run?: AlgorithmRunInput;
+export type ParsedAlgorithmArgs = {
+  [Action in AlgorithmCliAction]: {
+    command: "algorithm";
+    action: Action;
+    options: Action extends keyof ComposedOptions ? ComposedOptions[Action] : VerbOptions<Action>;
+  };
+}[AlgorithmCliAction];
+
+/** What every verb that reads or updates one run takes. */
+interface RunOptions extends FlagOptions<typeof HOME_FLAGS> {
   id?: string;
-  prompt?: string;
-  capabilities?: string[];
-  capabilityPhase?: AlgorithmPhase;
-  capabilityReason?: string;
-  planSteps?: AlgorithmPlanStep[];
-  text?: string;
-  claim?: string;
-  stepId?: string;
-  stepStatus?: AlgorithmPlanStep["status"];
-  /** Work-graph node to bridge the step to (§2.7). */
-  stepNodeId?: string;
-  /** Re-derive an already-bridged step's status from its node. */
-  stepSync?: boolean;
-  /**
-   * Which repository backs the graph, when the bridge cannot infer it. Qualified
-   * (`github:github.com/owner/name`) works anywhere; a bare `owner/name` takes the
-   * origin remote's host, so outside a checkout it refuses (#536).
-   */
-  repo?: string;
-  criterionId?: string;
-  criterionStatus?: "passed" | "failed" | "dropped" | "deferred-probe";
-  referenceCode?: string;
-  referenceLabel?: string;
-  referenceVerdict?: AlgorithmReferenceVerdict;
-  note?: string;
-  evidence?: string;
-  evidenceKind?: EvidenceKind;
   substrate?: SubstrateId;
-  untilPhase?: AlgorithmPhase;
-  batchOperations?: AlgorithmBatchOperation[];
-  json?: boolean;
-  /** classify: append a `soma judge` ledger line for this classification. */
-  record?: boolean;
-  /** classify --record: the substrate session the prompt belongs to. */
-  session?: string;
-  listCapabilities?: boolean;
-  /** show: print the phase banner and state from the run instead of the field dump. */
-  render?: boolean;
-  vsaPath?: string;
-  promoteOnComplete?: boolean;
-  lesson?: string;
-  appliesWhen?: string;
-  promotionEvidence?: string[];
-  principalAuthority?: boolean;
-  missedEarlyStep?: string;
-  missedVerifyOrParallel?: string;
-  highestValueMove?: string;
-  satisfaction?: number;
-  withinBudget?: boolean;
-  digest?: boolean;
-  paiSource?: string;
 }
 
 function isAlgorithmAction(value: string | undefined): value is AlgorithmCliAction {
   return value !== undefined && (ALGORITHM_ACTIONS as readonly string[]).includes(value);
 }
 
-function parseCriterion(value: string): { id: string; text: string; verification?: string } {
+function parseCriterion(value: string): { id: string; text: string } {
   const separator = value.indexOf(":");
 
   if (separator === -1) {
@@ -200,20 +303,6 @@ function parseCriterion(value: string): { id: string; text: string; verification
 
 function isAntiCriterion(criterion: { id: string }): boolean {
   return criterion.id.toLowerCase() === "anti" || criterion.id.toLowerCase().startsWith("anti-");
-}
-
-function validateAlgorithmRunInput(run: Partial<AlgorithmRunInput> & { criteria: AlgorithmRunInput["criteria"] }): void {
-  const missing: string[] = [];
-
-  if (!run.prompt) missing.push("--prompt");
-  if (!run.intent) missing.push("--intent");
-  if (!run.currentState) missing.push("--current-state");
-  if (!run.goal) missing.push("--goal");
-  if (run.criteria.length === 0) missing.push("--criterion");
-
-  if (missing.length > 0) {
-    throw new Error(`soma algorithm new is missing required option(s): ${missing.join(", ")}.`);
-  }
 }
 
 function parseEffort(value: string): AlgorithmEffortTier {
@@ -432,13 +521,79 @@ function batchRefusal(error: unknown): Error {
   return refusal;
 }
 
-function parseAlgorithmPhase(value: string, optionName = "--phase"): AlgorithmPhase {
+/** Refuses a missing value itself, so that this refusal also says that no op was recorded. */
+function batchParser(flag: string, parse: (value: string) => AlgorithmBatchOperation[]): (value: string) => AlgorithmBatchOperation[] {
+  return (value) => {
+    try {
+      if (!value) throw new Error(`${flag} requires a value.`);
+      return parse(value);
+    } catch (error) {
+      throw batchRefusal(error);
+    }
+  };
+}
+
+function parseAlgorithmPhase(value: string, optionName: string): AlgorithmPhase {
   const phases = algorithmPhaseOrder();
   if (phases.includes(value as AlgorithmPhase)) {
     return value as AlgorithmPhase;
   }
 
   throw new Error(`${optionName} must be one of ${phases.join(", ")}.`);
+}
+
+function refuseArgument(argument: string): never {
+  if (!VERB_ONLY_FLAGS.has(argument)) throw new Error(`Unknown option: ${argument}`);
+  const verbs = ALGORITHM_ACTIONS.filter((action) => argument in ALGORITHM_FLAGS[action]);
+  throw new Error(`${argument} is only valid for ${verbs.join(" or ")}.`);
+}
+
+function readVerbFlags<Action extends AlgorithmCliAction>(action: Action, args: readonly string[]): VerbOptions<Action> {
+  const table: (typeof ALGORITHM_FLAGS)[Action] = { ...SHARED_FLAGS, ...ALGORITHM_FLAGS[action] };
+  return parseFlags(table, args, flagError, refuseArgument);
+}
+
+/** The values of several repeated flags in the order they were given. A value never starts with `--`, so each occurrence of a flag has one. */
+function inOrderGiven<Value>(args: readonly string[], values: Record<`--${string}`, readonly Value[]>): [flag: string, value: Value][] {
+  const remaining = new Map(Object.entries(values).map(([flag, given]) => [flag, [...given]]));
+  return args.flatMap((flag) => (remaining.get(flag)?.splice(0, 1) ?? []).map((value): [string, Value] => [flag, value]));
+}
+
+function parseNewArgs(args: readonly string[]): ComposedOptions["new"] {
+  const { prompt, intent, currentState, goal, criterion, antiCriterion, effort, id, substrate, ...homes } = readVerbFlags("new", args);
+  const given = inOrderGiven(args, { "--criterion": criterion, "--anti-criterion": antiCriterion });
+  const isAnti = ([flag, value]: (typeof given)[number]) => flag === "--anti-criterion" || isAntiCriterion(value);
+  const criteria = given.filter((entry) => !isAnti(entry)).map(([, value]) => value);
+  const antiCriteria = given.filter(isAnti).map(([, value]) => value);
+
+  if (!prompt || !intent || !currentState || !goal || criteria.length === 0) {
+    const required = { "--prompt": prompt, "--intent": intent, "--current-state": currentState, "--goal": goal, "--criterion": criteria.length };
+    const missing = Object.entries(required).filter(([, value]) => !value).map(([flag]) => flag);
+    throw new Error(`soma algorithm new is missing required option(s): ${missing.join(", ")}.`);
+  }
+
+  return { ...homes, run: { id: id ?? datePrefixSlug(intent), substrate, prompt, intent, currentState, goal, criteria, antiCriteria, effort } };
+}
+
+function parseReflectArgs(args: readonly string[]): ComposedOptions["reflect"] {
+  const { withinBudget, overBudget, ...options } = readVerbFlags("reflect", args);
+  if (!withinBudget && !overBudget) return options;
+  return { ...options, withinBudget: args.lastIndexOf("--within-budget") > args.lastIndexOf("--over-budget") };
+}
+
+function parseBatchArgs(args: readonly string[]): ComposedOptions["batch"] {
+  const { op, opsJson, ...options } = readVerbFlags("batch", args);
+  return { ...options, operations: inOrderGiven(args, { "--op": op, "--ops-json": opsJson }).flatMap(([, operations]) => operations) };
+}
+
+function parseSyncArgs(args: readonly string[]): VerbOptions<"sync-from-isa"> {
+  const options = readVerbFlags("sync-from-isa", args);
+  if (!options.promoteOnComplete) {
+    if (options.lesson !== undefined) throw new Error("--lesson requires --promote-on-complete.");
+    if (options.appliesWhen !== undefined) throw new Error("--applies-when requires --promote-on-complete.");
+    if (options.evidence.length > 0) throw new Error("--evidence requires --promote-on-complete.");
+  }
+  return options;
 }
 
 export function parseAlgorithmArgs(args: string[]): ParsedAlgorithmArgs {
@@ -448,280 +603,18 @@ export function parseAlgorithmArgs(args: string[]): ParsedAlgorithmArgs {
     throw new Error(ALGORITHM_COMMAND_HELP.usage);
   }
 
-  const run: Partial<AlgorithmRunInput> & { criteria: AlgorithmRunInput["criteria"] } = {
-    criteria: [],
-    antiCriteria: [],
-  };
-  const options: AlgorithmCliOptions = {};
-  const capabilities: string[] = [];
-  const planSteps: AlgorithmPlanStep[] = [];
-  const batchOperations: AlgorithmBatchOperation[] = [];
-
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-
-    switch (arg) {
-      case "--home-dir":
-        options.homeDir = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        options.somaHome = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--id":
-        options.id = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--prompt":
-        run.prompt = readOption(rest, index, arg);
-        options.prompt = run.prompt;
-        index += 1;
-        break;
-      case "--intent":
-        run.intent = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--current-state":
-        run.currentState = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--goal":
-        run.goal = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--effort":
-        run.effort = parseEffort(readOption(rest, index, arg));
-        index += 1;
-        break;
-      case "--criterion":
-        {
-          const criterion = parseCriterion(readOption(rest, index, arg));
-          if (isAntiCriterion(criterion)) {
-            run.antiCriteria?.push(criterion);
-          } else {
-            run.criteria.push(criterion);
-          }
-        }
-        index += 1;
-        break;
-      case "--anti-criterion":
-        run.antiCriteria?.push(parseCriterion(readOption(rest, index, arg)));
-        index += 1;
-        break;
-      case "--capability":
-        capabilities.push(readOption(rest, index, arg));
-        index += 1;
-        break;
-      case "--phase":
-        options.capabilityPhase = parseAlgorithmPhase(readOption(rest, index, arg));
-        index += 1;
-        break;
-      case "--until-phase":
-        options.untilPhase = parseAlgorithmPhase(readOption(rest, index, arg), arg);
-        index += 1;
-        break;
-      case "--reason":
-        options.capabilityReason = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--substrate":
-        options.substrate = parseSubstrate(readOption(rest, index, arg));
-        index += 1;
-        break;
-      case "--step":
-        planSteps.push(parsePlanStep(readOption(rest, index, arg)));
-        index += 1;
-        break;
-      case "--text":
-        options.text = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--claim":
-        options.claim = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--step-id":
-        options.stepId = readOption(rest, index, arg);
-        index += 1;
-        break;
-      // Scoped to `step`, matching the `--status` arm below: an unguarded arm
-      // accepts the flag on every algorithm subcommand, and two conventions in one
-      // switch make the next flag's correct shape a guess.
-      case "--node":
-        if (action !== "step") throw new Error("--node is only valid for step.");
-        options.stepNodeId = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--sync":
-        if (action !== "step") throw new Error("--sync is only valid for step.");
-        options.stepSync = true;
-        break;
-      case "--repo":
-        if (action !== "step") throw new Error("--repo is only valid for step.");
-        options.repo = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--status":
-        if (action === "step") {
-          options.stepStatus = parseStepStatus(readOption(rest, index, arg));
-        } else if (action === "verify") {
-          options.criterionStatus = parseCriterionStatus(readOption(rest, index, arg));
-        } else {
-          throw new Error("--status is only valid for step or verify.");
-        }
-        index += 1;
-        break;
-      case "--criterion-id":
-        options.criterionId = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--code":
-        if (action !== "ref" && action !== "resolve") throw new Error("--code is only valid for ref or resolve.");
-        options.referenceCode = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--label":
-        if (action !== "ref") throw new Error("--label is only valid for ref.");
-        options.referenceLabel = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--verdict":
-        if (action !== "resolve") throw new Error("--verdict is only valid for resolve.");
-        options.referenceVerdict = parseReferenceVerdict(readOption(rest, index, arg));
-        index += 1;
-        break;
-      case "--note":
-        if (action !== "resolve") throw new Error("--note is only valid for resolve.");
-        options.note = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--evidence":
-        if (action === "sync-from-isa") {
-          (options.promotionEvidence ??= []).push(readOption(rest, index, arg));
-        } else {
-          options.evidence = readOption(rest, index, arg);
-        }
-        index += 1;
-        break;
-      case "--evidence-kind":
-        options.evidenceKind = parseEvidenceKind(readOption(rest, index, arg));
-        index += 1;
-        break;
-      case "--op":
-      case "--ops-json":
-        try {
-          const value = readOption(rest, index, arg);
-          batchOperations.push(...(arg === "--op" ? [parseBatchOperation(value)] : parseBatchOperationsJson(value)));
-        } catch (error) {
-          throw action === "batch" ? batchRefusal(error) : error;
-        }
-        index += 1;
-        break;
-      case "--list":
-        options.listCapabilities = true;
-        break;
-      case "--render":
-        options.render = true;
-        break;
-      case "--json":
-        options.json = true;
-        break;
-      case "--record":
-        options.record = true;
-        break;
-      case "--session":
-        options.session = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--isa":
-        options.vsaPath = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--lesson":
-        if (action !== "sync-from-isa") throw new Error("--lesson is only valid for sync-from-isa.");
-        options.lesson = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--applies-when":
-        if (action !== "sync-from-isa") throw new Error("--applies-when is only valid for sync-from-isa.");
-        options.appliesWhen = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--promote-on-complete":
-        options.promoteOnComplete = true;
-        break;
-      case "--principal-authority":
-        options.principalAuthority = true;
-        break;
-      case "--missed-early-step":
-        options.missedEarlyStep = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--missed-verify-or-parallel":
-        options.missedVerifyOrParallel = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--highest-value-move":
-        options.highestValueMove = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--satisfaction":
-        options.satisfaction = parseSatisfaction(readOption(rest, index, arg));
-        index += 1;
-        break;
-      case "--within-budget":
-        options.withinBudget = true;
-        break;
-      case "--over-budget":
-        options.withinBudget = false;
-        break;
-      case "--digest":
-        options.digest = true;
-        break;
-      case "--pai-source":
-        options.paiSource = readOption(rest, index, arg);
-        index += 1;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
+  switch (action) {
+    case "new":
+      return { command, action, options: parseNewArgs(rest) };
+    case "reflect":
+      return { command, action, options: parseReflectArgs(rest) };
+    case "batch":
+      return { command, action, options: parseBatchArgs(rest) };
+    case "sync-from-isa":
+      return { command, action, options: parseSyncArgs(rest) };
+    default:
+      return { command, action, options: readVerbFlags(action, rest) } as ParsedAlgorithmArgs;
   }
-
-  if (action === "sync-from-isa" && !options.promoteOnComplete) {
-    if (options.lesson !== undefined) throw new Error("--lesson requires --promote-on-complete.");
-    if (options.appliesWhen !== undefined) throw new Error("--applies-when requires --promote-on-complete.");
-    if (options.promotionEvidence !== undefined) throw new Error("--evidence requires --promote-on-complete.");
-  }
-
-  if (action === "new") {
-    validateAlgorithmRunInput(run);
-    const idBase = run.intent ?? run.goal ?? run.prompt;
-    if (idBase === undefined) {
-      throw new Error("soma algorithm new requires at least one of --intent, --goal, or --prompt.");
-    }
-    run.id = options.id ?? datePrefixSlug(idBase);
-    run.substrate = options.substrate;
-    options.run = run as AlgorithmRunInput;
-  }
-
-  if (capabilities.length > 0) {
-    options.capabilities = capabilities;
-  }
-
-  if (planSteps.length > 0) {
-    options.planSteps = planSteps;
-  }
-
-  if (batchOperations.length > 0) {
-    options.batchOperations = batchOperations;
-  }
-
-  return {
-    command,
-    action,
-    options,
-  };
 }
 
 function formatAlgorithmRunResult(result: { path: string; run: AlgorithmRun }): string {
@@ -844,7 +737,7 @@ function formatAlgorithmReferences(run: AlgorithmRun): string[] {
   ];
 }
 
-function requireAlgorithmId(options: AlgorithmCliOptions): string {
+function requireAlgorithmId(options: RunOptions): string {
   if (!options.id) {
     throw new Error("--id is required.");
   }
@@ -852,15 +745,7 @@ function requireAlgorithmId(options: AlgorithmCliOptions): string {
   return options.id;
 }
 
-function requireAlgorithmRunInput(options: AlgorithmCliOptions): AlgorithmRunInput {
-  if (!options.run) {
-    throw new Error("Algorithm run input is required.");
-  }
-
-  return options.run;
-}
-
-function requireText(options: AlgorithmCliOptions): string {
+function requireText(options: { text?: string }): string {
   if (!options.text) {
     throw new Error("--text is required.");
   }
@@ -869,7 +754,7 @@ function requireText(options: AlgorithmCliOptions): string {
 }
 
 export async function appendVerificationGateViolationEvent(
-  options: Pick<AlgorithmCliOptions, "homeDir" | "somaHome" | "substrate">,
+  options: Pick<RunOptions, "homeDir" | "somaHome" | "substrate">,
   runId: string,
   error: VerificationGateError,
   runSubstrate?: AlgorithmRun["substrate"],
@@ -919,7 +804,7 @@ function finishedOutcome(before: AlgorithmRun, after: AlgorithmRun): RunOutcome 
  * this is the one place a run is seen to finish.
  */
 export async function updateAndReportAlgorithmRun(
-  options: AlgorithmCliOptions,
+  options: RunOptions,
   deps: RunLedgerDeps,
   update: (run: AlgorithmRun, env: NonNullable<RunLedgerDeps["env"]>) => AlgorithmRun,
   registration: { registerCapabilities?: boolean; batch?: boolean } = {},
@@ -1001,7 +886,7 @@ export interface AlgorithmCliDeps extends RunLedgerDeps {
 }
 
 /** Which node an already-bridged step defers to — read off the run, not argv. */
-async function resolveBridgedNodeId(options: AlgorithmCliOptions, stepId: string): Promise<string> {
+async function resolveBridgedNodeId(options: RunOptions, stepId: string): Promise<string> {
   const id = requireAlgorithmId(options);
   const { run } = await readAlgorithmRunById(id, { homeDir: options.homeDir, somaHome: options.somaHome });
   // The core's lookup, not a third copy of it and its message.
@@ -1020,11 +905,11 @@ async function resolveBridgedNodeId(options: AlgorithmCliOptions, stepId: string
  * already-bridged one (§2.7). Its own function rather than a fifth inline branch
  * in the dispatcher's if-chain.
  */
-async function runStepAction(options: AlgorithmCliOptions, deps: AlgorithmCliDeps): Promise<string> {
+async function runStepAction(options: VerbOptions<"step">, deps: AlgorithmCliDeps): Promise<string> {
   if (!options.stepId) throw new Error("--step-id is required.");
   const stepId = options.stepId;
-  const bind = options.stepNodeId !== undefined;
-  const sync = options.stepSync === true;
+  const bind = options.node !== undefined;
+  const sync = options.sync;
 
   if (bind && sync) throw new Error("--node already derives the status; pass one of --node or --sync.");
 
@@ -1032,7 +917,7 @@ async function runStepAction(options: AlgorithmCliOptions, deps: AlgorithmCliDep
     // Naming a collision beats silently preferring one side of it. `--status` is
     // the write §2.7 refuses outright; `--evidence` is subtler — the derived
     // pointer always overwrites it, so accepting it would discard it in silence.
-    if (options.stepStatus !== undefined) {
+    if (options.status !== undefined) {
       throw new Error("--status cannot be combined with --node or --sync: a bridged step's status derives from its node.");
     }
     if (options.evidence !== undefined) {
@@ -1040,13 +925,13 @@ async function runStepAction(options: AlgorithmCliOptions, deps: AlgorithmCliDep
         "--evidence cannot be combined with --node or --sync: a bridged step's evidence is the derived pointer to its node.",
       );
     }
-    const nodeId = options.stepNodeId ?? (await resolveBridgedNodeId(options, stepId));
+    const nodeId = options.node ?? (await resolveBridgedNodeId(options, stepId));
     const state = await deps.readNode(nodeId, { repo: options.repo });
     return updateAndReportAlgorithmRun(options, deps, (run) => syncBridgedPlanStep(run, stepId, state, { bind }));
   }
 
-  if (!options.stepStatus) throw new Error("--status is required (or use --node/--sync for a bridged step).");
-  const stepStatus = options.stepStatus;
+  if (!options.status) throw new Error("--status is required (or use --node/--sync for a bridged step).");
+  const stepStatus = options.status;
   return updateAndReportAlgorithmRun(options, deps, (run) => updateAlgorithmPlanStep(run, stepId, stepStatus, options.evidence));
 }
 
@@ -1054,20 +939,20 @@ export async function runAlgorithmCli(
   parsed: ParsedAlgorithmArgs,
   overrides: Partial<AlgorithmCliDeps> = {},
 ): Promise<string> {
-  const options = parsed.options;
+  const { action, options } = parsed;
   const deps: AlgorithmCliDeps = { readNode: async (nodeId, opts) => {
     const { readNodeForBridge } = await import("../graph/work-graph-bridge");
     return await readNodeForBridge(nodeId, opts);
   }, ...overrides };
-  const env = resolveSubstrateSessionEnv(deps.env ?? process.env, options.substrate);
+  const sessionEnv = (substrate: SubstrateId | undefined) => resolveSubstrateSessionEnv(deps.env ?? process.env, substrate);
 
-  if (parsed.action === "classify") {
+  if (action === "classify") {
     return await runAlgorithmClassify(options);
   }
 
-  if (parsed.action === "new") {
-    const input = requireAlgorithmRunInput(options);
-    const run = await registerSomaHomeAlgorithmCapabilities(createAlgorithmRun(input, env), {
+  if (action === "new") {
+    const input = options.run;
+    const run = await registerSomaHomeAlgorithmCapabilities(createAlgorithmRun(input, sessionEnv(input.substrate)), {
       homeDir: options.homeDir,
       somaHome: options.somaHome,
       substrate: input.substrate,
@@ -1085,7 +970,7 @@ export async function runAlgorithmCli(
     return formatAlgorithmRunResult(written);
   }
 
-  if (parsed.action === "list") {
+  if (action === "list") {
     const summaries = await listAlgorithmRunSummaries({ homeDir: options.homeDir, somaHome: options.somaHome });
     return [
       "Soma Algorithm runs",
@@ -1093,16 +978,16 @@ export async function runAlgorithmCli(
     ].join("\n");
   }
 
-  if (parsed.action === "show") {
+  if (action === "show") {
     const { path, run } = await readAlgorithmRunById(requireAlgorithmId(options), {
       homeDir: options.homeDir,
       somaHome: options.somaHome,
     });
-    return options.render === true ? renderAlgorithmRun(run) : formatAlgorithmRun(run, path);
+    return options.render ? renderAlgorithmRun(run) : formatAlgorithmRun(run, path);
   }
 
-  if (parsed.action === "capabilities") {
-    const capabilities = options.capabilities ?? [];
+  if (action === "capabilities") {
+    const capabilities = options.capability;
     // soma#574: the capability vocabulary is closed but PER-MACHINE — it resolves
     // from the bundled table, the adopter's capabilities.local.md, skill
     // manifests, and every installed skill. Doctrine tells the agent to select
@@ -1110,7 +995,7 @@ export async function runAlgorithmCli(
     // which was unactionable while no verb could show it. `unsupported` was
     // likewise computed and never surfaced, so a row that resolved to nothing
     // was indistinguishable from a row nobody wrote.
-    if (options.listCapabilities === true) {
+    if (options.list) {
       const resolved = await loadSomaHomeAlgorithmCapabilityRegistry({
         homeDir: options.homeDir,
         somaHome: options.somaHome,
@@ -1137,7 +1022,7 @@ export async function runAlgorithmCli(
       const shadowed = resolved.unsupported.filter((name) =>
         registry.definitions.some((definition) => definition.name === name),
       );
-      if (options.json === true) {
+      if (options.json) {
         return JSON.stringify(registry, null, 2);
       }
       return formatAlgorithmCapabilityRegistry(registry, shadowed);
@@ -1145,7 +1030,7 @@ export async function runAlgorithmCli(
     if (capabilities.length === 0) {
       throw new Error("--capability is required (or --list to show the resolved registry).");
     }
-    if (capabilities.length > 1 && options.capabilityReason) {
+    if (capabilities.length > 1 && options.reason) {
       throw new Error("--reason can only be used with one --capability at a time.");
     }
     return updateAndReportAlgorithmRun(
@@ -1156,8 +1041,8 @@ export async function runAlgorithmCli(
           (current, capability) =>
             selectAlgorithmCapability(current, {
               name: capability,
-              phase: options.capabilityPhase,
-              reason: options.capabilityReason,
+              phase: options.phase,
+              reason: options.reason,
             }),
           run,
         ),
@@ -1165,8 +1050,8 @@ export async function runAlgorithmCli(
     );
   }
 
-  if (parsed.action === "invoke") {
-    const [capability] = options.capabilities ?? [];
+  if (action === "invoke") {
+    const [capability] = options.capability;
     if (!capability || !options.evidence) {
       throw new Error("--capability and --evidence are required.");
     }
@@ -1183,24 +1068,24 @@ export async function runAlgorithmCli(
     );
   }
 
-  if (parsed.action === "remove-capability") {
-    const [capability] = options.capabilities ?? [];
-    if (!capability || !options.capabilityReason) {
+  if (action === "remove-capability") {
+    const [capability] = options.capability;
+    if (!capability || !options.reason) {
       throw new Error("--capability and --reason are required.");
     }
     return updateAndReportAlgorithmRun(options, deps, (run) =>
       removeAlgorithmCapabilitySelection(run, {
         name: capability,
-        reason: options.capabilityReason ?? "",
+        reason: options.reason ?? "",
       }),
     );
   }
 
-  if (parsed.action === "plan") {
-    return updateAndReportAlgorithmRun(options, deps, (run) => setAlgorithmPlan(run, options.planSteps ?? []));
+  if (action === "plan") {
+    return updateAndReportAlgorithmRun(options, deps, (run) => setAlgorithmPlan(run, options.step));
   }
 
-  if (parsed.action === "observe") {
+  if (action === "observe") {
     if (!options.claim || !options.evidence) {
       throw new Error("--claim and --evidence are required.");
     }
@@ -1216,42 +1101,42 @@ export async function runAlgorithmCli(
     );
   }
 
-  if (parsed.action === "decision") {
+  if (action === "decision") {
     const text = requireText(options);
     return updateAndReportAlgorithmRun(options, deps, (run) => recordAlgorithmDecision(run, text));
   }
 
-  if (parsed.action === "change") {
+  if (action === "change") {
     const text = requireText(options);
     return updateAndReportAlgorithmRun(options, deps, (run) => recordAlgorithmChange(run, text));
   }
 
-  if (parsed.action === "ref") {
+  if (action === "ref") {
     const text = requireText(options);
-    const code = options.referenceCode;
+    const code = options.code;
     if (!code) throw new Error("--code is required.");
-    const label = options.referenceLabel;
+    const label = options.label;
     return updateAndReportAlgorithmRun(options, deps, (run) => recordAlgorithmReference(run, { code, text, label }));
   }
 
-  if (parsed.action === "resolve") {
-    const code = options.referenceCode;
-    const verdict = options.referenceVerdict;
+  if (action === "resolve") {
+    const code = options.code;
+    const verdict = options.verdict;
     if (!code || !verdict) throw new Error("--code and --verdict are required.");
     const note = options.note;
     return updateAndReportAlgorithmRun(options, deps, (run) => resolveAlgorithmReference(run, { code, verdict, note }));
   }
 
-  if (parsed.action === "step") {
+  if (action === "step") {
     return runStepAction(options, deps);
   }
 
-  if (parsed.action === "verify") {
-    if (!options.criterionId || !options.criterionStatus || !options.evidence) {
+  if (action === "verify") {
+    if (!options.criterionId || !options.status || !options.evidence) {
       throw new Error("--criterion-id, --status, and --evidence are required.");
     }
     const criterionId = options.criterionId;
-    const criterionStatus = options.criterionStatus;
+    const criterionStatus = options.status;
     const evidence = options.evidence;
     if (options.evidenceKind !== undefined && criterionStatus !== "passed") {
       throw new Error("--evidence-kind only applies to --status passed.");
@@ -1268,12 +1153,12 @@ export async function runAlgorithmCli(
     );
   }
 
-  if (parsed.action === "learn") {
+  if (action === "learn") {
     const text = requireText(options);
     return updateAndReportAlgorithmRun(options, deps, (run) => recordAlgorithmLearning(run, text, undefined, { substrate: options.substrate }));
   }
 
-  if (parsed.action === "reflect") {
+  if (action === "reflect") {
     // recordAlgorithmMetaReflection compacts the smarterRun and validates ≥1 signal.
     const smarterRun = {
       missedEarlyStep: options.missedEarlyStep,
@@ -1290,8 +1175,8 @@ export async function runAlgorithmCli(
     );
   }
 
-  if (parsed.action === "reflections") {
-    if (options.id !== undefined && options.digest === true) {
+  if (action === "reflections") {
+    if (options.id !== undefined && options.digest) {
       throw new Error("reflections takes either --id (list one run) or --digest (rank across runs), not both.");
     }
     // Single-run listing: `--id` without `--digest`.
@@ -1321,34 +1206,34 @@ export async function runAlgorithmCli(
     return renderReflectionDigest(buildReflectionDigest(collected));
   }
 
-  if (parsed.action === "batch") {
-    const operations = options.batchOperations ?? [];
+  if (action === "batch") {
+    const operations = options.operations;
     return updateAndReportAlgorithmRun(options, deps, (run, runEnv) => applyAlgorithmBatch(run, operations, undefined, { substrate: options.substrate }, runEnv), {
       registerCapabilities: true,
       batch: true,
     });
   }
 
-  if (parsed.action === "sync-from-isa") {
-    if (!options.vsaPath) throw new Error("--isa is required.");
+  if (action === "sync-from-isa") {
+    if (!options.isa) throw new Error("--isa is required.");
     if (!options.substrate) throw new Error("--substrate is required.");
     const { syncAlgorithmRunFromVsa, formatSyncResult } = await import("../flows/lifecycle/index");
     const result = await syncAlgorithmRunFromVsa({
-      vsaPath: options.vsaPath,
+      vsaPath: options.isa,
       substrate: options.substrate,
       homeDir: options.homeDir,
       somaHome: options.somaHome,
-      promoteOnComplete: options.promoteOnComplete === true,
+      promoteOnComplete: options.promoteOnComplete,
       lesson: options.lesson,
       appliesWhen: options.appliesWhen,
-      evidence: options.promotionEvidence,
-      principalAuthority: options.principalAuthority === true,
-      env,
+      evidence: options.evidence,
+      principalAuthority: options.principalAuthority,
+      env: sessionEnv(options.substrate),
     });
     return formatSyncResult(result);
   }
 
-  if (parsed.action === "resume") {
+  if (action === "resume") {
     if (!options.untilPhase) throw new Error("--until-phase is required.");
     const untilPhase = options.untilPhase;
     return updateAndReportAlgorithmRun(options, deps, (run) =>

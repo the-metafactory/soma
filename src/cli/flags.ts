@@ -75,9 +75,19 @@ export function flagUsage(table: FlagTable): string {
   }).join(" ");
 }
 
+/** Usage text for flags that exclude each other: `[--a|--b <n>]`. */
+export function oneOfUsage(table: FlagTable): string {
+  return flagUsage(table).replaceAll("] [", "|");
+}
+
 /** The standard refusal: `<command>: <reason>. <usage>`, exit 2. */
 export function usageErrors(command: string, usage: string): (reason: string | FlagFault) => SomaCliError {
   return (reason) => new SomaCliError(`${command}: ${typeof reason === "string" ? reason : reason.message}. ${usage}`, 2);
+}
+
+/** The refusal of the commands that exit 1 on a bad flag: a plain error, without usage. */
+export function flagError(fault: FlagFault): Error {
+  return new Error(`${fault.message}.`);
 }
 
 function optionName(flag: string): string {

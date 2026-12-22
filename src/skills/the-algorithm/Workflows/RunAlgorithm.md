@@ -9,13 +9,13 @@ Prefix each verb with the substrate's launcher: `soma` when it is on PATH; on Co
 ## `algorithm new`
 
 ```text
-Usage: soma algorithm new --prompt <text> --intent <text> --current-state <text> --goal <text> --criterion <id:text> [--effort <E1|E2|E3|E4|E5>] [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>]
+Usage: soma algorithm new --prompt <text> --intent <text> --current-state <text> --goal <text> --criterion <id:text>... [--anti-criterion <id:text>]... [--effort <E1|E2|E3|E4|E5>] [--id <run-id>] [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>]
 ```
 
 ## `algorithm classify`
 
 ```text
-Usage: soma algorithm classify --prompt <text> [--json] [--record [--session <id>] [--substrate <id>] [--soma-home <dir>]]
+Usage: soma algorithm classify --prompt <text> [--json] [--record [--session <id>] [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>]]
 ```
 
 ## `algorithm list`
@@ -33,7 +33,7 @@ Usage: soma algorithm show --id <run-id> [--render] [--home-dir <dir>] [--soma-h
 ## `algorithm capabilities`
 
 ```text
-Usage: soma algorithm capabilities (--list [--substrate <id>] [--json] | --id <run-id> --capability <name> [--phase <phase>] [--reason <text>]) [--home-dir <dir>] [--soma-home <dir>]. --list shows the resolved registry (the closed vocabulary for THIS machine) plus any rows that resolved to nothing, and fails when a table row is malformed. Selecting a name outside the registry fails.
+Usage: soma algorithm capabilities (--list [--json] | --id <run-id> --capability <name>... [--phase <phase>] [--reason <text>]) [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>]. --list shows the resolved registry (the closed vocabulary for THIS machine) plus any rows that resolved to nothing, and fails when a table row is malformed. Selecting a name outside the registry fails.
 ```
 
 ## `algorithm invoke`
@@ -45,55 +45,55 @@ Usage: soma algorithm invoke --id <run-id> --capability <name> --evidence <text>
 ## `algorithm remove-capability`
 
 ```text
-Usage: soma algorithm remove-capability --id <run-id> --capability <name> --reason <text> [--home-dir <dir>] [--soma-home <dir>]
+Usage: soma algorithm remove-capability --id <run-id> --capability <name> --reason <text> [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>]
 ```
 
 ## `algorithm plan`
 
 ```text
-Usage: soma algorithm plan --id <run-id> --step <id:criteria:text> [--home-dir <dir>] [--soma-home <dir>]
+Usage: soma algorithm plan --id <run-id> --step <id:criteria:text>... [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>]
 ```
 
 ## `algorithm observe`
 
 ```text
-Usage: soma algorithm observe --id <run-id> --claim <text> --evidence <text> [--evidence-kind <probed|tested|specified>] [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>] (kind defaults to specified; assert probed/tested to clear the OBSERVE floor)
+Usage: soma algorithm observe --id <run-id> --claim <text> --evidence <text> [--evidence-kind <specified|probed|tested>] [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>] (kind defaults to specified; assert probed/tested to clear the OBSERVE floor)
 ```
 
 ## `algorithm decision`
 
 ```text
-Usage: soma algorithm decision --id <run-id> --text <text> [--home-dir <dir>] [--soma-home <dir>]
+Usage: soma algorithm decision --id <run-id> --text <text> [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>]
 ```
 
 ## `algorithm change`
 
 ```text
-Usage: soma algorithm change --id <run-id> --text <text> [--home-dir <dir>] [--soma-home <dir>]
+Usage: soma algorithm change --id <run-id> --text <text> [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>]
 ```
 
 ## `algorithm ref`
 
 ```text
-Usage: soma algorithm ref --id <run-id> --code <F1> --text <text> [--label <what it labels>] [--home-dir <dir>] [--soma-home <dir>]. Records a conversational reference point so a later `keep D1` resolves to a durable row. `C` and `P` are reserved (VSA criteria, plan steps); `D` codes also append to the run's decisions.
+Usage: soma algorithm ref --id <run-id> --code <F1> --text <text> [--label <what it labels>] [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>]. Records a conversational reference point so a later `keep D1` resolves to a durable row. `C` and `P` are reserved (VSA criteria, plan steps); `D` codes also append to the run's decisions.
 ```
 
 ## `algorithm resolve`
 
 ```text
-Usage: soma algorithm resolve --id <run-id> --code <F1> --verdict <kept|rejected|answered|done|dropped> [--note <text>] [--home-dir <dir>] [--soma-home <dir>]
+Usage: soma algorithm resolve --id <run-id> --code <F1> --verdict <kept|rejected|answered|done|dropped> [--note <text>] [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>]
 ```
 
 ## `algorithm step`
 
 ```text
-Usage: soma algorithm step --id <run-id> --step-id <id> (--status <open|done|blocked> [--evidence <text>] | (--node <node-id> | --sync) [--repo <forge>:<host>/<path>]). --node bridges the step to a work-graph node and derives its status from it; --sync re-derives an already-bridged step. The bridged arm takes NEITHER --status nor --evidence — both are derived from the node, which is the step's one authoritative home (docs/work-graph.md §2.7).
+Usage: soma algorithm step --id <run-id> --step-id <id> (--status <open|done|blocked> [--evidence <text>] | (--node <node-id> | --sync) [--repo <forge>:<host>/<path>]) [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>]. --node bridges the step to a work-graph node and derives its status from it; --sync re-derives an already-bridged step. The bridged arm takes NEITHER --status nor --evidence — both are derived from the node, which is the step's one authoritative home (docs/work-graph.md §2.7).
 ```
 
 ## `algorithm verify`
 
 ```text
-Usage: soma algorithm verify --id <run-id> --criterion-id <id> --status <passed|failed|dropped|deferred-probe> --evidence <text> [--evidence-kind <specified|probed|tested>] [--substrate <id>]
+Usage: soma algorithm verify --id <run-id> --criterion-id <id> --status <passed|failed|dropped|deferred-probe> --evidence <text> [--evidence-kind <specified|probed|tested>] [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>]
 ```
 
 ## `algorithm learn`
@@ -105,13 +105,13 @@ Usage: soma algorithm learn --id <run-id> --text <text> [--substrate <id>] [--ho
 ## `algorithm reflect`
 
 ```text
-Usage: soma algorithm reflect --id <run-id> [--missed-early-step <text>] [--missed-verify-or-parallel <text>] [--highest-value-move <text>] [--satisfaction <0-10>] [--within-budget|--over-budget] [--substrate <id>] (at least one smarterRun signal required; gate-flags are computed from the run)
+Usage: soma algorithm reflect --id <run-id> [--missed-early-step <text>] [--missed-verify-or-parallel <text>] [--highest-value-move <text>] [--satisfaction <0-10>] [--within-budget|--over-budget] [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>] (at least one smarterRun signal required; gate-flags are computed from the run)
 ```
 
 ## `algorithm batch`
 
 ```text
-Usage: soma algorithm batch --id <run-id> --op <kind:...> [--op <kind:...>] [--substrate <id>]
+Usage: soma algorithm batch --id <run-id> --op <kind:...>... [--ops-json <json>]... [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>]
 Verify: --op "verify:<criterion-id>:<passed|failed|dropped|deferred-probe>[+specified|+probed|+tested]:<evidence>". A passed result requires +probed or +tested.
 ```
 
@@ -130,5 +130,5 @@ Usage: soma algorithm resume --id <run-id> --until-phase <phase> [--substrate <i
 ## `algorithm sync-from-isa`
 
 ```text
-Usage: soma algorithm sync-from-isa --isa <path> --substrate <id> [--soma-home <dir>] [--home-dir <dir>] [--promote-on-complete] [--principal-authority] [--lesson <text>] [--applies-when <text>] [--evidence <pointer> ...]. --promote-on-complete requires --principal-authority (a deliberate, logged escalation) to mint the promotion's principal-trust durable note — omitting it refuses (fail-closed). Promotion requires an explicit lesson (at most 600 characters), recall trigger and evidence; at most 3 lessons per run across all stores.
+Usage: soma algorithm sync-from-isa --isa <path> --substrate <id> [--promote-on-complete] [--principal-authority] [--lesson <text>] [--applies-when <text>] [--evidence <pointer>]... [--home-dir <dir>] [--soma-home <dir>]. --promote-on-complete requires --principal-authority (a deliberate, logged escalation) to mint the promotion's principal-trust durable note — omitting it refuses (fail-closed). Promotion requires an explicit lesson (at most 600 characters), recall trigger and evidence; at most 3 lessons per run across all stores.
 ```
