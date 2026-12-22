@@ -6,7 +6,7 @@
  * Only the outermost fragments are returned; the caller reads each fragment the
  * same way. A fragment that never closes runs to the end of the text.
  */
-export interface ShellFragment {
+interface ShellFragment {
   text: string;
   /** The span in the source, the delimiters included. */
   start: number;
@@ -35,13 +35,12 @@ export function splitShellFragments(source: string): { outer: string; fragments:
 }
 
 /** Words that open a block, whose commands may be skipped or run in a subshell, and the words that close one. */
-const BLOCK_OPENERS: readonly string[] = ["{", "if", "while", "until", "for", "select", "case"];
+const BLOCK_OPENERS: readonly string[] = ["{", "if", "while", "until", "for", "select", "case", "coproc"];
 const BLOCK_CLOSERS: readonly string[] = ["}", "fi", "done", "esac"];
 /** Reserved words that may stand before a command. */
-const COMMAND_LEADERS: readonly string[] = ["{", "!", "if", "then", "elif", "else", "while", "until", "do"];
+const COMMAND_LEADERS: readonly string[] = ["{", "!", "if", "then", "elif", "else", "while", "until", "do", "time", "coproc"];
 const FUNCTION_HEAD = /^[A-Za-z_][\w-]*\(\)\{?$/u;
-/** A pattern written `(x)` reads as a fragment, so it is the placeholder. */
-const CASE_PATTERN = /^[^()]+\)$/u;
+const CASE_PATTERN = /^\(?[^()]+\)$/u;
 
 /** A segment without the reserved words, function head or `case` pattern before its command. */
 export interface CommandWords {
@@ -63,8 +62,8 @@ export function skipCommandLeaders(tokens: string[]): CommandWords {
     if (BLOCK_CLOSERS.includes(word)) blocks -= 1;
     const functionHead = word === "function" || tokens.at(index + 1) === "()" ? 2 : FUNCTION_HEAD.test(word) ? 1 : 0;
     if (functionHead > 0) definesFunction = true;
-    const casePattern = word === "case" && tokens[index + 2] === "in" ? 3 : CASE_PATTERN.test(word) || word === FRAGMENT_PLACEHOLDER ? 1 : 0;
-    const skipped = functionHead || casePattern || (COMMAND_LEADERS.includes(word) ? 1 : 0);
+    const casePattern = word === "case" && tokens[index + 2] === "in" ? 3 : CASE_PATTERN.test(word.replaceAll(FRAGMENT_PLACEHOLDER, "x")) ? 1 : 0;
+    const skipped = functionHead || casePattern || (word === "time" && tokens.at(index + 1) === "-p" ? 2 : COMMAND_LEADERS.includes(word) ? 1 : 0);
     if (skipped === 0) break;
     index += skipped;
   }
@@ -79,47 +78,103 @@ interface Heredoc {
 }
 
 const HEREDOC_OPENER = /<<(?<dash>-?)[ \t]*(?:(?<quote>['"])(?<quoted>[^\n]*?)\k<quote>|(?<escape>\\?)(?<word>[^\s;&|<>()'"\\`\d][^\s;&|<>()'"\\`]*))/y;
-const CASE_HEAD = /case\s[^\n;]*?\sin(?=\s)/y;
-const CASE_END = /esac(?![\w-])/y;
 /** What may stand before a `(` that opens a subshell, or a `#` that opens a comment. */
 const COMMAND_BREAK = /[\s;&|()]/u;
 
-export function nestedShellFragments(source: string): ShellFragment[] {
+function nestedShellFragments(source: string): ShellFragment[] {
   const found: ShellFragment[] = [];
   scanCommands(source, 0, source.length, false, found);
   return found;
 }
 
+const WORD = /[^\s;&|()<>]+/y;
+const FUNCTION_PARENTHESES = /\([ \t]*\)/y;
+
+/**
+ * Where the reader stands, as far as `case` needs it: the `)` after a pattern
+ * closes nothing, and `case` and `esac` are reserved only where a command or a
+ * pattern may start.
+ */
+class CasePosition {
+  openCases = 0;
+  pattern = false;
+  private commandStart = true;
+  private awaits: "subject" | "in" | "function name" | undefined;
+
+  word(word: string): void {
+    const { awaits, commandStart } = this;
+    this.awaits = undefined;
+    this.commandStart = false;
+    if (awaits === "subject") this.awaits = "in";
+    else if (awaits === "function name") this.commandStart = true;
+    else if (awaits === "in") {
+      this.pattern = word === "in";
+      if (this.pattern) this.openCases += 1;
+    } else if (word === "esac" && this.openCases > 0 && (commandStart || this.pattern)) {
+      this.openCases -= 1;
+      this.pattern = false;
+    } else if (commandStart && !this.pattern) {
+      if (word === "case") this.awaits = "subject";
+      else if (word === "function") this.awaits = "function name";
+      else this.commandStart = word === "-p" || COMMAND_LEADERS.includes(word);
+    }
+  }
+
+  /** After `;`, `&`, `|`, a newline or the `()` of a function. */
+  startCommand(): void {
+    this.commandStart = true;
+  }
+
+  endArm(): void {
+    this.pattern = this.openCases > 0;
+  }
+
+  endPattern(): void {
+    this.pattern = false;
+    this.commandStart = true;
+  }
+}
+
 /** Read shell code up to `end`, or past the `)` that closes it. Returns the next index. */
 function scanCommands(source: string, start: number, end: number, closes: boolean, found?: ShellFragment[]): number {
   const heredocs: Heredoc[] = [];
+  const position = new CasePosition();
   let index = start;
-  let openCases = 0;
   while (index < end) {
     const char = source[index];
     const startsWord = index === start || COMMAND_BREAK.test(source[index - 1]);
-    if (startsWord && matchesAt(CASE_HEAD, source, index)) openCases += 1;
-    else if (startsWord && openCases > 0 && matchesAt(CASE_END, source, index)) openCases -= 1;
+    const word = startsWord ? matchAt(WORD, source, index) : undefined;
+    if (word !== undefined && !word.startsWith("#")) position.word(word);
     if (char === "\\") index += 2;
     else if (char === "'") index = skipSingleQuotes(source, index, end);
     else if (char === '"') index = scanExpansions(source, index + 1, end, true, found);
     else if (isExpansion(source, index)) index = readExpansion(source, index, end, found);
     else if ((char === "<" || char === ">") && source[index + 1] === "(") index = readParenthesis(source, index, index + 1, end, found);
-    else if (char === "(") index = startsWord ? readParenthesis(source, index, index, end, found) : scanCommands(source, index + 1, end, true, found);
-    // In an open `case`, a `)` on its own ends a pattern.
-    else if (char === ")" && closes && openCases === 0) return index + 1;
+    else if (char === "(" && position.pattern) index += 1;
+    else if (char === ")" && position.pattern) {
+      position.endPattern();
+      index += 1;
+    } else if (char === "(") {
+      const isFunction = matchAt(FUNCTION_PARENTHESES, source, index) !== undefined;
+      index = startsWord ? readParenthesis(source, index, index, end, found) : scanCommands(source, index + 1, end, true, found);
+      if (isFunction) position.startCommand();
+    } else if (char === ")" && closes) return index + 1;
     else if (char === "#" && startsWord) index = lineEnd(source, index, end);
     else if (source.startsWith("<<<", index)) index += 3;
     else if (source.startsWith("<<", index)) index = readHeredocOpener(source, index, heredocs);
-    else if (char === "\n") index = readHeredocBodies(source, index + 1, end, heredocs.splice(0), found);
-    else index += 1;
+    else {
+      if (source.startsWith(";;", index) || source.startsWith(";&", index)) position.endArm();
+      if (";&|\n".includes(char)) position.startCommand();
+      index = char === "\n" ? readHeredocBodies(source, index + 1, end, heredocs.splice(0), found) : index + 1;
+    }
   }
+  if (closes && position.openCases > 0) throw new Error("A `case` inside a nested command does not end, so the command cannot be judged.");
   return end;
 }
 
-function matchesAt(pattern: RegExp, source: string, index: number): boolean {
+function matchAt(pattern: RegExp, source: string, index: number): string | undefined {
   pattern.lastIndex = index;
-  return pattern.test(source);
+  return pattern.exec(source)?.[0];
 }
 
 /** Read text in which the shell only expands: a double-quoted string or an unquoted heredoc body. */

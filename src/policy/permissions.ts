@@ -16,7 +16,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { invocationCwd } from "../core/index";
 import type { BehaviorPolicy } from "./behavior-policy";
 import type { RuntimePolicyDecision } from "./types";
-import { BACKGROUND_OPERATOR, SHELL_STRING_RUNNER_SET, shellCommandName, shellSegments, shellStringArgument, skipCommandPrefixes, stripDataHeredocBodies, tokenizeCommand } from "./runtime-policy";
+import { BACKGROUND_OPERATOR, commandTokens, SHELL_STRING_RUNNER_SET, shellCommandName, shellSegments, shellStringArgument, skipCommandPrefixes, stripDataHeredocBodies, tokenizeCommand } from "./runtime-policy";
 import { skipCommandLeaders, splitShellFragments } from "./shell-fragments";
 
 export const PERMISSIONS_TABLE_RELATIVE_PATH = "policy/permissions.json";
@@ -910,10 +910,6 @@ interface ShellContext {
   ranCommand: boolean;
 }
 
-function gateTokens(text: string): string[] {
-  return tokenizeCommand(text, { newlineAsSeparator: true, keepRedirects: true, splitBackground: true });
-}
-
 interface PlacedSegment {
   /** The words as written, redirects included. */
   tokens: string[];
@@ -927,8 +923,8 @@ interface PlacedSegment {
   moves: boolean;
 }
 
-/** Text that `eval` runs in this shell and that changes its directory. */
-const CHANGES_DIRECTORY = /\b(?:cd|pushd|popd)\b/u;
+/** Text that `eval` runs in this shell and that changes its directory, or may: it holds a value known only at run time. */
+const MAY_CHANGE_DIRECTORY = /\b(?:cd|pushd|popd)\b|[$`]/u;
 
 /** A `cd` that `||` may skip, that a pipe runs in a subshell, or that stands in a block, may leave the shell where it was. */
 function cdMayNotApply(operatorBefore: string | undefined, operatorAfter: string | undefined, inBlock: boolean): boolean {
@@ -961,7 +957,7 @@ function placeSegments(tokens: string[], start: CwdState, homeDir: string | unde
     if (moved !== undefined) {
       state = cdMayNotApply(operatorBefore, operatorAfter, openBlocks > 0 || definesFunction) ? { ...moved, grantCwd: undefined } : moved;
       movedInAndChain ||= operatorBefore === "&&";
-    } else if (verb === "eval" && CHANGES_DIRECTORY.test(args.join(" "))) {
+    } else if (verb === "eval" && MAY_CHANGE_DIRECTORY.test(args.join(" "))) {
       state = { ...state, grantCwd: undefined };
     }
     const chainEnds = operatorAfter !== undefined && operatorAfter !== "&&";
@@ -984,14 +980,14 @@ function classifyShellCommand(run: ShellRun, command: string, start: CwdState, c
   const { homeDir } = run.options;
   // A heredoc body fed to a data sink (`cat <<EOF > notes.md`) is text, not commands.
   const source = stripDataHeredocBodies(command);
-  const indirect = context.indirect || commandIsIndirect(gateTokens(source));
+  const indirect = context.indirect || commandIsIndirect(commandTokens(source));
   // This check reads words wherever they stand, so it sees the whole text, fragments included.
-  for (const { tokens } of shellSegments(gateTokens(maskGhRepoWords(source)))) {
+  for (const { tokens } of shellSegments(commandTokens(maskGhRepoWords(source)))) {
     if (invokesTableWriteVerb(stripRedirectTokens(tokens), indirect)) run.matches.push({ action: "permissions-table-edit", detail: tokens.join(" ") });
   }
   const { outer, fragments } = splitShellFragments(source);
   let { ranCommand } = context;
-  for (const segment of placeSegments(gateTokens(outer), start, homeDir).segments) {
+  for (const segment of placeSegments(commandTokens(outer), start, homeDir).segments) {
     run.segments += 1;
     if (segment.moves) continue;
     classifySegment(run, segment, ranCommand);
@@ -1000,7 +996,7 @@ function classifyShellCommand(run: ShellRun, command: string, start: CwdState, c
     if (nested) classifyShellCommand(run, nested, segment.state, { indirect, ranCommand });
   }
   for (const { text, before } of fragments) {
-    classifyShellCommand(run, text, placeSegments(gateTokens(before), start, homeDir).end, { indirect, ranCommand: context.ranCommand || /[^\s;&|{]/u.test(before) });
+    classifyShellCommand(run, text, placeSegments(commandTokens(before), start, homeDir).end, { indirect, ranCommand: context.ranCommand || /[^\s;&|{]/u.test(before) });
   }
 }
 

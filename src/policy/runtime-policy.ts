@@ -720,6 +720,11 @@ export function skipCommandPrefixes(tokens: string[]): number {
   return index;
 }
 
+/** The tokens the permissions gate and the secret-read check judge a command by. */
+export function commandTokens(text: string): string[] {
+  return tokenizeCommand(text, { newlineAsSeparator: true, keepRedirects: true, splitBackground: true });
+}
+
 /** Commands that run a string argument as shell code. */
 const SHELL_STRING_RUNNERS = ["bash", "sh", "zsh", "dash", "ksh", "fish", "eval"] as const;
 export const SHELL_STRING_RUNNER_SET: ReadonlySet<string> = new Set(SHELL_STRING_RUNNERS);
@@ -1200,7 +1205,7 @@ function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandI
   // whose body mentions `.env` reads nothing (#540).
   const stripped = stripDataHeredocBodies(command);
   const { outer, fragments } = splitShellFragments(stripped);
-  const segments = shellSegments(tokenizeCommand(outer, { newlineAsSeparator: true, keepRedirects: true, splitBackground: true })).map((segment) => ({
+  const segments = shellSegments(commandTokens(outer)).map((segment) => ({
     ...segment,
     tokens: skipCommandLeaders(segment.tokens).tokens,
   }));
