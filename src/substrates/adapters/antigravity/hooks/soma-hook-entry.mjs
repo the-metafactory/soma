@@ -323,7 +323,7 @@ async function handlePreToolUse(config, input) {
     }
     const inspection = parseInspection(result?.output || "");
     if (inspection.decision === "allow" || inspection.decision === "alert") {
-      emitAndExit({ decision: "allow" });
+      emitAndExit({ decision: "allow", ...(inspection.warning ? { reason: inspection.warning } : {}) });
       return;
     }
     if (inspection.decision === "deny") {

@@ -165,6 +165,7 @@ Every substrate with a tool-call guard runs the same gate:
 | Substrate | Path to the gate |
 | --- | --- |
 | Claude Code, Codex, Grok | the PreToolUse hook runs `soma policy guard` |
+| Antigravity | the PreToolUse hook translates the call to Claude Code's tool names, then runs `soma policy guard` |
 | Pi.dev | the projected `soma-path-guard.ts` extension calls the same guard, `evaluateToolCallPolicyGuard`, inside pi's process |
 
 Called with `--substrate codex`, `grok` or `pi-dev`, `soma policy guard` and
@@ -172,19 +173,21 @@ Called with `--substrate codex`, `grok` or `pi-dev`, `soma policy guard` and
 the gate also covers a Codex `apply_patch` (every file it names, move
 destinations included) and a Grok `StrReplace`. No current hook uses the
 `inspect` form; it stays for Codex and Grok hooks from earlier installs.
-`src/policy/tool-dialects.ts` maps each substrate to its tool names and
-input keys, and `test/policy/tool-dialect-hook-parity.test.ts` runs a sample of
+`src/policy/tool-dialects.ts` maps Codex, Grok and Pi.dev to their tool names
+and input keys, and `test/policy/tool-dialect-hook-parity.test.ts` runs a sample of
 calls through each substrate's own chain and the guard, and fails when the guard
 allows one the chain denies. Pi.dev keeps two checks the guard does not have:
 its path guard blocks writes to protected paths, and in an Algorithm run's
 execute phase `soma-algorithm.ts` blocks calls whose destination it cannot parse.
 
 `test/policy/permissions-hook-parity.test.ts` drives an outbound send the table
-omits, an in-session `soma policy grant` and an ordinary command through all
-four and expects the same decisions. It also checks that a `push` grant
-allows a push inside its directory and not outside it on all four, that the
+omits, an in-session `soma policy grant` and an ordinary command through the
+Codex and Grok hooks, Pi.dev's extension and, for Claude Code, the guard itself,
+and expects the same decisions. It also checks that a `push` grant
+allows a push inside its directory and not outside it on those four, that the
 Codex and Grok hooks pass a relative `cwd` through so it is denied, and that
-Pi.dev's path guard denial wins over a held `ask`.
+Pi.dev's path guard denial wins over a held `ask`. Antigravity is not in that
+test; `tool-dialect-hook-parity.test.ts` runs a gated push through its hook.
 
 | Table state | Result |
 | --- | --- |
@@ -193,9 +196,10 @@ Pi.dev's path guard denial wins over a held `ask`.
 | loaded | A raw `gh pr merge` or `glab mr merge` is denied whatever the table says about `merge`, with a reason that names `soma ship merge`. Each other matched action takes its decision; `ask` needs a covering grant. A grant's `cwd` is checked against the directory the command runs in: the call's directory, moved by an earlier `cd` or by `git -C`. |
 
 A permissions `ask` is held until the later stages run, so a write-target or
-inbound denial still wins. No substrate has a portable "ask" in its hook, so an
-`ask` reaches the session as a denial whose reason names the action and where a
-grant goes.
+inbound denial still wins. On Claude Code, Codex, Grok and Pi.dev an `ask`
+reaches the session as a denial whose reason names the action and where a grant
+goes. Antigravity's hook returns `force_ask` instead, so Antigravity asks the
+principal about that call.
 
 ## `soma ship merge <pr-number>`
 
