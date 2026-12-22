@@ -79,6 +79,41 @@ describe("the policy guard holds a session's first edit to a read of VSA.md", ()
     expect((await guard(somaHome, repo, "Write", { file_path: "src/new.ts", content: "x" }, {})).decision).toBe("allow");
   });
 
+  test("an edit let through for want of a session id says so (#1460)", async () => {
+    const { repo, somaHome, vsa } = workspace({ vsa: true });
+    const edit = { file_path: "src/new.ts", content: "x" };
+    for (const env of [{}, { SOMA_SESSION_ID: "" }, { SOMA_SESSION_ID: "  " }] as Record<string, string>[]) {
+      const result = await guard(somaHome, repo, "Write", edit, env);
+      expect(result.warning).toContain("no session id");
+      expect(result.warning).toContain(vsa);
+    }
+  });
+
+  test("a call the gate would not hold carries no warning", async () => {
+    const governed = workspace({ vsa: true });
+    const plain = workspace({ vsa: false });
+    const edit = { file_path: "src/new.ts", content: "x" };
+    const results = [
+      await guard(governed.somaHome, governed.repo, "Read", { file_path: "VSA.md" }, {}),
+      await guard(governed.somaHome, governed.repo, "Bash", { command: "ls" }, {}),
+      await guard(governed.somaHome, governed.repo, "Write", edit, { RANGER_JOURNAL_PATH: "/tmp/journal.jsonl" }),
+      await guard(plain.somaHome, plain.repo, "Write", edit, {}),
+      await guard(governed.somaHome, governed.repo, "Write", { ...edit, file_path: join(plain.repo, "new.ts") }, {}),
+    ];
+    for (const result of results) expect(result).toEqual({ decision: "allow", reason: "No policy guard findings.", stage: "none" });
+  });
+
+  test.each<[string, string, Record<string, unknown>]>([
+    ["a patch call that also names a project file", "apply_patch", { file_path: "src/app.ts", command: "*** Add File: /outside/a.md\n+x" }],
+    ["a patch call whose first key names no file", "apply_patch", { command: "no patch", patch: "*** Add File: /outside/a.md\n+x" }],
+    ["an edit tool outside the dialect that names two files", "NotebookEdit", { filePath: "src/app.ts", path: "/outside/a.ipynb" }],
+  ])("Codex: %s is held like `soma vsa gate` holds it", async (_name, toolName, toolInput) => {
+    const { repo, somaHome } = workspace({ vsa: true });
+    const direct = await evaluateVsaReadBeforeEditGate({ somaHome, sessionId: "s", cwd: repo, toolName, ...vsaGateCallFromToolInput(toolInput) });
+    const guarded = await evaluateToolCallPolicyGuard({ substrate: "codex", somaHome, homeDir: somaHome, cwd: repo, toolName, toolInput, record: "none", env: { SOMA_SESSION_ID: "s" } });
+    expect([direct.decision, guarded.decision, guarded.stage]).toEqual(["deny", "deny", "vsa"]);
+  });
+
   test("a shell read of VSA.md counts as reading it", async () => {
     const { repo, somaHome } = workspace({ vsa: true });
     await guard(somaHome, repo, "Bash", { command: "sed -n '1,80p' VSA.md" });

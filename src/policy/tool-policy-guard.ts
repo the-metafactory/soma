@@ -68,6 +68,8 @@ export interface ToolCallPolicyGuardResult {
   decision: ToolCallPolicyGuardDecision;
   reason: string;
   stage: "cwd" | "runtime" | "permissions" | "write-target" | "inbound" | "vsa" | "none";
+  /** A check that could not judge the call, for the caller to show. The decision stands. */
+  warning?: string;
 }
 
 const extractShellTargets = createShellPolicyExtractor(DEFAULT_PATH_PREFIXES);
@@ -169,7 +171,8 @@ function readCanonicalToolCall(options: ToolCallPolicyGuardOptions, cwd: string)
     writeTargets: (config) => extractWriteTargets(config, toolName, invocation),
     inboundPaths: (config) =>
       action === "read" && isUnderUntrustedRoot(filePath, config.inboundSecurity?.untrustedRoots ?? []) ? [filePath] : [],
-    vsa: { targetPaths: filePath ? [filePath] : [], command },
+    // A substrate with a dialect may name the path under a key this reading does not know.
+    vsa: TOOL_DIALECTS[options.substrate] === undefined ? { targetPaths: filePath ? [filePath] : [], command } : vsaGateCallFromToolInput(options.toolInput),
   };
 }
 
@@ -225,9 +228,12 @@ function readNativeToolCall(options: ToolCallPolicyGuardOptions, cwd: string): T
       extractors.extractInboundContentTargets(config, payload).map((target) => target.filePath),
   };
 
+  const vsa = vsaGateCallFromToolInput(typeof input === "string" ? { patch: input } : input);
   const writePaths = nativeWritePaths(options);
-  if (writePaths === undefined) return { ...facts, vsa: vsaGateCallFromToolInput(options.toolInput) };
-  return { ...facts, writePaths, vsa: { targetPaths: writePaths } };
+  if (writePaths === undefined) return { ...facts, vsa };
+  // The gate holds an edit whose target it cannot see, so a path found only under another key must not stand in for it.
+  const targetPaths = vsa.targetPaths.length === 0 ? [] : [...vsa.targetPaths, ...writePaths];
+  return { ...facts, writePaths, vsa: { targetPaths } };
 }
 
 /**
@@ -354,8 +360,9 @@ export async function evaluateToolCallPolicyGuard(options: ToolCallPolicyGuardOp
   if (permissionsAsk) {
     return { decision: "ask", reason: permissionsAsk.reason, stage: "permissions" };
   }
+  const warning = vsa.warning === undefined ? {} : { warning: vsa.warning };
   if (runtimeAlert) {
-    return { decision: "alert", reason: runtimeAlert.reason, stage: "runtime" };
+    return { decision: "alert", reason: runtimeAlert.reason, stage: "runtime", ...warning };
   }
-  return { decision: "allow", reason: "No policy guard findings.", stage: "none" };
+  return { decision: "allow", reason: "No policy guard findings.", stage: "none", ...warning };
 }
