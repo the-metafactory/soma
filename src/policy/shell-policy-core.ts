@@ -1301,14 +1301,14 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
           // The commands after it use paths relative to the private directory,
           // which no pass resolves: the home directory stands in for wherever
           // they write.
-          targets.push({ filePath: somaHomeParent(config) || cwd, sourcePath: resolvedSource, content: "" });
+          targets.push({ filePath: somaHomeParent(config) || cwd, sourcePath: resolvedSource, content: "", destinationAssumed: true });
           continue;
         }
         const destination =
           pathArgs.find((arg) => !hasPrivatePathReference(config, arg, cwd) && !isUnderRoot(resolveShellPath(config, arg, cwd), config.somaHome)) ??
           pathArgs.find((arg) => resolveShellPath(config, arg, cwd) !== resolvedSource);
         const resolvedDest = destination ? resolveShellPath(config, destination, cwd) : resolvedSource;
-        targets.push(resolvedTransferTarget(resolvedDest, resolvedSource));
+        targets.push({ ...resolvedTransferTarget(resolvedDest, resolvedSource), destinationAssumed: true });
       }
     }
     return targets;
@@ -1436,7 +1436,12 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
       // sourcePath is a private root; the working dir is the best-effort public
       // destination. A distinct destination keeps no explicit action so the
       // engine runs the private-source -> public-dest leak check.
-      targets.push(resolvedTransferTarget(cwd, sourcePath));
+      // A recognized write keeps its transfer reason even when its source was
+      // only recovered here. This distinction changes reporting, not the target.
+      const pathArgs = shellPathArguments(segment, commandIndex + 1);
+      const namesDestination = redirectionTarget(segment) !== undefined
+        || ((POSIX_DESTINATION_VERBS.has(verb) || TRANSFER_VERBS.has(verb)) && pathArgs.length > 1);
+      targets.push({ ...resolvedTransferTarget(cwd, sourcePath), destinationAssumed: !namesDestination });
     }
     return targets;
   }

@@ -246,6 +246,8 @@ export interface SomaPolicyCheckOptions {
   substrate?: SubstrateId;
   action: SomaPolicyAction;
   destinationPath: string;
+  /** Reporting only: the shell guard assumed this destination rather than reading it from a write operation. */
+  destinationAssumed?: boolean;
   content?: string;
   sourcePath?: string;
   record?: "all" | "deny" | "none";
@@ -254,6 +256,8 @@ export interface SomaPolicyCheckOptions {
 
 export interface SomaPolicyBatchTarget {
   filePath: string;
+  /** Reporting only; never changes whether the target is denied. */
+  destinationAssumed?: boolean;
   action?: SomaPolicyAction;
   content?: string;
   sourcePath?: string;
