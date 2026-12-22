@@ -110,8 +110,8 @@ The guard checks private-source writes together with runtime policy, the
 permissions table, inbound content and the read-the-VSA gate. A `deny` or `ask`
 answer, a guard that fails, and output the hook cannot read all return a Codex
 `PreToolUse` `permissionDecision: deny`. The hook has no check of its own, so
-`soma runtime rollback` refuses a retained Codex or Grok runtime whose guard does
-not check that substrate's edit tool. To go back further, run `soma install codex
+`soma runtime rollback` refuses a retained Codex runtime whose guard does not
+check `apply_patch`. To go back further, run `soma install codex
 --apply` from the older Soma version, which restores the matching hook. See
 [inbound-content-security.md](./inbound-content-security.md) and
 [runtime-policy-inspection.md](./runtime-policy-inspection.md).

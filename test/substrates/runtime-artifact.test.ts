@@ -108,7 +108,6 @@ test("retains and explicitly rolls back the selected substrate predecessor", asy
 
 test.each([
   ["codex", "allows the edit", guardStub("allow", 1), "does not check apply_patch"],
-  ["grok", "allows the edit", guardStub("allow", 1), "does not check StrReplace"],
   ["codex", "fails", 'if (process.argv[2] === "policy") process.exit(1);\n', "policy guard failed (exit 1)"],
   ["codex", "gives no answer", "export const cli = 1;\n", "gave no answer"],
 ] as const)("refuses to roll %s back to a runtime whose guard %s", async (target, _name, older, reason) => {
@@ -126,22 +125,21 @@ test.each([
   expect(await readFile(join(home, "runtime", target, "current", "src", "cli.ts"), "utf8")).toBe(guardStub("deny", 2));
 });
 
-test("rolls Claude Code back without that check: its guard has always known its tools", async () => {
+test.each(["claude-code", "grok"] as const)("rolls %s back without that check: its hook does not need it", async (target) => {
   const { source, home } = await fixture();
   await writeFile(join(source, "src", "cli.ts"), guardStub("allow", 1));
-  const first = await stageRuntimeArtifact({ somaHome: home, target: "claude-code", sourceRoot: source });
+  const first = await stageRuntimeArtifact({ somaHome: home, target, sourceRoot: source });
   await writeFile(join(source, "src", "cli.ts"), guardStub("deny", 2));
-  await stageRuntimeArtifact({ somaHome: home, target: "claude-code", sourceRoot: source });
-  expect((await rollbackRuntimeArtifact(home, "claude-code")).active).toBe(first.hash);
+  await stageRuntimeArtifact({ somaHome: home, target, sourceRoot: source });
+  expect((await rollbackRuntimeArtifact(home, target)).active).toBe(first.hash);
 });
 
-test("rolls codex and grok back to a runtime built from this source", async () => {
+test("rolls codex back to a runtime built from this source", async () => {
   const { source, home } = await fixture();
-  const targets = ["codex", "grok"] as const;
-  const [first] = await stageRuntimeArtifacts({ somaHome: home, targets, source: await prepareRuntimeSource(resolve(import.meta.dir, "..", "..")) });
+  const first = await stageRuntimeArtifact({ somaHome: home, target: "codex", sourceRoot: resolve(import.meta.dir, "..", "..") });
   await writeFile(join(source, "src", "cli.ts"), guardStub("deny", 2));
-  await stageRuntimeArtifacts({ somaHome: home, targets, source: await prepareRuntimeSource(source) });
-  for (const target of targets) expect((await rollbackRuntimeArtifact(home, target)).active).toBe(first.hash);
+  await stageRuntimeArtifact({ somaHome: home, target: "codex", sourceRoot: source });
+  expect((await rollbackRuntimeArtifact(home, "codex")).active).toBe(first.hash);
 }, 120_000);
 
 test("keeps guarded substrate activations independent", async () => {
