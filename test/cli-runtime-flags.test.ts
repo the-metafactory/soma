@@ -22,7 +22,8 @@ test("--target and its older spelling --substrate name the target; the last one 
 });
 
 test("a missing or unknown target and an unknown argument get the usage", () => {
-  for (const line of ["status --soma-home /s", "status --target nope", "status --target cli --json", "status cli"]) {
+  expect(() => parse("status --target nope")).toThrow(`unknown runtime target nope.\n${status}`);
+  for (const line of ["status --soma-home /s", "status --target cli --json", "status cli"]) {
     expect(() => parse(line)).toThrow(status);
   }
 });

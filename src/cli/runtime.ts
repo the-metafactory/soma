@@ -3,10 +3,10 @@ import { inspectRuntimeArtifact, isRuntimeArtifactTarget, rollbackRuntimeArtifac
 import { FlagFault, HOME_FLAGS, flagError, flagTable, flagUsage, parseFlags } from "./flags";
 
 export interface ParsedRuntimeArgs { command: "runtime"; action: "status" | "rollback"; target: RuntimeArtifactTarget; somaHome?: string; }
-const TARGET_VALUE = { value: `<${RUNTIME_ARTIFACT_TARGETS.join("|")}>`, required: "by-caller", parse: parseTarget } as const;
-const RUNTIME_FLAGS = flagTable({ "--target": TARGET_VALUE, "--soma-home": HOME_FLAGS["--soma-home"] });
-/** `--substrate` is the older spelling of `--target`. Recovery hints still print it; the usage leaves it out. */
-const PARSED_FLAGS = flagTable({ ...RUNTIME_FLAGS, "--substrate": TARGET_VALUE });
+const RUNTIME_FLAGS = flagTable({
+  "--target": { value: `<${RUNTIME_ARTIFACT_TARGETS.join("|")}>`, required: "by-caller", parse: parseTarget },
+  "--soma-home": HOME_FLAGS["--soma-home"],
+});
 
 export const RUNTIME_COMMAND_HELP = {
   usage: `Usage: soma runtime <status|rollback> ${flagUsage(RUNTIME_FLAGS)}`,
@@ -25,15 +25,15 @@ export function parseRuntimeArgs(args: string[]): ParsedRuntimeArgs {
   const [, action, ...rest] = args;
   if (action !== "status" && action !== "rollback") throw new Error(RUNTIME_COMMAND_HELP.usage);
   const usage = RUNTIME_COMMAND_HELP.subcommands[action];
-  const { target, substrate, somaHome } = parseFlags(
-    PARSED_FLAGS,
-    rest,
-    (fault) => fault.kind === "invalid" ? new Error(usage) : flagError(fault),
+  const { target, somaHome } = parseFlags(
+    RUNTIME_FLAGS,
+    // The older spelling of --target, which recovery hints still print; the usage leaves it out.
+    rest.map((argument) => argument === "--substrate" ? "--target" : argument),
+    (fault) => fault.kind === "invalid" ? new Error(`${fault.message}.\n${usage}`) : flagError(fault),
     () => { throw new Error(usage); },
   );
-  const last = rest.lastIndexOf("--substrate") > rest.lastIndexOf("--target") ? substrate : target;
-  if (last === undefined) throw new Error(usage);
-  return { command: "runtime", action, target: last, somaHome };
+  if (target === undefined) throw new Error(usage);
+  return { command: "runtime", action, target, somaHome };
 }
 
 export async function runRuntimeCli(args: ParsedRuntimeArgs): Promise<string> {
