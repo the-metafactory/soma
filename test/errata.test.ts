@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { appendFile, link as hardLink, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -107,6 +107,37 @@ test.skipIf(process.platform === "win32")("the default runner's timeout ends the
   const child = Number((await readFile(pidFile, "utf8")).trim());
   await Bun.sleep(100);
   expect(() => process.kill(child, 0)).toThrow();
+});
+
+/** Replaces group kills after the first with `EPERM`, `times` times; every other kill is real. */
+function refuseGroupKills(times: number) {
+  const realKill = process.kill.bind(process);
+  let groupKills = 0;
+  return spyOn(process, "kill").mockImplementation((pid, signal) => {
+    if (pid < 0) {
+      groupKills += 1;
+      if (groupKills > 1 && groupKills <= 1 + times) throw Object.assign(new Error("kill() failed: EPERM"), { code: "EPERM" });
+    }
+    return realKill(pid, signal);
+  });
+}
+
+test.skipIf(process.platform === "win32")("a killed group that macOS still reports as EPERM until it is reaped is not an error", async () => {
+  const kill = refuseGroupKills(3);
+  try {
+    expect(await runErrataCheck({ shell: "sleep 30 & sleep 30", cwd: tmpdir(), timeoutSec: 0.1 })).toMatchObject({ exitCode: null, timedOut: true });
+  } finally {
+    kill.mockRestore();
+  }
+});
+
+test.skipIf(process.platform === "win32")("a group that stays EPERM fails the check instead of being taken as ended", async () => {
+  const kill = refuseGroupKills(Number.POSITIVE_INFINITY);
+  try {
+    await expect(runErrataCheck({ shell: "sleep 30", cwd: tmpdir(), timeoutSec: 0.1 })).rejects.toThrow("EPERM");
+  } finally {
+    kill.mockRestore();
+  }
 });
 
 test("the check sees each fixture through SOMA_ERRATA_FIXTURE in the linked cwd", async () => {
