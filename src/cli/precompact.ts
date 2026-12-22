@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { buildSomaStartupContext, resolveSomaHome } from "../flows/lifecycle/index";
 import { isEnoent } from "../core/index";
 import type { SomaLifecycleOptions } from "../substrates/index";
-import { readOption } from "./parse-utils";
+import { HOME_FLAGS, flagError, flagTable, flagUsage, parseFlags, refuseUnknown } from "./flags";
 import { parseSubstrate } from "./substrate";
 
 /**
@@ -25,8 +25,14 @@ export interface ParsedPreCompactArgs {
   options: SomaLifecycleOptions;
 }
 
-const PRECOMPACT_USAGE =
-  "Usage: soma precompact <capture|resurface> [--home-dir <dir>] [--soma-home <dir>] [--substrate <id>] [--session-id <id>] [--cwd <dir>]";
+const PRECOMPACT_FLAGS = flagTable({
+  ...HOME_FLAGS,
+  "--substrate": { value: "<id>", parse: parseSubstrate },
+  "--session-id": { value: "<id>" },
+  "--cwd": { value: "<dir>" },
+});
+
+const PRECOMPACT_USAGE = `Usage: soma precompact <capture|resurface> ${flagUsage(PRECOMPACT_FLAGS)}`;
 
 export const PRECOMPACT_COMMAND_HELP: { usage: string; subcommands: Record<ParsedPreCompactArgs["action"], string> } = {
   usage: PRECOMPACT_USAGE,
@@ -43,38 +49,7 @@ export function parsePreCompactArgs(args: string[]): ParsedPreCompactArgs {
     throw new Error(PRECOMPACT_COMMAND_HELP.usage);
   }
 
-  const options: SomaLifecycleOptions = {};
-
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-
-    switch (arg) {
-      case "--home-dir":
-        options.homeDir = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        options.somaHome = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--substrate":
-        options.substrate = parseSubstrate(readOption(rest, index, arg));
-        index += 1;
-        break;
-      case "--session-id":
-        options.sessionId = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--cwd":
-        options.cwd = readOption(rest, index, arg);
-        index += 1;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-
-  return { command: "precompact", action, options };
+  return { command, action, options: parseFlags(PRECOMPACT_FLAGS, rest, flagError, refuseUnknown) };
 }
 
 // Session ids come from the substrate (Claude Code sends a UUID). Restrict to a
