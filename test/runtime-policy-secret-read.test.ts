@@ -96,6 +96,13 @@ describe("secret-read: shell reads that put secrets in context are denied", () =
   }
 });
 
+test("secret-read: deeply nested eval stays fast", async () => {
+  const start = performance.now();
+  await bash("eval $(".repeat(40) + "x" + ")".repeat(40));
+  await bash('eval "$('.repeat(40) + "x" + ')"'.repeat(40));
+  expect(performance.now() - start).toBeLessThan(3_000);
+});
+
 describe("secret-read: reads that keep secrets out of context are allowed", () => {
   const allowed: [string, string][] = [
     ["soma redact on a path", "soma redact ~/.config/cortex/stack.yaml"],
