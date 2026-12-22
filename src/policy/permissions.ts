@@ -930,8 +930,9 @@ interface PlacedSegment {
 /**
  * Each segment with the directories it runs in, and the directories after the
  * last one. A list that ends in `&` runs in a subshell, so a `cd` in it moves
- * nothing after it. After a `cd` in a block or a function body, which may not
- * run, the directory for grants is unknown.
+ * nothing after it. The directory for grants is unknown after a `cd` that may
+ * not run (in a block or a function body, or after `||`) or that a pipe runs in
+ * a subshell. After `a && cd b` it is known only as far as the `&&` chain goes.
  */
 function placeSegments(tokens: string[], start: CwdState, homeDir: string | undefined): { segments: PlacedSegment[]; end: CwdState } {
   const segments: PlacedSegment[] = [];
@@ -939,6 +940,8 @@ function placeSegments(tokens: string[], start: CwdState, homeDir: string | unde
   let listStart = start;
   let openBlocks = 0;
   let definesFunction = false;
+  let operatorBefore: string | undefined;
+  let movedInAndChain = false;
   for (const segment of shellSegments(tokens)) {
     const words = skipCommandLeaders(stripRedirectTokens(segment.tokens));
     openBlocks += words.blocks;
@@ -948,7 +951,16 @@ function placeSegments(tokens: string[], start: CwdState, homeDir: string | unde
     // Any GIT_DIR= or GIT_WORK_TREE= outside a command prefix (`export`, `declare -x`, a bare assignment) points this and every later git elsewhere.
     if (moved === undefined && setsGitLocation(words.tokens, verb)) state = { ...state, grantCwd: undefined };
     segments.push({ tokens: segment.tokens, command: words.tokens, verb, args, state, moves: moved !== undefined });
-    if (moved !== undefined) state = openBlocks > 0 || definesFunction ? { ...moved, grantCwd: undefined } : moved;
+    if (moved !== undefined) {
+      const uncertain = openBlocks > 0 || definesFunction || operatorBefore === "||" || operatorBefore === "|" || segment.operatorAfter === "|";
+      state = uncertain ? { ...moved, grantCwd: undefined } : moved;
+      movedInAndChain ||= operatorBefore === "&&";
+    }
+    if (movedInAndChain && segment.operatorAfter !== undefined && segment.operatorAfter !== "&&") {
+      state = { ...state, grantCwd: undefined };
+      movedInAndChain = false;
+    }
+    operatorBefore = segment.operatorAfter;
     if (segment.operatorAfter === BACKGROUND_OPERATOR) state = listStart;
     if (segment.operatorAfter === BACKGROUND_OPERATOR || segment.operatorAfter === ";") listStart = state;
   }
