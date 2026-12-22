@@ -58,7 +58,7 @@ export interface ParsedPolicyInspectArgs {
   command: "policy";
   action: "inspect";
   options: RuntimePolicyInspectOptions;
-  /** A tool_call inspection also runs the permissions table gate for a call in this directory: the path Codex and Grok hooks take to the gate the Claude Code guard runs. */
+  /** A tool_call inspection also runs the permissions table gate for a call in this directory. Codex and Grok hooks installed before they called `soma policy guard` still ask this way. */
   permissionsCwd?: string;
   json: boolean;
 }
@@ -499,9 +499,10 @@ export async function runPolicyCli(parsed: ParsedPolicyArgs, env: Readonly<Recor
 type RuntimeInspection = Awaited<ReturnType<typeof inspectRuntimePolicy>>;
 
 /**
- * Fold the permissions table gate into a tool_call inspection, so a Codex or
- * Grok hook enforces the table in the one subprocess it already runs. A runtime
- * deny or ask stands; otherwise a gate deny or ask replaces the decision.
+ * Fold the permissions table gate into a tool_call inspection. No current hook
+ * asks for it: Codex and Grok hooks installed before they called `soma policy
+ * guard` do. A runtime deny or ask stands; otherwise a gate deny or ask replaces
+ * the decision.
  */
 async function withPermissionGate(result: RuntimeInspection, parsed: ParsedPolicyInspectArgs): Promise<RuntimeInspection> {
   const cwd = parsed.permissionsCwd;
