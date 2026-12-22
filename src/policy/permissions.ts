@@ -252,8 +252,12 @@ function grantRefusal(action: PermissionAction, decision: PermissionDecision | u
   return `"${action}" is not in the table, so it is denied whatever the grants say. Add it as ask by hand first.`;
 }
 
+/** Resolves once the principal proved presence for the edit `reason` names, else rejects with the verb's message (src/policy/presence.ts). Called just before the write. */
+export type ConfirmPresence = (reason: string) => Promise<void>;
+
 export interface PermissionGrantRequest {
   action: PermissionAction;
+  confirmPresence: ConfirmPresence;
   /** An absolute directory; the grant covers tool calls in it or below it. Absent: every directory. */
   cwd?: string;
   ttlMs?: number;
@@ -283,7 +287,7 @@ async function withTableEditLock<T>(somaHome: string, edit: () => Promise<T>): P
     } catch (error) {
       if ((error as { code?: unknown }).code !== "EEXIST") throw error;
       if (Date.now() - started >= TABLE_EDIT_LOCK_TIMEOUT_MS) {
-        throw new Error(`Another grant or revoke holds ${lockPath}. If none is running, remove that directory and retry.`, { cause: error });
+        throw new Error(`Another grant or revoke holds ${lockPath}, perhaps while it waits for Touch ID. If none is running, remove that directory and retry.`, { cause: error });
       }
       await new Promise((settle) => setTimeout(settle, 20));
     }
@@ -307,6 +311,7 @@ async function appendGrant(somaHome: string, request: PermissionGrantRequest): P
     ...(request.note === undefined ? {} : { note: request.note }),
   };
   const grants: unknown[] = Array.isArray(raw.grants) ? raw.grants : [];
+  await request.confirmPresence(`Soma: grant ${describeGrant(grant)}`);
   await writeTableAtomically(path, { ...raw, grants: [...grants, grant] });
   return { path, grant };
 }
@@ -320,6 +325,12 @@ export interface PermissionRevokeRequest {
   expired?: boolean;
   homeDir?: string;
   now?: Date;
+  confirmPresence: ConfirmPresence;
+}
+
+/** A grant as one line: what it allows, where, and until when. The presence prompt and the verbs' output both use it. */
+export function describeGrant(grant: PermissionGrant): string {
+  return `${grant.action} in ${grant.cwd ?? "any directory"}${grant.until ? ` until ${grant.until}` : ""}${grant.note ? ` (${grant.note})` : ""}`;
 }
 
 /** Remove the grants that match every given filter. Writes nothing when none matches. */
@@ -340,6 +351,7 @@ async function removeGrants(somaHome: string, request: PermissionRevokeRequest):
   const removed = table.grants.filter(matches);
   if (removed.length === 0) return { path, removed, kept: table.grants.length };
   const kept = rawGrants.filter((_grant, index) => !matches(table.grants[index]));
+  await request.confirmPresence(`Soma: revoke ${removed.length === 1 ? describeGrant(removed[0]) : `${removed.length} grants: ${removed.map(describeGrant).join("; ")}`}`);
   await writeTableAtomically(path, { ...raw, grants: kept });
   return { path, removed, kept: kept.length };
 }

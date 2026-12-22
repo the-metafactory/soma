@@ -7,6 +7,7 @@ import { inspectRuntimePolicy, RUNTIME_POLICY_SURFACES } from "../policy/runtime
 import { evaluateToolCallPolicyGuard, type ToolCallPolicyGuardOptions } from "../policy/tool-policy-guard";
 import {
   assistantSessionMarker,
+  describeGrant,
   evaluatePermissionGate,
   grantPermission,
   loadPermissionsTable,
@@ -14,9 +15,9 @@ import {
   PERMISSION_ACTIONS,
   permissionBoundaryCoverage,
   revokePermissionGrants,
+  type ConfirmPresence,
   type PermissionAction,
   type PermissionBoundaryItem,
-  type PermissionGrant,
   type PermissionsTableLoad,
 } from "../policy/permissions";
 import { parseBehaviorPolicy } from "../policy/behavior-policy";
@@ -433,7 +434,8 @@ function parsePolicyProbesArgs(command: "policy", action: "probes", rest: string
   return { command, action, options, json };
 }
 
-export async function runPolicyCli(parsed: ParsedPolicyArgs, env: Readonly<Record<string, string | undefined>> = process.env): Promise<string> {
+/** `confirmPresence` is a test seam, so tests show no real prompt; the CLI never passes one, and no flag, variable or file replaces it. */
+export async function runPolicyCli(parsed: ParsedPolicyArgs, env: Readonly<Record<string, string | undefined>> = process.env, confirmPresence: ConfirmPresence = confirmPresenceOnMac): Promise<string> {
   if (parsed.action === "permissions") return runPolicyPermissions(parsed);
 
   if (parsed.action === "probes") {
@@ -453,8 +455,8 @@ export async function runPolicyCli(parsed: ParsedPolicyArgs, env: Readonly<Recor
   }
 
   if (parsed.action === "grant" || parsed.action === "revoke") refuseInsideSession(parsed.action, env);
-  if (parsed.action === "grant") return runPolicyGrant(parsed);
-  if (parsed.action === "revoke") return runPolicyRevoke(parsed);
+  if (parsed.action === "grant") return runPolicyGrant(parsed, confirmPresence);
+  if (parsed.action === "revoke") return runPolicyRevoke(parsed, confirmPresence);
 
   if (parsed.action === "inspect") {
     const result = await withPermissionGate(await inspectRuntimePolicy(parsed.options), parsed);
@@ -548,7 +550,7 @@ async function runPolicyPermissions(parsed: ParsedPolicyPermissionsArgs): Promis
  * Refuse a table edit when the process carries a substrate's session marker.
  * The policy guard already denies the verb in a tool call; this is the second
  * check, for a call the guard cannot see. It reads only the environment, so a
- * script that clears the markers still gets through (tracked in #1435).
+ * script that clears the markers gets past it, and the presence check stops it (#1435).
  */
 function refuseInsideSession(action: "grant" | "revoke", env: Readonly<Record<string, string | undefined>>): void {
   const marker = assistantSessionMarker(env);
@@ -556,25 +558,30 @@ function refuseInsideSession(action: "grant" | "revoke", env: Readonly<Record<st
   throw new SomaCliError(`soma policy ${action} refuses to run inside an in-substrate assistant session (${marker} is set). The principal runs it from their own terminal, outside every substrate session.`, 1);
 }
 
+// Touch ID or the login password; loaded only when a grant or revoke is about to write, never on the guard's start-up path.
+const confirmPresenceOnMac: ConfirmPresence = async (reason) => (await import("../policy/presence")).confirmPrincipalPresence(reason);
+
 /**
  * Add a grant. The policy guard denies this verb inside every substrate's tool
  * calls, so only the principal, from a terminal outside the session, runs it.
  */
-async function runPolicyGrant(parsed: ParsedPolicyGrantArgs): Promise<string> {
+async function runPolicyGrant(parsed: ParsedPolicyGrantArgs, confirmPresence: ConfirmPresence): Promise<string> {
   const { grant: action, cwd, ttlMs, note } = parsed.options;
   const result = await grantPermission(createPaths(parsed.options).root(), {
     action,
+    confirmPresence,
     ...(cwd === undefined ? {} : { cwd }),
     ...(ttlMs === undefined ? {} : { ttlMs }),
     ...(note === undefined ? {} : { note }),
   });
-  return parsed.json ? `${JSON.stringify(result, null, 2)}\n` : `Granted ${formatGrant(result.grant)}.\npath: ${result.path}\n`;
+  return parsed.json ? `${JSON.stringify(result, null, 2)}\n` : `Granted ${describeGrant(result.grant)}.\npath: ${result.path}\n`;
 }
 
 /** Remove grants. Exits 1 when an action was named and no grant matched, so a mistyped directory does not read as a revoke. */
-async function runPolicyRevoke(parsed: ParsedPolicyRevokeArgs): Promise<string> {
+async function runPolicyRevoke(parsed: ParsedPolicyRevokeArgs, confirmPresence: ConfirmPresence): Promise<string> {
   const { revoke: action, cwd, expired } = parsed.options;
   const result = await revokePermissionGrants(createPaths(parsed.options).root(), {
+    confirmPresence,
     ...(action === undefined ? {} : { action }),
     ...(cwd === undefined ? {} : { cwd }),
     expired,
@@ -582,13 +589,9 @@ async function runPolicyRevoke(parsed: ParsedPolicyRevokeArgs): Promise<string> 
   });
   const report = parsed.json
     ? `${JSON.stringify(result, null, 2)}\n`
-    : [result.removed.length === 0 ? "No grant matched; the table is unchanged." : `Revoked ${result.removed.length}:`, ...result.removed.map((grant) => `- ${formatGrant(grant)}`), `Grants left: ${result.kept}`, `path: ${result.path}`].join("\n") + "\n";
+    : [result.removed.length === 0 ? "No grant matched; the table is unchanged." : `Revoked ${result.removed.length}:`, ...result.removed.map((grant) => `- ${describeGrant(grant)}`), `Grants left: ${result.kept}`, `path: ${result.path}`].join("\n") + "\n";
   if (result.removed.length === 0 && action !== undefined) throw new SomaCliError(report.trimEnd(), 1);
   return report;
-}
-
-function formatGrant(grant: PermissionGrant): string {
-  return `${grant.action} in ${grant.cwd ?? "any directory"}${grant.until ? ` until ${grant.until}` : ""}${grant.note ? ` (${grant.note})` : ""}`;
 }
 
 async function readBehaviorPolicy(path: string): Promise<string> {
@@ -615,7 +618,7 @@ function formatPermissionsTable(loaded: PermissionsTableLoad): string[] {
     "Actions:",
     ...Object.entries(loaded.table.actions).map(([action, decision]) => `- ${action}: ${decision}`),
     `Grants: ${loaded.table.grants.length === 0 ? "none" : ""}`,
-    ...loaded.table.grants.map((grant) => `- ${formatGrant(grant)}`),
+    ...loaded.table.grants.map((grant) => `- ${describeGrant(grant)}`),
     `Merge reviewers (soma ship merge): ${formatMergeLogins(loaded.table.merge?.reviewers ?? [])}`,
     `Merge authors (soma ship merge): ${formatMergeLogins(loaded.table.merge?.authors ?? [])}`,
   ];

@@ -43,9 +43,21 @@ substrate's session variable (`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`,
 `CODEX_THREAD_ID`, `GROK_SESSION_ID`, `PI_SESSION_ID` or `SOMA_SESSION_ID`, any
 non-empty value). This catches the script file and the predefined alias the
 pattern check misses. It reads only the environment, so a command that clears
-those variables first still gets through. This is an accepted limit (#1435). Keep the file writable only by
-the principal's account if a session runs under another, and read `soma policy
-permissions list` after a session that had shell access.
+those variables first gets past it (#1435).
+
+The third check closes that gap: before either verb writes, it asks for the
+principal's presence (see "Presence check" below). An in-substrate assistant
+cannot press the fingerprint sensor or type into the system dialog, so a
+command that clears the session variables still cannot change the table
+through the verbs.
+
+What still holds: a direct edit of the file, through an interpreter or any
+other write the pattern check misses, is guarded only by the session write
+hook described above, and the presence check does not see it. Signing the
+table, so the guard could reject an edit the verbs did not make, is not part
+of this change. Keep the file writable only by the principal's account if a
+session runs under another, and read `soma policy permissions list` after a
+session that had shell access.
 
 ```json
 {
@@ -109,6 +121,32 @@ soma policy permissions list
 
 Both verbs write through a temporary file and a rename, keep the file's mode,
 and leave the other keys as they were.
+
+### Presence check
+
+Grant and revoke each ask for the principal's presence after every other check
+passes and just before the write, with a prompt that names the edit, such as
+`Soma: grant merge in ~/work/acme/app until 2027-01-31T00:00:00Z`. A grant the
+table refuses, a revoke that matches nothing, `soma policy permissions`, and
+`--help` never prompt. The prompt is shown while the verb holds the edit lock,
+so what the principal confirms is what the verb writes; a second grant or
+revoke started meanwhile waits up to ten seconds for it.
+
+- **macOS:** a small Swift helper asks LocalAuthentication for the device
+  owner (`deviceOwnerAuthentication`): Touch ID, with the login password as the
+  fallback. Its exit status is the only answer, and only success writes. Soma
+  builds the helper with `/usr/bin/swiftc` (the Xcode command line tools) on
+  every check, into a new private temporary directory that it removes
+  afterwards, so no helper binary stays on disk for a session to replace. The
+  compiler and the helper run with a fixed environment, so a `DYLD_*`,
+  `DEVELOPER_DIR` or `PATH` set by the caller does not reach them. Building
+  takes a few seconds.
+- **Every failure refuses**, and the table stays unchanged: a cancelled or
+  failed prompt, a missing compiler, a build error, no answer within two
+  minutes, or no Touch ID or password check available to the process. No flag,
+  environment variable or file skips the check.
+- **Other platforms:** the verbs refuse and say to edit the table by hand. The
+  principal can still do that; the session write hook still guards the file.
 
 ## How the guard decides
 

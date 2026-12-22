@@ -8,7 +8,8 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { parseBehaviorPolicy } from "../../src/policy/behavior-policy";
-import { ASSISTANT_SESSION_MARKERS, classifyPermissionActions, evaluatePermissionGate, parsePermissionsTable, permissionBoundaryCoverage, type PermissionsTable } from "../../src/policy/permissions";
+import { ASSISTANT_SESSION_MARKERS, classifyPermissionActions, evaluatePermissionGate, parsePermissionsTable, permissionBoundaryCoverage, type ConfirmPresence, type PermissionsTable } from "../../src/policy/permissions";
+import { createPresenceCheck, presenceHelperAvailable } from "../../src/policy/presence";
 import { evaluateToolCallPolicyGuard } from "../../src/policy/tool-policy-guard";
 import { parsePolicyArgs, runPolicyCli } from "../../src/cli/policy";
 
@@ -398,9 +399,24 @@ test("the composite guard reports a permissions denial as its own stage", async 
 // ── S8: the principal's grant and revoke verbs, and the guard that keeps them out of a session ──
 
 // The suite itself may run inside a substrate session, so the verbs see an
-// environment with no session marker unless a test passes one.
+// environment with no session marker unless a test passes one. Every verb call
+// passes a fake presence check: the real one would show a Touch ID prompt.
+const present: ConfirmPresence = async () => {};
+
 async function cli(...args: string[]): Promise<string> {
-  return await runPolicyCli(parsePolicyArgs(["policy", ...args]), {});
+  return await runPolicyCli(parsePolicyArgs(["policy", ...args]), {}, present);
+}
+
+/** A presence check that records each reason it was asked for and answers as told. */
+function recordingPresence(answer: "present" | "absent"): { confirm: ConfirmPresence; reasons: string[] } {
+  const reasons: string[] = [];
+  return {
+    reasons,
+    confirm: async (reason) => {
+      reasons.push(reason);
+      if (answer === "absent") throw new Error(`${reason}: refused, the principal's presence was not confirmed (test); the table is unchanged.`);
+    },
+  };
 }
 
 async function storedTable(somaHome: string): Promise<Record<string, unknown> & { grants: Record<string, unknown>[] }> {
@@ -426,21 +442,24 @@ function envWithoutSessionMarkers(): Record<string, string | undefined> {
 test("D9: grant and revoke refuse inside every substrate's session and leave the table unchanged", async () => {
   const ctx = await home({ actions: ALL_ASK, grants: [{ action: "push" }] });
   const before = await readFile(join(ctx.somaHome, "policy", "permissions.json"), "utf8");
+  const presence = recordingPresence("present");
   for (const marker of Object.values(EXPECTED_SESSION_MARKERS)) {
     for (const args of [["grant", "send"], ["revoke", "push"], ["revoke", "--expired"]]) {
-      const run = runPolicyCli(parsePolicyArgs(["policy", ...args, "--soma-home", ctx.somaHome]), { [marker]: "1" });
+      const run = runPolicyCli(parsePolicyArgs(["policy", ...args, "--soma-home", ctx.somaHome]), { [marker]: "1" }, presence.confirm);
       await expect(run).rejects.toThrow(`soma policy ${args[0]} refuses to run inside an in-substrate assistant session (${marker} is set)`);
       await expect(run).rejects.toThrow("from their own terminal");
     }
   }
   expect(await readFile(join(ctx.somaHome, "policy", "permissions.json"), "utf8")).toBe(before);
+  // The session refusal comes first: a session never sees the presence prompt.
+  expect(presence.reasons).toEqual([]);
   expect(await cli("revoke", "push", "--soma-home", ctx.somaHome, "--json")).toContain('"kept": 0');
   for (const empty of [{ CLAUDECODE: "" }, { CODEX_THREAD_ID: "" }]) {
-    expect(await runPolicyCli(parsePolicyArgs(["policy", "grant", "send", "--soma-home", ctx.somaHome]), empty)).toContain("Granted send");
+    expect(await runPolicyCli(parsePolicyArgs(["policy", "grant", "send", "--soma-home", ctx.somaHome]), empty, present)).toContain("Granted send");
   }
 });
 
-test("D9: the soma binary refuses grant in a session and runs it from a terminal with no session marker", async () => {
+test("D9: the soma binary refuses grant in a session, and outside one off macOS, where no presence check exists", async () => {
   const ctx = await home({ actions: ALL_ASK });
   const repoRoot = join(import.meta.dir, "..", "..");
   const run = (env: Record<string, string | undefined>) => Bun.spawnSync(["bun", "src/cli.ts", "policy", "grant", "push", "--soma-home", ctx.somaHome], { cwd: repoRoot, env, stdout: "pipe", stderr: "pipe" });
@@ -450,11 +469,73 @@ test("D9: the soma binary refuses grant in a session and runs it from a terminal
   expect(inside.stderr.toString()).toContain("refuses to run inside an in-substrate assistant session (CLAUDECODE is set)");
   expect((await storedTable(ctx.somaHome)).grants ?? []).toHaveLength(0);
 
+  // On macOS the binary would show the real Touch ID prompt; the injected-check tests below cover that path.
+  if (process.platform === "darwin") return;
   const outside = run(envWithoutSessionMarkers());
-  expect([outside.exitCode, outside.stderr.toString()]).toEqual([0, ""]);
-  expect(outside.stdout.toString()).toContain("Granted push in any directory.");
-  expect((await storedTable(ctx.somaHome)).grants).toMatchObject([{ action: "push" }]);
+  expect(outside.exitCode).toBe(1);
+  expect(outside.stderr.toString()).toContain("Soma can check only on macOS; the table is unchanged. On this platform, edit policy/permissions.json in the soma home by hand.");
+  expect((await storedTable(ctx.somaHome)).grants ?? []).toHaveLength(0);
 }, 60_000);
+
+test("A4: grant and revoke without the principal's presence are refused and leave the table unchanged", async () => {
+  const ctx = await home({ actions: ALL_ASK, grants: [{ action: "push", cwd: "/work/app" }] });
+  const before = await readFile(join(ctx.somaHome, "policy", "permissions.json"), "utf8");
+  const absent = recordingPresence("absent");
+  const verb = (...args: string[]) => runPolicyCli(parsePolicyArgs(["policy", ...args, "--soma-home", ctx.somaHome]), {}, absent.confirm);
+
+  await expect(verb("grant", "merge", "--cwd", "/work/app")).rejects.toThrow("Soma: grant merge in /work/app: refused, the principal's presence was not confirmed");
+  await expect(verb("revoke", "push")).rejects.toThrow("Soma: revoke push in /work/app: refused");
+  expect(await readFile(join(ctx.somaHome, "policy", "permissions.json"), "utf8")).toBe(before);
+  expect(absent.reasons).toEqual(["Soma: grant merge in /work/app", "Soma: revoke push in /work/app"]);
+});
+
+test("A4: with the principal present, grant and revoke write, and the prompt names the edit", async () => {
+  const ctx = await home({ actions: ALL_ASK });
+  const presence = recordingPresence("present");
+  const verb = (...args: string[]) => runPolicyCli(parsePolicyArgs(["policy", ...args, "--soma-home", ctx.somaHome]), {}, presence.confirm);
+
+  expect(await verb("grant", "merge", "--cwd", "/work/app", "--note", "one PR")).toContain("Granted merge in /work/app (one PR).");
+  expect((await storedTable(ctx.somaHome)).grants).toEqual([{ action: "merge", cwd: "/work/app", note: "one PR" }]);
+  await verb("grant", "push");
+  expect(await verb("revoke", "--expired")).toContain("No grant matched");
+  expect(await verb("revoke", "merge")).toContain("Revoked 1:");
+  expect((await storedTable(ctx.somaHome)).grants).toEqual([{ action: "push" }]);
+  // A revoke that matches nothing writes nothing, so it does not prompt.
+  expect(presence.reasons).toEqual(["Soma: grant merge in /work/app (one PR)", "Soma: grant push in any directory", "Soma: revoke merge in /work/app (one PR)"]);
+});
+
+test("A4: a refused edit, a read and help never ask for presence", async () => {
+  const ctx = await home({ actions: { ...ALL_ASK, deploy: "deny" } });
+  const presence = recordingPresence("present");
+  const verb = (...args: string[]) => runPolicyCli(parsePolicyArgs(["policy", ...args, "--soma-home", ctx.somaHome]), {}, presence.confirm);
+
+  await expect(verb("grant", "deploy")).rejects.toThrow();
+  await expect(verb("revoke", "push")).rejects.toThrow("No grant matched");
+  await verb("permissions", "list");
+  expect(() => parsePolicyArgs(["policy", "grant", "--help"])).toThrow();
+  expect(presence.reasons).toEqual([]);
+});
+
+test("A4: the presence check fails closed off macOS and when its helper cannot be built", async () => {
+  const ctx = await home({ actions: ALL_ASK });
+  const before = await readFile(join(ctx.somaHome, "policy", "permissions.json"), "utf8");
+  const verb = (confirm: ConfirmPresence) => runPolicyCli(parsePolicyArgs(["policy", "grant", "push", "--soma-home", ctx.somaHome]), {}, confirm);
+
+  await expect(verb(createPresenceCheck({ platform: "linux", swiftc: "/usr/bin/swiftc" }))).rejects.toThrow(
+    "Soma: grant push in any directory: refused. Grant and revoke need the principal's presence (Touch ID or the login password), which Soma can check only on macOS",
+  );
+  const missing = join(ctx.homeDir, "no-such-swiftc");
+  await expect(verb(createPresenceCheck({ platform: "darwin", swiftc: missing }))).rejects.toThrow(`Soma could not build its presence helper with ${missing}`);
+  const failing = join(ctx.homeDir, "failing-swiftc");
+  await writeFile(failing, "#!/bin/sh\necho 'error: no such module' >&2\nexit 1\n", { mode: 0o755 });
+  await expect(verb(createPresenceCheck({ platform: "darwin", swiftc: failing }))).rejects.toThrow("(exit status 1: error: no such module); the table is unchanged.");
+  // A compiler that emits nothing leaves no helper to run, and that refuses too.
+  const silent = join(ctx.homeDir, "silent-swiftc");
+  await writeFile(silent, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  await expect(verb(createPresenceCheck({ platform: "darwin", swiftc: silent }))).rejects.toThrow("refused, the principal's presence was not confirmed");
+  expect(await readFile(join(ctx.somaHome, "policy", "permissions.json"), "utf8")).toBe(before);
+  expect(await presenceHelperAvailable({ platform: "linux", swiftc: "/usr/bin/swiftc" })).toBe(false);
+});
 
 test("S8: a tool call that runs soma policy grant or revoke is denied, with or without a table", async () => {
   for (const table of [undefined, { actions: ALL_ASK }, { actions: { ...ALL_ASK, send: "allow" } }]) {
