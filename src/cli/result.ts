@@ -1,6 +1,6 @@
 import { captureSomaResult, isSomaResultEventKind, searchSomaResults } from "../flows/lifecycle/index";
 import { SOMA_RESULT_EVENT_KINDS, type SomaResultCaptureOptions, type SomaResultCaptureResult, type SomaResultEventKind, type SomaResultSearchOptions, type SomaResultSearchResult } from "../flows/lifecycle/types";
-import { readOption } from "./parse-utils";
+import { HOME_FLAGS, flagError, flagTable, flagUsage, parseFlags, refuseUnknown, requireTogether } from "./flags";
 import { parseSubstrate } from "./substrate";
 
 export interface ParsedResultCaptureArgs {
@@ -17,12 +17,27 @@ export interface ParsedResultSearchArgs {
 
 export type ParsedResultArgs = ParsedResultCaptureArgs | ParsedResultSearchArgs;
 
+const CAPTURE_FLAGS = flagTable({
+  "--substrate": { value: "<id>", required: "by-caller", parse: parseSubstrate },
+  "--source": { value: "<source>", required: "by-caller" },
+  "--summary": { value: "<text>", required: "by-caller" },
+  "--artifact-path": { value: "<path>", repeat: true },
+  "--skill": { value: "<id>" },
+  "--session-id": { value: "<id>" },
+  "--kind": { value: "<kind>", parse: parseResultKind },
+  ...HOME_FLAGS,
+});
+const SEARCH_FLAGS = flagTable({
+  "--query": { value: "<text>", required: "by-caller" },
+  "--limit": { value: "<n>", parse: parseLimit },
+  ...HOME_FLAGS,
+});
+
 export const RESULT_COMMAND_HELP: { usage: string; subcommands: Record<ParsedResultArgs["action"], string> } = {
   usage: "Usage: soma result <capture|search> ...",
   subcommands: {
-    capture:
-      "Usage: soma result capture --substrate <id> --source <source> --summary <text> [--artifact-path <path>...] [--skill <id>] [--session-id <id>] [--kind <kind>] [--home-dir <dir>] [--soma-home <dir>]",
-    search: "Usage: soma result search --query <text> [--limit <n>] [--home-dir <dir>] [--soma-home <dir>]",
+    capture: `Usage: soma result capture ${flagUsage(CAPTURE_FLAGS)}`,
+    search: `Usage: soma result search ${flagUsage(SEARCH_FLAGS)}`,
   },
 };
 
@@ -33,19 +48,9 @@ export function parseResultArgs(args: string[]): ParsedResultArgs {
     throw new Error(RESULT_COMMAND_HELP.usage);
   }
 
-  if (action === "capture") {
-    return {
-      command,
-      action,
-      options: parseResultCaptureArgs(rest),
-    };
-  }
-
-  return {
-    command,
-    action,
-    options: parseResultSearchArgs(rest),
-  };
+  return action === "capture"
+    ? { command, action, options: parseResultCaptureArgs(rest) }
+    : { command, action, options: parseResultSearchArgs(rest) };
 }
 
 function parseResultKind(value: string): SomaResultEventKind {
@@ -56,123 +61,27 @@ function parseResultKind(value: string): SomaResultEventKind {
   throw new Error(`Unsupported result kind '${value}'. Expected one of: ${SOMA_RESULT_EVENT_KINDS.join(", ")}.`);
 }
 
-function readResultSharedOption(
-  options: Pick<Partial<SomaResultCaptureOptions & SomaResultSearchOptions>, "homeDir" | "somaHome">,
-  args: string[],
-  index: number,
-  arg: string,
-): number | undefined {
-  switch (arg) {
-    case "--home-dir":
-      options.homeDir = readOption(args, index, arg);
-      return index + 1;
-    case "--soma-home":
-      options.somaHome = readOption(args, index, arg);
-      return index + 1;
-    default:
-      return undefined;
-  }
-}
-
-function parsePositiveIntegerOption(args: string[], index: number, arg: string): number {
-  const raw = readOption(args, index, arg);
-  if (!/^[1-9]\d*$/.test(raw)) {
-    throw new Error(`${arg} must be a positive integer.`);
-  }
-
-  return Number(raw);
+function parseLimit(value: string): number {
+  if (!/^[1-9]\d*$/.test(value)) throw new Error("--limit must be a positive integer.");
+  return Number(value);
 }
 
 function parseResultCaptureArgs(args: string[]): SomaResultCaptureOptions {
-  const options: Partial<SomaResultCaptureOptions> = {};
-  const artifactPaths: string[] = [];
-
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-    const sharedOptionIndex = readResultSharedOption(options, args, index, arg);
-    if (sharedOptionIndex !== undefined) {
-      index = sharedOptionIndex;
-      continue;
-    }
-
-    switch (arg) {
-      case "--substrate":
-        options.substrate = parseSubstrate(readOption(args, index, arg));
-        index += 1;
-        break;
-      case "--source":
-        options.source = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--summary":
-        options.summary = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--artifact-path":
-        artifactPaths.push(readOption(args, index, arg));
-        index += 1;
-        break;
-      case "--skill":
-        options.skill = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--session-id":
-        options.sessionId = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--kind":
-        options.kind = parseResultKind(readOption(args, index, arg));
-        index += 1;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-
-  const missing: string[] = [];
-  if (!options.substrate) missing.push("--substrate");
-  if (!options.source) missing.push("--source");
-  if (!options.summary) missing.push("--summary");
-  if (missing.length > 0) {
-    throw new Error(`soma result capture is missing required option(s): ${missing.join(", ")}.`);
-  }
-
+  const { substrate, source, summary, artifactPath, ...options } = parseFlags(CAPTURE_FLAGS, args, flagError, refuseUnknown);
+  const given = requireTogether("result capture", { "--substrate": substrate, "--source": source, "--summary": summary });
   return {
     ...options,
-    artifactPaths: artifactPaths.length > 0 ? artifactPaths : undefined,
-  } as SomaResultCaptureOptions;
+    substrate: given["--substrate"],
+    source: given["--source"],
+    summary: given["--summary"],
+    artifactPaths: artifactPath.length > 0 ? artifactPath : undefined,
+  };
 }
 
 function parseResultSearchArgs(args: string[]): SomaResultSearchOptions {
-  const options: Partial<SomaResultSearchOptions> = {};
-
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-    const sharedOptionIndex = readResultSharedOption(options, args, index, arg);
-    if (sharedOptionIndex !== undefined) {
-      index = sharedOptionIndex;
-      continue;
-    }
-
-    switch (arg) {
-      case "--query":
-        options.query = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--limit":
-        options.limit = parsePositiveIntegerOption(args, index, arg);
-        index += 1;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-
-  if (!options.query) {
-    throw new Error("soma result search is missing required option: --query.");
-  }
-
-  return options as SomaResultSearchOptions;
+  const { query, ...options } = parseFlags(SEARCH_FLAGS, args, flagError, refuseUnknown);
+  if (query === undefined) throw new Error("soma result search is missing required option: --query.");
+  return { ...options, query };
 }
 
 export async function runResultCli(parsed: ParsedResultArgs): Promise<string> {

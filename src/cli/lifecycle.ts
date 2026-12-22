@@ -3,7 +3,7 @@ import { resolveLifecycleHomeDir, runSomaLifecycleAlgorithmObserved, runSomaLife
 import { resolveInstalledLifecycleHomeDir, type SomaLifecycleOptions } from "../substrates/index";
 import type { SomaLifecycleResult } from "../flows/lifecycle/types";
 import { somaHomeFromEnv } from "../core/index";
-import { readOption } from "./parse-utils";
+import { HOME_FLAGS, flagError, flagTable, flagUsage, parseFlags, refuseUnknown } from "./flags";
 import { parseSubstrate } from "./substrate";
 
 export interface ParsedLifecycleArgs {
@@ -12,8 +12,21 @@ export interface ParsedLifecycleArgs {
   options: SomaLifecycleOptions;
 }
 
+const LIFECYCLE_FLAGS = flagTable({
+  ...HOME_FLAGS,
+  "--substrate": { value: "<id>", parse: parseSubstrate },
+  "--session-id": { value: "<id>" },
+  "--cwd": { value: "<dir>" },
+  "--git-branch": { value: "<branch>" },
+  "--work-registry-lock-timeout-ms": { value: "<ms>", parse: parseLockTimeout },
+  "--transcript": { value: "<path>" },
+  "--subagent-id": { value: "<id>" },
+  "--subagent-type": { value: "<type>" },
+});
+
 const LIFECYCLE_USAGE =
-  "Usage: soma lifecycle <session-start|algorithm-updated|algorithm-observed|session-end|session-digest> [--home-dir <dir>] [--soma-home <dir>] [--substrate <id>] [--session-id <id>] [--cwd <dir>] [--git-branch <branch>] [--work-registry-lock-timeout-ms <ms>]\n" +
+  `Usage: soma lifecycle <session-start|algorithm-updated|algorithm-observed|session-end|session-digest> ${flagUsage(LIFECYCLE_FLAGS)}\n` +
+  "  Only session-end and session-digest use --transcript, --subagent-id and --subagent-type.\n" +
   "  --home-dir resolves substrate homes (~/.claude, ~/.codex, ...). With an explicit --soma-home (or a non-empty SOMA_HOME) and no --home-dir, substrate writes land under <soma-home>/.substrate-home unless the live substrate installation is bound to that same Soma source. Legacy lookup only covers default substrate locations under the OS home. Relocated legacy installs require --home-dir or reprojection. Installed hooks pass --home-dir; pass it explicitly to select another destination.";
 
 export const LIFECYCLE_COMMAND_HELP: { usage: string; subcommands: Record<ParsedLifecycleArgs["event"], string> } = {
@@ -27,6 +40,12 @@ export const LIFECYCLE_COMMAND_HELP: { usage: string; subcommands: Record<Parsed
   },
 };
 
+function parseLockTimeout(value: string): number {
+  const timeout = Number(value);
+  if (!Number.isSafeInteger(timeout) || timeout <= 0) throw new Error("--work-registry-lock-timeout-ms must be a positive integer");
+  return timeout;
+}
+
 export function parseLifecycleArgs(args: string[]): ParsedLifecycleArgs {
   const [command, event, ...rest] = args;
 
@@ -34,67 +53,8 @@ export function parseLifecycleArgs(args: string[]): ParsedLifecycleArgs {
     throw new Error(LIFECYCLE_COMMAND_HELP.usage);
   }
 
-  const options: SomaLifecycleOptions = {};
-
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-
-    switch (arg) {
-      case "--home-dir":
-        options.homeDir = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        options.somaHome = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--substrate":
-        options.substrate = parseSubstrate(readOption(rest, index, arg));
-        index += 1;
-        break;
-      case "--session-id":
-        options.sessionId = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--cwd":
-        options.cwd = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--git-branch":
-        options.gitBranch = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--work-registry-lock-timeout-ms": {
-        const timeout = Number(readOption(rest, index, arg));
-        if (!Number.isSafeInteger(timeout) || timeout <= 0) {
-          throw new Error(`${arg} must be a positive integer`);
-        }
-        options.workRegistryLockTimeoutMs = timeout;
-        index += 1;
-        break;
-      }
-      case "--transcript":
-        options.transcriptPath = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--subagent-id":
-        options.subagentId = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--subagent-type":
-        options.subagentType = readOption(rest, index, arg);
-        index += 1;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-
-  return {
-    command,
-    event,
-    options,
-  };
+  const { transcript, ...options } = parseFlags(LIFECYCLE_FLAGS, rest, flagError, refuseUnknown);
+  return { command, event, options: { ...options, transcriptPath: transcript } };
 }
 
 export async function runLifecycleCli(parsed: ParsedLifecycleArgs): Promise<string> {

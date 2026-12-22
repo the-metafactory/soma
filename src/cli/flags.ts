@@ -90,6 +90,29 @@ export function flagError(fault: FlagFault): Error {
   return new Error(`${fault.message}.`);
 }
 
+/** A `parse` for whole numbers from 1. `Number`, not `parseInt`, so "2.5" is refused instead of read as 2. */
+export function positiveInteger(flag: string): (value: string) => number {
+  return (value) => {
+    const parsed = Number(value);
+    if (!Number.isInteger(parsed) || parsed < 1) throw new FlagFault("invalid", `${flag} must be a positive integer`);
+    return parsed;
+  };
+}
+
+/** Name every missing flag at once, and give the values back as set. */
+export function requireTogether<Values extends Record<`--${string}`, unknown>>(
+  command: string, values: Values,
+): { [Flag in keyof Values]: NonNullable<Values[Flag]> } {
+  const missing = Object.keys(values).filter((flag) => values[flag as keyof Values] === undefined);
+  if (missing.length > 0) throw new Error(`soma ${command} is missing required option(s): ${missing.join(", ")}.`);
+  return values as { [Flag in keyof Values]: NonNullable<Values[Flag]> };
+}
+
+/** An `other` for `parseFlags` that, unlike the default, quotes the refused argument. */
+export function refuseUnknown(argument: string): never {
+  throw new Error(`Unknown option: ${argument}`);
+}
+
 function optionName(flag: string): string {
   return flag.slice(2).replace(/-(.)/g, (_match, letter: string) => letter.toUpperCase());
 }
