@@ -510,6 +510,8 @@ describe("component boundaries on the repository", () => {
       "src/policy/inbound-security.ts",
       "src/policy/runtime-policy.ts",
       "src/policy/tool-policy-guard.ts",
+      "src/policy/codex-tool-dialect.ts",
+      "src/policy/grok-tool-dialect.ts",
       "src/policy/permissions.ts",
       "src/policy/principal-presence.ts",
     ]);

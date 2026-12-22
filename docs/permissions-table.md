@@ -167,6 +167,15 @@ Every substrate with a tool-call guard runs the same gate:
 | Codex, Grok | the PreToolUse hook runs `soma policy inspect --surface tool_call --permissions-cwd <dir>`, which folds the gate into the runtime inspection it already runs, so no extra process starts |
 | Pi.dev | the projected `soma-path-guard.ts` extension calls `evaluatePermissionGate` after the runtime inspection |
 
+Called with `--substrate codex`, `grok` or `pi-dev`, `soma policy guard` knows
+that substrate's own edit tools, so it also gates a Codex `apply_patch` (every
+file it names, move destinations included) and a Grok `StrReplace`. The
+inspection the Codex and Grok hooks still run knows only the tool names listed
+under "Where it lives": those two tools pass it until the hooks call the guard
+(#1460). `src/policy/tool-dialects.ts` maps each substrate to its tool names and
+input keys, and `test/policy/tool-dialect-hook-parity.test.ts` checks that the
+guard is never looser than the substrate's own chain.
+
 `test/policy/permissions-hook-parity.test.ts` drives an outbound send the table
 omits, an in-session `soma policy grant` and an ordinary command through all
 four and expects the same decisions. It also checks that a `push` grant

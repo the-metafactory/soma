@@ -4,6 +4,9 @@
  * and the guard is never looser. The Codex and Grok chains are the installed
  * hooks; Pi.dev's is both of its extensions, with the run in its execute phase,
  * the only one its write check covers.
+ *
+ * Not covered: Pi.dev also blocks writes to protected paths and, in that phase,
+ * calls whose destination it cannot parse. The guard has no such check yet.
  */
 import { realpathSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -127,7 +130,7 @@ async function runChain(substrate: Substrate, call: Call): Promise<Verdict> {
   return "allow";
 }
 
-function runGuard(substrate: Substrate, call: Call): Promise<ToolCallPolicyGuardResult> {
+function runGuard(substrate: Substrate, call: Call, session = "dialect-guard"): Promise<ToolCallPolicyGuardResult> {
   return evaluateToolCallPolicyGuard({
     substrate,
     somaHome,
@@ -138,7 +141,7 @@ function runGuard(substrate: Substrate, call: Call): Promise<ToolCallPolicyGuard
     toolInput: typeof call.input === "string" ? { raw: call.input } : call.input,
     cwd: call.cwd ?? workDir,
     record: "none",
-    env: { SOMA_SESSION_ID: "dialect-guard" },
+    env: { SOMA_SESSION_ID: session },
   });
 }
 
@@ -218,5 +221,24 @@ for (const [substrate, rows] of Object.entries(ROWS) as [Substrate, readonly Row
         expect({ chain, looser, guard: guard.stage }).toEqual({ chain: row.chain, looser: false, guard: row.guard });
       });
     }
+  });
+}
+
+/** A read of `VSA.md` with each reading tool, then the first edit it unlocks. */
+const UNLOCKS: readonly (Call & { substrate: Substrate; edit: Call })[] = [
+  { substrate: "codex", tool: "Read", input: { filePath: join(vsaDir, "VSA.md") }, edit: { tool: "apply_patch", input: { command: patch(...add("a.ts", "y")) } } },
+  { substrate: "codex", tool: "exec_command", input: { cmd: "cat VSA.md" }, edit: { tool: "Edit", input: { file_path: "a.ts", new_string: "y" } } },
+  { substrate: "grok", tool: "Read", input: { path: "VSA.md" }, edit: { tool: "StrReplace", input: { path: "a.ts", new_string: "y" } } },
+  { substrate: "pi-dev", tool: "read", input: { path: "VSA.md" }, edit: { tool: "edit", input: { path: "a.ts", edits: [{ oldText: "x", newText: "y" }] } } },
+];
+
+for (const { substrate, edit, ...read } of UNLOCKS) {
+  test(`${substrate}: the guard unlocks ${edit.tool} after ${read.tool} of VSA.md, in that session only`, async () => {
+    const session = `unlock-${substrate}-${read.tool}`;
+    const stages: string[] = [];
+    for (const [call, id] of [[edit, session], [read, session], [edit, session], [edit, `${session}-other`]] as const) {
+      stages.push((await runGuard(substrate, { ...call, cwd: vsaDir }, id)).stage);
+    }
+    expect(stages).toEqual(["vsa", "none", "none", "vsa"]);
   });
 }

@@ -88,6 +88,11 @@ export interface PermissionGateOptions {
   homeDir?: string;
   toolName: string;
   toolInput: Record<string, unknown>;
+  /**
+   * The files the call edits, for a caller that knows the substrate's tools.
+   * The call then counts as a write, whatever the tool is called.
+   */
+  writePaths?: readonly string[];
   cwd?: string;
   now?: Date;
 }
@@ -401,6 +406,10 @@ const ENV_FILE = /(^|\/)\.env(\.(?!example$|sample$|template$|dist$)[^/]+)?$/u;
 const WRITE_TOOLS = new Set(["write", "edit", "multiedit", "notebookedit"]);
 const SHELL_TOOL = /\b(bash|shell|exec_command)\b/u;
 const REDIRECTS = new Set([">", ">>", "<"]);
+
+function isWriteCall(options: PermissionGateOptions): boolean {
+  return options.writePaths !== undefined || WRITE_TOOLS.has(options.toolName.toLowerCase());
+}
 
 function stripRedirectTokens(tokens: string[]): string[] {
   return tokens.filter((token) => !REDIRECTS.has(token));
@@ -805,9 +814,10 @@ export function classifyPermissionActions(options: PermissionGateOptions, table?
   const tablePath = resolve(permissionsTablePath(options.somaHome));
   const matches: PermissionMatch[] = [];
 
-  if (WRITE_TOOLS.has(toolName)) {
-    const raw = options.toolInput.file_path ?? options.toolInput.notebook_path ?? options.toolInput.path;
-    if (typeof raw === "string" && raw !== "") {
+  if (isWriteCall(options)) {
+    const named = options.toolInput.file_path ?? options.toolInput.notebook_path ?? options.toolInput.path;
+    for (const raw of new Set([named, ...(options.writePaths ?? [])])) {
+      if (typeof raw !== "string" || raw === "") continue;
       const detail = `${options.toolName} ${raw}`;
       if (touchesTable({ path: raw, removes: false }, tablePath, callCwd, options.homeDir)) matches.push({ action: "permissions-table-edit", detail, cwd: callCwd });
       if (ENV_FILE.test(raw)) matches.push({ action: "env-edit", detail, cwd: callCwd });
@@ -892,7 +902,7 @@ function rawMergeReason(detail: string): string {
  */
 export async function evaluatePermissionGate(options: PermissionGateOptions): Promise<PermissionGateResult> {
   const toolName = options.toolName.toLowerCase();
-  if (!WRITE_TOOLS.has(toolName) && !SHELL_TOOL.test(toolName)) return { decision: "allow", reason: "No gated action.", matches: [] };
+  if (!isWriteCall(options) && !SHELL_TOOL.test(toolName)) return { decision: "allow", reason: "No gated action.", matches: [] };
 
   const loaded = await loadPermissionsTable(options.somaHome);
   const matches = classifyPermissionActions(options, loaded.status === "ok" ? loaded.table : undefined);

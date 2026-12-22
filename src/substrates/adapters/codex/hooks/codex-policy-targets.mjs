@@ -1155,6 +1155,7 @@ var CODEX_SHELL_POLICY_DESCRIPTOR = Object.freeze({
     command: ["command", "cmd"]
   }
 });
+
 var codexPolicyTargets = createAdapterPolicyTargets(CODEX_SHELL_POLICY_DESCRIPTOR);
 var extractWriteTargets = codexPolicyTargets.extractWriteTargets;
 var extractInboundContentTargets = codexPolicyTargets.extractInboundContentTargets;
