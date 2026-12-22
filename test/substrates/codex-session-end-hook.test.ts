@@ -229,11 +229,19 @@ test("the SessionEnd registration stays within the 3 s Codex allows", async () =
   expect((await registered("SessionEnd")).map((hook) => hook.timeout)).toEqual([3]);
 });
 
+/** Points the hook at a checkout whose `soma` runs as long as Codex waits, with the hook's own limit in force. */
+async function slowSoma(): Promise<Record<string, unknown>> {
+  const checkout = join(root, "slow-soma");
+  await put(join(checkout, "package.json"), JSON.stringify({ scripts: { soma: "bun slow.ts" } }));
+  await put(join(checkout, "slow.ts"), "await Bun.sleep(3_000);\n");
+  return { trustedSomaRepo: checkout, sessionDigestTimeoutMs: undefined };
+}
+
 test.each([
   ["cannot start", () => ({ bunPath: join(root, "missing-bun") }), "ENOENT"],
-  ["takes too long", () => ({ sessionDigestTimeoutMs: 1 }), "ETIMEDOUT"],
+  ["runs as long as Codex waits", slowSoma, "ETIMEDOUT"],
 ])("a digest that %s fails the hook, so Codex reports it", async (_name, change, code) => {
-  await configureHook(change());
+  await configureHook(await change());
 
   const result = spawnSync(process.execPath, [join(homeDir, ".codex", "hooks", "soma-lifecycle.mjs"), "session-digest"], {
     cwd: root,
