@@ -454,7 +454,11 @@ runs if its hook errors — so the `PreToolUse` hook turns every failure into a
 printed deny. It makes one `soma policy guard --substrate grok` call per tool
 call and only translates: the payload in, the decision out. An `ask` becomes a
 deny, and a payload without a tool name or with a tool input that is not an
-object is denied unasked. A `PreToolUse` hook's stdout-deny IS honored (the deny gate
+object is denied unasked. An edit in a project with a `VSA.md` whose payload has
+no session id goes through with a note to the model (`additionalContext`) that
+the gate is off. The hook has no check of its own, so `soma runtime rollback`
+refuses a retained Grok runtime whose guard does not check `StrReplace`; to go
+back further, run `soma install grok --apply` from the older Soma version. A `PreToolUse` hook's stdout-deny IS honored (the deny gate
 proved fail-closed denial of a shell command), but passive lifecycle hooks'
 stdout is ignored, so `SessionStart`/`SessionEnd` only run side effects. Those
 lifecycle hooks fire per-session, not per-leader, which is why per-session

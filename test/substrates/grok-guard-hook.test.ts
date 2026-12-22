@@ -27,7 +27,7 @@ interface GuardCall {
 
 interface HookRun {
   status: number;
-  output: { decision?: string; reason?: string };
+  output: { decision?: string; reason?: string; hookSpecificOutput?: { hookEventName: string; additionalContext: string } };
   calls: GuardCall[];
 }
 
@@ -171,6 +171,18 @@ describe("what the hook makes of the guard's answer", () => {
     }
   }, ROW_TIMEOUT_MS);
 
+  test("a warning goes to the model with the allow, and never softens a deny", async () => {
+    const warned = (decision: string) => `console.log(JSON.stringify({ decision: "${decision}", reason: "because", warning: "gate is off" }));`;
+    for (const decision of ["allow", "alert"]) {
+      const { output, status } = await runHook(shellCall(), { cli: warned(decision) });
+      expect({ output, status }).toEqual({
+        output: { decision: "allow", hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: "gate is off" } },
+        status: 0,
+      });
+    }
+    expect((await expectDeny(shellCall(), { cli: warned("deny") })).output).toEqual({ decision: "deny", reason: "because" });
+  }, ROW_TIMEOUT_MS);
+
   test("deny and ask block with the guard's reason", async () => {
     for (const decision of ["deny", "ask"]) {
       expect((await expectDeny(shellCall(), { cli: answer(decision) })).output.reason).toBe("because");
@@ -227,7 +239,7 @@ describe("a hook that cannot ask the guard denies", () => {
   }
 
   test("a payload that names no tool", async () => {
-    for (const toolName of [undefined, null, "", 7, { name: "Shell" }]) {
+    for (const toolName of [undefined, null, "", "  ", 7, { name: "Shell" }]) {
       const { calls, output } = await expectDeny(shellCall({ toolName }));
       expect(calls).toHaveLength(0);
       expect(output.reason).toContain("tool name");

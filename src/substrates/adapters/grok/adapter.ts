@@ -6,7 +6,6 @@ import type { SomaAdapter, Projection } from "../../types";
 import type { ProjectionInput } from "../../../home/types";
 import { activeVsaBundleFile } from "../../../vsa/index";
 import { resolveBunExecutable } from "../../../core/index";
-import { defaultInboundContentSecurityConfig } from "../../../policy/inbound-security";
 import { behaviorPolicyAdvisory } from "../../../policy/behavior-policy";
 import { somaPolicyPrivateMarkers } from "../../../policy/policy";
 import { somaMemoryPrivateRoots, somaProjectionPrivateRoots } from "../../../policy/projection-private-roots";
@@ -105,10 +104,6 @@ function grokLifecycleConfig(
   startupContextPath: string;
   privateRoots: string[];
   policyMarkers: string[];
-  inboundSecurity: {
-    untrustedRoots: string[];
-    traceRoot: string;
-  };
 } {
   const privateRoots = [
     ...somaProjectionPrivateRoots({ homeDir, substrate: "grok" }),
@@ -124,7 +119,6 @@ function grokLifecycleConfig(
     startupContextPath: GROK_STARTUP_CONTEXT_PATH,
     privateRoots,
     policyMarkers,
-    inboundSecurity: defaultInboundContentSecurityConfig({ somaHome }),
   };
 }
 

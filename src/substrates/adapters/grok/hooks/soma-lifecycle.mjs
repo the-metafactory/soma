@@ -2,8 +2,7 @@
 // Grok lifecycle hook entry, shipped verbatim — no install-time
 // string templating. The install-time facts live in the colocated
 // soma-lifecycle.config.json (somaHome, trustedSomaRepo, bunPath,
-// grokHome, startupContextPath, privateRoots, policyMarkers,
-// inboundSecurity).
+// grokHome, startupContextPath, privateRoots, policyMarkers).
 //
 // Runtime contract: Grok spawns this file bare-exec as
 // `<bunPath> <abs path to this file> <verb>` — explicit runtime and
@@ -32,7 +31,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 // or damaged, and without its private roots the guard protects fewer
 // folders. It is equally self-inducible — the config lives in unprotected
 // ~/.grok/hooks/, so a misaligned model could truncate the arrays instead of
-// deleting the file. On the enforcing verb the security inputs must be
+// deleting the file. `policyMarkers` serves only this check: the guard derives
+// its own. On the enforcing verb the security inputs must be
 // present and non-empty.
 function hasEnforceablePolicyConfig(value) {
   return (

@@ -14,9 +14,10 @@
 //   - Policy: `soma policy guard` decides every tool call; this hook only
 //     translates the payload in and the deny shape out. Grok's hook
 //     platform is FAIL-OPEN (crash/timeout allows the call —
-//     10-hooks.md), so fail-closed lives INSIDE the hook: every PreToolUse failure path emits the documented deny
-//     shape {"decision":"deny","reason":...} (honored regardless of
-//     exit code) before exiting. UserPromptSubmit cannot
+//     10-hooks.md), so fail-closed lives INSIDE the hook: every PreToolUse
+//     failure path emits the documented deny shape
+//     {"decision":"deny","reason":...} (honored regardless of exit code)
+//     before exiting. UserPromptSubmit cannot
 //     block on 0.2.38 (only PreToolUse can); its runtime inspection
 //     still records denials (`--record deny`) and emits the block shape
 //     as the tested, forward-compatible contract.
@@ -165,8 +166,14 @@ function denyPreToolUse(reason) {
   process.exit(2);
 }
 
-function allowPreToolUse() {
-  emitAndExit({ decision: "allow" });
+// `additionalContext` is the one field an allow can show: the model reads it
+// after the call ran (10-hooks.md, "Output (Blocking Hooks)"). It has no
+// `systemMessage`, and the stderr of a hook that allows is not shown.
+function allowPreToolUse(warning) {
+  emitAndExit({
+    decision: "allow",
+    ...(warning ? { hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: warning } } : {}),
+  });
 }
 
 // UserPromptSubmit is passive on grok 0.2.38 — this output is the tested
@@ -338,14 +345,14 @@ function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/** Why the call may not run, or undefined. A throw reaches the deny backstop in `runGrokHook`. */
-function toolCallDenyReason(config, input) {
-  if (input.__somaParseError) return `Soma policy guard failed closed: malformed hook input (${input.__somaParseError})`;
+/** The guard's answer for the call. Every failure throws, and `runGrokHook` turns a throw into a deny. */
+function askPolicyGuard(config, input) {
+  if (input.__somaParseError) throw new Error(`malformed hook input (${input.__somaParseError})`);
 
   const toolName = input.toolName || input.tool_name;
-  if (typeof toolName !== "string" || toolName === "") return "Soma policy guard failed closed: the hook input carries no tool name.";
+  if (typeof toolName !== "string" || toolName.trim() === "") throw new Error("the hook input carries no tool name");
   const toolInput = input.toolInput || input.tool_input || {};
-  if (!isPlainObject(toolInput)) return "Soma policy guard failed closed: the tool input is not a JSON object.";
+  if (!isPlainObject(toolInput)) throw new Error("the tool input is not a JSON object");
 
   const result = runSomaPolicyGuard(config, {
     toolName,
@@ -355,20 +362,23 @@ function toolCallDenyReason(config, input) {
     sessionId: hookSessionId(input),
   });
   if (result.error || result.status !== 0) {
-    const detail = result.error?.message || result.stderr || result.stdout || `exit ${result.status ?? result.signal}`;
-    return `Soma policy guard failed closed: ${detail}`;
+    throw new Error(result.error?.message || result.stderr || result.stdout || `exit ${result.status ?? result.signal}`);
   }
-  const { decision, reason } = parseRuntimePolicyResult(result.stdout, "Soma policy guard");
-  if (decision === "allow" || decision === "alert") return undefined;
-  // Grok has no "ask principal" shape for a tool call, so an ask is a denial that carries its approval reason.
-  if (decision === "deny" || decision === "ask") return reason || `Soma policy guard: ${decision}.`;
-  return `Soma policy guard failed closed: unknown decision ${JSON.stringify(decision)}.`;
+  return parseRuntimePolicyResult(result.stdout, "the guard");
 }
 
 function handlePreToolUse(config, input) {
-  const reason = toolCallDenyReason(config, input);
-  if (reason) denyPreToolUse(reason);
-  else allowPreToolUse();
+  const { decision, reason, warning } = askPolicyGuard(config, input);
+  if (decision === "allow" || decision === "alert") {
+    allowPreToolUse(warning);
+    return;
+  }
+  // An ask is a denial that carries its approval reason: a grant is the principal's to give, outside the session.
+  if (decision === "deny" || decision === "ask") {
+    denyPreToolUse(reason || `Soma policy guard: ${decision}.`);
+    return;
+  }
+  throw new Error(`unknown decision ${JSON.stringify(decision)}`);
 }
 
 function handlePromptSubmit(config, input) {
@@ -464,12 +474,12 @@ function handleLifecycleEvent(config, event, input) {
 
 export function runGrokHook(config, event = process.argv[2], input = readHookInput()) {
   if (event === GROK_PRE_TOOL_USE_VERB) {
-    // Backstop for the fail-open platform: an unexpected throw anywhere
-    // in the chain must still end in an explicit deny, never a crash.
+    // The platform is fail-open: a throw anywhere in the chain must end in
+    // an explicit deny, never a crash.
     try {
       handlePreToolUse(config, input);
     } catch (error) {
-      denyPreToolUse(`Soma policy hook failed closed: ${error instanceof Error ? error.message : String(error)}`);
+      denyPreToolUse(`Soma policy guard failed closed: ${error instanceof Error ? error.message : String(error)}`);
     }
   } else if (event === "prompt-submit") {
     handlePromptSubmit(config, input);

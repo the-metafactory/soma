@@ -211,7 +211,6 @@ test("grok install renders a Windows-safe bare-exec hook surface", async () => {
     expect(config.trustedSomaRepo.length).toBeGreaterThan(0);
     expect(Array.isArray(config.privateRoots)).toBe(true);
     expect(Array.isArray(config.policyMarkers)).toBe(true);
-    expect(config.inboundSecurity.untrustedRoots.length).toBeGreaterThan(0);
 
     const lifecycle = await readFile(join(homeDir, ".grok/hooks/soma-lifecycle.mjs"), "utf8");
     expect(lifecycle).toContain("#!/usr/bin/env bun");
