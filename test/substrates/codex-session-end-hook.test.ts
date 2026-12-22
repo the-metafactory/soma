@@ -1,5 +1,5 @@
 /**
- * The projected Codex Stop hook, run as Codex runs it, against synthetic
+ * The projected Codex Stop and SessionEnd hooks, run as Codex runs it, against synthetic
  * transcripts in Codex's on-disk layout:
  * `~/.codex/sessions/YYYY/MM/DD/rollout-<timestamp>-<id>.jsonl` (#1461).
  */
@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { projectCodexHome } from "../../src/substrates/adapters/codex/adapter";
+import { writeSessionDigest } from "../../src/memory/index";
 import { portableProjectionInput } from "../fixtures";
 import { PRINCIPAL_ROLLOUT, prompts, rollout as rolloutText, sessionMeta } from "../fixtures/codex-rollout";
 
@@ -26,7 +27,7 @@ let somaHome = "";
 let sessions = "";
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), "soma-codex-stop-"));
+  root = await mkdtemp(join(tmpdir(), "soma-codex-session-end-"));
   homeDir = join(root, "home");
   somaHome = join(homeDir, ".soma");
   sessions = join(homeDir, ".codex", "sessions");
@@ -57,48 +58,78 @@ function rollout(id: string): string {
   return `rollout-2026-12-22T10-00-00-${id}.jsonl`;
 }
 
-/** Runs the Stop hook and returns the digest note from the session_end event, if one was attempted. */
-async function stop(input: Record<string, unknown>): Promise<string | undefined> {
+interface HookRegistration {
+  command: string;
+  timeout: number;
+}
+
+async function registered(event: string): Promise<HookRegistration[]> {
+  const { hooks } = JSON.parse(await readFile(join(homeDir, ".codex", "hooks.json"), "utf8")) as {
+    hooks: Record<string, { hooks: HookRegistration[] }[] | undefined>;
+  };
+  return (hooks[event] ?? []).flatMap((group) => group.hooks);
+}
+
+/** Runs what hooks.json registers for a Codex event. */
+async function fire(event: "Stop" | "SessionEnd", input: Record<string, unknown>): Promise<void> {
   const env = { ...process.env, HOME: homeDir, USERPROFILE: homeDir };
   for (const name of ["SOMA_HOME", "SOMA_MEMORY_FORCE_PRIMARY", "SOMA_MEMORY_FORCE_SUBAGENT"]) Reflect.deleteProperty(env, name);
-  const result = spawnSync(process.execPath, [join(homeDir, ".codex", "hooks", "soma-lifecycle.mjs"), "session-end"], {
-    cwd: root,
-    env,
-    input: JSON.stringify({ cwd: root, ...input }),
-    encoding: "utf8",
-  });
-  expect(JSON.parse(result.stdout)).toEqual({ continue: true, systemMessage: "Soma lifecycle session-end handled." });
+  const hooks = await registered(event);
+  expect(hooks).toHaveLength(1);
+  for (const { command } of hooks) {
+    const result = spawnSync(process.execPath, [join(homeDir, ".codex", "hooks", "soma-lifecycle.mjs"), command.split(" ").at(-1) ?? ""], {
+      cwd: root,
+      env,
+      input: JSON.stringify({ cwd: root, hook_event_name: event, ...input }),
+      encoding: "utf8",
+    });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+  }
+}
+
+async function eventSummaries(kind: string): Promise<string[]> {
   const events = await readFile(join(somaHome, "memory", "STATE", "events.jsonl"), "utf8");
-  const ended = events.split("\n").filter((line) => line.includes("lifecycle.session_end"));
-  return ended.at(-1)?.match(/digest: ([a-z]+)/)?.[1];
+  return events
+    .split("\n")
+    .filter((line) => line.length > 0)
+    .map((line) => JSON.parse(line) as { kind: string; summary: string })
+    .filter((event) => event.kind === kind)
+    .map((event) => event.summary);
+}
+
+/** Runs the SessionEnd hook and returns the outcome it recorded. */
+async function sessionEnd(input: Record<string, unknown>): Promise<string | undefined> {
+  await fire("SessionEnd", input);
+  return (await eventSummaries("lifecycle.session_digest")).at(-1)?.replace("Session digest: ", "");
 }
 
 test("an explicit transcript path in the dated layout produces a digest", async () => {
   const transcript = await put(join(sessions, DAY, rollout(SESSION)));
-  expect(await stop({ session_id: SESSION, transcript_path: transcript })).toBe("written");
+  expect(await sessionEnd({ session_id: SESSION, transcript_path: transcript })).toBe("written");
 }, 60_000);
 
 test("a transcript in Codex's line format produces a digest", async () => {
   await put(join(sessions, DAY, rollout(SESSION)), PRINCIPAL_ROLLOUT);
-  expect(await stop({ session_id: SESSION })).toBe("written");
+  expect(await sessionEnd({ session_id: SESSION })).toBe("written");
 }, 60_000);
 
 test("a sub-agent transcript produces no digest", async () => {
   await put(join(sessions, DAY, rollout(SESSION)), rolloutText(sessionMeta({ subagent: { other: "guardian" } }), prompts(8)));
-  expect(await stop({ session_id: SESSION })).toBe("skipped");
+  expect(await sessionEnd({ session_id: SESSION })).toBe("skipped");
 }, 60_000);
 
 test("without a path the hook finds the dated transcript by session id", async () => {
   await put(join(sessions, "2026", "11", "30", rollout("another-session")));
   await put(join(sessions, DAY, rollout(SESSION)));
-  expect(await stop({ session_id: SESSION })).toBe("written");
+  expect(await sessionEnd({ session_id: SESSION })).toBe("written");
 }, 60_000);
 
 test("the lookup uses the home the digest module uses, wherever the Soma home is", async () => {
   somaHome = join(homeDir, "elsewhere", "soma");
   await projectHook();
   await put(join(sessions, DAY, rollout(SESSION)));
-  expect(await stop({ session_id: SESSION })).toBe("written");
+  expect(await sessionEnd({ session_id: SESSION })).toBe("written");
 }, 60_000);
 
 test.each([
@@ -112,53 +143,25 @@ test.each([
 ])("the lookup matches the whole session id: %s finds nothing", async (_name, sessionId) => {
   await put(join(sessions, DAY, rollout(SESSION)));
   await put(join(homeDir, ".codex", "outside.jsonl"));
-  expect(await stop({ session_id: sessionId })).toBeUndefined();
+  expect(await sessionEnd({ session_id: sessionId })).toBe("no transcript");
 }, 60_000);
 
 test("the lookup follows no symlink", async () => {
   const outside = await put(join(homeDir, "outside", rollout(SESSION)));
   await mkdir(join(sessions, "2026", "12"), { recursive: true });
   await symlink(dirname(outside), join(sessions, DAY));
-  expect(await stop({ session_id: SESSION })).toBeUndefined();
+  expect(await sessionEnd({ session_id: SESSION })).toBe("no transcript");
 
   await rm(join(sessions, DAY));
   await mkdir(join(sessions, DAY));
   await symlink(outside, join(sessions, DAY, rollout(SESSION)));
-  expect(await stop({ session_id: SESSION })).toBeUndefined();
+  expect(await sessionEnd({ session_id: SESSION })).toBe("no transcript");
 }, 60_000);
 
 test("an explicit path outside the root produces no digest", async () => {
   const outside = await put(join(homeDir, "outside", rollout(SESSION)));
-  expect(await stop({ session_id: SESSION, transcript_path: outside })).not.toBe("written");
+  expect(await sessionEnd({ session_id: SESSION, transcript_path: outside })).not.toBe("written");
 }, 60_000);
-
-interface HookRegistration {
-  command: string;
-  timeout: number;
-}
-
-async function registered(event: string): Promise<HookRegistration[]> {
-  const { hooks } = JSON.parse(await readFile(join(homeDir, ".codex", "hooks.json"), "utf8")) as {
-    hooks: Record<string, { hooks: HookRegistration[] }[] | undefined>;
-  };
-  return (hooks[event] ?? []).flatMap((group) => group.hooks);
-}
-
-/** Runs what hooks.json registers for a Codex event, with that event's payload. */
-async function fire(event: "Stop" | "SessionEnd", transcript: string): Promise<void> {
-  const env = { ...process.env, HOME: homeDir, USERPROFILE: homeDir };
-  for (const name of ["SOMA_HOME", "SOMA_MEMORY_FORCE_PRIMARY", "SOMA_MEMORY_FORCE_SUBAGENT"]) Reflect.deleteProperty(env, name);
-  for (const { command } of await registered(event)) {
-    const result = spawnSync(process.execPath, [join(homeDir, ".codex", "hooks", "soma-lifecycle.mjs"), command.split(" ").at(-1) ?? ""], {
-      cwd: root,
-      env,
-      input: JSON.stringify({ session_id: SESSION, transcript_path: transcript, cwd: root, hook_event_name: event }),
-      encoding: "utf8",
-    });
-    expect(result.stderr).toBe("");
-    expect(result.status).toBe(0);
-  }
-}
 
 async function digests(): Promise<string[]> {
   const base = join(somaHome, "memory", "episodic", "sessions");
@@ -171,12 +174,59 @@ test("the one digest of a session covers the prompts after the sixth", async () 
   const transcript = join(sessions, DAY, rollout(SESSION));
   for (const count of [6, 9]) {
     await put(transcript, rolloutText(sessionMeta(), prompts(count)));
-    await fire("Stop", transcript);
+    await fire("Stop", { session_id: SESSION, transcript_path: transcript });
+    expect(await digests()).toEqual([]);
   }
-  await fire("SessionEnd", transcript);
+  expect(await sessionEnd({ session_id: SESSION, transcript_path: transcript })).toBe("written");
 
   const notes = await digests();
   expect(notes).toHaveLength(1);
   expect(notes[0]).toContain("9 principal prompts");
   expect(notes[0]).toContain("synthetic prompt 9");
 }, 60_000);
+
+test("a Stop hook still records the lifecycle event, without a digest outcome", async () => {
+  await put(join(sessions, DAY, rollout(SESSION)));
+  await fire("Stop", { session_id: SESSION });
+  expect(await eventSummaries("lifecycle.session_end")).toEqual(["Session ended; captured 0 Algorithm learning artifact(s)."]);
+}, 60_000);
+
+test("a digest the assistant wrote is not overwritten", async () => {
+  const body = Array.from({ length: 8 }, (_, index) => `- authored line ${index + 1}`).join("\n");
+  await writeSessionDigest({ somaHome, sessionId: SESSION, substrate: "codex", body });
+  const before = await digests();
+  await put(join(sessions, DAY, rollout(SESSION)));
+
+  expect(await sessionEnd({ session_id: SESSION })).toBe("duplicate");
+  expect(await digests()).toEqual(before);
+}, 60_000);
+
+test("a session resumed after SessionEnd keeps its first digest", async () => {
+  const transcript = join(sessions, DAY, rollout(SESSION));
+  await put(transcript, rolloutText(sessionMeta(), prompts(6)));
+  expect(await sessionEnd({ session_id: SESSION })).toBe("written");
+  const before = await digests();
+
+  await put(transcript, rolloutText(sessionMeta(), prompts(9)));
+  expect(await sessionEnd({ session_id: SESSION })).toBe("duplicate");
+  expect(await digests()).toEqual(before);
+}, 60_000);
+
+test("the SessionEnd registration stays within the 3 s Codex allows", async () => {
+  expect((await registered("SessionEnd")).map((hook) => hook.timeout)).toEqual([3]);
+});
+
+test("a digest that cannot run fails the hook, so Codex reports it", async () => {
+  const configPath = join(homeDir, ".codex", "hooks", "soma-lifecycle.config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
+  await writeFile(configPath, JSON.stringify({ ...config, bunPath: join(root, "missing-bun") }), "utf8");
+
+  const result = spawnSync(process.execPath, [join(homeDir, ".codex", "hooks", "soma-lifecycle.mjs"), "session-digest"], {
+    cwd: root,
+    env: { ...process.env, HOME: homeDir, USERPROFILE: homeDir },
+    input: JSON.stringify({ session_id: SESSION, cwd: root }),
+    encoding: "utf8",
+  });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toBe("Soma session digest failed (command error ENOENT)\n");
+});

@@ -1190,7 +1190,7 @@ test("installed codex session-end hook points failures at the durable event log"
   });
 });
 
-test("installed codex session-end hook resolves transcript and writes one digest", async () => {
+test("installed codex session-digest hook resolves transcript and writes one digest", async () => {
   await withTempHome(async (homeDir) => {
     await installSomaForCodex({ homeDir });
     const sessionId = "codex-hook-digest";
@@ -1200,8 +1200,8 @@ test("installed codex session-end hook resolves transcript and writes one digest
     await writeFile(transcriptPath, CODEX_DIGEST_TRANSCRIPT, "utf8");
 
     const hook = join(homeDir, ".codex/hooks/soma-lifecycle.mjs");
-    const first = runCodexHook(hook, "session-end", homeDir, { session_id: sessionId, cwd: homeDir });
-    const second = runCodexHook(hook, "session-end", homeDir, { session_id: sessionId, cwd: homeDir });
+    const first = runCodexHook(hook, "session-digest", homeDir, { session_id: sessionId, cwd: homeDir });
+    const second = runCodexHook(hook, "session-digest", homeDir, { session_id: sessionId, cwd: homeDir });
     const events = await readFile(join(homeDir, ".soma", "memory", "STATE", "events.jsonl"), "utf8");
     const sessionMonths = await readdir(join(homeDir, ".soma", "memory", "episodic", "sessions"));
     const digestFiles = (
@@ -1211,7 +1211,7 @@ test("installed codex session-end hook resolves transcript and writes one digest
     ).flat();
 
     expect(first.status).toBe(0);
-    expect(first.output.systemMessage).toBe("Soma lifecycle session-end handled.");
+    expect(first.output.systemMessage).toBe("Soma lifecycle session-digest handled.");
     expect(second.status).toBe(0);
     expect(events).toContain("digest: written");
     expect(events).toContain("digest: duplicate");
@@ -1219,7 +1219,7 @@ test("installed codex session-end hook resolves transcript and writes one digest
   });
 });
 
-test("installed codex session-end hook does not resolve substring transcript names", async () => {
+test("installed codex session-digest hook does not resolve substring transcript names", async () => {
   await withTempHome(async (homeDir) => {
     await installSomaForCodex({ homeDir });
     const sessionId = "codex-hook-digest";
@@ -1228,7 +1228,7 @@ test("installed codex session-end hook does not resolve substring transcript nam
     await writeFile(join(transcriptDir, `${sessionId}-other.jsonl`), CODEX_DIGEST_TRANSCRIPT, "utf8");
 
     const hook = join(homeDir, ".codex/hooks/soma-lifecycle.mjs");
-    const result = runCodexHook(hook, "session-end", homeDir, { session_id: sessionId, cwd: homeDir });
+    const result = runCodexHook(hook, "session-digest", homeDir, { session_id: sessionId, cwd: homeDir });
     const events = await readFile(join(homeDir, ".soma", "memory", "STATE", "events.jsonl"), "utf8");
 
     expect(result.status).toBe(0);
@@ -1237,7 +1237,7 @@ test("installed codex session-end hook does not resolve substring transcript nam
   });
 });
 
-test("installed codex session-end hook refuses unsafe explicit transcript without fallback", async () => {
+test("installed codex session-digest hook refuses unsafe explicit transcript without fallback", async () => {
   await withTempHome(async (homeDir) => {
     await installSomaForCodex({ homeDir });
     const sessionId = "codex-hook-digest";
@@ -1248,7 +1248,7 @@ test("installed codex session-end hook refuses unsafe explicit transcript withou
     await writeFile(outsidePath, CODEX_DIGEST_TRANSCRIPT, "utf8");
 
     const hook = join(homeDir, ".codex/hooks/soma-lifecycle.mjs");
-    const result = runCodexHook(hook, "session-end", homeDir, { session_id: sessionId, cwd: homeDir, transcript_path: outsidePath });
+    const result = runCodexHook(hook, "session-digest", homeDir, { session_id: sessionId, cwd: homeDir, transcript_path: outsidePath });
     const events = await readFile(join(homeDir, ".soma", "memory", "STATE", "events.jsonl"), "utf8");
 
     expect(result.status).toBe(0);

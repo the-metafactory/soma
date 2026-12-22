@@ -27,11 +27,15 @@ function readHookInput() {
   }
 }
 
-function runSomaCommand(config, args, env = {}) {
+// Codex stops a SessionEnd hook after 3 s, together with its children. Giving up
+// before that leaves time to say why.
+const SESSION_DIGEST_TIMEOUT_MS = 2_500;
+
+function runSomaCommand(config, args, env = {}, timeout = 25_000) {
   return spawnSync(config.bunPath, args, {
     cwd: config.trustedSomaRepo,
     encoding: "utf8",
-    timeout: 25000,
+    timeout,
     env: { ...process.env, ...env },
   });
 }
@@ -63,7 +67,7 @@ function findSessionTranscript(root, sessionId) {
   return undefined;
 }
 
-// The hook only locates a transcript. `soma lifecycle session-end` decides
+// The hook only locates a transcript. `soma lifecycle session-digest` decides
 // whether the path may be read (codex/session-digest.ts), so the rule has one
 // owner. The home here must stay the one passed as `--home-dir`.
 function resolveSessionTranscript(config, input, sessionId) {
@@ -91,13 +95,15 @@ function runSomaLifecycle(config, event, input) {
   }
   if (event === "session-end" && sessionId) {
     args.push("--work-registry-lock-timeout-ms", String(CODEX_SESSION_END_WORK_REGISTRY_LOCK_TIMEOUT_MS));
+  }
+  if (event === "session-digest" && sessionId) {
     const transcript = resolveSessionTranscript(config, input, sessionId);
     if (transcript) {
       args.push("--transcript", transcript);
     }
   }
 
-  return runSomaCommand(config, args);
+  return runSomaCommand(config, args, {}, event === "session-digest" ? SESSION_DIGEST_TIMEOUT_MS : undefined);
 }
 
 function lifecycleFailureDetail(result) {
@@ -457,6 +463,12 @@ function handlePromptSubmit(config, input) {
 function handleLifecycleEvent(config, event, input) {
   const result = runSomaLifecycle(config, event, input);
 
+  // Codex reads no output from a SessionEnd hook; it reports a failed exit.
+  if (event === "session-digest" && result.status !== 0) {
+    process.stderr.write(`Soma session digest failed (${lifecycleFailureDetail(result)})\n`);
+    process.exit(1);
+  }
+
   if (result.status !== 0) {
     if (event === "session-start") {
       const context = readProjectedStartupContext();
@@ -504,7 +516,7 @@ export function runCodexHook(config, event = process.argv[2], input = readHookIn
     handlePreToolUse(config, input);
   } else if (event === "prompt-submit") {
     handlePromptSubmit(config, input);
-  } else if (event === "session-start" || event === "algorithm-updated" || event === "session-end") {
+  } else if (event === "session-start" || event === "algorithm-updated" || event === "session-end" || event === "session-digest") {
     handleLifecycleEvent(config, event, input);
   }
 

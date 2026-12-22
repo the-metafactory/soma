@@ -945,6 +945,59 @@ async function repairProjectionAtSessionStart(
   }
 }
 
+/**
+ * The deterministic digest fallback. A substrate registers its transcript
+ * handler (registerSessionEndTranscriptHandler), so core imports no adapter and
+ * knows no transcript format. A handler failure becomes the outcome: it must
+ * never fail the session end, and never read as "no digest was needed".
+ */
+async function runTranscriptDigest(
+  options: SomaLifecycleOptions,
+  { homeDir, somaHome, timestamp }: { homeDir: string | undefined; somaHome: string; timestamp: string },
+): Promise<{ outcome: string; path?: string } | undefined> {
+  const transcriptHandler = getSessionEndTranscriptHandler(substrate(options));
+  if (!options.transcriptPath || !options.sessionId || !transcriptHandler) return undefined;
+  try {
+    return await transcriptHandler({
+      homeDir,
+      somaHome,
+      now: new Date(timestamp),
+      substrate: substrate(options),
+      sessionId: options.sessionId,
+      transcriptPath: options.transcriptPath,
+      subagentId: options.subagentId,
+      subagentType: options.subagentType,
+      forcePrimary: process.env.SOMA_MEMORY_FORCE_PRIMARY === "1",
+      forceSubagent: process.env.SOMA_MEMORY_FORCE_SUBAGENT === "1",
+    });
+  } catch (error) {
+    return { outcome: `failed (${failureSummary(error)})` };
+  }
+}
+
+/**
+ * Only the digest part of session end, for a substrate whose session-end hook
+ * has too little time for the rest: Codex stops a `SessionEnd` hook after 3 s.
+ */
+export async function runSomaLifecycleSessionDigest(options: SomaLifecycleOptions = {}): Promise<SomaLifecycleResult> {
+  const somaHome = resolveSomaHome(options);
+  const timestamp = options.timestamp ?? new Date().toISOString();
+  const digest = await runTranscriptDigest(options, { homeDir: resolveLifecycleHomeDir(options), somaHome, timestamp });
+  await appendSomaMemoryEvent(somaHome, {
+    substrate: substrate(options),
+    kind: "lifecycle.session_digest",
+    summary: `Session digest: ${digest?.outcome ?? "no transcript"}`,
+    timestamp,
+    metadata: { sessionId: options.sessionId, substrate: substrate(options) },
+  });
+  return {
+    event: "session_digest",
+    somaHome,
+    timestamp,
+    files: [join(somaHome, "memory/STATE/events.jsonl"), ...(digest?.path === undefined ? [] : [digest.path])],
+  };
+}
+
 export async function runSomaLifecycleSessionEnd(options: SomaLifecycleOptions = {}): Promise<SomaLifecycleResult> {
   const somaHome = resolveSomaHome(options);
   const homeDir = resolveLifecycleHomeDir(options);
@@ -993,43 +1046,12 @@ export async function runSomaLifecycleSessionEnd(options: SomaLifecycleOptions =
     }
   }
 
-  // M5b deterministic digest FALLBACK — dependency-INVERTED so core stays
-  // substrate-neutral. The transcript FORMAT is substrate-specific, so core does not
-  // import any adapter; instead a substrate REGISTERS a handler (see
-  // registerSessionEndTranscriptHandler) which core looks up by substrate here.
-  // Best-effort: a thrown handler failure is swallowed so it never FAILS session end —
-  // but the handler IS awaited, so its transcript read/parse/write latency is on the
-  // session-end path (the dedup-before-read keeps the common no-op path cheap).
-  let digestNote = "";
-  let digestPath: string | undefined;
-  const transcriptHandler = getSessionEndTranscriptHandler(substrate(options));
-  if (options.transcriptPath && options.sessionId && transcriptHandler) {
-    try {
-      const fallback = await transcriptHandler({
-        homeDir,
-        somaHome,
-        now: new Date(timestamp),
-        substrate: substrate(options),
-        sessionId: options.sessionId,
-        transcriptPath: options.transcriptPath,
-        subagentId: options.subagentId,
-        subagentType: options.subagentType,
-        forcePrimary: process.env.SOMA_MEMORY_FORCE_PRIMARY === "1",
-        forceSubagent: process.env.SOMA_MEMORY_FORCE_SUBAGENT === "1",
-      });
-      digestNote = ` | digest: ${fallback.outcome}`;
-      digestPath = fallback.path; // so lifecycle reports the written digest file below
-    } catch (error) {
-      // A fallback failure must never block session end, but the session_end
-      // record must not read as "no digest was needed".
-      digestNote = ` | digest: failed (${failureSummary(error)})`;
-    }
-  }
+  const digest = await runTranscriptDigest(options, { homeDir, somaHome, timestamp });
 
   await appendSomaMemoryEvent(somaHome, {
     substrate: substrate(options),
     kind: "lifecycle.session_end",
-    summary: `Session ended; captured ${learningFiles.length} Algorithm learning artifact(s).${activeFailureNote}${tierGateNote}${digestNote}`,
+    summary: `Session ended; captured ${learningFiles.length} Algorithm learning artifact(s).${activeFailureNote}${tierGateNote}${digest === undefined ? "" : ` | digest: ${digest.outcome}`}`,
     timestamp,
     artifactPaths: normalizeLifecycleArtifactPaths(somaHome, [index.path, index.activePath, ...learningFiles, ...registryFiles]),
     metadata: {
@@ -1039,7 +1061,7 @@ export async function runSomaLifecycleSessionEnd(options: SomaLifecycleOptions =
   });
 
   const files = [index.path, index.activePath, ...learningFiles, ...registryFiles, join(somaHome, "memory/STATE/events.jsonl")];
-  if (digestPath) files.push(digestPath); // the SessionEnd fallback digest, when written
+  if (digest?.path) files.push(digest.path); // the SessionEnd fallback digest, when written
   return {
     event: "session_end",
     somaHome,

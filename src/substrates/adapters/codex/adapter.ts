@@ -205,7 +205,7 @@ function renderLifecycleProjection(somaHome: string): string {
     "",
     "## Session Digest Capture",
     "",
-    "Codex Stop hooks run `soma lifecycle session-end --substrate codex` with the session id, cwd, and a bounded transcript path when the hook payload exposes one. Without an explicit path, the hook looks up the session id in `sessions/YYYY/MM/DD/rollout-<timestamp>-<id>.jsonl`, then passes the file on; `session-end` refuses a path outside that layout. The Codex adapter writes one deterministic `hook: session-end` digest for qualifying transcripts and no-ops when a digest already exists. Short or unreadable transcripts are skipped without blocking lifecycle metadata capture.",
+    "Codex runs `Stop` after every turn: that hook runs `soma lifecycle session-end --substrate codex` with the session id and cwd, and writes no digest. Codex runs `SessionEnd` once the main thread ends: that hook runs `soma lifecycle session-digest --substrate codex`, which writes one deterministic `hook: session-end` digest for a qualifying transcript and no-ops when a digest already exists. Codex before 0.145.0 has no `SessionEnd`, so it gets no fallback digest. Without an explicit transcript path, the hook looks up the session id in `sessions/YYYY/MM/DD/rollout-<timestamp>-<id>.jsonl`, then passes the file on; `session-digest` refuses a path outside that layout. A short or unreadable transcript is skipped.",
     "",
     "## Source Files",
     "",
@@ -291,6 +291,19 @@ function renderCodexHooksJson(): string {
                 command: "bun ~/.codex/hooks/soma-lifecycle.mjs session-end",
                 timeout: 30,
                 statusMessage: "Capturing Soma lifecycle learning",
+              },
+            ],
+          },
+        ],
+        // Codex caps this event's timeout at 3 s. Before 0.145.0 it ignores the event.
+        SessionEnd: [
+          {
+            hooks: [
+              {
+                type: "command",
+                command: "bun ~/.codex/hooks/soma-lifecycle.mjs session-digest",
+                timeout: 3,
+                statusMessage: "Writing the Soma session digest",
               },
             ],
           },

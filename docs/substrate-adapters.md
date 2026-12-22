@@ -49,18 +49,29 @@ policy is documented in
 [runtime-policy-inspection.md](./runtime-policy-inspection.md) and remains
 separate from both private-source path guarding and inbound-content scanning.
 
-Session digest capture: Codex `Stop` hooks call Soma lifecycle `session-end`
-with the session id, cwd, and a transcript path when Codex provides one. Codex
-stores a transcript as `sessions/YYYY/MM/DD/rollout-<timestamp>-<id>.jsonl`.
-Without an explicit path, the hook looks there for the file whose `<id>` equals
-the session id, and for `<session-id>.jsonl` directly under the session root.
-The hook only locates the file; `session-end` decides whether it may be read.
-The Codex transcript
+Session digest capture: the Codex `SessionEnd` hook writes the digest, through
+`soma lifecycle session-digest`. Codex runs it when the main thread ends: on
+archive or delete, on a normal close, or after 30 idle minutes with no client
+open, and not for sub-agents. Codex waits for the hook, but stops it after 3 s,
+so it does no other session-end work. `Stop` runs after every turn; it calls
+`session-end` for the lifecycle metadata and writes no digest. A session resumed
+after `SessionEnd` keeps its first digest.
+
+Codex 0.145.0 introduced `SessionEnd`. An older Codex ignores the event and
+loads the other hooks, the policy guard included, but gets no fallback digest.
+An existing install gets the event from `soma reproject codex`; until then
+`soma doctor` reports `hooks.json` as stale. Codex runs a new hook only after the
+principal trusts it in `/hooks`; the hooks already trusted stay trusted.
+
+Codex stores a transcript as `sessions/YYYY/MM/DD/rollout-<timestamp>-<id>.jsonl`.
+When the payload carries no path, the hook looks there for the file whose `<id>`
+equals the session id, and for `<session-id>.jsonl` directly under the session
+root. The hook only locates the file; `session-digest` decides whether it may be
+read. The Codex transcript
 fallback is adapter-owned, deterministic, best-effort, and idempotent: it writes
 at most one `hook: session-end` memory digest per qualifying session, accepts a
 transcript directly under the session root or in a `YYYY/MM/DD` folder, refuses
-every other path, skips short sessions without error,
-and leaves lifecycle metadata capture non-blocking. Its principal prompts are the
+every other path, and skips short sessions without error. Its principal prompts are the
 `UserMessage` events on the session's own thread; user-role response items also
 hold injected context and do not count. A rollout whose `session_meta` names a
 sub-agent source has no principal prompts, so it is skipped.

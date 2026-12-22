@@ -477,6 +477,7 @@ test("installs codex home projection into a substrate home", async () => {
       "pre-tool-use",
       "algorithm-updated",
       "session-end",
+      "session-digest",
     ]) {
       expect(hooks).toContain(`bun ~/.codex/hooks/soma-lifecycle.mjs ${event}`);
     }
