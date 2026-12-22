@@ -436,8 +436,15 @@ const approvalRequired = (somaHome: string, id: string, link: ErrataEvalLink) =>
   + `  check: ${shown(link.check)}\n  cwd: ${shown(link.cwd)}\n  rejected fixture: ${shown(link.rejectedFixture)}\n  fixed fixture: ${shown(link.fixedFixture)}\n`
   + `Review it, then approve this exact check: ${errataCloseCommand(somaHome, id, link)}`);
 
-/** Ends the check's whole process group; a group that has already exited is not an error. */
-function killCheckGroup(proc: ReturnType<typeof Bun.spawn>): void {
+const GROUP_REAP_DEADLINE_MS = 2_000;
+const GROUP_REAP_POLL_MS = 5;
+
+/**
+ * Signals the check's whole process group; a group that has already exited is not an error.
+ * Returns the `EPERM` of a refused kill: macOS gives it for a group whose members are all dead
+ * but not yet reaped, and also for one with a live member this process may not signal.
+ */
+function killCheckGroup(proc: ReturnType<typeof Bun.spawn>): Error | undefined {
   if (process.platform === "win32") {
     // Windows has no process groups; taskkill /T ends the tree while the timed-out cmd still
     // roots it. Its exit status is not checked, since the tree may finish on its own meanwhile;
@@ -448,12 +455,24 @@ function killCheckGroup(proc: ReturnType<typeof Bun.spawn>): void {
     } finally {
       proc.kill("SIGKILL");
     }
-    return;
+    return undefined;
   }
   try {
     process.kill(-proc.pid, "SIGKILL");
   } catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
+    if (!(error instanceof Error && "code" in error)) throw error;
+    if (error.code === "EPERM") return error;
+    if (error.code !== "ESRCH") throw error;
+  }
+  return undefined;
+}
+
+/** Kills the check's group, waiting for dead members to be reaped; a group still refused at the deadline throws. */
+async function endCheckGroup(proc: ReturnType<typeof Bun.spawn>): Promise<void> {
+  const deadline = Date.now() + GROUP_REAP_DEADLINE_MS;
+  for (let refused = killCheckGroup(proc); refused !== undefined; refused = killCheckGroup(proc)) {
+    if (Date.now() >= deadline) throw refused;
+    await Bun.sleep(GROUP_REAP_POLL_MS);
   }
 }
 
@@ -471,6 +490,7 @@ export async function runErrataCheck(request: CommandRequest): Promise<CommandOu
   const timeout: { fired: boolean } = { fired: false };
   const timer = setTimeout(() => {
     timeout.fired = true;
+    // A refused kill here is settled by endCheckGroup below, once the shell has exited.
     killCheckGroup(proc);
   }, request.timeoutSec * 1_000);
   try {
@@ -480,7 +500,7 @@ export async function runErrataCheck(request: CommandRequest): Promise<CommandOu
     clearTimeout(timer);
     // A child the check left running in the background must not outlive the gate. On POSIX the
     // group id stays reserved while any member lives; a Windows pid does not, so it is not reused.
-    if (process.platform !== "win32") killCheckGroup(proc);
+    if (process.platform !== "win32") await endCheckGroup(proc);
   }
 }
 
