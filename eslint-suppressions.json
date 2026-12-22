@@ -274,11 +274,6 @@
       "count": 3
     }
   },
-  "src/substrates/adapters/claude-code/session-digest.ts": {
-    "soma/no-discarded-error": {
-      "count": 1
-    }
-  },
   "src/substrates/adapters/codex/config.ts": {
     "soma/no-discarded-error": {
       "count": 1
@@ -286,7 +281,7 @@
   },
   "src/substrates/adapters/codex/hooks/codex-hook-entry.mjs": {
     "soma/no-discarded-error": {
-      "count": 6
+      "count": 5
     }
   },
   "src/substrates/adapters/codex/install.ts": {
@@ -296,7 +291,7 @@
   },
   "src/substrates/adapters/codex/session-digest.ts": {
     "soma/no-discarded-error": {
-      "count": 5
+      "count": 1
     }
   },
   "src/substrates/adapters/doctor.ts": {

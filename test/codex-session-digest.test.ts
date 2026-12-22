@@ -5,6 +5,7 @@ import { expect, test } from "bun:test";
 import { parseMemoryNote } from "../src/memory/index";
 import { runSomaLifecycleSessionEnd } from "../src/flows/lifecycle/index";
 import { extractCodexDigestBodyFromTranscript, writeCodexSessionDigestFromTranscript } from "../src/substrates/adapters/codex/session-digest";
+import { modelInput, PRINCIPAL_ROLLOUT, prompts, rollout, sessionMeta, userMessage } from "./fixtures/codex-rollout";
 
 const NOW = new Date("2026-07-04T10:00:00.000Z");
 const SESSION = "codex-session-1";
@@ -59,6 +60,40 @@ test("extractCodexDigestBodyFromTranscript extracts principal prompts and tool r
   expect(body).not.toContain("ignore sidechain");
 });
 
+test("a Codex rollout counts each prompt, assistant message and tool call once (#1461)", () => {
+  expect(extractCodexDigestBodyFromTranscript(PRINCIPAL_ROLLOUT)?.split("\n")).toEqual([
+    "- session: 6 principal prompts, 2 assistant turns, 3 tool calls",
+    ...[1, 2, 3, 4, 5, 6].map((n) => `- principal prompt: "synthetic prompt ${n}"`),
+    "- tools: execx2, request_user_input_asyncx1",
+  ]);
+});
+
+const OTHER_THREAD = "00000000-0000-7000-8000-000000000002";
+const QUESTION_REPLY = `<send_user_message_question_reply>${JSON.stringify([{ questionItemId: "q1", question: "synthetic question", answer: "yes" }])}</send_user_message_question_reply>`;
+
+test.each([
+  ["context that only the model sees", [modelInput("injected context without a marker")]],
+  ["a wrapped reply that quotes the assistant's question", userMessage(QUESTION_REPLY)],
+  ["the prompt of a review thread", userMessage("review the current changes", OTHER_THREAD)],
+])("a Codex rollout does not count %s as a principal prompt", (_name, injected) => {
+  expect(extractCodexDigestBodyFromTranscript(rollout(sessionMeta(), prompts(5), injected))).toBeUndefined();
+  const body = extractCodexDigestBodyFromTranscript(rollout(sessionMeta(), prompts(6), injected));
+  expect(body).toContain("6 principal prompts");
+  expect(body?.match(/- principal prompt: /g)).toHaveLength(6);
+});
+
+test.each([
+  ["a guardian review", [sessionMeta({ subagent: { other: "guardian" } }), ...prompts(8)]],
+  ["a review", [sessionMeta({ subagent: "review" }), ...prompts(8)]],
+  ["a spawned agent", [sessionMeta({ subagent: { thread_spawn: {} } }), ...prompts(8)]],
+  [
+    "a spawned agent that starts with its parent's history",
+    [sessionMeta({ subagent: { thread_spawn: {} } }), sessionMeta("vscode", OTHER_THREAD), ...prompts(8, OTHER_THREAD), ...prompts(8)],
+  ],
+])("a Codex sub-agent rollout gives no digest: %s", (_name, lines) => {
+  expect(extractCodexDigestBodyFromTranscript(rollout(lines))).toBeUndefined();
+});
+
 test("writeCodexSessionDigestFromTranscript writes once and duplicates no-op", async () => {
   await withTempSoma(async ({ somaHome, transcriptRoot }) => {
     const transcriptPath = join(transcriptRoot, `${SESSION}.jsonl`);
@@ -111,6 +146,37 @@ test("writeCodexSessionDigestFromTranscript refuses nested transcript paths by d
     await writeFile(transcriptPath, CODEX_TRANSCRIPT, "utf8");
 
     const result = await writeCodexSessionDigestFromTranscript({ somaHome, now: NOW, sessionId: "nested", transcriptPath, transcriptRoot });
+
+    expect(result.outcome).toBe("refused");
+  });
+});
+
+test("a transcript in Codex's dated layout produces a digest (#1461)", async () => {
+  await withTempSoma(async ({ somaHome, transcriptRoot }) => {
+    const day = join(transcriptRoot, "2026", "12", "22");
+    const sessionId = "00000000-0000-7000-8000-000000000001";
+    const transcriptPath = join(day, `rollout-2026-12-22T10-00-00-${sessionId}.jsonl`);
+    await mkdir(day, { recursive: true });
+    await writeFile(transcriptPath, CODEX_TRANSCRIPT, "utf8");
+
+    const result = await writeCodexSessionDigestFromTranscript({ somaHome, now: NOW, sessionId, transcriptPath, transcriptRoot });
+
+    expect(result.outcome).toBe("written");
+  });
+});
+
+test.each([
+  ["a month folder", ["2026", "12"]],
+  ["a folder below the day", ["2026", "12", "22", "extra"]],
+  ["three folders that are not a date", ["one", "two", "three"]],
+])("only the dated layout may be nested: %s is refused", async (_name, folders) => {
+  await withTempSoma(async ({ somaHome, transcriptRoot }) => {
+    const folder = join(transcriptRoot, ...folders);
+    const transcriptPath = join(folder, "rollout-2026-12-22T10-00-00-s.jsonl");
+    await mkdir(folder, { recursive: true });
+    await writeFile(transcriptPath, CODEX_TRANSCRIPT, "utf8");
+
+    const result = await writeCodexSessionDigestFromTranscript({ somaHome, now: NOW, sessionId: "s", transcriptPath, transcriptRoot });
 
     expect(result.outcome).toBe("refused");
   });

@@ -1,13 +1,5 @@
-import { constants as fsConstants, createReadStream } from "node:fs";
-import { lstat, open, realpath } from "node:fs/promises";
-import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
-import { createInterface } from "node:readline";
-import { isFsUtilsEnoent as isEnoent } from "../../../core/index";
-import type { SubstrateId } from "../../../core/types";
-import { registerSessionEndTranscriptHandler, type SessionEndDigestOutcome } from "../../../home/lifecycle-registry";
-import { hasSessionDigest, writeSessionDigest } from "../../../memory/memory-episodic";
-import type { SomaMemoryDigestResult } from "../../../memory/types";
+import { join } from "node:path";
+import { digestText, registerSessionDigest, type DigestBuilder } from "../shared/session-digest";
 
 const FALLBACK_MIN_PROMPTS = 6;
 const FALLBACK_MAX_PROMPT_LINES = 13;
@@ -192,146 +184,26 @@ function collectDigestEntry(entry: ClassifiedEntry | undefined, state: DigestSta
   for (const name of entry.tools) state.toolCounts.set(name, (state.toolCounts.get(name) ?? 0) + 1);
 }
 
-export function extractAntigravityDigestBodyFromTranscript(transcript: string): string | undefined {
+function newDigest(): DigestBuilder {
   const state = newDigestState();
-  for (const raw of transcript.split("\n")) {
-    collectDigestEntry(parseTranscriptLine(raw), state);
-  }
-  return renderDigestBody(state);
-}
-
-async function extractAntigravityDigestBodyFromTranscriptFile(transcriptPath: string): Promise<string | undefined> {
-  const state = newDigestState();
-  const handle = await open(transcriptPath, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
-  try {
-    const stream = createReadStream("", { fd: handle.fd, encoding: "utf8", autoClose: false });
-    const lines = createInterface({ input: stream, crlfDelay: Infinity });
-    for await (const raw of lines) {
-      collectDigestEntry(parseTranscriptLine(raw), state);
-    }
-    return renderDigestBody(state);
-  } finally {
-    await handle.close();
-  }
-}
-
-export interface AntigravitySessionDigestOptions {
-  homeDir?: string;
-  somaHome?: string;
-  substrate?: SubstrateId;
-  now?: Date;
-  sessionId: string;
-  transcriptPath: string;
-  transcriptRoot?: string;
-  subagentId?: string;
-  subagentType?: string;
-  forcePrimary?: boolean;
-  forceSubagent?: boolean;
-}
-
-export interface AntigravitySessionDigestResult {
-  outcome: SessionEndDigestOutcome;
-  digest?: SomaMemoryDigestResult;
-  reason: string;
-}
-
-function hasSubagentMarker(options: AntigravitySessionDigestOptions): boolean {
-  return (options.subagentId ?? "").trim().length > 0 || (options.subagentType ?? "").trim().length > 0;
-}
-
-function isAbsentFsError(error: unknown): boolean {
-  return isEnoent(error) || (error instanceof Error && "code" in error && error.code === "ENOTDIR");
-}
-
-async function realpathOrAbsent(path: string): Promise<string | undefined> {
-  try {
-    return await realpath(path);
-  } catch (error) {
-    if (isAbsentFsError(error)) return undefined;
-    throw error;
-  }
-}
-
-async function lstatOrAbsent(path: string) {
-  try {
-    return await lstat(path);
-  } catch (error) {
-    if (isAbsentFsError(error)) return undefined;
-    throw error;
-  }
-}
-
-async function isContainedRegularJsonl(options: AntigravitySessionDigestOptions): Promise<boolean> {
-  if (!isAbsolute(options.transcriptPath) || !options.transcriptPath.endsWith(".jsonl")) return false;
-  const root = resolve(options.transcriptRoot ?? join(options.homeDir ?? homedir(), ".gemini", "antigravity-cli", "brain"));
-  const target = resolve(options.transcriptPath);
-  const rel = relative(root, target);
-  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return false;
-
-  const [rootReal, parentReal, targetStat] = await Promise.all([
-    realpathOrAbsent(root),
-    realpathOrAbsent(resolve(target, "..")),
-    lstatOrAbsent(target),
-  ]);
-  if (rootReal === undefined || parentReal === undefined || targetStat === undefined || !targetStat.isFile() || targetStat.isSymbolicLink()) {
-    return false;
-  }
-  const realRel = relative(rootReal, parentReal);
-  return realRel === "" || (!realRel.startsWith("..") && !isAbsolute(realRel));
-}
-
-export async function writeAntigravitySessionDigestFromTranscript(
-  options: AntigravitySessionDigestOptions,
-): Promise<AntigravitySessionDigestResult> {
-  if (options.forceSubagent === true) {
-    return { outcome: "suppressed", reason: "forced Antigravity sub-agent — no fallback digest written" };
-  }
-  if (options.forcePrimary !== true && hasSubagentMarker(options)) {
-    return { outcome: "suppressed", reason: "Antigravity sub-agent session — no fallback digest written" };
-  }
-
-  if (!(await isContainedRegularJsonl(options))) {
-    return {
-      outcome: "refused",
-      reason: `transcript path is outside the allowed Antigravity transcript root or not a regular .jsonl file: ${options.transcriptPath}`,
-    };
-  }
-
-  if (await hasSessionDigest({ homeDir: options.homeDir, somaHome: options.somaHome, sessionId: options.sessionId })) {
-    return { outcome: "duplicate", reason: "a digest already exists for this session — no-op (no transcript read)" };
-  }
-
-  let body: string | undefined;
-  try {
-    body = await extractAntigravityDigestBodyFromTranscriptFile(options.transcriptPath);
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    return { outcome: "unreadable", reason: `transcript could not be read at ${options.transcriptPath} (${detail})` };
-  }
-  if (body === undefined) {
-    return { outcome: "skipped", reason: "transcript has too few principal prompts for a fallback digest" };
-  }
-
-  const digest = await writeSessionDigest({
-    homeDir: options.homeDir,
-    somaHome: options.somaHome,
-    substrate: options.substrate ?? "antigravity",
-    now: options.now,
-    sessionId: options.sessionId,
-    body,
-    lifecycleEvent: "session-end",
-    provenance: "tool:antigravity-session-end",
-  });
-
   return {
-    outcome: digest.created ? "written" : "duplicate",
-    digest,
-    reason: digest.created
-      ? "wrote a deterministic Antigravity session-end fallback digest"
-      : "a digest already exists for this session — no-op",
+    addLine: (raw) => {
+      collectDigestEntry(parseTranscriptLine(raw), state);
+    },
+    render: () => renderDigestBody(state),
   };
 }
 
-registerSessionEndTranscriptHandler("antigravity", (input) =>
-  writeAntigravitySessionDigestFromTranscript(input).then((result) => ({ outcome: result.outcome, path: result.digest?.path })),
-);
+export function extractAntigravityDigestBodyFromTranscript(transcript: string): string | undefined {
+  return digestText(transcript, newDigest());
+}
+
+export const writeAntigravitySessionDigestFromTranscript = registerSessionDigest({
+  substrate: "antigravity",
+  label: "Antigravity",
+  provenance: "tool:antigravity-session-end",
+  transcriptRoot: (homeDir) => join(homeDir, ".gemini", "antigravity-cli", "brain"),
+  allowsFolders: () => true,
+  missingTranscript: "refused",
+  newDigest,
+});

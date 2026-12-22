@@ -1,12 +1,5 @@
-import { constants as fsConstants, createReadStream } from "node:fs";
-import { lstat, open, realpath } from "node:fs/promises";
-import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
-import { createInterface } from "node:readline";
-import { registerSessionEndTranscriptHandler, type SessionEndDigestOutcome } from "../../../home/lifecycle-registry";
-import { hasSessionDigest, writeSessionDigest } from "../../../memory/memory-episodic";
-import type { SomaMemoryDigestResult } from "../../../memory/types";
-import type { SubstrateId } from "../../../core/types";
+import { join } from "node:path";
+import { digestText, registerSessionDigest, type DigestBuilder } from "../shared/session-digest";
 
 const FALLBACK_MIN_PROMPTS = 6;
 const FALLBACK_MAX_PROMPT_LINES = 13;
@@ -15,6 +8,9 @@ const FALLBACK_TAIL_PROMPTS = FALLBACK_MAX_PROMPT_LINES - FALLBACK_HEAD_PROMPTS;
 const FALLBACK_TAIL_WITH_ELISION = FALLBACK_MAX_PROMPT_LINES - 1 - FALLBACK_HEAD_PROMPTS;
 const PROMPT_LINE_MAX_CHARS = 120;
 
+/** Codex files a transcript under `sessions/YYYY/MM/DD/`. */
+const DATED_FOLDERS = /^\d{4}\/\d{2}\/\d{2}$/;
+
 const PROMPT_NOISE_PREFIXES = [
   "<command-name>",
   "<command-message>",
@@ -22,6 +18,8 @@ const PROMPT_NOISE_PREFIXES = [
   "<system-reminder>",
   "<user-prompt-submit-hook>",
   "caveat:",
+  // The principal's answers, wrapped in JSON that repeats the assistant's questions.
+  "<send_user_message_question_reply",
 ];
 
 function cleanLine(text: string): string {
@@ -57,8 +55,10 @@ function isTextOnlyContent(content: unknown): boolean {
   });
 }
 
-type ClassifiedEntry = { kind: "prompt"; text: string } | { kind: "assistant"; tools: string[] };
+type ClassifiedEntry = { kind: "prompt"; text: string } | { kind: "assistant"; tools: string[] } | { kind: "tools"; tools: string[] };
 interface DigestState {
+  /** From the first `session_meta`: a sub-agent's file can repeat its parent's below its own. */
+  session?: { principalThread?: string };
   promptCount: number;
   promptHead: string[];
   promptTail: string[];
@@ -93,7 +93,48 @@ function collectToolNames(value: unknown, out: string[]): void {
   collectToolNames(object.tool_calls, out);
 }
 
-function parseTranscriptLine(raw: string): ClassifiedEntry | undefined {
+function promptEntry(content: unknown): ClassifiedEntry | undefined {
+  const text = cleanLine(messageText(content));
+  if (text.length === 0) return undefined;
+  const lower = text.toLowerCase();
+  if (PROMPT_NOISE_PREFIXES.some((prefix) => lower.startsWith(prefix))) return undefined;
+  return { kind: "prompt", text };
+}
+
+/** The thread whose user messages are the principal's; none for a sub-agent. */
+function principalThread(meta: Record<string, unknown>): string | undefined {
+  const isSubagent = objectValue(meta.source)?.subagent !== undefined;
+  return !isSubagent && typeof meta.id === "string" ? meta.id : undefined;
+}
+
+/**
+ * A rollout line, `{timestamp, type, payload}`. Codex records a message or a
+ * call both as a `response_item` and as an `item_completed` event, so each is
+ * read from one of the two: prompts from the events, because user-role response
+ * items also carry injected context; the rest from the response items, because
+ * one call can complete several items.
+ */
+function parseRolloutLine(type: unknown, payload: Record<string, unknown>, state: DigestState): ClassifiedEntry | undefined {
+  if (type === "session_meta") {
+    state.session ??= { principalThread: principalThread(payload) };
+    return undefined;
+  }
+  if (type === "event_msg" && payload.type === "item_completed") {
+    const item = objectValue(payload.item);
+    const thread = state.session?.principalThread;
+    // A `/review` prompt is a UserMessage too, on the review's own thread.
+    if (item?.type !== "UserMessage" || thread === undefined || payload.thread_id !== thread) return undefined;
+    return promptEntry(item.content);
+  }
+  if (type !== "response_item") return undefined;
+  if (payload.type === "message" && payload.role === "assistant") return { kind: "assistant", tools: [] };
+  if ((payload.type === "function_call" || payload.type === "custom_tool_call") && typeof payload.name === "string") {
+    return { kind: "tools", tools: [cleanLine(payload.name)] };
+  }
+  return undefined;
+}
+
+function parseTranscriptLine(raw: string, state: DigestState): ClassifiedEntry | undefined {
   const line = raw.trim();
   if (line.length === 0) return undefined;
   let parsed: unknown;
@@ -104,17 +145,15 @@ function parseTranscriptLine(raw: string): ClassifiedEntry | undefined {
   }
   const entry = objectValue(parsed);
   if (entry === undefined || entry.isSidechain === true || entry.isMeta === true) return undefined;
+  const payload = objectValue(entry.payload);
+  if (payload !== undefined) return parseRolloutLine(entry.type, payload, state);
   const message = objectValue(entry.message);
   const role = roleOf(entry, message);
 
   if (role === "user") {
     const content = contentOf(entry, message);
     if (typeof content !== "string" && !isTextOnlyContent(content)) return undefined;
-    const text = cleanLine(messageText(content));
-    if (text.length === 0) return undefined;
-    const lower = text.toLowerCase();
-    if (PROMPT_NOISE_PREFIXES.some((prefix) => lower.startsWith(prefix))) return undefined;
-    return { kind: "prompt", text };
+    return promptEntry(content);
   }
 
   if (role === "assistant") {
@@ -168,124 +207,30 @@ function collectDigestEntry(entry: ClassifiedEntry | undefined, state: DigestSta
     }
     return;
   }
-  state.assistantTurns += 1;
+  if (entry.kind === "assistant") state.assistantTurns += 1;
   for (const name of entry.tools) state.toolCounts.set(name, (state.toolCounts.get(name) ?? 0) + 1);
 }
 
-function collectDigestLine(raw: string, state: DigestState): void {
-  collectDigestEntry(parseTranscriptLine(raw), state);
-}
-
-export function extractCodexDigestBodyFromTranscript(transcript: string): string | undefined {
+function newDigest(): DigestBuilder {
   const state = newDigestState();
-
-  for (const raw of transcript.split("\n")) {
-    collectDigestLine(raw, state);
-  }
-
-  return renderDigestBody(state);
-}
-
-async function extractCodexDigestBodyFromTranscriptFile(transcriptPath: string): Promise<string | undefined> {
-  const state = newDigestState();
-  const handle = await open(transcriptPath, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
-  try {
-    const stream = createReadStream("", { fd: handle.fd, encoding: "utf8", autoClose: false });
-    const lines = createInterface({ input: stream, crlfDelay: Infinity });
-    for await (const raw of lines) {
-      collectDigestLine(raw, state);
-    }
-    return renderDigestBody(state);
-  } finally {
-    await handle.close();
-  }
-}
-
-export interface CodexSessionDigestOptions {
-  homeDir?: string;
-  somaHome?: string;
-  substrate?: SubstrateId;
-  now?: Date;
-  sessionId: string;
-  transcriptPath: string;
-  transcriptRoot?: string;
-  subagentId?: string;
-  subagentType?: string;
-  forcePrimary?: boolean;
-  forceSubagent?: boolean;
-}
-
-export interface CodexSessionDigestResult {
-  outcome: SessionEndDigestOutcome;
-  digest?: SomaMemoryDigestResult;
-  reason: string;
-}
-
-function hasSubagentMarker(options: CodexSessionDigestOptions): boolean {
-  return (options.subagentId ?? "").trim().length > 0 || (options.subagentType ?? "").trim().length > 0;
-}
-
-async function isContainedRegularJsonl(options: CodexSessionDigestOptions): Promise<boolean> {
-  if (!isAbsolute(options.transcriptPath) || !options.transcriptPath.endsWith(".jsonl")) return false;
-  const root = resolve(options.transcriptRoot ?? join(options.homeDir ?? homedir(), ".codex", "sessions"));
-  const target = resolve(options.transcriptPath);
-  const rel = relative(root, target);
-  if (rel === "" || rel.includes("/") || rel.includes("\\") || rel.startsWith("..") || isAbsolute(rel)) return false;
-
-  const [rootReal, parentReal, targetStat] = await Promise.all([
-    realpath(root).catch(() => undefined),
-    realpath(resolve(target, "..")).catch(() => undefined),
-    lstat(target).catch(() => undefined),
-  ]);
-  if (rootReal === undefined || parentReal === undefined || targetStat === undefined || !targetStat.isFile() || targetStat.isSymbolicLink()) return false;
-  const realRel = relative(rootReal, parentReal);
-  return realRel === "" || (!realRel.startsWith("..") && !isAbsolute(realRel));
-}
-
-export async function writeCodexSessionDigestFromTranscript(options: CodexSessionDigestOptions): Promise<CodexSessionDigestResult> {
-  if (options.forceSubagent === true) {
-    return { outcome: "suppressed", reason: "forced Codex sub-agent - no fallback digest written" };
-  }
-  if (options.forcePrimary !== true && hasSubagentMarker(options)) {
-    return { outcome: "suppressed", reason: "Codex sub-agent session - no fallback digest written" };
-  }
-
-  if (!(await isContainedRegularJsonl(options))) {
-    return { outcome: "refused", reason: `transcript path is outside the allowed Codex transcript root or not a regular .jsonl file: ${options.transcriptPath}` };
-  }
-
-  if (await hasSessionDigest({ homeDir: options.homeDir, somaHome: options.somaHome, sessionId: options.sessionId })) {
-    return { outcome: "duplicate", reason: "a digest already exists for this session - no-op (no transcript read)" };
-  }
-
-  let body: string | undefined;
-  try {
-    body = await extractCodexDigestBodyFromTranscriptFile(options.transcriptPath);
-  } catch {
-    return { outcome: "unreadable", reason: `transcript could not be read at ${options.transcriptPath}` };
-  }
-  if (body === undefined) {
-    return { outcome: "skipped", reason: "transcript has too few principal prompts for a fallback digest" };
-  }
-
-  const digest = await writeSessionDigest({
-    homeDir: options.homeDir,
-    somaHome: options.somaHome,
-    substrate: options.substrate,
-    now: options.now,
-    sessionId: options.sessionId,
-    body,
-    lifecycleEvent: "session-end",
-    provenance: "tool:codex-session-end",
-  });
-
   return {
-    outcome: digest.created ? "written" : "duplicate",
-    digest,
-    reason: digest.created ? "wrote a deterministic Codex session-end fallback digest" : "a digest already exists for this session - no-op",
+    addLine: (raw) => {
+      collectDigestEntry(parseTranscriptLine(raw, state), state);
+    },
+    render: () => renderDigestBody(state),
   };
 }
 
-registerSessionEndTranscriptHandler("codex", (input) =>
-  writeCodexSessionDigestFromTranscript(input).then((result) => ({ outcome: result.outcome, path: result.digest?.path })),
-);
+export function extractCodexDigestBodyFromTranscript(transcript: string): string | undefined {
+  return digestText(transcript, newDigest());
+}
+
+export const writeCodexSessionDigestFromTranscript = registerSessionDigest({
+  substrate: "codex",
+  label: "Codex",
+  provenance: "tool:codex-session-end",
+  transcriptRoot: (homeDir) => join(homeDir, ".codex", "sessions"),
+  allowsFolders: (folders) => folders.length === 0 || DATED_FOLDERS.test(folders.join("/")),
+  missingTranscript: "refused",
+  newDigest,
+});

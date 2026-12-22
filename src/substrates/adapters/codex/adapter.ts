@@ -205,7 +205,7 @@ function renderLifecycleProjection(somaHome: string): string {
     "",
     "## Session Digest Capture",
     "",
-    "Codex Stop hooks run `soma lifecycle session-end --substrate codex` with the session id, cwd, and a bounded transcript path when the hook payload exposes one. Without an explicit path, the hook only checks an exact `<session-id>.jsonl` direct child of the Codex session root. The Codex adapter writes one deterministic `hook: session-end` digest for qualifying transcripts and no-ops when a digest already exists. Short or unreadable transcripts are skipped without blocking lifecycle metadata capture.",
+    "Codex Stop hooks run `soma lifecycle session-end --substrate codex` with the session id, cwd, and a bounded transcript path when the hook payload exposes one. Without an explicit path, the hook looks up the session id in `sessions/YYYY/MM/DD/rollout-<timestamp>-<id>.jsonl`, then passes the file on; `session-end` refuses a path outside that layout. The Codex adapter writes one deterministic `hook: session-end` digest for qualifying transcripts and no-ops when a digest already exists. Short or unreadable transcripts are skipped without blocking lifecycle metadata capture.",
     "",
     "## Source Files",
     "",

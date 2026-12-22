@@ -50,13 +50,20 @@ policy is documented in
 separate from both private-source path guarding and inbound-content scanning.
 
 Session digest capture: Codex `Stop` hooks call Soma lifecycle `session-end`
-with the session id, cwd, and a transcript path when Codex provides one. Without
-an explicit path, the hook only checks an exact `<session-id>.jsonl` direct
-child of the Codex session root. The Codex transcript
+with the session id, cwd, and a transcript path when Codex provides one. Codex
+stores a transcript as `sessions/YYYY/MM/DD/rollout-<timestamp>-<id>.jsonl`.
+Without an explicit path, the hook looks there for the file whose `<id>` equals
+the session id, and for `<session-id>.jsonl` directly under the session root.
+The hook only locates the file; `session-end` decides whether it may be read.
+The Codex transcript
 fallback is adapter-owned, deterministic, best-effort, and idempotent: it writes
-at most one `hook: session-end` memory digest per qualifying session, refuses
-paths that escape the Codex session root, skips short sessions without error,
-and leaves lifecycle metadata capture non-blocking.
+at most one `hook: session-end` memory digest per qualifying session, accepts a
+transcript directly under the session root or in a `YYYY/MM/DD` folder, refuses
+every other path, skips short sessions without error,
+and leaves lifecycle metadata capture non-blocking. Its principal prompts are the
+`UserMessage` events on the session's own thread; user-role response items also
+hold injected context and do not count. A rollout whose `session_meta` names a
+sub-agent source has no principal prompts, so it is skipped.
 
 Execution is an optional `SubstrateExecutor`, separate from the projection
 adapter. The E3 Codex executor probes `codex --version` and `codex exec --help`
