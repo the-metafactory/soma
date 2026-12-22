@@ -889,7 +889,7 @@ export function classifyPermissionActions(options: PermissionGateOptions, table?
   if (typeof command !== "string" || command.trim() === "") return matches;
 
   const run: ShellRun = { options, tablePath, table, matches, segments: 0 };
-  classifyShellCommand(run, command, { pathCwd: callCwd, grantCwd: callCwd }, { indirect: false, reachesShell: false, ranCommand: false });
+  classifyShellCommand(run, command, { pathCwd: callCwd, grantCwd: callCwd }, { indirect: false, heredocsAreCode: false, runsShell: runsShell(command), ranCommand: false });
   return matches;
 }
 
@@ -906,8 +906,10 @@ interface ShellRun {
 interface ShellContext {
   /** The command around this one is `commandIsIndirect`. */
   indirect: boolean;
-  /** The command around this one `runsShell`, so a heredoc in here may be shell code. */
-  reachesShell: boolean;
+  /** This command is nested in one that `runsShell`, so a heredoc in here may be shell code. */
+  heredocsAreCode: boolean;
+  /** The whole tool call `runsShell`. */
+  runsShell: boolean;
   /** A command other than a directory change ran before this one: it may have moved HEAD. */
   ranCommand: boolean;
 }
@@ -985,14 +987,14 @@ function setsGitLocation(tokens: string[], verb: string): boolean {
 function classifyShellCommand(run: ShellRun, command: string, start: CwdState, context: ShellContext): void {
   const { homeDir } = run.options;
   // A heredoc body fed to a data sink (`cat <<EOF > notes.md`) is text, not commands.
-  const source = context.reachesShell ? command : stripDataHeredocBodies(command);
+  const source = context.heredocsAreCode ? command : stripDataHeredocBodies(command);
   const { code, outer, fragments } = splitShellFragments(source);
-  const reachesShell = context.reachesShell || runsShell(outer);
   const indirect = context.indirect || commandIsIndirect(commandTokens(source));
-  // This check reads words wherever they stand, so it sees the whole text, fragments included.
-  for (const { tokens } of shellSegments(commandTokens(maskGhRepoWords(code)))) {
+  // This check reads words wherever they stand, so it sees the text with its fragments, and without them, where their quotes pair with nothing.
+  for (const { tokens } of [code, outer].flatMap((text) => shellSegments(commandTokens(maskGhRepoWords(text))))) {
     if (invokesTableWriteVerb(stripRedirectTokens(tokens), indirect)) run.matches.push({ action: "permissions-table-edit", detail: tokens.join(" ") });
   }
+  const nestedContext = { indirect, heredocsAreCode: context.runsShell, runsShell: context.runsShell };
   let { ranCommand } = context;
   for (const segment of placeSegments(commandTokens(outer), start, homeDir).segments) {
     run.segments += 1;
@@ -1000,10 +1002,10 @@ function classifyShellCommand(run: ShellRun, command: string, start: CwdState, c
     classifySegment(run, segment, ranCommand);
     ranCommand = true;
     const nested = shellStringArgument(segment.command);
-    if (nested) classifyShellCommand(run, nested, segment.state, { indirect, reachesShell, ranCommand });
+    if (nested) classifyShellCommand(run, nested, segment.state, { ...nestedContext, ranCommand });
   }
   for (const { text, before } of fragments) {
-    classifyShellCommand(run, text, placeSegments(commandTokens(before), start, homeDir).end, { indirect, reachesShell, ranCommand: context.ranCommand || /[^\s;&|{]/u.test(before) });
+    classifyShellCommand(run, text, placeSegments(commandTokens(before), start, homeDir).end, { ...nestedContext, ranCommand: context.ranCommand || /[^\s;&|{]/u.test(before) });
   }
 }
 

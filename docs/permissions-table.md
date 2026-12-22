@@ -290,6 +290,11 @@ in a pipe or in a list that ends in `&`, and after `command cd`. A `cd` inside
 it. A script that changes directory and a variable exported before the tool call
 are not seen. Those stay under the prose rule and the principal's review.
 
+A command that bash and zsh read differently, because of a single quote inside a
+quoted `"${ }"`, is refused when the two readings end in different places. A
+heredoc inside another command counts as plain text only when nothing in the
+tool call runs a shell.
+
 ## Pushes to the default branch
 
 A `git push` that writes the default branch matches `push-trunk` as well as

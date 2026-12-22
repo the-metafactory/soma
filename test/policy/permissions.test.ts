@@ -773,7 +773,7 @@ test("a gated command is matched wherever the shell runs it", () => {
 test("a command that bash and zsh read differently cannot be judged", () => {
   const classify = (command: string) => () => classifyPermissionActions({ somaHome: "/h/.soma", homeDir: "/h", cwd: "/work", ...bash(command) });
   expect(classify(`echo "\${x//'}'/}"; (git push origin feat/x)`)).toThrow("bash and zsh");
-  expect(classify(`echo "\${x//'"'/}"; (git push origin feat/x); echo "}"`)).toThrow("bash and zsh");
+  expect(classify(`echo "\${x//'"'/}"; (git push origin feat/x); echo }`)).toThrow("bash and zsh");
   expect(classify(`echo "\${x:-'a b'}" "\${y:-it's}"`)).not.toThrow();
 });
 

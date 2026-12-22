@@ -763,7 +763,9 @@ export function shellStringArgument(tokens: string[]): string | undefined {
  * its body is not plain text.
  */
 export function runsShell(command: string): boolean {
-  return shellSegments(commandTokens(command)).some(({ tokens }) => {
+  const { outer, fragments } = splitShellFragments(stripDataHeredocBodies(command));
+  if (fragments.some(({ text }) => runsShell(text))) return true;
+  return shellSegments(commandTokens(outer)).some(({ tokens }) => {
     const words = skipCommandLeaders(tokens).tokens;
     const first = words.at(skipCommandPrefixes(words));
     if (first === "." || first === "source") return true;
@@ -1231,10 +1233,10 @@ function nestedCommands(fragments: { text: string }[], segments: { tokens: strin
  * secret-bearing path, unless the pipe chain it feeds ends in a redactor.
  * Non-printing verbs (`cp`, `tar`, `source`, `nats-server -t`) never fire.
  */
-function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandInspectionConfig, depth = 0, inShell = false): RuntimePolicyFinding[] {
+function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandInspectionConfig, depth = 0, reachesShell = runsShell(command)): RuntimePolicyFinding[] {
   // Data-heredoc bodies are stdin, not arguments: `cat <<'EOF' > notes.md`
   // whose body mentions `.env` reads nothing (#540).
-  const { outer, fragments } = splitShellFragments(inShell ? command : stripDataHeredocBodies(command));
+  const { outer, fragments } = splitShellFragments(depth > 0 && reachesShell ? command : stripDataHeredocBodies(command));
   const segments = shellSegments(commandTokens(outer)).map((segment) => ({
     ...segment,
     tokens: skipCommandLeaders(segment.tokens).tokens,
@@ -1251,7 +1253,6 @@ function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandI
   });
 
   if (findings.length === 0 && depth < SECRET_READ_MAX_DEPTH) {
-    const reachesShell = inShell || runsShell(outer);
     for (const inner of nestedCommands(fragments, segments)) {
       const nested = inspectSecretReadCommand(inner, config, depth + 1, reachesShell);
       if (nested.length > 0) return nested;
