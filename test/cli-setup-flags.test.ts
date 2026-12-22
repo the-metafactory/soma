@@ -1,15 +1,16 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { join } from "node:path";
-import { ERRATA_COMMAND_HELP, parseErrataArgs } from "../src/cli/errata";
-import { MCP_COMMAND_HELP, parseMcpArgs } from "../src/cli/mcp";
-import { MIGRATE_COMMAND_HELP, parseMigrateArgs } from "../src/cli/migrate";
-import { ONBOARDING_COMMAND_HELP, parseAdoptArgs, parseDoctorArgs, parseInitArgs } from "../src/cli/onboarding";
-import { ROUTER_COMMAND_HELP, parseRouterArgs } from "../src/cli/router";
-import { SKILL_COMMAND_HELP, parseSkillArgs } from "../src/cli/skill";
-import { PROJECT_SKILL_COMMAND_HELP, UNPROJECT_SKILL_COMMAND_HELP, parseProjectSkillArgs, parseUnprojectSkillArgs } from "../src/cli/skill-projection-cli";
+import { ERRATA_COMMAND_HELP, ERRATA_FLAGS, parseErrataArgs } from "../src/cli/errata";
+import { HOME_FLAGS, type FlagTable } from "../src/cli/flags";
+import { MCP_COMMAND_HELP, MCP_SERVE_FLAGS, parseMcpArgs } from "../src/cli/mcp";
+import { MIGRATE_CLAUDE_SKILLS_FLAGS, MIGRATE_COMMAND_HELP, parseMigrateArgs } from "../src/cli/migrate";
+import { ONBOARDING_COMMAND_HELP, ONBOARDING_FLAGS, parseAdoptArgs, parseDoctorArgs, parseInitArgs } from "../src/cli/onboarding";
+import { ROUTER_COMMAND_HELP, ROUTER_FLAGS, parseRouterArgs } from "../src/cli/router";
+import { SKILL_CHECK_FLAGS, SKILL_COMMAND_HELP, parseSkillArgs } from "../src/cli/skill";
+import { PROJECT_SKILL_COMMAND_HELP, SKILL_PROJECTION_FLAGS, UNPROJECT_SKILL_COMMAND_HELP, parseProjectSkillArgs, parseUnprojectSkillArgs } from "../src/cli/skill-projection-cli";
 import { STATUS_COMMAND_HELP, parseStatusArgs } from "../src/cli/status";
 import {
-  SUBSTRATE_LIFECYCLE_COMMAND_HELP, parseDaemonArgs, parseExportArgs, parseInstallArgs, parseReprojectCommandArgs, parseUninstallArgs, parseUpgradeArgs,
+  SUBSTRATE_LIFECYCLE_COMMAND_HELP, SUBSTRATE_LIFECYCLE_FLAGS, parseDaemonArgs, parseExportArgs, parseInstallArgs, parseReprojectCommandArgs, parseUninstallArgs, parseUpgradeArgs,
 } from "../src/cli/substrate-lifecycle";
 import { invocationCwd } from "../src/core/index";
 
@@ -516,4 +517,49 @@ describe("mcp and status", () => {
     expect(parse("status")).toStrictEqual({ command: "status", options: {} });
     expect(parse("status --home-dir /h --soma-home /s")).toStrictEqual({ command: "status", options: { homeDir: "/h", somaHome: "/s" } });
   });
+});
+
+/** Each verb of VALUE_FLAGS with its table and its usage text. */
+const TABLES: Record<string, [FlagTable, string | undefined]> = {
+  "adopt claude": [ONBOARDING_FLAGS.adopt, ONBOARDING_COMMAND_HELP.adopt.usage],
+  doctor: [ONBOARDING_FLAGS.doctor, ONBOARDING_COMMAND_HELP.doctor.usage],
+  "errata list": [ERRATA_FLAGS.list, ERRATA_COMMAND_HELP.subcommands.list],
+  "errata drop E1": [ERRATA_FLAGS.drop, ERRATA_COMMAND_HELP.subcommands.drop],
+  "errata triage": [ERRATA_FLAGS.triage, ERRATA_COMMAND_HELP.subcommands.triage],
+  "errata landed --all": [ERRATA_FLAGS.landed, ERRATA_COMMAND_HELP.subcommands.landed],
+  "errata link-eval E1": [ERRATA_FLAGS["link-eval"], ERRATA_COMMAND_HELP.subcommands["link-eval"]],
+  "errata close E1": [ERRATA_FLAGS.close, ERRATA_COMMAND_HELP.subcommands.close],
+  "export codex": [SUBSTRATE_LIFECYCLE_FLAGS.export, SUBSTRATE_LIFECYCLE_COMMAND_HELP.export.usage],
+  init: [ONBOARDING_FLAGS.init, ONBOARDING_COMMAND_HELP.init.usage],
+  "install codex": [SUBSTRATE_LIFECYCLE_FLAGS.install, SUBSTRATE_LIFECYCLE_COMMAND_HELP.install.usage],
+  "mcp serve": [MCP_SERVE_FLAGS, MCP_COMMAND_HELP.usage],
+  "migrate claude-skills": [MIGRATE_CLAUDE_SKILLS_FLAGS, MIGRATE_COMMAND_HELP.usage],
+  "project-skill dir": [SKILL_PROJECTION_FLAGS, PROJECT_SKILL_COMMAND_HELP.usage],
+  "reproject codex": [SUBSTRATE_LIFECYCLE_FLAGS.reproject, SUBSTRATE_LIFECYCLE_COMMAND_HELP.reproject.usage],
+  "reproject --all": [SUBSTRATE_LIFECYCLE_FLAGS["reproject --all"], SUBSTRATE_LIFECYCLE_COMMAND_HELP.reproject.subcommands?.["--all"]],
+  "router corpus": [ROUTER_FLAGS.corpus, ROUTER_COMMAND_HELP.subcommands.corpus],
+  "router embed": [ROUTER_FLAGS.embed, ROUTER_COMMAND_HELP.subcommands.embed],
+  "router train": [ROUTER_FLAGS.train, ROUTER_COMMAND_HELP.subcommands.train],
+  "skill check dir": [SKILL_CHECK_FLAGS, SKILL_COMMAND_HELP.subcommands.check],
+  status: [HOME_FLAGS, STATUS_COMMAND_HELP.usage],
+  "uninstall codex": [SUBSTRATE_LIFECYCLE_FLAGS.uninstall, SUBSTRATE_LIFECYCLE_COMMAND_HELP.uninstall.usage],
+  "unproject-skill dir": [SKILL_PROJECTION_FLAGS, UNPROJECT_SKILL_COMMAND_HELP.usage],
+  "upgrade codex": [SUBSTRATE_LIFECYCLE_FLAGS.upgrade, SUBSTRATE_LIFECYCLE_COMMAND_HELP.upgrade.usage],
+};
+
+/** Accepted for old callers, and left out of the usage on purpose. */
+const UNLISTED: Record<string, string[]> = {
+  init: ["--yes"],
+  "install codex": ["--feedback-capture", "--mode-classifier", "--policy-guard"],
+};
+
+test("usage names every flag its verb reads, except the kept old spellings", () => {
+  expect(Object.keys(TABLES).sort()).toEqual(Object.keys(VALUE_FLAGS).sort());
+  for (const [verb, [table, usage = ""]] of Object.entries(TABLES)) {
+    // Split into words, so --policy-guard is not found inside --no-policy-guard.
+    const named = new Set(usage.split("\n")[0].match(/--[a-z-]+/g));
+    expect([verb, Object.keys(table).filter((flag) => !named.has(flag)).sort()]).toEqual([verb, Object.hasOwn(UNLISTED, verb) ? UNLISTED[verb] : []]);
+    const valued = Object.entries(table).filter(([, spec]) => spec.value !== undefined).map(([flag]) => flag);
+    expect([verb, valued.sort()]).toEqual([verb, [...VALUE_FLAGS[verb]].sort()]);
+  }
 });
