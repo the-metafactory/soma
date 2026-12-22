@@ -783,6 +783,52 @@ function invokesTableWriteVerb(tokens: string[], indirect: boolean, depth = 0): 
   );
 }
 
+/**
+ * One piece of a command in the small shell grammar `maskGhRepoWords` reads:
+ * blanks, a harmless redirect, the end of a simple command, or a word of plain
+ * characters, closed quotes, `$NAME` and `${NAME}`. Substitutions, grouping,
+ * `&`, comments, heredocs, other redirects and other escapes match nothing.
+ */
+const SIMPLE_SHELL_PIECE =
+  /(?:[ \t]|\\\n)+|[12]?>(?:&[12]| ?\/dev\/null)(?=[\s;|]|$)|(?<end>&&|\|\|?|;|\n)|(?<word>(?!#)(?:[\w./:=@%+,~*?[\]^#-]|\\\n|'[^']*'|"(?:[^"\\$\x60]|\\[^]|\$[A-Za-z_]\w*|\$\{\w+\})*"|\$[A-Za-z_]\w*|\$\{\w+\})+)/gy;
+/** gh commands that take `--repo` and run none of their arguments; gh refuses an alias over a built-in command. */
+const GH_REPO_TOPICS = new Set(["pr", "issue", "run", "release", "label", "workflow", "cache"]);
+/** Commands that may share a line with a gh call whose repository word is ignored: none can redefine `gh` or run its arguments. */
+const GH_COMPANIONS = new Set(["cd", "echo", "cat", "head", "tail", "grep", "jq", "wc"]);
+/** `S=/tmp/x`: a literal without blanks, and not a search path, which could change what `gh` is. */
+const PLAIN_ASSIGNMENT = /^(?!\w*path=)[a-z_]\w*=(["']?)[\w./:@%+,~-]*\1$/iu;
+const GH_REPO_WORD = /^(?:--repo=)?(?:[\w.-]+\/)?\w[\w-]*\/[\w.-]+$/u;
+
+/**
+ * The command with each plain `[HOST/]OWNER/REPO` that a gh call takes through
+ * `-R`, `--repo` or `--repo=` replaced, so a repository called soma is not read
+ * as the `soma` command (#1473). It reads the raw text, since the tokens no
+ * longer show the quote or comment that can make the word after `-R` a command
+ * of its own. A command with any part it cannot judge comes back unchanged.
+ */
+function maskGhRepoWords(command: string): string {
+  const commands: { text: string; index: number }[][] = [[]];
+  let end = 0;
+  for (const piece of command.matchAll(SIMPLE_SHELL_PIECE)) {
+    end = piece.index + piece[0].length;
+    if (piece.groups?.end !== undefined) commands.push([]);
+    if (piece.groups?.word !== undefined) commands[commands.length - 1].push({ text: piece[0], index: piece.index });
+  }
+  if (end !== command.length) return command;
+  const repoWords: { text: string; index: number }[] = [];
+  for (const words of commands) {
+    if (words.every((word) => PLAIN_ASSIGNMENT.test(word.text)) || GH_COMPANIONS.has(words[0].text)) continue;
+    if (words[0].text !== "gh") return command;
+    const optionsEnd = words.findIndex((word) => word.text === "--");
+    const args = words.slice(1, optionsEnd === -1 ? undefined : optionsEnd);
+    const isRepo = args.map((word, index) => word.text.startsWith("--repo=") || ["-R", "--repo"].includes(args[index - 1]?.text));
+    const topic = args.find((word, index) => !isRepo[index] && word.text !== "-R" && word.text !== "--repo");
+    if (topic === undefined || !GH_REPO_TOPICS.has(topic.text)) return command;
+    repoWords.push(...args.filter((word, index) => isRepo[index] && GH_REPO_WORD.test(word.text)));
+  }
+  return repoWords.reduceRight((text, word) => text.slice(0, word.index) + "owner/repo" + text.slice(word.index + word.text.length), command);
+}
+
 interface CwdState {
   /** Resolves relative paths as well as the guard can. */
   pathCwd: string;
@@ -836,7 +882,11 @@ export function classifyPermissionActions(options: PermissionGateOptions, table?
   let segmentIndex = -1;
   // Set once a segment other than a directory change has run before the current one: it may have moved HEAD.
   let ranCommand = false;
-  const commandTokens = tokenizeCommand(stripDataHeredocBodies(command), { newlineAsSeparator: true, keepRedirects: true });
+  const source = stripDataHeredocBodies(command);
+  const tokenize = (text: string): string[] => tokenizeCommand(text, { newlineAsSeparator: true, keepRedirects: true });
+  const commandTokens = tokenize(source);
+  // Masking swaps one plain word for another, so both lists hold the same segments.
+  const maskedSegments = shellSegments(tokenize(maskGhRepoWords(source)));
   const indirect = commandIsIndirect(commandTokens);
   for (const segment of shellSegments(commandTokens)) {
     segmentIndex += 1;
@@ -865,7 +915,7 @@ export function classifyPermissionActions(options: PermissionGateOptions, table?
     }
     if (isRawMerge(verb, args)) matches.push({ action: "merge", detail: text, rawMerge: true, ...at(grantCwd) });
     for (const [action, rule] of CATALOG) if (rule(verb, args)) matches.push({ action, detail: text, ...at(grantCwd) });
-    if (invokesTableWriteVerb(tokens, indirect)) matches.push({ action: "permissions-table-edit", detail: text, ...at(grantCwd) });
+    if (invokesTableWriteVerb(stripRedirectTokens(maskedSegments[segmentIndex].tokens), indirect)) matches.push({ action: "permissions-table-edit", detail: text, ...at(grantCwd) });
     for (const target of shellWriteTargets(segment.tokens)) {
       if (touchesTable(target, tablePath, pathCwd, options.homeDir)) matches.push({ action: "permissions-table-edit", detail: text, ...at(grantCwd) });
       if (ENV_FILE.test(target.path)) matches.push({ action: "env-edit", detail: text, ...at(grantCwd) });
