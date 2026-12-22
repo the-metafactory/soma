@@ -128,7 +128,7 @@ test("each limit keeps the numbers it accepts", () => {
 
 describe("feedback", () => {
   test("usage", () => {
-    const usage = "Usage: soma feedback capture (--text <text> | --stdin) [--substrate <id>] [--source <source>] [--store-excerpt] [--session-id <id>] [--transcript-path <path>] [--actor <interactive|sdk|automated>]";
+    const usage = "Usage: soma feedback capture (--text <text> | --stdin) [--store-excerpt|--no-excerpt] [--substrate <id>] [--source <source>] [--timestamp <iso>] [--session-id <id>] [--transcript-path <path>] [--actor <interactive|sdk|automated>] [--home-dir <dir>] [--soma-home <dir>]";
     expect(FEEDBACK_COMMAND_HELP).toEqual({ usage, subcommands: { capture: usage } });
     expect(refusal("feedback")).toBe(usage);
     expect(refusal("feedback capture --actor robot")).toBe(`Unknown --actor value: robot. Expected one of: interactive, sdk, automated.\n${usage}`);

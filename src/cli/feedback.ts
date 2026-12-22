@@ -3,7 +3,7 @@ import { captureSomaFeedback } from "../flows/lifecycle/index";
 import { SOMA_FEEDBACK_ACTORS, SOMA_FEEDBACK_STDIN_MAX_BYTES } from "../events/index";
 import type { SomaFeedbackActor } from "../events/index";
 import type { SomaFeedbackCaptureOptions, SomaFeedbackCaptureResult } from "../flows/lifecycle/types";
-import { readOption } from "./parse-utils";
+import { HOME_FLAGS, flagError, flagTable, flagUsage, oneOfUsage, parseFlags, refuseUnknown } from "./flags";
 import { parseSubstrate } from "./substrate";
 
 export interface ParsedFeedbackArgs {
@@ -13,109 +13,58 @@ export interface ParsedFeedbackArgs {
   readTextFromStdin: boolean;
 }
 
+const TEXT_FLAGS = flagTable({ "--text": { value: "<text>", required: "by-caller" } });
+const STDIN_FLAGS = flagTable({ "--stdin": { required: "by-caller" } });
+const EXCERPT_FLAGS = flagTable({ "--store-excerpt": {}, "--no-excerpt": {} });
+const EVENT_FLAGS = flagTable({
+  "--substrate": { value: "<id>", parse: parseSubstrate },
+  "--source": { value: "<source>" },
+  "--timestamp": { value: "<iso>" },
+  "--session-id": { value: "<id>" },
+  "--transcript-path": { value: "<path>" },
+  "--actor": { value: `<${SOMA_FEEDBACK_ACTORS.join("|")}>`, parse: parseFeedbackActor },
+  ...HOME_FLAGS,
+});
+
+const CAPTURE_USAGE = `Usage: soma feedback capture (${flagUsage(TEXT_FLAGS)} | ${flagUsage(STDIN_FLAGS)}) ${oneOfUsage(EXCERPT_FLAGS)} ${flagUsage(EVENT_FLAGS)}`;
+
 export const FEEDBACK_COMMAND_HELP: { usage: string; subcommands: Record<ParsedFeedbackArgs["action"], string> } = {
-  usage: "Usage: soma feedback capture (--text <text> | --stdin) [--substrate <id>] [--source <source>] [--store-excerpt] [--session-id <id>] [--transcript-path <path>] [--actor <interactive|sdk|automated>]",
-  subcommands: {
-    capture: "Usage: soma feedback capture (--text <text> | --stdin) [--substrate <id>] [--source <source>] [--store-excerpt] [--session-id <id>] [--transcript-path <path>] [--actor <interactive|sdk|automated>]",
-  },
+  usage: CAPTURE_USAGE,
+  subcommands: { capture: CAPTURE_USAGE },
 };
 
 export function parseFeedbackArgs(args: string[]): ParsedFeedbackArgs {
   const [command, action, ...rest] = args;
 
   if (command !== "feedback" || action !== "capture") {
-    throw new Error(FEEDBACK_COMMAND_HELP.subcommands.capture);
+    throw new Error(CAPTURE_USAGE);
   }
 
-  const parsed = parseFeedbackCaptureArgs(rest);
+  const { text, stdin, storeExcerpt, noExcerpt, ...options } = parseFlags(
+    { ...TEXT_FLAGS, ...STDIN_FLAGS, ...EXCERPT_FLAGS, ...EVENT_FLAGS }, rest, flagError, refuseUnknown,
+  );
+  if (text === undefined && !stdin) {
+    throw new Error("soma feedback capture is missing required option: --text or --stdin.");
+  }
+  if (text !== undefined && stdin) {
+    throw new Error("soma feedback capture accepts either --text or --stdin, not both.");
+  }
 
   return {
     command,
     action,
-    options: parsed.options,
-    readTextFromStdin: parsed.readTextFromStdin,
-  };
-}
-
-function parseFeedbackCaptureArgs(args: string[]): { options: SomaFeedbackCaptureOptions; readTextFromStdin: boolean } {
-  const options: Partial<SomaFeedbackCaptureOptions> = {};
-  let readTextFromStdin = false;
-
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-
-    switch (arg) {
-      case "--home-dir":
-        options.homeDir = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        options.somaHome = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--substrate":
-        options.substrate = parseSubstrate(readOption(args, index, arg));
-        index += 1;
-        break;
-      case "--text":
-        options.text = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--stdin":
-        readTextFromStdin = true;
-        break;
-      case "--no-excerpt":
-        options.storeExcerpt = false;
-        break;
-      case "--store-excerpt":
-        options.storeExcerpt = true;
-        break;
-      case "--source":
-        options.source = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--timestamp":
-        options.timestamp = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--session-id":
-        options.sessionId = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--transcript-path":
-        options.transcriptPath = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--actor":
-        options.actor = parseFeedbackActor(readOption(args, index, arg));
-        index += 1;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-
-  if (!options.text && !readTextFromStdin) {
-    throw new Error("soma feedback capture is missing required option: --text or --stdin.");
-  }
-  if (options.text && readTextFromStdin) {
-    throw new Error("soma feedback capture accepts either --text or --stdin, not both.");
-  }
-
-  const parsedOptions: SomaFeedbackCaptureOptions = {
-    ...options,
-    text: options.text ?? "",
-  };
-
-  return {
-    options: parsedOptions,
-    readTextFromStdin,
+    options: {
+      ...options,
+      text: text ?? "",
+      storeExcerpt: noExcerpt ? rest.lastIndexOf("--store-excerpt") > rest.lastIndexOf("--no-excerpt") : storeExcerpt,
+    },
+    readTextFromStdin: stdin,
   };
 }
 
 function parseFeedbackActor(value: string): SomaFeedbackActor {
   if ((SOMA_FEEDBACK_ACTORS as readonly string[]).includes(value)) return value as SomaFeedbackActor;
-  throw new Error(`Unknown --actor value: ${value}. Expected one of: ${SOMA_FEEDBACK_ACTORS.join(", ")}.\n${FEEDBACK_COMMAND_HELP.subcommands.capture}`);
+  throw new Error(`Unknown --actor value: ${value}. Expected one of: ${SOMA_FEEDBACK_ACTORS.join(", ")}.\n${CAPTURE_USAGE}`);
 }
 
 export async function runFeedbackCli(parsed: ParsedFeedbackArgs): Promise<string> {
