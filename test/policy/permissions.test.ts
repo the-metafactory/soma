@@ -780,6 +780,15 @@ test("a gated command is matched wherever the shell runs it", () => {
   }
 });
 
+test("a table edit is seen whether or not the shell knows chdir", () => {
+  // zsh moves on `chdir`; bash does not know it and stays.
+  const edits = (cwd: string, command: string) => classifyPermissionActions({ somaHome: "/h/.soma", homeDir: "/h", cwd, ...bash(command) }).some((match) => match.action === "permissions-table-edit");
+  const write = "echo '{}' > permissions.json";
+  for (const command of [`chdir /h/.soma/policy; ${write}`, `builtin chdir /h/.soma/policy && ${write}`, `chdir /h/.soma; cd policy; ${write}`, `(chdir /h/.soma/policy; ${write})`]) expect([command, edits("/work", command)]).toEqual([command, true]);
+  for (const command of [`chdir /work; ${write}`, `chdir /work; chdir /tmp; ${write}`]) expect([command, edits("/h/.soma/policy", command)]).toEqual([command, true]);
+  expect(edits("/work", `chdir /tmp; ${write}`)).toBe(false);
+});
+
 test("a table edit in a plain command is matched once", () => {
   expect(classifyPermissionActions({ somaHome: "/h/.soma", homeDir: "/h", cwd: "/work", ...bash("soma policy grant push") })).toHaveLength(1);
 });
