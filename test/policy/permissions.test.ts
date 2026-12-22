@@ -483,10 +483,10 @@ test("A4: grant and revoke without the principal's presence are refused and leav
   const absent = recordingPresence("absent");
   const verb = (...args: string[]) => runPolicyCli(parsePolicyArgs(["policy", ...args, "--soma-home", ctx.somaHome]), {}, absent.confirm);
 
-  await expect(verb("grant", "merge", "--cwd", "/work/app")).rejects.toThrow("Soma: grant merge in /work/app: refused, the principal's presence was not confirmed");
-  await expect(verb("revoke", "push")).rejects.toThrow("Soma: revoke push in /work/app: refused");
+  await expect(verb("grant", "merge", "--cwd", "/work/app")).rejects.toThrow('Soma: grant merge in "/work/app", no expiry: refused, the principal\'s presence was not confirmed');
+  await expect(verb("revoke", "push")).rejects.toThrow('Soma: revoke push in "/work/app", no expiry: refused');
   expect(await readFile(join(ctx.somaHome, "policy", "permissions.json"), "utf8")).toBe(before);
-  expect(absent.reasons).toEqual(["Soma: grant merge in /work/app", "Soma: revoke push in /work/app"]);
+  expect(absent.reasons).toEqual(['Soma: grant merge in "/work/app", no expiry', 'Soma: revoke push in "/work/app", no expiry']);
 });
 
 test("A4: with the principal present, grant and revoke write, and the prompt names the edit", async () => {
@@ -501,7 +501,24 @@ test("A4: with the principal present, grant and revoke write, and the prompt nam
   expect(await verb("revoke", "merge")).toContain("Revoked 1:");
   expect((await storedTable(ctx.somaHome)).grants).toEqual([{ action: "push" }]);
   // A revoke that matches nothing writes nothing, so it does not prompt.
-  expect(presence.reasons).toEqual(["Soma: grant merge in /work/app (one PR)", "Soma: grant push in any directory", "Soma: revoke merge in /work/app (one PR)"]);
+  expect(presence.reasons).toEqual([
+    'Soma: grant merge in "/work/app", no expiry, note "one PR"',
+    "Soma: grant push in any directory, no expiry",
+    'Soma: revoke merge in "/work/app", no expiry, note "one PR"',
+  ]);
+});
+
+test("A4: the prompt quotes the directory and always states the expiry, so a directory name cannot pose as a duration", async () => {
+  const ctx = await home({ actions: ALL_ASK });
+  const presence = recordingPresence("present");
+  const verb = (...args: string[]) => runPolicyCli(parsePolicyArgs(["policy", ...args, "--soma-home", ctx.somaHome]), {}, presence.confirm);
+
+  await verb("grant", "merge", "--cwd", "/work/app for 2h");
+  await verb("grant", "merge", "--cwd", "/work/app", "--ttl", "2h");
+  await verb("grant", "merge", "--cwd", "/work/app", "--ttl", "90m");
+  expect(presence.reasons).toEqual(['Soma: grant merge in "/work/app for 2h", no expiry', 'Soma: grant merge in "/work/app", for 2h', 'Soma: grant merge in "/work/app", for 90m']);
+  await verb("revoke", "merge", "--cwd", "/work/app");
+  expect(presence.reasons[3]).toMatch(/^Soma: revoke 2 grants: merge in "\/work\/app", until \S+Z; merge in "\/work\/app", until \S+Z$/u);
 });
 
 test("A4: a refused edit, a read and help never ask for presence", async () => {
@@ -522,7 +539,7 @@ test("A4: the presence check fails closed off macOS and when its helper cannot b
   const verb = (confirm: ConfirmPrincipalPresence) => runPolicyCli(parsePolicyArgs(["policy", "grant", "push", "--soma-home", ctx.somaHome]), {}, confirm);
 
   await expect(verb(createPrincipalPresenceCheck({ platform: "linux", swiftc: "/usr/bin/swiftc" }))).rejects.toThrow(
-    "Soma: grant push in any directory: refused. Grant and revoke need the principal's presence (Touch ID or the login password), which Soma can check only on macOS",
+    "Soma: grant push in any directory, no expiry: refused. Grant and revoke need the principal's presence (Touch ID or the login password), which Soma can check only on macOS",
   );
   const missing = join(ctx.homeDir, "no-such-swiftc");
   await expect(verb(createPrincipalPresenceCheck({ platform: "darwin", swiftc: missing }))).rejects.toThrow(`Soma could not build its presence helper with ${missing}`);
@@ -561,7 +578,7 @@ test("A4: the helper is asked to evaluate the edit's reason, in a fixed environm
   try {
     const refuses = await standInCompiler(ctx.homeDir, evaluates(1));
     await expect(verb(createPrincipalPresenceCheck({ platform: "darwin", swiftc: refuses }))).rejects.toThrow(
-      "Soma: grant push in any directory: refused, the principal's presence was not confirmed (the Touch ID or password prompt was cancelled or did not match)",
+      "Soma: grant push in any directory, no expiry: refused, the principal's presence was not confirmed (the Touch ID or password prompt was cancelled or did not match)",
     );
     expect((await storedTable(ctx.somaHome)).grants ?? []).toHaveLength(0);
 
@@ -571,7 +588,7 @@ test("A4: the helper is asked to evaluate the edit's reason, in a fixed environm
 
     const confirms = await standInCompiler(ctx.homeDir, evaluates(0));
     expect(await verb(createPrincipalPresenceCheck({ platform: "darwin", swiftc: confirms }))).toContain("Granted push in any directory.");
-    expect((await readFile(join(ctx.homeDir, "argv"), "utf8")).trim().split("\n")).toEqual(["--evaluate", "Soma: grant push in any directory"]);
+    expect((await readFile(join(ctx.homeDir, "argv"), "utf8")).trim().split("\n")).toEqual(["--evaluate", "Soma: grant push in any directory, no expiry"]);
     const env = await readFile(join(ctx.homeDir, "env"), "utf8");
     expect(env).toContain("PATH=/usr/bin:/bin:/usr/sbin:/sbin\n");
     expect(env).not.toContain("SOMA_PRESENCE_TEST_SENTINEL");

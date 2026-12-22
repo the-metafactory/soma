@@ -7,7 +7,6 @@ import { inspectRuntimePolicy, RUNTIME_POLICY_SURFACES } from "../policy/runtime
 import { evaluateToolCallPolicyGuard, type ToolCallPolicyGuardOptions } from "../policy/tool-policy-guard";
 import {
   assistantSessionMarker,
-  describeGrant,
   evaluatePermissionGate,
   grantPermission,
   loadPermissionsTable,
@@ -18,6 +17,7 @@ import {
   type ConfirmPrincipalPresence,
   type PermissionAction,
   type PermissionBoundaryItem,
+  type PermissionGrant,
   type PermissionsTableLoad,
 } from "../policy/permissions";
 import { parseBehaviorPolicy } from "../policy/behavior-policy";
@@ -574,7 +574,7 @@ async function runPolicyGrant(parsed: ParsedPolicyGrantArgs, confirmPrincipalPre
     ...(ttlMs === undefined ? {} : { ttlMs }),
     ...(note === undefined ? {} : { note }),
   });
-  return parsed.json ? `${JSON.stringify(result, null, 2)}\n` : `Granted ${describeGrant(result.grant)}.\npath: ${result.path}\n`;
+  return parsed.json ? `${JSON.stringify(result, null, 2)}\n` : `Granted ${formatGrant(result.grant)}.\npath: ${result.path}\n`;
 }
 
 /** Remove grants. Exits 1 when an action was named and no grant matched, so a mistyped directory does not read as a revoke. */
@@ -589,9 +589,13 @@ async function runPolicyRevoke(parsed: ParsedPolicyRevokeArgs, confirmPrincipalP
   });
   const report = parsed.json
     ? `${JSON.stringify(result, null, 2)}\n`
-    : [result.removed.length === 0 ? "No grant matched; the table is unchanged." : `Revoked ${result.removed.length}:`, ...result.removed.map((grant) => `- ${describeGrant(grant)}`), `Grants left: ${result.kept}`, `path: ${result.path}`].join("\n") + "\n";
+    : [result.removed.length === 0 ? "No grant matched; the table is unchanged." : `Revoked ${result.removed.length}:`, ...result.removed.map((grant) => `- ${formatGrant(grant)}`), `Grants left: ${result.kept}`, `path: ${result.path}`].join("\n") + "\n";
   if (result.removed.length === 0 && action !== undefined) throw new SomaCliError(report.trimEnd(), 1);
   return report;
+}
+
+function formatGrant(grant: PermissionGrant): string {
+  return `${grant.action} in ${grant.cwd ?? "any directory"}${grant.until ? ` until ${grant.until}` : ""}${grant.note ? ` (${grant.note})` : ""}`;
 }
 
 async function readBehaviorPolicy(path: string): Promise<string> {
@@ -618,7 +622,7 @@ function formatPermissionsTable(loaded: PermissionsTableLoad): string[] {
     "Actions:",
     ...Object.entries(loaded.table.actions).map(([action, decision]) => `- ${action}: ${decision}`),
     `Grants: ${loaded.table.grants.length === 0 ? "none" : ""}`,
-    ...loaded.table.grants.map((grant) => `- ${describeGrant(grant)}`),
+    ...loaded.table.grants.map((grant) => `- ${formatGrant(grant)}`),
     `Merge reviewers (soma ship merge): ${formatMergeLogins(loaded.table.merge?.reviewers ?? [])}`,
     `Merge authors (soma ship merge): ${formatMergeLogins(loaded.table.merge?.authors ?? [])}`,
   ];

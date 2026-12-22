@@ -128,8 +128,10 @@ and leave the other keys as they were.
 
 Grant and revoke each ask for the principal's presence after every other check
 passes and just before the write, with a prompt that names the edit, such as
-`Soma: grant merge in ~/work/acme/app for 2h`. A grant's `--ttl` runs from the
-confirmation, so a slow prompt does not shorten it. A grant the
+`Soma: grant merge in "/home/me/work/acme/app", for 2h`. The prompt quotes the
+directory and note and always states the expiry (`no expiry` for a grant
+without `--ttl`), so a directory name cannot pose as a duration. A grant's
+`--ttl` runs from the confirmation, so a slow prompt does not shorten it. A grant the
 table refuses, a revoke that matches nothing, `soma policy permissions`, and
 `--help` never prompt. The prompt is shown while the verb holds the edit lock,
 so what the principal confirms is what the verb writes; a second grant or

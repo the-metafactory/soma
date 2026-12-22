@@ -303,8 +303,8 @@ async function appendGrant(somaHome: string, request: PermissionGrantRequest): P
   const { path, raw, table } = await readTableForEdit(somaHome);
   const decision = table.actions[request.action];
   if (decision !== "ask") throw new Error(grantRefusal(request.action, decision));
-  const ttl = request.ttlMs === undefined ? "" : ` for ${request.ttlMs % 3_600_000 === 0 ? `${request.ttlMs / 3_600_000}h` : `${Math.round(request.ttlMs / 60_000)}m`}`;
-  await request.confirmPrincipalPresence(`Soma: grant ${request.action} in ${request.cwd ?? "any directory"}${ttl}${request.note === undefined ? "" : ` (${request.note})`}`);
+  const ttl = request.ttlMs === undefined ? "no expiry" : `for ${request.ttlMs % 3_600_000 === 0 ? `${request.ttlMs / 3_600_000}h` : `${Math.round(request.ttlMs / 60_000)}m`}`;
+  await request.confirmPrincipalPresence(`Soma: grant ${presenceTerms(request.action, request.cwd, ttl, request.note)}`);
   // The TTL runs from the confirmation, so a slow prompt does not shorten or expire the grant.
   const now = request.now ?? new Date();
   const grant: PermissionGrant = {
@@ -330,9 +330,9 @@ export interface PermissionRevokeRequest {
   confirmPrincipalPresence: ConfirmPrincipalPresence;
 }
 
-/** A grant as one line: what it allows, where, and until when. The presence prompt and the verbs' output both use it. */
-export function describeGrant(grant: PermissionGrant): string {
-  return `${grant.action} in ${grant.cwd ?? "any directory"}${grant.until ? ` until ${grant.until}` : ""}${grant.note ? ` (${grant.note})` : ""}`;
+/** A grant for the presence prompt: the directory and note quoted and the expiry always stated, so no directory name can read as a duration. */
+function presenceTerms(action: PermissionAction, cwd: string | undefined, expiry: string, note: string | undefined): string {
+  return `${action} in ${cwd === undefined ? "any directory" : JSON.stringify(cwd)}, ${expiry}${note === undefined ? "" : `, note ${JSON.stringify(note)}`}`;
 }
 
 /** Remove the grants that match every given filter. Writes nothing when none matches. */
@@ -353,7 +353,8 @@ async function removeGrants(somaHome: string, request: PermissionRevokeRequest):
   const removed = table.grants.filter(matches);
   if (removed.length === 0) return { path, removed, kept: table.grants.length };
   const kept = rawGrants.filter((_grant, index) => !matches(table.grants[index]));
-  await request.confirmPrincipalPresence(`Soma: revoke ${removed.length === 1 ? describeGrant(removed[0]) : `${removed.length} grants: ${removed.map(describeGrant).join("; ")}`}`);
+  const terms = removed.map((grant) => presenceTerms(grant.action, grant.cwd, grant.until === undefined ? "no expiry" : `until ${grant.until}`, grant.note));
+  await request.confirmPrincipalPresence(`Soma: revoke ${terms.length === 1 ? terms[0] : `${terms.length} grants: ${terms.join("; ")}`}`);
   await writeTableAtomically(path, { ...raw, grants: kept });
   return { path, removed, kept: kept.length };
 }
