@@ -29,7 +29,7 @@ import type { InboundContentScanOptions, RuntimePolicyConfigChange, RuntimePolic
 // Type-only: the policy-guard worker loads this file on every tool call, and
 // only `policy probes` needs the work-graph code, so it imports it on use (#1448).
 import type { DeclaredCommand, ProbeRegistry } from "../graph/index";
-import { FlagFault, HOME_FLAGS, flagError, flagTable, flagUsage, oneOfUsage, parseFlags, refuseUnknown, requireTogether } from "./flags";
+import { FlagFault, HOME_FLAGS, flagError, flagTable, flagUsage, oneOfUsage, parseFlags, refuseUnknown, refuseWithUsage, requireTogether, whenSet } from "./flags";
 import { parseSubstrate } from "./substrate";
 
 export interface ParsedPolicyCheckArgs {
@@ -277,11 +277,6 @@ function lastOf(args: string[], flag: string, typed: string | undefined, fromEnv
   return args.lastIndexOf(`${flag}-env`) > args.lastIndexOf(flag) ? fromEnv : typed;
 }
 
-/** Drop the options that were not given. */
-function whenSet<Options extends object>(options: Options): { [Key in keyof Options]?: Exclude<Options[Key], undefined> } {
-  return Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined)) as { [Key in keyof Options]?: Exclude<Options[Key], undefined> };
-}
-
 function parsePolicyCheckArgs(command: "policy", action: "check", rest: string[]): ParsedPolicyCheckArgs {
   const { action: change, destination, source, content, contentEnv, protectedPath, protectedPathName: _named, privateRoot, targetsEnv, json, ...options } =
     parseFlags(POLICY_FLAGS.check, rest, flagError, refuseUnknown);
@@ -315,10 +310,6 @@ function parsePolicyGuardArgs(command: "policy", action: "guard", rest: string[]
 
 function isPermissionsView(value: string | undefined): value is PolicyPermissionsView {
   return (POLICY_PERMISSIONS_VIEWS as readonly (string | undefined)[]).includes(value);
-}
-
-function refuseWithUsage(usage: string): (argument: string) => never {
-  return (argument) => { throw new Error(`Unknown option: ${argument}\n${usage}`); };
 }
 
 function parsePolicyPermissionsArgs(command: "policy", action: "permissions", args: string[]): ParsedPolicyPermissionsArgs {
