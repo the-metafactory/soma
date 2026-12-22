@@ -3,7 +3,7 @@ import { resolveTimezone, workdayWindowStart } from "../workdays";
 import { goalSourceName, queueParams, rangerJournalPath } from "./queue";
 import type { GoalBaselineDeps, GoalBaseline, GoalKind } from "./types";
 
-const ianaTimezone = z.string().refine((timezone) => {
+export const ianaTimezone = z.string().refine((timezone) => {
   try {
     new Intl.DateTimeFormat("en", { timeZone: timezone });
     return true;

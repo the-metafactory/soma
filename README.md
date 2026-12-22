@@ -470,6 +470,28 @@ integers. There are no private parameters or mechanism. Closures predating
 Ranger's `closed_at` recording do not count, so early windows may read short.
 The run ledger uses the same ID-only envelope as the other sensors.
 
+`soma goal sense weekly-output` checks that a job which writes one file per
+week wrote this week's file:
+
+```bash
+soma goal sense weekly-output --goal G8 --path 'outputs/G8-{week}.md' --due-weekday 5 --due-time 22:00 [--timezone Europe/Zurich]
+```
+
+`--path` is relative to the soma home and holds exactly one `{week}`, which
+becomes the ISO date (`YYYY-MM-DD`) of the week's Monday. `--due-weekday`
+counts from 0 for Sunday, as in cron, and `--due-time` is a local 24-hour
+`HH:MM`. `--timezone` resolves as for `rate`: the flag, then `timezone` in
+`<soma-home>/config.yaml`, then the system zone, then UTC. The sensor checks
+the latest week whose due weekday and time have been reached; until then it
+checks the week before, and a Sunday due day belongs to the week that started
+the Monday before. If that week's file exists, the state is `on-track`; if it
+is absent, `off-track`. Any other failure, such as a directory in the file's
+place or a symlink that leads out of the soma home, publishes
+`outcome: failed` with no state and exits 1. A template that is absolute, has a
+`.` or `..` segment, or lacks or repeats `{week}` is refused before reading,
+with exit 2. The sensor only checks that the file exists; it never reads or
+writes its contents. There are no private parameters or mechanism.
+
 `soma goal sense feed` is the feed sensor, meant to be run by a Reflex activation:
 
 ```bash

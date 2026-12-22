@@ -32,20 +32,30 @@ export function localDate(timeZone: string, instant: Date): string {
   return dateText(dateFormatter(timeZone).formatToParts(instant));
 }
 
-function localMidnight(date: string, timeZone: string): Date {
+/**
+ * The instant of a local wall-clock time (HH:MM, 24-hour) on a calendar date.
+ * Throws when a transition skips that time; on a repeated hour it returns the
+ * instant the offset search settles on.
+ */
+export function localInstant(date: string, time: string, timeZone: string): Date {
   const formatter = dateFormatter(timeZone, true);
-  const wall = Date.parse(`${date}T00:00:00Z`);
+  const wall = Date.parse(`${date}T${time}:00Z`);
+  if (!Number.isFinite(wall)) throw new RangeError("Local date or time is not valid");
   let candidate = wall;
-  // Re-evaluate the offset at the candidate, since UTC midnight can have a
-  // different offset from local midnight on a transition date.
+  // Re-evaluate the offset at the candidate, since the UTC wall time can have a
+  // different offset from the local wall time on a transition date.
   for (let attempt = 0; attempt < 4; attempt++) {
     const parts = formatter.formatToParts(new Date(candidate));
     const represented = Date.parse(`${dateText(parts)}T${part(parts, "hour")}:${part(parts, "minute")}:${part(parts, "second")}Z`);
     if (represented === wall) return new Date(candidate);
     candidate += wall - represented;
   }
-  // Some IANA transitions skip midnight entirely. Do not invent a 00:00.
-  throw new RangeError(`Local midnight does not exist on ${date} in ${timeZone}`);
+  // Some IANA transitions skip the time entirely. Do not invent it.
+  throw new RangeError(`Local ${time === "00:00" ? "midnight" : `time ${time}`} does not exist on ${date} in ${timeZone}`);
+}
+
+function localMidnight(date: string, timeZone: string): Date {
+  return localInstant(date, "00:00", timeZone);
 }
 
 /**

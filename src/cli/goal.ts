@@ -15,6 +15,7 @@ import {
   queueSensorParams,
   rateSensorParams,
   resolveGoalSensorSource,
+  weeklyOutputParams,
   resolveTimezone,
   runActiveItemLimitSensor,
   runFeedSensor,
@@ -42,6 +43,8 @@ import {
   type QueueSensorOptions,
   type RateSensorDeps,
   type RateSensorOptions,
+  type WeeklyOutputParams,
+  type WeeklyOutputSensorDeps,
 } from "../flows/goals/index";
 import { defaultSomaHome, type SomaPathsOptions } from "../core/index";
 import { loadSomaConfig } from "../home/index";
@@ -75,6 +78,7 @@ export interface ParsedGoalArgs {
     feed?: FeedSensorOptions;
     queue?: QueueSensorOptions;
     rate?: RateSensorOptions;
+    weeklyOutput?: WeeklyOutputParams;
     activeItems?: ActiveItemLimitOptions;
     outline?: GoalOutlineOptions;
     announce?: GoalAnnounceOptions;
@@ -100,7 +104,7 @@ export const GOAL_COMMAND_HELP = {
     list: "Usage: soma goal list [--wording] [--home-dir <dir>] [--soma-home <dir>]",
     kinds: "Usage: soma goal kinds [--json] [--home-dir <dir>] [--soma-home <dir>]",
     sweep: `Usage: soma goal sweep [--timezone <iana>] [--home-dir <dir>] [--soma-home <dir>] ${ACTIVATIONS_DIRECTORY_HELP} (SOMA_PRINCIPAL unset: print checks without publishing)`,
-    sense: `Usage: soma goal sense feed --goal G<n> --url <https-url> [--window-days ${FEED_SENSOR_DEFAULTS.windowDays}] [--min ${FEED_SENSOR_DEFAULTS.min}] [--link-match <substring>] [--home-dir <dir>] [--soma-home <dir>]\n       soma goal sense queue --goal G<n> --source ranger-escalations --max <n> [--route escalate-hitl|provisioning] [--home-dir <dir>] [--soma-home <dir>]\n       soma goal sense rate --goal G<n> --source ranger-escalations --min <n> --window-workdays <n> [--timezone <iana>] [--route escalate-hitl|provisioning] [--home-dir <dir>] [--soma-home <dir>]\n       soma goal sense active-item-limit --goal G<n> --max <n> [--snapshot-weekday <0-6>] [--home-dir <dir>] [--soma-home <dir>] (SOMA_PRINCIPAL unset: nothing is published)\n       queue and rate --source also accepts a goals.sources name from <soma-home>/config.yaml; rate --timezone defaults to its timezone key, then the system zone`,
+    sense: `Usage: soma goal sense feed --goal G<n> --url <https-url> [--window-days ${FEED_SENSOR_DEFAULTS.windowDays}] [--min ${FEED_SENSOR_DEFAULTS.min}] [--link-match <substring>] [--home-dir <dir>] [--soma-home <dir>]\n       soma goal sense queue --goal G<n> --source ranger-escalations --max <n> [--route escalate-hitl|provisioning] [--home-dir <dir>] [--soma-home <dir>]\n       soma goal sense rate --goal G<n> --source ranger-escalations --min <n> --window-workdays <n> [--timezone <iana>] [--route escalate-hitl|provisioning] [--home-dir <dir>] [--soma-home <dir>]\n       soma goal sense active-item-limit --goal G<n> --max <n> [--snapshot-weekday <0-6>] [--home-dir <dir>] [--soma-home <dir>] (SOMA_PRINCIPAL unset: nothing is published)\n       soma goal sense weekly-output --goal G<n> --path <relative-path-with-{week}> --due-weekday <0-6> --due-time <HH:MM> [--timezone <iana>] [--home-dir <dir>] [--soma-home <dir>]\n       queue and rate --source also accepts a goals.sources name from <soma-home>/config.yaml; rate and weekly-output --timezone default to its timezone key, then the system zone; weekly-output's --path is relative to the soma home and {week} is the due week's Monday (YYYY-MM-DD)`,
     outline: "Usage: soma goal outline --goal G<n> --tana-tag <tag> --drafts-dir <dir> [--days 7] [--slot-minutes <n>] [--home-dir <dir>] [--soma-home <dir>] (SOMA_PRINCIPAL unset: nothing is published)",
     announce: "Usage: soma goal announce --goal G<n> --url <https-url> --channels <a,b,...> [--home-dir <dir>] [--soma-home <dir>] (drafts only; SOMA_PRINCIPAL unset: no ledger publication)",
   },
@@ -277,6 +281,27 @@ function parseRateArgs(rest: string[], options: ParsedGoalArgs["options"]): void
   options.rate = "route" in rate ? parsed.data : { ...parsed.data, route: undefined };
 }
 
+/** Usage errors exit 2, like the sensor's own refusals. */
+function parseWeeklyOutputArgs(rest: string[], options: ParsedGoalArgs["options"]): void {
+  const usage = (reason: string) => new SomaCliError(`soma goal sense weekly-output: ${reason}. ${GOAL_COMMAND_HELP.subcommands.sense}`, 2);
+  const input: Record<string, unknown> = {};
+  for (let index = 0; index < rest.length; index++) {
+    const arg = rest[index];
+    if (!["--goal", "--path", "--due-weekday", "--due-time", "--timezone", "--home-dir", "--soma-home"].includes(arg)) throw usage("unsupported argument");
+    const value = rest[++index];
+    if (!value || value.startsWith("--")) throw usage(`${arg} requires a value`);
+    if (arg === "--home-dir") options.homeDir = value;
+    else if (arg === "--soma-home") options.somaHome = value;
+    else input[arg.slice(2).replaceAll("-", "_")] = arg === "--due-weekday" ? Number(value) : value;
+  }
+  const parsed = weeklyOutputParams.safeParse(input);
+  if (!parsed.success) {
+    const fields = [...new Set(parsed.error.issues.map((issue) => issue.path[0] ?? "params"))];
+    throw usage(`invalid or missing ${fields.map((field) => `--${String(field).replaceAll("_", "-")}`).join(", ")}`);
+  }
+  options.weeklyOutput = parsed.data;
+}
+
 function parseSenseArgs(rest: string[], options: ParsedGoalArgs["options"]): void {
   const usage = (reason: string) => new SomaCliError(`soma goal sense feed: ${reason}. ${GOAL_COMMAND_HELP.subcommands.sense}`, 2);
   const kind = rest.shift();
@@ -303,6 +328,10 @@ function parseSenseArgs(rest: string[], options: ParsedGoalArgs["options"]): voi
   }
   if (kind === "queue") {
     parseQueueArgs(rest, options);
+    return;
+  }
+  if (kind === "weekly-output") {
+    parseWeeklyOutputArgs(rest, options);
     return;
   }
   if (kind !== "feed") throw usage("unsupported sensor kind");
@@ -425,7 +454,7 @@ export function parseGoalArgs(args: string[]): ParsedGoalArgs {
 
 export async function runGoalCli(
   parsed: ParsedGoalArgs,
-  dependencies: { activationsDir?: string; env?: Readonly<Record<string, string | undefined>>; feedSensor?: Partial<FeedSensorDeps>; activeItemSensor?: Partial<ActiveItemSensorDeps>; rateSensor?: Partial<RateSensorDeps>; queueSensor?: Partial<QueueSensorDeps>; outline?: Partial<GoalOutlineDeps>; announce?: Partial<GoalAnnounceDeps>; sweep?: Partial<GoalSweepDeps>; propose?: Partial<GoalProposeDeps>; accept?: GoalAcceptDeps } = {},
+  dependencies: { activationsDir?: string; env?: Readonly<Record<string, string | undefined>>; feedSensor?: Partial<FeedSensorDeps>; activeItemSensor?: Partial<ActiveItemSensorDeps>; rateSensor?: Partial<RateSensorDeps>; queueSensor?: Partial<QueueSensorDeps>; weeklyOutputSensor?: Partial<WeeklyOutputSensorDeps>; outline?: Partial<GoalOutlineDeps>; announce?: Partial<GoalAnnounceDeps>; sweep?: Partial<GoalSweepDeps>; propose?: Partial<GoalProposeDeps>; accept?: GoalAcceptDeps } = {},
 ): Promise<string> {
   const { action, options } = parsed;
   if (action === "catalog" || action === "projects" || action === "project-edit") {
@@ -456,7 +485,7 @@ export async function runGoalCli(
       const result = await proposeGoal({
         ...dependencies.propose, ...options.propose, somaHome: defaultSomaHome(options),
         baselineDeps: {
-          homeDir: options.homeDir, journalPath: journal?.path, timezone: config.timezone,
+          homeDir: options.homeDir, somaHome: defaultSomaHome(options), journalPath: journal?.path, timezone: config.timezone,
           ...dependencies.propose?.baselineDeps,
         },
       });
@@ -530,6 +559,18 @@ export async function runGoalCli(
           stdout: (line) => lines.push(line),
         });
         if (result.exitCode !== 0) throw new SomaCliError(result.error ?? "soma goal sense rate failed", result.exitCode);
+        return lines.join("\n");
+      }
+      if (options.weeklyOutput) {
+        const lines: string[] = [];
+        const { runWeeklyOutputSensor } = await import("../flows/goals/index");
+        const timezone = resolveTimezone(options.weeklyOutput.timezone, (await loadSomaConfig(options)).timezone);
+        const result = await runWeeklyOutputSensor({ ...options.weeklyOutput, timezone }, {
+          somaHome: defaultSomaHome(options),
+          ...dependencies.weeklyOutputSensor,
+          stdout: (line) => lines.push(line),
+        });
+        if (result.exitCode !== 0) throw new SomaCliError(result.error ?? "soma goal sense weekly-output failed", result.exitCode);
         return lines.join("\n");
       }
       if (options.queue) {
