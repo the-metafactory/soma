@@ -29,6 +29,7 @@ import { checkProjectVsa } from "../vsa/vsa-project";
 import { evaluateVsaReadBeforeEditGate, SOMA_SESSION_ENV, vsaGateActorFromEnv, vsaGateCallFromToolInput } from "../policy/index";
 import { datePrefixSlug, isEnoent } from "../core/index";
 import { ALGORITHM_PHASES, type AlgorithmPhase } from "../core/types";
+import { optionValue, readOption } from "./parse-utils";
 
 /**
  * `soma vsa <action>` CLI surface (#36). Thin shell over the library
@@ -115,8 +116,7 @@ function parseFlags(args: string[]): ParsedFlags {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (VALUE_FLAGS.has(arg)) {
-      if (i + 1 >= args.length) throw new Error(`${arg} requires a value.`);
-      const value = args[i + 1];
+      const value = readOption(args, i, arg);
       if (arg === "--home-dir") options.homeDir = value;
       else if (arg === "--soma-home") options.somaHome = value;
       else flags[arg.slice(2)] = value;
@@ -301,7 +301,7 @@ async function runScaffold(args: string[]): Promise<VsaCliResult> {
 }
 
 async function runCheck(args: string[]): Promise<VsaCliResult> {
-  if (args[0] === "--project") return runCheckProject(args[1]);
+  if (args[0] === "--project") return runCheckProject(optionValue(args, 0));
   const result = parseSlugAction(args, "check");
   if ("exitCode" in result) return result;
   const { slug, parsed } = result;
@@ -324,7 +324,7 @@ async function runCheck(args: string[]): Promise<VsaCliResult> {
 }
 
 async function runCheckProject(target: string | undefined): Promise<VsaCliResult> {
-  if (target === undefined || target.startsWith("--")) return { exitCode: 1, text: `${VSA_SUBCOMMAND_HELP.check}\n` };
+  if (target === undefined) return { exitCode: 1, text: `${VSA_SUBCOMMAND_HELP.check}\n` };
   const info = await stat(target).catch((error: unknown) => {
     if (isEnoent(error)) return null;
     throw error;

@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { runSomaCli } from "../src/cli";
 import { VSA_SUBCOMMAND_HELP, runVsaCli } from "../src/cli/vsa";
 import { scaffoldVsa, vsaPath } from "../src/vsa/index";
 
@@ -28,7 +29,7 @@ test("vsa usage text", async () => {
 /** Each verb with the arguments that come before its flags. */
 const VERBS = [
   ["list"], ["show", "demo"], ["active"], ["use", "demo"], ["scaffold"], ["check", "demo"], ["append", "demo", "decision"],
-  ["reconcile", "demo", "feature.md"], ["archive", "demo"], ["skill", "upgrade"], ["gate"],
+  ["reconcile", "demo", "feature.md"], ["archive", "demo"], ["skill", "upgrade", "--dry-run"], ["gate"],
 ];
 /** Every verb reads every one of these, also the ones it does not use. */
 const VALUE_FLAGS = [
@@ -44,9 +45,11 @@ describe.each(VERBS.map((verb) => ({ name: verb[0], verb })))("vsa $name refuses
     expect(await runVsaCli([...verb, "stray", "--bogus", "--home-dir"])).toEqual({ exitCode: 2, text: "Error: Unknown flag: '--bogus'.\n" });
   });
 
-  test("a value flag at the end of the line, with exit 1", async () => {
+  test("a value flag whose value is absent, empty or itself a flag, with exit 1", async () => {
     for (const flag of VALUE_FLAGS) {
-      expect(await runVsaCli([...verb, flag])).toEqual({ exitCode: 1, text: `Error: ${flag} requires a value.\n` });
+      for (const rest of [[], [""], ["--json"], ["--bogus"], ["--home-dir", "/nonexistent"]]) {
+        expect(await runVsaCli([...verb, flag, ...rest])).toEqual({ exitCode: 1, text: `Error: ${flag} requires a value.\n` });
+      }
     }
   });
 });
@@ -63,6 +66,13 @@ test("check --project refuses a missing target with its usage", async () => {
   const refused = { exitCode: 1, text: `${VSA_SUBCOMMAND_HELP.check}\n` } as const;
   expect(await runVsaCli(["check", "--project"])).toEqual(refused);
   expect(await runVsaCli(["check", "--project", "--json"])).toEqual(refused);
+  expect(await runVsaCli(["check", "--project", ""])).toEqual(refused);
+});
+
+test("soma isa, the deprecated spelling, refuses a flag as a value like soma vsa", async () => {
+  for (const command of ["vsa", "isa"]) {
+    await expect(runSomaCli([command, "list", "--home-dir", "--json"])).rejects.toMatchObject({ exitCode: 1, message: "Error: --home-dir requires a value.\n" });
+  }
 });
 
 describe("vsa accepts", () => {
