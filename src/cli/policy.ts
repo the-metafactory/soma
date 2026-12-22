@@ -128,6 +128,7 @@ const DESTINATION_FLAGS = flagTable({ "--destination": { value: "<path>", requir
 const TARGETS_FLAGS = flagTable({ "--targets-env": { value: "<name>", required: "by-caller" } });
 const SOURCE_FLAGS = flagTable({ "--source": { value: "<path>" } });
 const INBOUND_FLAGS = flagTable({ "--source-uri": { value: "<uri>" }, ...EVENT_FLAGS });
+const SCAN_FLAGS = flagTable({ "--path": { value: "<path>" }, ...CONTENT_FLAGS, ...INBOUND_FLAGS });
 const TOOL_CALL_FLAGS = flagTable({
   "--tool-name": { value: "<name>", required: "by-caller" },
   "--tool-input-env": { value: "<name>", required: "by-caller", parse: (name) => envObject("--tool-input-env", name) },
@@ -140,7 +141,7 @@ const REQUEST_FLAGS = flagTable({
   "--config-change-env": { value: "<name>", parse: (name) => envObject("--config-change-env", name, true) as unknown as RuntimePolicyConfigChange },
 });
 
-/** A new table for each parse, because a name belongs to the path before it. */
+/** A name belongs to the path before it, so this table keeps state: use a new one for each parse. */
 function protectedPathFlags() {
   const paths: SomaProtectedPath[] = [];
   return flagTable({
@@ -166,9 +167,11 @@ function protectedPathFlags() {
 
 /** The flags each verb reads. */
 export const POLICY_FLAGS = {
-  check: flagTable({ ...ACTION_FLAGS, ...DESTINATION_FLAGS, ...TARGETS_FLAGS, ...CONTENT_FLAGS, ...SOURCE_FLAGS, ...protectedPathFlags(), ...PRIVATE_ROOT_FLAGS, ...EVENT_FLAGS }),
-  scan: flagTable({ "--path": { value: "<path>" }, ...CONTENT_FLAGS, ...INBOUND_FLAGS }),
-  promote: flagTable({ "--path": { value: "<path>" }, ...CONTENT_FLAGS, ...INBOUND_FLAGS }),
+  get check() {
+    return flagTable({ ...ACTION_FLAGS, ...DESTINATION_FLAGS, ...TARGETS_FLAGS, ...CONTENT_FLAGS, ...SOURCE_FLAGS, ...protectedPathFlags(), ...PRIVATE_ROOT_FLAGS, ...EVENT_FLAGS });
+  },
+  scan: SCAN_FLAGS,
+  promote: SCAN_FLAGS,
   inspect: flagTable({ ...SURFACE_FLAGS, ...PROMPT_FLAGS, ...TOOL_CALL_FLAGS, ...PERMISSIONS_CWD_FLAGS, ...REQUEST_FLAGS, ...EVENT_FLAGS }),
   guard: flagTable({
     "--substrate": { value: "<id>", required: "by-caller", parse: parseSubstrate },
@@ -281,7 +284,7 @@ function whenSet<Options extends object>(options: Options): { [Key in keyof Opti
 
 function parsePolicyCheckArgs(command: "policy", action: "check", rest: string[]): ParsedPolicyCheckArgs {
   const { action: change, destination, source, content, contentEnv, protectedPath, protectedPathName: _named, privateRoot, targetsEnv, json, ...options } =
-    parseFlags({ ...POLICY_FLAGS.check, ...protectedPathFlags() }, rest, flagError, refuseUnknown);
+    parseFlags(POLICY_FLAGS.check, rest, flagError, refuseUnknown);
   requireTogether("policy check", { "--action": change, ...(targetsEnv === undefined ? { "--destination": destination } : {}) });
   return {
     command,
@@ -621,13 +624,13 @@ function formatPolicyCheckResult(result: SomaPolicyCheckResult): string {
     .join("\n");
 }
 
-function inboundOptions(table: typeof POLICY_FLAGS.scan, args: string[]): { options: InboundContentScanOptions; json: boolean } {
-  const { path, content, contentEnv, json, ...options } = parseFlags(table, args, flagError, refuseUnknown);
+function inboundOptions(args: string[]): { options: InboundContentScanOptions; json: boolean } {
+  const { path, content, contentEnv, json, ...options } = parseFlags(SCAN_FLAGS, args, flagError, refuseUnknown);
   return { options: { ...options, ...whenSet({ sourcePath: path, content: lastOf(args, "--content", content, contentEnv) }) }, json };
 }
 
 function parsePolicyScanArgs(command: "policy", action: "scan", rest: string[]): ParsedPolicyScanArgs {
-  const { options, json } = inboundOptions(POLICY_FLAGS.scan, rest);
+  const { options, json } = inboundOptions(rest);
   if (options.sourcePath === undefined && options.content === undefined) {
     throw new Error("soma policy scan requires --path, --content, or --content-env.");
   }
@@ -635,7 +638,7 @@ function parsePolicyScanArgs(command: "policy", action: "scan", rest: string[]):
 }
 
 function parsePolicyPromoteArgs(command: "policy", action: "promote", rest: string[]): ParsedPolicyPromoteArgs {
-  const { options: { sourcePath, ...options }, json } = inboundOptions(POLICY_FLAGS.promote, rest);
+  const { options: { sourcePath, ...options }, json } = inboundOptions(rest);
   if (sourcePath === undefined) throw new Error("soma policy promote is missing required option: --path.");
   return { command, action, options: { ...options, sourcePath }, json };
 }
