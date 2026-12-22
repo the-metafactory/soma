@@ -29,6 +29,7 @@ import type { InboundContentScanOptions, RuntimePolicyConfigChange, RuntimePolic
 // Type-only: the policy-guard worker loads this file on every tool call, and
 // only `policy probes` needs the work-graph code, so it imports it on use (#1448).
 import type { DeclaredCommand, ProbeRegistry } from "../graph/index";
+import { HOME_FLAGS, flagError, flagTable, flagUsage, parseFlags, refuseUnknown } from "./flags";
 import { readOption } from "./parse-utils";
 import { parseSubstrate } from "./substrate";
 
@@ -114,6 +115,17 @@ export type ParsedPolicyArgs =
   | ParsedPolicyGuardArgs
   | ParsedPolicyProbesArgs;
 
+const COMMON_FLAGS = flagTable({ "--soma-home": HOME_FLAGS["--soma-home"], "--home-dir": HOME_FLAGS["--home-dir"], "--json": {} });
+const GRANT_CWD_FLAGS = flagTable({ "--cwd": { value: "<dir>", parse: grantDirectory } });
+
+/** The flags each verb reads. */
+export const POLICY_FLAGS = {
+  probes: flagTable({ "--repo": { value: "<forge>:<host>/<path>" }, ...COMMON_FLAGS }),
+  permissions: COMMON_FLAGS,
+  grant: flagTable({ ...GRANT_CWD_FLAGS, "--ttl": { value: "<minutes>m|<hours>h", parse: parseGrantTtl }, "--note": { value: "<text>" }, ...COMMON_FLAGS }),
+  revoke: flagTable({ ...GRANT_CWD_FLAGS, "--expired": {}, ...COMMON_FLAGS }),
+};
+
 const POLICY_CHECK_USAGE =
   "Usage: soma policy check --action write --destination <path> [--content <text>|--content-env <name>] [--source <path>] [--substrate <id>] [--record <all|deny|none>] [--json]";
 const POLICY_SCAN_USAGE =
@@ -124,12 +136,11 @@ const POLICY_INSPECT_USAGE =
   "Usage: soma policy inspect --surface <prompt|tool_call|permission_request|config_change|governance_event> [--prompt <text>|--prompt-env <name>] [--tool-name <name> --tool-input-env <name> [--permissions-cwd <dir>]] [--permission-request-env <name>] [--config-change-env <name>] [--substrate <id>] [--record <all|deny|none>] [--json]";
 const POLICY_GUARD_USAGE =
   "Usage: soma policy guard --substrate <id> --tool-name <name> --tool-input-env <name> --cwd <dir> [--soma-home <dir>] [--home-dir <dir>] [--private-root <dir>]… [--record <all|deny|none>] [--json]";
-const POLICY_PROBES_USAGE =
-  "Usage: soma policy probes [--repo <forge>:<host>/<path>] [--soma-home <dir>] [--home-dir <dir>] [--json]";
+const POLICY_PROBES_USAGE = `Usage: soma policy probes ${flagUsage(POLICY_FLAGS.probes)}`;
 
-export const POLICY_PERMISSIONS_USAGE = "Usage: soma policy permissions [list|check-behavior] [--soma-home <dir>] [--home-dir <dir>] [--json]";
-const POLICY_GRANT_USAGE = `Usage: soma policy grant <${PERMISSION_ACTIONS.join("|")}> [--cwd <dir>] [--ttl <minutes>m|<hours>h] [--note <text>] [--soma-home <dir>] [--home-dir <dir>] [--json]`;
-const POLICY_REVOKE_USAGE = "Usage: soma policy revoke [<action>] [--cwd <dir>] [--expired] [--soma-home <dir>] [--home-dir <dir>] [--json]";
+export const POLICY_PERMISSIONS_USAGE = `Usage: soma policy permissions [list|check-behavior] ${flagUsage(POLICY_FLAGS.permissions)}`;
+const POLICY_GRANT_USAGE = `Usage: soma policy grant <${PERMISSION_ACTIONS.join("|")}> ${flagUsage(POLICY_FLAGS.grant)}`;
+const POLICY_REVOKE_USAGE = `Usage: soma policy revoke [<action>] ${flagUsage(POLICY_FLAGS.revoke)}`;
 
 export const POLICY_COMMAND_HELP: { usage: string; subcommands: Record<ParsedPolicyArgs["action"], string> } = {
   usage: [POLICY_CHECK_USAGE, POLICY_SCAN_USAGE, POLICY_PROMOTE_USAGE, POLICY_INSPECT_USAGE, POLICY_GUARD_USAGE, POLICY_PROBES_USAGE, POLICY_PERMISSIONS_USAGE, POLICY_GRANT_USAGE, POLICY_REVOKE_USAGE].join("\n"),
@@ -345,18 +356,13 @@ function isPermissionsView(value: string | undefined): value is PolicyPermission
   return (POLICY_PERMISSIONS_VIEWS as readonly (string | undefined)[]).includes(value);
 }
 
+function refuseWithUsage(usage: string): (argument: string) => never {
+  return (argument) => { throw new Error(`Unknown option: ${argument}\n${usage}`); };
+}
+
 function parsePolicyPermissionsArgs(command: "policy", action: "permissions", args: string[]): ParsedPolicyPermissionsArgs {
   const view: PolicyPermissionsView = args[0] !== "report" && isPermissionsView(args[0]) ? args[0] : "report";
-  const rest = view === "report" ? args : args.slice(1);
-  const options: ParsedPolicyPermissionsArgs["options"] = {};
-  let json = false;
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-    if (arg === "--json") json = true;
-    else if (arg === "--home-dir") options.homeDir = readOption(rest, index++, arg);
-    else if (arg === "--soma-home") options.somaHome = readOption(rest, index++, arg);
-    else throw new Error(`Unknown option: ${arg}\n${POLICY_PERMISSIONS_USAGE}`);
-  }
+  const { json, ...options } = parseFlags(POLICY_FLAGS.permissions, view === "report" ? args : args.slice(1), flagError, refuseWithUsage(POLICY_PERMISSIONS_USAGE));
   return { command, action, view, options, json };
 }
 
@@ -371,66 +377,22 @@ function grantDirectory(value: string): string {
   return isAbsolute(value) ? resolve(value) : resolve(invocationCwd(), value);
 }
 
-function parsePolicyGrantArgs(command: "policy", action: "grant", args: string[]): ParsedPolicyGrantArgs {
-  const options: ParsedPolicyGrantArgs["options"] = { grant: parsePermissionActionArg(args[0], POLICY_GRANT_USAGE) };
-  let json = false;
-  for (let index = 1; index < args.length; index += 1) {
-    const arg = args[index];
-    if (arg === "--json") json = true;
-    else if (arg === "--home-dir") options.homeDir = readOption(args, index++, arg);
-    else if (arg === "--soma-home") options.somaHome = readOption(args, index++, arg);
-    else if (arg === "--cwd") options.cwd = grantDirectory(readOption(args, index++, arg));
-    else if (arg === "--ttl") options.ttlMs = parseGrantTtl(readOption(args, index++, arg));
-    else if (arg === "--note") options.note = readOption(args, index++, arg);
-    else throw new Error(`Unknown option: ${arg}\n${POLICY_GRANT_USAGE}`);
-  }
-  return { command, action, options, json };
+function parsePolicyGrantArgs(command: "policy", action: "grant", [word, ...rest]: string[]): ParsedPolicyGrantArgs {
+  const grant = parsePermissionActionArg(word, POLICY_GRANT_USAGE);
+  const { ttl, json, ...options } = parseFlags(POLICY_FLAGS.grant, rest, flagError, refuseWithUsage(POLICY_GRANT_USAGE));
+  return { command, action, options: { ...options, grant, ...(ttl === undefined ? {} : { ttlMs: ttl }) }, json };
 }
 
 function parsePolicyRevokeArgs(command: "policy", action: "revoke", args: string[]): ParsedPolicyRevokeArgs {
   const named = args.length > 0 && !args[0].startsWith("--");
-  const options: ParsedPolicyRevokeArgs["options"] = { expired: false, ...(named ? { revoke: parsePermissionActionArg(args[0], POLICY_REVOKE_USAGE) } : {}) };
-  let json = false;
-  for (let index = named ? 1 : 0; index < args.length; index += 1) {
-    const arg = args[index];
-    if (arg === "--json") json = true;
-    else if (arg === "--expired") options.expired = true;
-    else if (arg === "--home-dir") options.homeDir = readOption(args, index++, arg);
-    else if (arg === "--soma-home") options.somaHome = readOption(args, index++, arg);
-    else if (arg === "--cwd") options.cwd = grantDirectory(readOption(args, index++, arg));
-    else throw new Error(`Unknown option: ${arg}\n${POLICY_REVOKE_USAGE}`);
-  }
-  if (options.revoke === undefined && !options.expired) throw new Error(`Name an action to revoke, or pass --expired.\n${POLICY_REVOKE_USAGE}`);
-  return { command, action, options, json };
+  const revoke = named ? { revoke: parsePermissionActionArg(args[0], POLICY_REVOKE_USAGE) } : {};
+  const { json, ...options } = parseFlags(POLICY_FLAGS.revoke, named ? args.slice(1) : args, flagError, refuseWithUsage(POLICY_REVOKE_USAGE));
+  if (!named && !options.expired) throw new Error(`Name an action to revoke, or pass --expired.\n${POLICY_REVOKE_USAGE}`);
+  return { command, action, options: { ...options, ...revoke }, json };
 }
 
 function parsePolicyProbesArgs(command: "policy", action: "probes", rest: string[]): ParsedPolicyProbesArgs {
-  const options: ParsedPolicyProbesArgs["options"] = {};
-  let json = false;
-
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-    switch (arg) {
-      case "--repo":
-        options.repo = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--home-dir":
-        options.homeDir = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        options.somaHome = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--json":
-        json = true;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-
+  const { json, ...options } = parseFlags(POLICY_FLAGS.probes, rest, flagError, refuseUnknown);
   return { command, action, options, json };
 }
 
