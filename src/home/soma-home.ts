@@ -11,10 +11,24 @@ import { readWorkingMethod } from "./working-method";
 export interface LoadSomaProfileOptions {
   /**
    * Receives each goal-record warning (a skipped file, an active goal without
-   * a sensor or review date, an unknown mission code). Defaults to
-   * `console.warn`: a bad goal file never fails the load, but it is not hidden.
+   * a sensor or review date, an unknown mission code), on every load.
+   * Defaults to `console.warn`, once per message per process: a bad goal file
+   * never fails the load, but it is not hidden.
    */
   onGoalWarning?: (warning: GoalRecordWarning) => void;
+}
+
+/**
+ * Messages the default writer has printed in this process. One CLI run loads
+ * the profile many times, so without this the same line repeated dozens of
+ * times (#1452). A handler passed as `onGoalWarning` still gets every warning.
+ */
+const printedGoalWarnings = new Set<string>();
+
+function printGoalWarningOnce(warning: GoalRecordWarning): void {
+  if (printedGoalWarnings.has(warning.message)) return;
+  printedGoalWarnings.add(warning.message);
+  console.warn(warning.message);
 }
 
 export interface LoadSomaHomeOptions extends LoadSomaProfileOptions {
@@ -261,9 +275,7 @@ export async function loadSomaProfile(
   ]);
   const missions = purposeMissions(purpose);
   const { goals, warnings } = await validateGoalRecords(goalFiles, missions);
-  const warn = options.onGoalWarning ?? ((warning: GoalRecordWarning) => {
-    console.warn(warning.message);
-  });
+  const warn = options.onGoalWarning ?? printGoalWarningOnce;
   for (const warning of warnings) warn(warning);
 
   return {
