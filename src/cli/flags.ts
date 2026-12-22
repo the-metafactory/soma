@@ -113,6 +113,24 @@ export function refuseUnknown(argument: string): never {
   throw new Error(`Unknown option: ${argument}`);
 }
 
+/** `refuseUnknown`, with the usage text on the next line. */
+export function refuseWithUsage(usage: string): (argument: string) => never {
+  return (argument) => { throw new Error(`Unknown option: ${argument}\n${usage}`); };
+}
+
+/** The options that were given. An option that was not given is left out, not set to undefined. */
+export function whenSet<Options extends object>(options: Options): { [Key in keyof Options]?: Exclude<Options[Key], undefined> } {
+  return Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined)) as { [Key in keyof Options]?: Exclude<Options[Key], undefined> };
+}
+
+/**
+ * The switch from `table` that comes last in `args`, for switches that override
+ * each other. A match is never a flag's value: no value starts with `--`.
+ */
+export function lastSwitch<const Table extends Readonly<Record<`--${string}`, SwitchFlag>>>(table: Table, args: readonly string[]): keyof Table | undefined {
+  return [...args].reverse().find((argument): argument is keyof Table & string => Object.hasOwn(table, argument));
+}
+
 function optionName(flag: string): string {
   return flag.slice(2).replace(/-(.)/g, (_match, letter: string) => letter.toUpperCase());
 }

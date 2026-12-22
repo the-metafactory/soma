@@ -3,10 +3,15 @@ import type { Readable, Writable } from "node:stream";
 import { defaultSomaHome, isEnoent } from "../core/index";
 import type { SubstrateId } from "../core/types";
 import { serveMcp } from "../mcp/index";
-import { readOption } from "./parse-utils";
+import { HOME_FLAGS, flagError, flagTable, flagUsage, parseFlags, refuseWithUsage } from "./flags";
 import { parseSubstrate } from "./substrate";
 
-const SERVE_USAGE = "Usage: soma mcp serve [--soma-home <dir>] [--home-dir <dir>] [--substrate <id>]";
+export const MCP_SERVE_FLAGS = flagTable({
+  "--soma-home": HOME_FLAGS["--soma-home"],
+  "--home-dir": HOME_FLAGS["--home-dir"],
+  "--substrate": { value: "<id>", parse: parseSubstrate },
+});
+const SERVE_USAGE = `Usage: soma mcp serve ${flagUsage(MCP_SERVE_FLAGS)}`;
 
 export const MCP_COMMAND_HELP = {
   usage: SERVE_USAGE,
@@ -26,16 +31,8 @@ export interface ParsedMcpArgs {
 export function parseMcpArgs(args: string[]): ParsedMcpArgs {
   const [command, action, ...rest] = args;
   if (command !== "mcp" || action !== "serve") throw new Error(SERVE_USAGE);
-  const parsed: ParsedMcpArgs = { command, action, substrate: "custom" };
-  for (let index = 0; index < rest.length; index += 2) {
-    const flag = rest[index];
-    if (flag !== "--soma-home" && flag !== "--home-dir" && flag !== "--substrate") throw new Error(`Unknown option: ${flag}\n${SERVE_USAGE}`);
-    const value = readOption(rest, index, flag);
-    if (flag === "--soma-home") parsed.somaHome = value;
-    else if (flag === "--home-dir") parsed.homeDir = value;
-    else parsed.substrate = parseSubstrate(value);
-  }
-  return parsed;
+  const options = parseFlags(MCP_SERVE_FLAGS, rest, flagError, refuseWithUsage(SERVE_USAGE));
+  return { command, action, substrate: "custom", ...options };
 }
 
 export async function runMcpCli(

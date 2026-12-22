@@ -4,8 +4,6 @@
   "alert|allow|ask ~ alert|allow|ask|deny": 3,
   "alert|allow|ask|deny": 2,
   "all|deny|none": 4,
-  "apply|plan|status": 2,
-  "apply|plan|uninstall": 2,
   "approval-required|artifact-escape|capability-unsupported|internal|invalid-request|malformed-output|policy-denied|projection-stale|substrate-exit|substrate-unavailable|substrate-version-unsupported|timeout|writeback-failed": 2,
   "cancelled|completed|failed": 2,
   "checkpointId|closedAt|closer|gatedNodeHash|receiptCommentId": 2,

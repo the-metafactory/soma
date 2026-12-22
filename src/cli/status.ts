@@ -5,10 +5,10 @@ import { detectProjectedSubstrates, listFilesUnder, newestModification, type Pro
 import { listSomaWorkRegistryEntries } from "../home/index";
 import { SHIPPED_SUBSTRATES } from "../policy/types";
 import { getActiveVsa, readVsa } from "../vsa/index";
-import { readOption } from "./parse-utils";
+import { HOME_FLAGS, flagError, flagUsage, parseFlags, refuseWithUsage } from "./flags";
 
 export const STATUS_COMMAND_HELP = {
-  usage: "Usage: soma status [--home-dir <dir>] [--soma-home <dir>]",
+  usage: `Usage: soma status ${flagUsage(HOME_FLAGS)}`,
 };
 
 const RECENT_SESSION_MS = 24 * 60 * 60 * 1000;
@@ -24,13 +24,7 @@ export interface ParsedStatusArgs {
 export function parseStatusArgs(args: string[]): ParsedStatusArgs {
   const [command, ...rest] = args;
   if (command !== "status") throw new Error(STATUS_COMMAND_HELP.usage);
-  const options: SomaPathsOptions = {};
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-    if (arg !== "--home-dir" && arg !== "--soma-home") throw new Error(`Unknown option: ${arg}\n${STATUS_COMMAND_HELP.usage}`);
-    options[arg === "--home-dir" ? "homeDir" : "somaHome"] = readOption(rest, index, arg);
-    index += 1;
-  }
+  const options = parseFlags(HOME_FLAGS, rest, flagError, refuseWithUsage(STATUS_COMMAND_HELP.usage));
   return { command: "status", options };
 }
 

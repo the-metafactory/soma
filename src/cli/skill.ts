@@ -13,13 +13,22 @@ import {
   type SkillViolationKind,
 } from "../skill-check/index";
 import { SomaCliError } from "./errors";
-import { readOption } from "./parse-utils";
+import { flagError, flagTable, flagUsage, parseFlags } from "./flags";
+
+const REPORT_FLAGS = flagTable({
+  "--dead-paths": {},
+  "--only": { value: "<kind>", parse: parseKind },
+  "--json": {},
+  "--home-dir": { value: "<path>" },
+});
+const BASELINE_FLAGS = flagTable({ "--baseline": { value: "<file>", required: "by-caller" } });
+export const SKILL_CHECK_FLAGS = flagTable({ ...REPORT_FLAGS, ...BASELINE_FLAGS, "--check": {}, "--write-baseline": {} });
 
 export const SKILL_COMMAND_HELP = {
   usage: "Usage: soma skill <check|project|unproject> ...  (soma skill <verb> --help for its flags)",
   subcommands: {
     check:
-      "Usage: soma skill check <dir> [--dead-paths] [--only <kind>] [--json] [--home-dir <path>] [--baseline <file> [--check | --write-baseline]]\n" +
+      `Usage: soma skill check <dir> ${flagUsage(REPORT_FLAGS)} [${flagUsage(BASELINE_FLAGS)} [--check | --write-baseline]]\n` +
       `  kinds: ${SKILL_VIOLATION_KINDS.join(", ")}. See docs/skill-contract.md.`,
   },
 };
@@ -43,28 +52,19 @@ function isKind(value: string): value is SkillViolationKind {
   return (SKILL_VIOLATION_KINDS as readonly string[]).includes(value);
 }
 
+function parseKind(kind: string): SkillViolationKind {
+  if (!isKind(kind)) throw new Error(`Unknown kind for --only: ${kind}. Kinds: ${SKILL_VIOLATION_KINDS.join(", ")}.`);
+  return kind;
+}
+
 export function parseSkillArgs(args: string[]): ParsedSkillArgs {
   const [command, action, ...rest] = args;
   if (command !== "skill" || action !== "check") throw new Error(SKILL_COMMAND_HELP.usage);
-  const options: ParsedSkillArgs["options"] = { deadPaths: false, json: false, check: false, writeBaseline: false };
   let dir: string | undefined;
-  for (let index = 0; index < rest.length; index++) {
-    const arg = rest[index];
-    if (arg === "--dead-paths") options.deadPaths = true;
-    else if (arg === "--json") options.json = true;
-    else if (arg === "--check") options.check = true;
-    else if (arg === "--write-baseline") options.writeBaseline = true;
-    else if (arg === "--only") {
-      const kind = readOption(rest, index, arg);
-      if (!isKind(kind)) throw new Error(`Unknown kind for --only: ${kind}. Kinds: ${SKILL_VIOLATION_KINDS.join(", ")}.`);
-      options.only = kind;
-      index++;
-    } else if (arg === "--home-dir" || arg === "--baseline") {
-      options[arg === "--home-dir" ? "homeDir" : "baseline"] = readOption(rest, index, arg);
-      index++;
-    } else if (dir === undefined && !arg.startsWith("--")) dir = arg;
-    else throw new Error(`Unexpected skill check argument: ${arg}.\n${SKILL_COMMAND_HELP.subcommands.check}`);
-  }
+  const options = parseFlags(SKILL_CHECK_FLAGS, rest, flagError, (argument) => {
+    if (dir !== undefined || argument.startsWith("--")) throw new Error(`Unexpected skill check argument: ${argument}.\n${SKILL_COMMAND_HELP.subcommands.check}`);
+    dir = argument;
+  });
   if (dir === undefined) throw new Error(SKILL_COMMAND_HELP.subcommands.check);
   if ((options.check || options.writeBaseline) && options.baseline === undefined) throw new Error("--check and --write-baseline need --baseline <file>.");
   if (options.check && options.writeBaseline) throw new Error("--check and --write-baseline cannot be combined.");

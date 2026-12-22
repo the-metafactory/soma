@@ -3,7 +3,7 @@ import {
   closeErrata, dropErrata, errataCloseCommand, linkErrataEval, readErrata, readErrataLanded, runErrataTriage, shown,
   type ErrataCloseDeps, type ErrataLandedResult, type ErrataTriageDeps,
 } from "../flows/errata/index";
-import { readOption } from "./parse-utils";
+import { flagError, flagTable, flagUsage, parseFlags, type FlagFault, type FlagTable } from "./flags";
 
 const ERRATA_ACTIONS = ["list", "drop", "triage", "landed", "link-eval", "close"] as const;
 type ErrataAction = (typeof ERRATA_ACTIONS)[number];
@@ -18,16 +18,35 @@ export interface ParsedErrataArgs {
   };
 }
 
+const ERRATA_HOME_FLAGS = flagTable({ "--soma-home": { value: "<path>" }, "--home-dir": { value: "<path>" } });
+const SOMA_HOME_FLAGS = flagTable({ "--soma-home": ERRATA_HOME_FLAGS["--soma-home"] });
+const ALL_FLAGS = flagTable({ "--all": {} });
+const JSON_FLAGS = flagTable({ "--json": {} });
+const LINK_EVAL_FLAGS = flagTable({
+  "--check": { value: "<command>", required: "by-caller", once: true },
+  "--rejected-fixture": { value: "<path>", required: "by-caller", once: true },
+  "--fixed-fixture": { value: "<path>", required: "by-caller", once: true },
+});
+
+export const ERRATA_FLAGS = {
+  list: flagTable({ "--session": { value: "<id>" }, ...ALL_FLAGS, ...JSON_FLAGS, ...ERRATA_HOME_FLAGS }),
+  drop: ERRATA_HOME_FLAGS,
+  triage: ERRATA_HOME_FLAGS,
+  landed: flagTable({ ...ALL_FLAGS, ...JSON_FLAGS, ...ERRATA_HOME_FLAGS }),
+  "link-eval": flagTable({ ...LINK_EVAL_FLAGS, ...ERRATA_HOME_FLAGS }),
+  close: flagTable({ "--approve": { value: "<token>", once: true }, ...ERRATA_HOME_FLAGS }),
+} satisfies Record<ErrataAction, FlagTable>;
+
 export const ERRATA_COMMAND_HELP = {
-  usage: `Usage: soma errata <${ERRATA_ACTIONS.join("|")}> [--soma-home <path>]`,
+  usage: `Usage: soma errata <${ERRATA_ACTIONS.join("|")}> ${flagUsage(SOMA_HOME_FLAGS)}`,
   subcommands: {
-    list: "Usage: soma errata list [--session <id>] [--all] [--json] [--soma-home <path>] [--home-dir <path>]",
-    drop: "Usage: soma errata drop E<n> [--soma-home <path>] [--home-dir <path>]",
-    triage: "Usage: soma errata triage [--soma-home <path>] [--home-dir <path>]",
-    landed: "Usage: soma errata landed <proposal-ref>|--all [--json] [--soma-home <path>] [--home-dir <path>]",
-    "link-eval": "Usage: soma errata link-eval E<n> --check <command> --rejected-fixture <path> --fixed-fixture <path> [--soma-home <path>] [--home-dir <path>]"
+    list: `Usage: soma errata list ${flagUsage(ERRATA_FLAGS.list)}`,
+    drop: `Usage: soma errata drop E<n> ${flagUsage(ERRATA_FLAGS.drop)}`,
+    triage: `Usage: soma errata triage ${flagUsage(ERRATA_FLAGS.triage)}`,
+    landed: `Usage: soma errata landed <proposal-ref>|--all ${flagUsage({ ...JSON_FLAGS, ...ERRATA_HOME_FLAGS })}`,
+    "link-eval": `Usage: soma errata link-eval E<n> ${flagUsage(ERRATA_FLAGS["link-eval"])}`
       + " (the check runs in the current directory with SOMA_ERRATA_FIXTURE set to a fixture's path)",
-    close: "Usage: soma errata close E<n> [--approve <token>] [--soma-home <path>] [--home-dir <path>]"
+    close: `Usage: soma errata close E<n> ${flagUsage(ERRATA_FLAGS.close)}`
       + " (an Errata rejected after passing closes only when its linked check fails on the rejected fixture and passes on the fixed one;"
       + " a linked check runs only with the approval token for that exact check)",
   } satisfies Record<ErrataAction, string>,
@@ -37,40 +56,24 @@ function isErrataAction(action: string | undefined): action is ErrataAction {
   return (ERRATA_ACTIONS as readonly (string | undefined)[]).includes(action);
 }
 
-const LINK_EVAL_OPTIONS = { "--check": "check", "--rejected-fixture": "rejectedFixture", "--fixed-fixture": "fixedFixture" } as const;
-
 export function parseErrataArgs(args: string[]): ParsedErrataArgs {
   const [command, action, ...rest] = args;
   if (command !== "errata" || !isErrataAction(action)) throw new Error(ERRATA_COMMAND_HELP.usage);
-  const options: ParsedErrataArgs["options"] = {};
-  let id: string | undefined;
+  const usage = ERRATA_COMMAND_HELP.subcommands[action];
   const takesErrataId = action === "drop" || action === "link-eval" || action === "close";
-  for (let index = 0; index < rest.length; index++) {
-    const arg = rest[index];
-    if (arg === "--soma-home" || arg === "--home-dir") {
-      options[arg === "--soma-home" ? "somaHome" : "homeDir"] = readOption(rest, index, arg);
-      index++;
-    } else if (action === "list" && arg === "--session") {
-      options.session = readOption(rest, index, arg);
-      index++;
-    } else if (action === "link-eval" && Object.hasOwn(LINK_EVAL_OPTIONS, arg)) {
-      const key = LINK_EVAL_OPTIONS[arg as keyof typeof LINK_EVAL_OPTIONS];
-      if (options[key] !== undefined) throw new Error(`${arg} may only be supplied once.\n${ERRATA_COMMAND_HELP.subcommands[action]}`);
-      options[key] = readOption(rest, index, arg);
-      index++;
-    } else if (action === "close" && arg === "--approve" && options.approve === undefined) {
-      options.approve = readOption(rest, index, arg);
-      index++;
-    } else if ((action === "list" || action === "landed") && arg === "--all") options.all = true;
-    else if ((action === "list" || action === "landed") && arg === "--json") options.json = true;
-    else if (takesErrataId && id === undefined && /^E[1-9]\d*$/.test(arg)) id = arg;
-    else if (action === "landed" && id === undefined && /^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(arg)) id = arg;
-    else throw new Error(`Unexpected Errata argument: ${arg}.\n${ERRATA_COMMAND_HELP.subcommands[action]}`);
-  }
-  if (takesErrataId && id === undefined) throw new Error(ERRATA_COMMAND_HELP.subcommands[action]);
+  const idPattern = takesErrataId ? /^E[1-9]\d*$/ : action === "landed" ? /^[A-Za-z0-9][A-Za-z0-9._-]*$/u : undefined;
+  let id: string | undefined;
+  const report = (fault: FlagFault): Error => fault.kind === "duplicate" ? new Error(`${fault.message}.\n${usage}`) : flagError(fault);
+  const { all, json, ...values }: ParsedErrataArgs["options"] = parseFlags(ERRATA_FLAGS[action], rest, report, (argument) => {
+    if (id !== undefined || !idPattern?.test(argument)) throw new Error(`Unexpected Errata argument: ${argument}.\n${usage}`);
+    id = argument;
+  });
+  const options: ParsedErrataArgs["options"] = { ...values, ...(all && { all }), ...(json && { json }) };
+  if (takesErrataId && id === undefined) throw new Error(usage);
   if (action === "link-eval") {
-    const missing = Object.entries(LINK_EVAL_OPTIONS).filter(([, key]) => !options[key]?.trim()).map(([flag]) => flag);
-    if (missing.length > 0) throw new Error(`soma errata link-eval requires ${missing.join(", ")}.\n${ERRATA_COMMAND_HELP.subcommands[action]}`);
+    const given = { "--check": options.check, "--rejected-fixture": options.rejectedFixture, "--fixed-fixture": options.fixedFixture };
+    const missing = Object.entries(given).filter(([, value]) => !value?.trim()).map(([flag]) => flag);
+    if (missing.length > 0) throw new Error(`soma errata link-eval requires ${missing.join(", ")}.\n${usage}`);
   }
   if (action === "landed" && ((id === undefined && !options.all) || (id !== undefined && options.all))) throw new Error(ERRATA_COMMAND_HELP.subcommands.landed);
   return { command, action, id, options };

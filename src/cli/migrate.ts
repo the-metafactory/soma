@@ -11,17 +11,36 @@ import {
 import { createSomaSnapshot } from "../home/index";
 import type { ClaudeSkillOutcome, ClaudeSkillsMigrationManifest, ClaudeSkillsMigrationOptions, ClaudeSkillsMigrationPlan, ClaudeSkillsMigrationResult, ClaudeSkillsSmokeSubstrate, RewriteDescriptionsAgent } from "../migrate/types";
 import { SomaCliError } from "./errors";
-import { readOption } from "./parse-utils";
+import { HOME_FLAGS, flagError, flagTable, flagUsage, lastSwitch, parseFlags, refuseUnknown, whenSet } from "./flags";
 
-// #115 — `soma migrate claude-skills`. Phase 1 verb + classifier
-// (#116) ships the flat-tree import; Phase 2 adds `--smoke
-// <substrate>` (repeatable) for per-skill static-shape verify
-// against the requested target substrate's projection (codex, pi-dev,
-// or `all` which expands to both). `--smoke` is optional and absent
-// from the usage line below for non-Phase-2 callers — they keep the
-// Phase-1 surface intact.
-export const MIGRATE_CLAUDE_SKILLS_USAGE =
-  "Usage: soma migrate claude-skills --from <skills-dir> [--dry-run] [--apply] [--status] [--home-dir <dir>] [--soma-home <dir>] [--include-claude-specific] [--smoke <codex|pi-dev|grok|all>] [--rewrite-descriptions <claude|codex|pi|none|auto>] [--quiet] [--verbose]";
+const VALID_SMOKE_VALUES: readonly (ClaudeSkillsSmokeSubstrate | "all")[] = [
+  "codex",
+  "pi-dev",
+  "grok",
+  "all",
+];
+
+const VALID_REWRITE_DESCRIPTIONS_AGENTS: readonly RewriteDescriptionsAgent[] = [
+  "claude",
+  "codex",
+  "pi",
+  "none",
+  "auto",
+];
+
+const MIGRATE_MODE_FLAGS = flagTable({ "--dry-run": {}, "--apply": {}, "--status": {} });
+export const MIGRATE_CLAUDE_SKILLS_FLAGS = flagTable({
+  "--from": { value: "<skills-dir>", required: "by-caller" },
+  ...MIGRATE_MODE_FLAGS,
+  ...HOME_FLAGS,
+  "--include-claude-specific": {},
+  "--smoke": { value: `<${VALID_SMOKE_VALUES.join("|")}>`, repeat: true, parse: expandSmokeSubstrateArg },
+  "--rewrite-descriptions": { value: `<${VALID_REWRITE_DESCRIPTIONS_AGENTS.join("|")}>`, parse: parseRewriteDescriptionsAgent },
+  "--quiet": {},
+  "--verbose": {},
+});
+
+export const MIGRATE_CLAUDE_SKILLS_USAGE = `Usage: soma migrate claude-skills ${flagUsage(MIGRATE_CLAUDE_SKILLS_FLAGS)}`;
 
 export const MIGRATE_COMMAND_HELP: { usage: string; subcommands: Record<"claude-skills", string> } = {
   usage: MIGRATE_CLAUDE_SKILLS_USAGE,
@@ -67,90 +86,18 @@ export function parseMigrateArgs(args: string[]): ParsedMigrateArgs {
 
 function parseMigrateClaudeSkillsArgs(args: string[]): ParsedMigrateClaudeSkillsArgs {
   const [, , ...rest] = args;
-  const options: ClaudeSkillsMigrationOptions = {};
-  let mode: "plan" | "apply" | "status" = "plan";
-  // #115 Phase 2 — accumulator for `--smoke <substrate>` (repeatable).
-  // De-dup happens in the migrator; the parser preserves source-order
-  // entries so duplicate flags don't fail. `all` expands to the full
-  // substrate list at parse time so downstream consumers see a
-  // resolved substrate set.
-  const smokeAccumulator: ClaudeSkillsSmokeSubstrate[] = [];
-  // #125 — `--quiet` suppresses stderr progress. The Timing block on
-  // stdout is unaffected; principals who pipe stderr to /dev/null in
-  // CI scripts no longer need to.
-  let quiet = false;
-  let verbose = false;
+  const { from, homeDir, somaHome, includeClaudeSpecific, smoke, rewriteDescriptions, quiet, verbose } =
+    parseFlags(MIGRATE_CLAUDE_SKILLS_FLAGS, rest, flagError, refuseUnknown);
+  const last = lastSwitch(MIGRATE_MODE_FLAGS, rest);
+  const mode = last === "--apply" ? "apply" : last === "--status" ? "status" : "plan";
+  if (from === undefined && mode !== "status") throw new Error(MIGRATE_CLAUDE_SKILLS_USAGE);
 
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-    switch (arg) {
-      case "--dry-run":
-        mode = "plan";
-        break;
-      case "--apply":
-        mode = "apply";
-        break;
-      case "--status":
-        mode = "status";
-        break;
-      case "--from":
-        options.from = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--home-dir":
-        options.homeDir = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        options.somaHome = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--include-claude-specific":
-        options.includeClaudeSpecific = true;
-        break;
-      case "--smoke": {
-        const value = readOption(rest, index, arg);
-        index += 1;
-        const expanded = expandSmokeSubstrateArg(value);
-        for (const sub of expanded) {
-          smokeAccumulator.push(sub);
-        }
-        break;
-      }
-      case "--rewrite-descriptions": {
-        // #120 — LLM agent for description compression. Validated
-        // against the canonical enum; unknown values reject with a
-        // clear error listing accepted forms.
-        const value = readOption(rest, index, arg);
-        index += 1;
-        options.rewriteDescriptionsAgent = parseRewriteDescriptionsAgent(value);
-        break;
-      }
-      case "--quiet":
-        // #125 — suppress per-skill stderr progress. Stdout summary
-        // (including the new Timing block) stays byte-stable. CI-
-        // friendly for scripts that don't want the progress noise.
-        quiet = true;
-        break;
-      case "--verbose":
-        // #139 — force append-only per-skill stderr progress even
-        // inside concurrent phases. Useful for diagnosing a specific
-        // skill without changing stdout formatting.
-        verbose = true;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-
-  if (smokeAccumulator.length > 0) {
-    options.smokeSubstrates = smokeAccumulator;
-  }
-
-  if (!options.from && mode !== "status") {
-    throw new Error(MIGRATE_CLAUDE_SKILLS_USAGE);
-  }
-
+  const options: ClaudeSkillsMigrationOptions = {
+    ...whenSet({ from, homeDir, somaHome, rewriteDescriptionsAgent: rewriteDescriptions }),
+    ...(includeClaudeSpecific && { includeClaudeSpecific }),
+    // Duplicates are kept in the order given; the migrator drops them.
+    ...(smoke.length > 0 && { smokeSubstrates: smoke.flat() }),
+  };
   return { command: "migrate", source: "claude-skills", mode, options, quiet, verbose };
 }
 
@@ -160,13 +107,6 @@ function parseMigrateClaudeSkillsArgs(args: string[]): ParsedMigrateClaudeSkills
 // excluded because re-projecting an imported skill back to its source
 // would only ever round-trip). Unknown values throw with the canonical
 // allowed set so the principal sees what's accepted.
-const VALID_SMOKE_VALUES: readonly (ClaudeSkillsSmokeSubstrate | "all")[] = [
-  "codex",
-  "pi-dev",
-  "grok",
-  "all",
-];
-
 function expandSmokeSubstrateArg(value: string): ClaudeSkillsSmokeSubstrate[] {
   if (value === "all") return ["codex", "pi-dev", "grok"];
   if (value === "codex" || value === "pi-dev" || value === "grok") return [value];
@@ -178,14 +118,6 @@ function expandSmokeSubstrateArg(value: string): ClaudeSkillsSmokeSubstrate[] {
 // #120/#174 — `--rewrite-descriptions <value>` enum gate. `auto` is
 // the batch/non-interactive approval mode; the migrator resolves it
 // to the default concrete provider at dispatch time.
-const VALID_REWRITE_DESCRIPTIONS_AGENTS: readonly RewriteDescriptionsAgent[] = [
-  "claude",
-  "codex",
-  "pi",
-  "none",
-  "auto",
-];
-
 function parseRewriteDescriptionsAgent(value: string): RewriteDescriptionsAgent {
   if ((VALID_REWRITE_DESCRIPTIONS_AGENTS as readonly string[]).includes(value)) {
     return value as RewriteDescriptionsAgent;
