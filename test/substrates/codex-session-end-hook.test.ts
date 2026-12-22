@@ -4,7 +4,8 @@
  * `~/.codex/sessions/YYYY/MM/DD/rollout-<timestamp>-<id>.jsonl` (#1461).
  */
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, test } from "bun:test";
@@ -39,7 +40,7 @@ afterEach(async () => {
 
 async function projectHook(): Promise<void> {
   const projection = projectCodexHome(portableProjectionInput, somaHome, homeDir, REPO_ROOT, process.execPath);
-  for (const file of projection.files.filter(({ path }) => path.startsWith("hooks/"))) {
+  for (const file of projection.files.filter(({ path }) => path === "hooks.json" || path.startsWith("hooks/"))) {
     const target = join(homeDir, ".codex", file.path);
     await mkdir(dirname(target), { recursive: true });
     await writeFile(target, file.content, "utf8");
@@ -129,4 +130,53 @@ test("the lookup follows no symlink", async () => {
 test("an explicit path outside the root produces no digest", async () => {
   const outside = await put(join(homeDir, "outside", rollout(SESSION)));
   expect(await stop({ session_id: SESSION, transcript_path: outside })).not.toBe("written");
+}, 60_000);
+
+interface HookRegistration {
+  command: string;
+  timeout: number;
+}
+
+async function registered(event: string): Promise<HookRegistration[]> {
+  const { hooks } = JSON.parse(await readFile(join(homeDir, ".codex", "hooks.json"), "utf8")) as {
+    hooks: Record<string, { hooks: HookRegistration[] }[] | undefined>;
+  };
+  return (hooks[event] ?? []).flatMap((group) => group.hooks);
+}
+
+/** Runs what hooks.json registers for a Codex event, with that event's payload. */
+async function fire(event: "Stop" | "SessionEnd", transcript: string): Promise<void> {
+  const env = { ...process.env, HOME: homeDir, USERPROFILE: homeDir };
+  for (const name of ["SOMA_HOME", "SOMA_MEMORY_FORCE_PRIMARY", "SOMA_MEMORY_FORCE_SUBAGENT"]) Reflect.deleteProperty(env, name);
+  for (const { command } of await registered(event)) {
+    const result = spawnSync(process.execPath, [join(homeDir, ".codex", "hooks", "soma-lifecycle.mjs"), command.split(" ").at(-1) ?? ""], {
+      cwd: root,
+      env,
+      input: JSON.stringify({ session_id: SESSION, transcript_path: transcript, cwd: root, hook_event_name: event }),
+      encoding: "utf8",
+    });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+  }
+}
+
+async function digests(): Promise<string[]> {
+  const base = join(somaHome, "memory", "episodic", "sessions");
+  if (!existsSync(base)) return [];
+  const notes = (await readdir(base, { recursive: true })).filter((name) => name.endsWith(".md"));
+  return Promise.all(notes.map((name) => readFile(join(base, name), "utf8")));
+}
+
+test("the one digest of a session covers the prompts after the sixth", async () => {
+  const transcript = join(sessions, DAY, rollout(SESSION));
+  for (const count of [6, 9]) {
+    await put(transcript, rolloutText(sessionMeta(), prompts(count)));
+    await fire("Stop", transcript);
+  }
+  await fire("SessionEnd", transcript);
+
+  const notes = await digests();
+  expect(notes).toHaveLength(1);
+  expect(notes[0]).toContain("9 principal prompts");
+  expect(notes[0]).toContain("synthetic prompt 9");
 }, 60_000);
