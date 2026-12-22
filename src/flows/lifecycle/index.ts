@@ -19,6 +19,7 @@ export {
   resolveSomaHome,
   runSomaLifecycleAlgorithmObserved,
   runSomaLifecycleAlgorithmUpdated,
+  runSomaLifecycleSessionDigest,
   runSomaLifecycleSessionEnd,
   runSomaLifecycleSessionStart,
   runSomaLifecycleVsaUpdated,

@@ -1,4 +1,4 @@
-import { resolveLifecycleHomeDir, runSomaLifecycleAlgorithmObserved, runSomaLifecycleAlgorithmUpdated, runSomaLifecycleSessionEnd, runSomaLifecycleSessionStart } from "../flows/lifecycle/index";
+import { resolveLifecycleHomeDir, runSomaLifecycleAlgorithmObserved, runSomaLifecycleAlgorithmUpdated, runSomaLifecycleSessionDigest, runSomaLifecycleSessionEnd, runSomaLifecycleSessionStart } from "../flows/lifecycle/index";
 // The public entry registers SessionEnd transcript handlers and projection self-repair.
 import { resolveInstalledLifecycleHomeDir, type SomaLifecycleOptions } from "../substrates/index";
 import type { SomaLifecycleResult } from "../flows/lifecycle/types";
@@ -8,12 +8,12 @@ import { parseSubstrate } from "./substrate";
 
 export interface ParsedLifecycleArgs {
   command: "lifecycle";
-  event: "session-start" | "algorithm-updated" | "algorithm-observed" | "session-end";
+  event: "session-start" | "algorithm-updated" | "algorithm-observed" | "session-end" | "session-digest";
   options: SomaLifecycleOptions;
 }
 
 const LIFECYCLE_USAGE =
-  "Usage: soma lifecycle <session-start|algorithm-updated|algorithm-observed|session-end> [--home-dir <dir>] [--soma-home <dir>] [--substrate <id>] [--session-id <id>] [--cwd <dir>] [--git-branch <branch>] [--work-registry-lock-timeout-ms <ms>]\n" +
+  "Usage: soma lifecycle <session-start|algorithm-updated|algorithm-observed|session-end|session-digest> [--home-dir <dir>] [--soma-home <dir>] [--substrate <id>] [--session-id <id>] [--cwd <dir>] [--git-branch <branch>] [--work-registry-lock-timeout-ms <ms>]\n" +
   "  --home-dir resolves substrate homes (~/.claude, ~/.codex, ...). With an explicit --soma-home (or a non-empty SOMA_HOME) and no --home-dir, substrate writes land under <soma-home>/.substrate-home unless the live substrate installation is bound to that same Soma source. Legacy lookup only covers default substrate locations under the OS home. Relocated legacy installs require --home-dir or reprojection. Installed hooks pass --home-dir; pass it explicitly to select another destination.";
 
 export const LIFECYCLE_COMMAND_HELP: { usage: string; subcommands: Record<ParsedLifecycleArgs["event"], string> } = {
@@ -23,13 +23,14 @@ export const LIFECYCLE_COMMAND_HELP: { usage: string; subcommands: Record<Parsed
     "algorithm-updated": LIFECYCLE_USAGE,
     "algorithm-observed": LIFECYCLE_USAGE,
     "session-end": LIFECYCLE_USAGE,
+    "session-digest": LIFECYCLE_USAGE,
   },
 };
 
 export function parseLifecycleArgs(args: string[]): ParsedLifecycleArgs {
   const [command, event, ...rest] = args;
 
-  if (command !== "lifecycle" || (event !== "session-start" && event !== "algorithm-updated" && event !== "algorithm-observed" && event !== "session-end")) {
+  if (command !== "lifecycle" || (event !== "session-start" && event !== "algorithm-updated" && event !== "algorithm-observed" && event !== "session-end" && event !== "session-digest")) {
     throw new Error(LIFECYCLE_COMMAND_HELP.usage);
   }
 
@@ -119,6 +120,10 @@ export async function runLifecycleCli(parsed: ParsedLifecycleArgs): Promise<stri
 
   if (parsed.event === "algorithm-observed") {
     return format(await runSomaLifecycleAlgorithmObserved(parsed.options));
+  }
+
+  if (parsed.event === "session-digest") {
+    return format(await runSomaLifecycleSessionDigest(parsed.options));
   }
 
   return format(await runSomaLifecycleSessionEnd(parsed.options));

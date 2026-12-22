@@ -299,6 +299,27 @@ test("soma doctor reports missing migrations and projection drift actions", asyn
   });
 });
 
+test("a Codex install without the SessionEnd hook reads as stale, and a reproject adds it", async () => {
+  await withTempHome(async (homeDir) => {
+    await installSomaForCodex({ homeDir });
+    const hooksPath = join(homeDir, ".codex/hooks.json");
+    const current = await readFile(hooksPath, "utf8");
+    const older = JSON.parse(current) as { hooks: Record<string, unknown> };
+    expect(Reflect.deleteProperty(older.hooks, "SessionEnd")).toBe(true);
+    await writeFile(hooksPath, `${JSON.stringify(older, null, 2)}\n`, "utf8");
+    const codexFindings = async () => (await diagnoseSomaDoctor({ homeDir })).findings.filter(({ id }) => id.startsWith("codex-"));
+
+    const [finding, ...others] = await codexFindings();
+    expect(others).toEqual([]);
+    expect(finding).toMatchObject({ id: "codex-projection-stale", action: "soma reproject codex" });
+    expect(finding?.message).toContain("hooks.json");
+
+    await runSomaCli(["reproject", "codex", "--home-dir", homeDir]);
+    expect(await readFile(hooksPath, "utf8")).toBe(current);
+    expect(await codexFindings()).toEqual([]);
+  });
+});
+
 test("soma doctor reports a missing Codex projection as an error (soma#370: missing rendered file -> exit 2)", async () => {
   await withTempHome(async (homeDir) => {
     await bootstrapSomaHome({ homeDir });
