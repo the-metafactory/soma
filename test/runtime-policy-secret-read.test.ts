@@ -60,6 +60,7 @@ describe("secret-read: shell reads that put secrets in context are denied", () =
     ["subshell", "(cat .env)"],
     ["heredoc in a process substitution that a shell reads", "bash <(cat <<'EOF'\ncat .env\nEOF\n)"],
     ["heredoc in a subshell piped to a shell", "(cat <<'EOF'\ncat .env\nEOF\n) | bash"],
+    ["heredoc piped to a shell in another subshell", "(cat <<'EOF'\ncat .env\nEOF\n) | (bash)"],
     ["heredoc in the text of an eval", "eval \"$(cat <<'EOF'\ncat .env\nEOF\n)\""],
     ["subshell in a substitution", 'echo "$(true; (cat .env))"'],
     ["substitution that holds parentheses", 'echo "$(cat .env $(basename x))"'],

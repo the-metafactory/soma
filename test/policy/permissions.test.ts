@@ -731,6 +731,14 @@ const NESTED_FORMS: readonly ((command: string) => string)[] = [
   (command) => `bash -c "$(cat <<'EOF'\n${command}\nEOF\n)"`,
   (command) => `x=$(cat <<'EOF'\n${command}\nEOF\n); eval "$x"`,
   (command) => `echo "$(eval "$(cat <<'EOF'\n${command}\nEOF\n)")"`,
+  (command) => `(cat <<'EOF'\n${command}\nEOF\n) | (bash)`,
+  (command) => `x=$(cat <<'EOF'\n${command}\nEOF\n); (eval "$x")`,
+  // Only bash can run the first two, and only zsh the third.
+  (command) => `echo "\${x//'"'/}"; (${command})`,
+  (command) => `echo "\${x//'"'/}"; ${command}; echo 'x'`,
+  (command) => `echo "\${x#it's}"; (${command}); echo 'x'`,
+  (command) => `echo "\${x:-"a b"}"; ${command}; echo "\${x:-"$(${command})"}"`,
+  (command) => `echo "\${x:-"$(${command})"}"`,
   (command) => `bash <<'EOF'\necho "it's"\n(${command})\nEOF`,
   (command) => `f() { ${command}; }; f`,
   (command) => `f () { true; ${command}; }; f`,
@@ -760,6 +768,13 @@ test("a gated command is matched wherever the shell runs it", () => {
       expect([command, actions.includes(action as (typeof actions)[number])]).toEqual([command, true]);
     }
   }
+});
+
+test("a command that bash and zsh read differently cannot be judged", () => {
+  const classify = (command: string) => () => classifyPermissionActions({ somaHome: "/h/.soma", homeDir: "/h", cwd: "/work", ...bash(command) });
+  expect(classify(`echo "\${x//'}'/}"; (git push origin feat/x)`)).toThrow("bash and zsh");
+  expect(classify(`echo "\${x//'"'/}"; (git push origin feat/x); echo "}"`)).toThrow("bash and zsh");
+  expect(classify(`echo "\${x:-'a b'}" "\${y:-it's}"`)).not.toThrow();
 });
 
 test("text the shell does not run is not a gated command", () => {
@@ -861,6 +876,8 @@ test("reading nested commands stays fast on a long command", () => {
   editsTable('echo "' + "$(".repeat(300));
   editsTable("eval $(".repeat(40) + "x" + ")".repeat(40));
   editsTable('eval "$('.repeat(40) + "x" + ')"'.repeat(40));
+  editsTable('echo "' + "${x:-'a'".repeat(40) + "}".repeat(40) + '"');
+  editsTable("echo " + `"\${x:-'a'$(echo `.repeat(40) + "x" + ')}"'.repeat(40));
   expect(performance.now() - start).toBeLessThan(3_000);
 });
 
