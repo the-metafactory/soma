@@ -2,9 +2,9 @@
  * The read-the-VSA gate (VSA.md ISC-5 to ISC-7): in a project with a `VSA.md`,
  * a session's first file edit is denied until the session has read that file.
  *
- * The rule lives here. The Claude Code, Codex and Grok hooks reach it through the
- * policy guard, and Pi.dev by importing this module. `soma vsa gate` remains for
- * Codex and Grok hooks installed before they called the guard.
+ * The rule lives here. The Claude Code, Codex and Grok hooks and the Pi.dev
+ * extension reach it through the policy guard. `soma vsa gate` remains for Codex
+ * and Grok hooks installed before they called the guard.
  *
  * A read leaves a receipt under `<soma-home>/memory/STATE/vsa-read/`, keyed by
  * session id and canonical `VSA.md` path, so it outlives the hook process that

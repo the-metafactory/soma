@@ -95,6 +95,16 @@ explicit Soma home (`isa/`, `memory/`), so Pi.dev `write` and `edit` tool
 calls into `~/.soma/isa/*.md` and `~/.soma/memory/*/` pass while
 `rm -rf ~/.soma` and writes to `~/.soma/profile/` stay blocked (#79).
 
+A call the path guard lets through goes to `evaluateToolCallPolicyGuard`, the
+function behind `soma policy guard`. The extension runs inside pi, so it imports
+the guard rather than start a process per call. A `deny` or `ask` answer and any
+thrown error block the call. When an edit in a project with a `VSA.md` has no
+session file (`pi --no-session`), the edit goes through and the extension shows
+a warning. TUI and RPC mode show it; print and JSON mode drop it.
+
+The extension imports from the checkout it was installed from, not from a
+retained runtime, so `soma runtime rollback` has no `pi-dev` target.
+
 ## Codex Projection
 
 The Codex home projection installs a `PreToolUse` hook for `Write`, `Edit`,
