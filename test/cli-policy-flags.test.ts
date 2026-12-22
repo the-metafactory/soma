@@ -57,9 +57,9 @@ const VALUE_FLAGS: Record<string, string[]> = {
 };
 
 const USAGE = {
-  check: "Usage: soma policy check --action write --destination <path> [--content <text>|--content-env <name>] [--source <path>] [--substrate <id>] [--record <all|deny|none>] [--json]",
-  scan: "Usage: soma policy scan (--path <path>|--content <text>|--content-env <name>) [--source-uri <uri>] [--substrate <id>] [--record <all|deny|none>] [--json]",
-  promote: "Usage: soma policy promote --path <path> [--source-uri <uri>] [--substrate <id>] [--record <all|deny|none>] [--json]",
+  check: "Usage: soma policy check --action <write|delete|modify> (--destination <path> | --targets-env <name>) [--content <text>|--content-env <name>] [--source <path>] [--protected-path <path> [--protected-path-name <name>]]... [--private-root <dir>]... [--substrate <id>] [--record <all|deny|none>] [--soma-home <dir>] [--home-dir <dir>] [--json]",
+  scan: "Usage: soma policy scan [--path <path>] [--content <text>|--content-env <name>] [--source-uri <uri>] [--substrate <id>] [--record <all|deny|none>] [--soma-home <dir>] [--home-dir <dir>] [--json]. Needs --path, --content or --content-env.",
+  promote: "Usage: soma policy promote --path <path> [--content <text>|--content-env <name>] [--source-uri <uri>] [--substrate <id>] [--record <all|deny|none>] [--soma-home <dir>] [--home-dir <dir>] [--json]",
   inspect: "Usage: soma policy inspect --surface <prompt|tool_call|permission_request|config_change|governance_event> [--prompt <text>|--prompt-env <name>] [--tool-name <name> --tool-input-env <name> [--permissions-cwd <dir>]] [--permission-request-env <name>] [--config-change-env <name>] [--substrate <id>] [--record <all|deny|none>] [--json]",
   guard: "Usage: soma policy guard --substrate <id> --tool-name <name> --tool-input-env <name> --cwd <dir> [--soma-home <dir>] [--home-dir <dir>] [--private-root <dir>]… [--record <all|deny|none>] [--json]",
   probes: "Usage: soma policy probes [--repo <forge>:<host>/<path>] [--soma-home <dir>] [--home-dir <dir>] [--json]",
