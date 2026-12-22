@@ -74,7 +74,8 @@ transcript directly under the session root or in a `YYYY/MM/DD` folder, refuses
 every other path, and skips short sessions without error. Its principal prompts are the
 `UserMessage` events on the session's own thread; user-role response items also
 hold injected context and do not count. A rollout whose `session_meta` names a
-sub-agent source has no principal prompts, so it is skipped.
+sub-agent source has no principal prompts, so it is skipped. Transcripts that
+Codex has compressed to `.jsonl.zst` are not read.
 
 Execution is an optional `SubstrateExecutor`, separate from the projection
 adapter. The E3 Codex executor probes `codex --version` and `codex exec --help`
