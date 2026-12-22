@@ -244,3 +244,30 @@ describe("the Claude Code hook, run as Claude Code runs it", () => {
     expect(call("Edit", { file_path: join(repo, "src", "app.ts"), old_string: "export", new_string: "export" }).continue).toBe(true);
   }, 120000);
 });
+
+describe("the Antigravity hook, run as Antigravity runs it", () => {
+  const HOOK_FILES = ["soma-hook-entry.mjs", "soma-policy-normalize.mjs"];
+
+  test("an edit is denied before the conversation reads VSA.md and allowed after it (#1460)", () => {
+    const { repo, somaHome } = workspace({ vsa: true });
+    const hookDir = tempDir("soma-vsa-gate-agy-hook-");
+    for (const file of HOOK_FILES) copyFileSync(join(REPO_ROOT, "src/substrates/adapters/antigravity/hooks", file), join(hookDir, file));
+    writeFileSync(join(hookDir, "soma-lifecycle.config.json"), JSON.stringify({ trustedSomaRepo: REPO_ROOT, somaHome }));
+    const env: Record<string, string | undefined> = { ...process.env };
+    delete env.RANGER_JOURNAL_PATH;
+    delete env.SOMA_SESSION_ID;
+    const call = (conversationId: string, name: string, args: Record<string, unknown>) => {
+      const input = JSON.stringify({ hookEventName: "PreToolUse", conversationId, cwd: repo, toolCall: { name, arguments: args } });
+      const run = spawnSync(process.execPath, [join(hookDir, "soma-hook-entry.mjs"), "PreToolUse"], { input, encoding: "utf8", env, timeout: 60000 });
+      return JSON.parse(run.stdout) as { decision: string; reason?: string };
+    };
+    const edit = { TargetFile: join(repo, "src", "app.ts"), TargetContent: "export", ReplacementContent: "export" };
+
+    const denied = call("agy-1", "replace_file_content", edit);
+    expect(denied.decision).toBe("deny");
+    expect(denied.reason).toContain("Soma VSA gate");
+    expect(call("agy-1", "view_file", { AbsolutePath: join(repo, "VSA.md") })).toEqual({ decision: "allow" });
+    expect(call("agy-1", "replace_file_content", edit)).toEqual({ decision: "allow" });
+    expect(call("agy-2", "replace_file_content", edit).decision).toBe("deny");
+  }, 120000);
+});
