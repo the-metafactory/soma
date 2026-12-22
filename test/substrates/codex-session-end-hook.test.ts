@@ -10,6 +10,7 @@ import { dirname, join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { projectCodexHome } from "../../src/substrates/adapters/codex/adapter";
 import { portableProjectionInput } from "../fixtures";
+import { PRINCIPAL_ROLLOUT, prompts, rollout as rolloutText, sessionMeta } from "../fixtures/codex-rollout";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 const SESSION = "00000000-0000-7000-8000-000000000001";
@@ -45,9 +46,9 @@ async function projectHook(): Promise<void> {
   }
 }
 
-async function put(path: string): Promise<string> {
+async function put(path: string, transcript = TRANSCRIPT): Promise<string> {
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, TRANSCRIPT, "utf8");
+  await writeFile(path, transcript, "utf8");
   return path;
 }
 
@@ -74,6 +75,16 @@ async function stop(input: Record<string, unknown>): Promise<string | undefined>
 test("an explicit transcript path in the dated layout produces a digest", async () => {
   const transcript = await put(join(sessions, DAY, rollout(SESSION)));
   expect(await stop({ session_id: SESSION, transcript_path: transcript })).toBe("written");
+}, 60_000);
+
+test("a transcript in Codex's line format produces a digest", async () => {
+  await put(join(sessions, DAY, rollout(SESSION)), PRINCIPAL_ROLLOUT);
+  expect(await stop({ session_id: SESSION })).toBe("written");
+}, 60_000);
+
+test("a sub-agent transcript produces no digest", async () => {
+  await put(join(sessions, DAY, rollout(SESSION)), rolloutText(sessionMeta({ subagent: { other: "guardian" } }), prompts(8)));
+  expect(await stop({ session_id: SESSION })).toBe("skipped");
 }, 60_000);
 
 test("without a path the hook finds the dated transcript by session id", async () => {

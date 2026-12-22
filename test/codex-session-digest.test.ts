@@ -5,6 +5,7 @@ import { expect, test } from "bun:test";
 import { parseMemoryNote } from "../src/memory/index";
 import { runSomaLifecycleSessionEnd } from "../src/flows/lifecycle/index";
 import { extractCodexDigestBodyFromTranscript, writeCodexSessionDigestFromTranscript } from "../src/substrates/adapters/codex/session-digest";
+import { modelInput, PRINCIPAL_ROLLOUT, prompts, rollout, sessionMeta, userMessage } from "./fixtures/codex-rollout";
 
 const NOW = new Date("2026-07-04T10:00:00.000Z");
 const SESSION = "codex-session-1";
@@ -57,6 +58,40 @@ test("extractCodexDigestBodyFromTranscript extracts principal prompts and tool r
   expect(body).not.toContain("/clear");
   expect(body).not.toContain("tool_result");
   expect(body).not.toContain("ignore sidechain");
+});
+
+test("a Codex rollout counts each prompt, assistant message and tool call once (#1461)", () => {
+  expect(extractCodexDigestBodyFromTranscript(PRINCIPAL_ROLLOUT)?.split("\n")).toEqual([
+    "- session: 6 principal prompts, 2 assistant turns, 3 tool calls",
+    ...[1, 2, 3, 4, 5, 6].map((n) => `- principal prompt: "synthetic prompt ${n}"`),
+    "- tools: execx2, request_user_input_asyncx1",
+  ]);
+});
+
+const OTHER_THREAD = "00000000-0000-7000-8000-000000000002";
+const QUESTION_REPLY = `<send_user_message_question_reply>${JSON.stringify([{ questionItemId: "q1", question: "synthetic question", answer: "yes" }])}</send_user_message_question_reply>`;
+
+test.each([
+  ["context that only the model sees", [modelInput("injected context without a marker")]],
+  ["a wrapped reply that quotes the assistant's question", userMessage(QUESTION_REPLY)],
+  ["the prompt of a review thread", userMessage("review the current changes", OTHER_THREAD)],
+])("a Codex rollout does not count %s as a principal prompt", (_name, injected) => {
+  expect(extractCodexDigestBodyFromTranscript(rollout(sessionMeta(), prompts(5), injected))).toBeUndefined();
+  const body = extractCodexDigestBodyFromTranscript(rollout(sessionMeta(), prompts(6), injected));
+  expect(body).toContain("6 principal prompts");
+  expect(body?.match(/- principal prompt: /g)).toHaveLength(6);
+});
+
+test.each([
+  ["a guardian review", [sessionMeta({ subagent: { other: "guardian" } }), ...prompts(8)]],
+  ["a review", [sessionMeta({ subagent: "review" }), ...prompts(8)]],
+  ["a spawned agent", [sessionMeta({ subagent: { thread_spawn: {} } }), ...prompts(8)]],
+  [
+    "a spawned agent that starts with its parent's history",
+    [sessionMeta({ subagent: { thread_spawn: {} } }), sessionMeta("vscode", OTHER_THREAD), ...prompts(8, OTHER_THREAD), ...prompts(8)],
+  ],
+])("a Codex sub-agent rollout gives no digest: %s", (_name, lines) => {
+  expect(extractCodexDigestBodyFromTranscript(rollout(lines))).toBeUndefined();
 });
 
 test("writeCodexSessionDigestFromTranscript writes once and duplicates no-op", async () => {
