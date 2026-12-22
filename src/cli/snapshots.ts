@@ -8,14 +8,14 @@ import type {
   SomaSnapshotOptions,
   SomaSnapshotRollbackOptions,
 } from "../home/types";
-import { readOption } from "./parse-utils";
+import { HOME_FLAGS, flagError, flagTable, flagUsage, parseFlags, positiveInteger, refuseUnknown } from "./flags";
 
-export const SNAPSHOT_USAGE =
-  "Usage: soma snapshot [--name <name>] [--trigger <trigger>] [--home-dir <dir>] [--soma-home <dir>]";
-export const HISTORY_USAGE =
-  "Usage: soma history [--limit <n>] [--home-dir <dir>] [--soma-home <dir>]";
-export const ROLLBACK_USAGE =
-  "Usage: soma rollback <snapshot> [--home-dir <dir>] [--soma-home <dir>]";
+const SNAPSHOT_FLAGS = flagTable({ "--name": { value: "<name>" }, "--trigger": { value: "<trigger>" }, ...HOME_FLAGS });
+const HISTORY_FLAGS = flagTable({ "--limit": { value: "<n>", parse: positiveInteger("--limit") }, ...HOME_FLAGS });
+
+export const SNAPSHOT_USAGE = `Usage: soma snapshot ${flagUsage(SNAPSHOT_FLAGS)}`;
+export const HISTORY_USAGE = `Usage: soma history ${flagUsage(HISTORY_FLAGS)}`;
+export const ROLLBACK_USAGE = `Usage: soma rollback <snapshot> ${flagUsage(HOME_FLAGS)}`;
 
 const SNAPSHOT_HISTORY_USAGE = HISTORY_USAGE.replace("soma history", "soma snapshot history");
 const SNAPSHOT_ROLLBACK_USAGE = ROLLBACK_USAGE.replace("soma rollback", "soma snapshot rollback");
@@ -60,88 +60,17 @@ export function parseSnapshotCommandArgs(args: string[]): ParsedSnapshotCommandA
   }
 }
 
-export function parseSnapshotArgs(args: string[]): ParsedSnapshotArgs {
-  const [, ...rest] = args;
-  const options: SomaSnapshotOptions = {};
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-    switch (arg) {
-      case "--name":
-        options.name = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--trigger":
-        options.trigger = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--home-dir":
-        options.homeDir = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        options.somaHome = readOption(rest, index, arg);
-        index += 1;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-  return { command: "snapshot", options };
+export function parseSnapshotArgs([, ...rest]: string[]): ParsedSnapshotArgs {
+  return { command: "snapshot", options: parseFlags(SNAPSHOT_FLAGS, rest, flagError, refuseUnknown) };
 }
 
-export function parseHistoryArgs(args: string[]): ParsedHistoryArgs {
-  const [, ...rest] = args;
-  const options: SomaSnapshotListOptions = {};
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-    switch (arg) {
-      case "--limit": {
-        const raw = readOption(rest, index, arg);
-        index += 1;
-        const limit = Number(raw);
-        if (!Number.isInteger(limit) || limit < 1) {
-          throw new Error("--limit must be a positive integer.");
-        }
-        options.limit = limit;
-        break;
-      }
-      case "--home-dir":
-        options.homeDir = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        options.somaHome = readOption(rest, index, arg);
-        index += 1;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-  return { command: "history", options };
+export function parseHistoryArgs([, ...rest]: string[]): ParsedHistoryArgs {
+  return { command: "history", options: parseFlags(HISTORY_FLAGS, rest, flagError, refuseUnknown) };
 }
 
-export function parseRollbackArgs(args: string[]): ParsedRollbackArgs {
-  const [, snapshot, ...rest] = args;
-  if (!snapshot || snapshot.startsWith("--")) {
-    throw new Error(ROLLBACK_USAGE);
-  }
-  const options: SomaSnapshotRollbackOptions = { snapshot };
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-    switch (arg) {
-      case "--home-dir":
-        options.homeDir = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        options.somaHome = readOption(rest, index, arg);
-        index += 1;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-  return { command: "rollback", options };
+export function parseRollbackArgs([, snapshot, ...rest]: string[]): ParsedRollbackArgs {
+  if (!snapshot || snapshot.startsWith("--")) throw new Error(ROLLBACK_USAGE);
+  return { command: "rollback", options: { snapshot, ...parseFlags(HOME_FLAGS, rest, flagError, refuseUnknown) } };
 }
 
 export async function runSnapshotCli(parsed: ParsedSnapshotCommandArgs): Promise<string> {
