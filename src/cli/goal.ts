@@ -3,9 +3,10 @@ import { readSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import type { ZodType } from "zod";
 import {
-  ACTIONABLE_GOAL_FIELDS, activateGoalRecord, addGoalRecord, listGoalRecords, missingActionableGoalFields, missingActionableGoalFieldsMessage, setGoalStatus,
-  type AddGoalOptions, type InactiveGoalStatus,
+  activateGoalRecord, addGoalRecord, listGoalRecords, missingActionableGoalFields, missingActionableGoalFieldsMessage, setGoalStatus,
+  type ActionableGoalField, type AddGoalOptions, type InactiveGoalStatus,
 } from "../goal-records";
 import {
   activeItemLimitPublicParams,
@@ -49,7 +50,7 @@ import {
 import { defaultSomaHome, type SomaPathsOptions } from "../core/index";
 import { loadSomaConfig } from "../home/index";
 import { SomaCliError } from "./errors";
-import { readOption } from "./parse-utils";
+import { FlagFault, HOME_FLAGS, flagTable, flagUsage, parseFlags, usageErrors } from "./flags";
 
 const GOAL_ACTIONS = ["add", "activate", "set-status", "list", "catalog", "projects", "project-edit", "project", "sense", "outline", "announce", "kinds", "sweep", "propose"] as const;
 type GoalAction = typeof GOAL_ACTIONS[number];
@@ -90,366 +91,309 @@ export interface ParsedGoalArgs {
 
 const ACTIVATIONS_DIRECTORY_HELP = "(REFLEX_ACTIVATIONS_DIR overrides goals.activations_dir in <soma-home>/config.yaml; default: ~/.config/reflex/personal-activations)";
 
+/** A blank value leaves the flag unset, so a required flag is reported as missing. */
+const nonBlank = (value: string) => value.trim() ? value : undefined;
+
+const ACCEPT_FLAGS = flagTable({ "--accept": { value: "<hash>", required: true, once: true, parse: proposalHash } });
+/** ISC-8: a direct add reports these together, with a valueless flag counted as missing. */
+const ACTIONABLE_FLAGS = flagTable({
+  "--sensor": { value: "<activation-id>", required: "by-caller", emptyWhenMissing: true },
+  "--mechanism": { value: "<text>", required: "by-caller", emptyWhenMissing: true },
+  "--first-move": { value: "<text>", required: "by-caller", emptyWhenMissing: true },
+}) satisfies Record<ActionableGoalField["flag"], unknown>;
+const ADD_FLAGS = flagTable({
+  "--wording": { value: "<text>", required: "by-caller" },
+  ...ACTIONABLE_FLAGS,
+  "--supports": { value: "M<n>", repeat: true },
+  "--review-by": { value: "YYYY-MM-DD" },
+});
+const LIST_FLAGS = flagTable({ "--wording": {}, ...HOME_FLAGS });
+const KINDS_FLAGS = flagTable({ "--json": {}, ...HOME_FLAGS });
+const SWEEP_FLAGS = flagTable({ "--timezone": { value: "<iana>", parse: knownTimezone }, ...HOME_FLAGS });
+/** The private-JSON verbs take exactly these two flags. */
+const PRIVATE_JSON_FLAGS = flagTable({
+  "--wording": { required: true, once: true },
+  "--soma-home": { value: "<canonical-absolute-directory>", required: true, once: true, parse: canonicalDirectory },
+});
+const PROJECT_SET_FLAGS = flagTable({
+  "--id": { value: "P<id>", required: true },
+  "--title": { value: "<text>" },
+  "--lifecycle": { value: "<draft|active|paused|completed|archived>" },
+  "--parent": { value: "P<id>" },
+  "--add-goal": { value: "G<n>", repeat: true },
+  "--upgrade": {},
+  "--confirm": { required: "by-caller" },
+  ...HOME_FLAGS,
+});
+const PROPOSE_FLAGS = flagTable({
+  "--wording": { value: "<text>", required: true, parse: nonBlank },
+  "--hint": { value: "<text>" },
+  "--param": { value: "<key=value>", repeat: true, parse: keyValue },
+  "--json": {},
+  ...HOME_FLAGS,
+});
+const ANNOUNCE_FLAGS = flagTable({
+  "--goal": { value: "G<n>", required: true },
+  "--url": { value: "<https-url>", required: true },
+  "--channels": { value: "<a,b,...>", required: true, parse: channelList },
+  ...HOME_FLAGS,
+});
+const OUTLINE_FLAGS = flagTable({
+  "--goal": { value: "G<n>", required: true, parse: nonBlank },
+  "--tana-tag": { value: "<tag>", required: true, parse: nonBlank },
+  "--drafts-dir": { value: "<dir>", required: true, parse: nonBlank },
+  "--days": { value: "7", parse: Number },
+  "--slot-minutes": { value: "<n>", parse: Number },
+  ...HOME_FLAGS,
+});
+const FEED_FLAGS = flagTable({
+  "--goal": { value: "G<n>", required: true },
+  "--url": { value: "<https-url>", required: true },
+  // The sensor refuses anything that is not a positive integer.
+  "--window-days": { value: String(FEED_SENSOR_DEFAULTS.windowDays), parse: Number },
+  "--min": { value: String(FEED_SENSOR_DEFAULTS.min), parse: Number },
+  "--link-match": { value: "<substring>" },
+  ...HOME_FLAGS,
+});
+// The other sensors' params schemas report what is missing.
+const QUEUE_FLAGS = flagTable({
+  "--goal": { value: "G<n>", required: "by-caller" },
+  "--source": { value: "ranger-escalations", required: "by-caller" },
+  "--max": { value: "<n>", required: "by-caller", parse: Number },
+  "--route": { value: "escalate-hitl|provisioning" },
+  ...HOME_FLAGS,
+});
+const RATE_FLAGS = flagTable({
+  "--goal": { value: "G<n>", required: "by-caller" },
+  "--source": { value: "ranger-escalations", required: "by-caller" },
+  "--min": { value: "<n>", required: "by-caller", parse: Number },
+  "--window-workdays": { value: "<n>", required: "by-caller", parse: Number },
+  "--timezone": { value: "<iana>" },
+  "--route": { value: "escalate-hitl|provisioning" },
+  ...HOME_FLAGS,
+});
+const ACTIVE_ITEM_LIMIT_FLAGS = flagTable({
+  "--goal": { value: "G<n>", required: "by-caller" },
+  "--max": { value: "<n>", required: "by-caller", parse: Number },
+  "--snapshot-weekday": { value: "<0-6>", parse: Number },
+  ...HOME_FLAGS,
+});
+const WEEKLY_OUTPUT_FLAGS = flagTable({
+  "--goal": { value: "G<n>", required: "by-caller" },
+  "--path": { value: "<relative-path-with-{week}>", required: "by-caller" },
+  "--due-weekday": { value: "<0-6>", required: "by-caller", parse: Number },
+  "--due-time": { value: "<HH:MM>", required: "by-caller" },
+  "--timezone": { value: "<iana>" },
+  ...HOME_FLAGS,
+});
+
 export const GOAL_COMMAND_HELP = {
-  usage: `Usage: soma goal <${GOAL_ACTIONS.join("|")}> ... [--home-dir <dir>] [--soma-home <dir>] ${ACTIVATIONS_DIRECTORY_HELP}`,
+  usage: `Usage: soma goal <${GOAL_ACTIONS.join("|")}> ... ${flagUsage(HOME_FLAGS)} ${ACTIVATIONS_DIRECTORY_HELP}`,
   subcommands: {
-    propose: "Usage: soma goal propose --wording <text> [--hint <text>] [--param <key=value>]... [--json] [--home-dir <dir>] [--soma-home <dir>]",
-    add: "Usage: soma goal add (--accept <hash> | --wording <text> --sensor <activation-id> --mechanism <text> --first-move <text> [--supports M<n>...] [--review-by YYYY-MM-DD]) [--home-dir <dir>] [--soma-home <dir>]",
-    activate: `Usage: soma goal activate G<n> [--home-dir <dir>] [--soma-home <dir>] ${ACTIVATIONS_DIRECTORY_HELP}`,
-    "set-status": "Usage: soma goal set-status G<n> <paused|achieved|dropped|draft> [--home-dir <dir>] [--soma-home <dir>]",
-    "project-edit": "Usage: soma goal project-edit --wording --soma-home <canonical-absolute-directory> (private JSON on stdin)",
-    project: "Usage: soma goal project set --id P<id> [--title <text>] [--lifecycle <draft|active|paused|completed|archived>] [--parent P<id>] [--add-goal G<n>]... [--upgrade] --confirm [--home-dir <dir>] [--soma-home <dir>]  (a new project needs --title and --lifecycle; --title - reads the title from stdin, out of shell history and process listings; --upgrade rewrites a version-1 projects.yaml as version 2)",
-    projects: "Usage: soma goal projects --wording --soma-home <canonical-absolute-directory> (private JSON)",
-    catalog: "Usage: soma goal catalog --wording --soma-home <canonical-absolute-directory> (private JSON)",
-    list: "Usage: soma goal list [--wording] [--home-dir <dir>] [--soma-home <dir>]",
-    kinds: "Usage: soma goal kinds [--json] [--home-dir <dir>] [--soma-home <dir>]",
-    sweep: `Usage: soma goal sweep [--timezone <iana>] [--home-dir <dir>] [--soma-home <dir>] ${ACTIVATIONS_DIRECTORY_HELP} (SOMA_PRINCIPAL unset: print checks without publishing)`,
-    sense: `Usage: soma goal sense feed --goal G<n> --url <https-url> [--window-days ${FEED_SENSOR_DEFAULTS.windowDays}] [--min ${FEED_SENSOR_DEFAULTS.min}] [--link-match <substring>] [--home-dir <dir>] [--soma-home <dir>]\n       soma goal sense queue --goal G<n> --source ranger-escalations --max <n> [--route escalate-hitl|provisioning] [--home-dir <dir>] [--soma-home <dir>]\n       soma goal sense rate --goal G<n> --source ranger-escalations --min <n> --window-workdays <n> [--timezone <iana>] [--route escalate-hitl|provisioning] [--home-dir <dir>] [--soma-home <dir>]\n       soma goal sense active-item-limit --goal G<n> --max <n> [--snapshot-weekday <0-6>] [--home-dir <dir>] [--soma-home <dir>] (SOMA_PRINCIPAL unset: nothing is published)\n       soma goal sense weekly-output --goal G<n> --path <relative-path-with-{week}> --due-weekday <0-6> --due-time <HH:MM> [--timezone <iana>] [--home-dir <dir>] [--soma-home <dir>]\n       queue and rate --source also accepts a goals.sources name from <soma-home>/config.yaml; rate and weekly-output --timezone default to its timezone key, then the system zone; weekly-output's --path is relative to the soma home and {week} is the due week's Monday (YYYY-MM-DD)`,
-    outline: "Usage: soma goal outline --goal G<n> --tana-tag <tag> --drafts-dir <dir> [--days 7] [--slot-minutes <n>] [--home-dir <dir>] [--soma-home <dir>] (SOMA_PRINCIPAL unset: nothing is published)",
-    announce: "Usage: soma goal announce --goal G<n> --url <https-url> --channels <a,b,...> [--home-dir <dir>] [--soma-home <dir>] (drafts only; SOMA_PRINCIPAL unset: no ledger publication)",
+    propose: `Usage: soma goal propose ${flagUsage(PROPOSE_FLAGS)}`,
+    add: `Usage: soma goal add (${flagUsage(ACCEPT_FLAGS)} | ${flagUsage(ADD_FLAGS)}) ${flagUsage(HOME_FLAGS)}`,
+    activate: `Usage: soma goal activate G<n> ${flagUsage(HOME_FLAGS)} ${ACTIVATIONS_DIRECTORY_HELP}`,
+    "set-status": `Usage: soma goal set-status G<n> <paused|achieved|dropped|draft> ${flagUsage(HOME_FLAGS)}`,
+    "project-edit": `Usage: soma goal project-edit ${flagUsage(PRIVATE_JSON_FLAGS)} (private JSON on stdin)`,
+    project: `Usage: soma goal project set ${flagUsage(PROJECT_SET_FLAGS)}  (a new project needs --title and --lifecycle; --title - reads the title from stdin, out of shell history and process listings; --upgrade rewrites a version-1 projects.yaml as version 2)`,
+    projects: `Usage: soma goal projects ${flagUsage(PRIVATE_JSON_FLAGS)} (private JSON)`,
+    catalog: `Usage: soma goal catalog ${flagUsage(PRIVATE_JSON_FLAGS)} (private JSON)`,
+    list: `Usage: soma goal list ${flagUsage(LIST_FLAGS)}`,
+    kinds: `Usage: soma goal kinds ${flagUsage(KINDS_FLAGS)}`,
+    sweep: `Usage: soma goal sweep ${flagUsage(SWEEP_FLAGS)} ${ACTIVATIONS_DIRECTORY_HELP} (SOMA_PRINCIPAL unset: print checks without publishing)`,
+    sense: [
+      `Usage: soma goal sense feed ${flagUsage(FEED_FLAGS)}`,
+      `soma goal sense queue ${flagUsage(QUEUE_FLAGS)}`,
+      `soma goal sense rate ${flagUsage(RATE_FLAGS)}`,
+      `soma goal sense active-item-limit ${flagUsage(ACTIVE_ITEM_LIMIT_FLAGS)} (SOMA_PRINCIPAL unset: nothing is published)`,
+      `soma goal sense weekly-output ${flagUsage(WEEKLY_OUTPUT_FLAGS)}`,
+      "queue and rate --source also accepts a goals.sources name from <soma-home>/config.yaml; rate and weekly-output --timezone default to its timezone key, then the system zone; weekly-output's --path is relative to the soma home and {week} is the due week's Monday (YYYY-MM-DD)",
+    ].join("\n       "),
+    outline: `Usage: soma goal outline ${flagUsage(OUTLINE_FLAGS)} (SOMA_PRINCIPAL unset: nothing is published)`,
+    announce: `Usage: soma goal announce ${flagUsage(ANNOUNCE_FLAGS)} (drafts only; SOMA_PRINCIPAL unset: no ledger publication)`,
   },
 };
 
-function parseAcceptArgs(rest: string[], options: ParsedGoalArgs["options"]): void {
-  const usage = (reason: string) => new SomaCliError(`soma goal add: ${reason}. ${GOAL_COMMAND_HELP.subcommands.add}`, 2);
-  for (let index = 0; index < rest.length; index++) {
-    const arg = rest[index];
-    if (!["--accept", "--home-dir", "--soma-home"].includes(arg)) throw usage("--accept cannot be combined with goal fields or unsupported arguments");
-    const value = rest[++index];
-    if (!value || value.startsWith("--")) throw usage(`${arg} requires a value`);
-    if (arg === "--accept") {
-      if (options.acceptHash !== undefined) throw usage("--accept may only be supplied once");
-      if (!isProposalHash(value)) throw usage("--accept requires a SHA-256 hex digest");
-      options.acceptHash = value;
-    }
-    if (arg === "--home-dir") options.homeDir = value;
-    if (arg === "--soma-home") options.somaHome = value;
-  }
+function proposalHash(value: string): string {
+  if (!isProposalHash(value)) throw new FlagFault("invalid", "--accept requires a SHA-256 hex digest");
+  return value;
 }
 
-/** Usage errors exit 2. Never echo a value: a title is private wording. */
-function parseProjectSetArgs(rest: string[], options: ParsedGoalArgs["options"]): void {
-  const usage = (reason: string) => new SomaCliError(`soma goal project: ${reason}. ${GOAL_COMMAND_HELP.subcommands.project}`, 2);
-  if (rest.shift() !== "set") throw usage("the only subcommand is set");
-  const set: Partial<ProjectSetOptions> & { addGoals: string[]; upgrade: boolean } = { addGoals: [], upgrade: false };
-  let confirmed = false;
-  for (let index = 0; index < rest.length; index++) {
-    const arg = rest[index];
-    const value = () => {
-      const next = rest[++index];
-      if (!next || next.startsWith("--")) throw usage(`${arg} requires a value`);
-      return next;
-    };
-    switch (arg) {
-      case "--confirm": confirmed = true; break;
-      case "--upgrade": set.upgrade = true; break;
-      case "--id": set.id = value(); break;
-      case "--title": set.title = value(); break;
-      case "--lifecycle": set.lifecycle = value(); break;
-      case "--parent": set.parent = value(); break;
-      case "--add-goal": set.addGoals.push(value()); break;
-      case "--home-dir": options.homeDir = value(); break;
-      case "--soma-home": options.somaHome = value(); break;
-      default: throw usage("unsupported argument");
-    }
+function knownTimezone(value: string): string {
+  if (!rateSensorParams.shape.timezone.safeParse(value).success) throw new FlagFault("invalid", "invalid --timezone");
+  return value;
+}
+
+function canonicalDirectory(value: string): string | undefined {
+  return isAbsolute(value) && resolve(value) === value && value !== "/" && !value.includes("\0") ? value : undefined;
+}
+
+function keyValue(value: string): [key: string, value: string] {
+  const equal = value.indexOf("=");
+  if (equal < 1 || equal === value.length - 1 || !/^[a-z][a-z0-9_.-]*$/.test(value.slice(0, equal))) {
+    throw new FlagFault("invalid", "--param requires key=value");
   }
-  if (set.id === undefined) throw usage("--id is required");
+  return [value.slice(0, equal), value.slice(equal + 1)];
+}
+
+function channelList(value: string): string[] {
+  return [...new Set(value.split(",").map((channel) => channel.trim()))];
+}
+
+type GoalOptions = ParsedGoalArgs["options"];
+
+/** The verbs that predate exit 2 for usage errors: an unknown argument or a missing value exits 1. */
+function olderUsageErrors(action: "add" | "activate" | "set-status" | "list" | "kinds" | "sweep"): (fault: FlagFault) => Error {
+  const standard = usageErrors(`soma goal ${action}`, GOAL_COMMAND_HELP.subcommands[action]);
+  return (fault) => {
+    if (fault.kind === "unknown") return new Error(`Unsupported argument for goal ${action}. ${GOAL_COMMAND_HELP.usage}`);
+    if (fault.kind === "missing-value") return new Error(`${fault.message}.`);
+    return standard(fault);
+  };
+}
+
+function parseAddArgs(rest: string[]): Partial<GoalOptions> {
+  if (rest.includes("--accept")) {
+    const usage = usageErrors("soma goal add", GOAL_COMMAND_HELP.subcommands.add);
+    const { accept, ...homes } = parseFlags({ ...ACCEPT_FLAGS, ...HOME_FLAGS }, rest, (fault) =>
+      usage(fault.kind === "unknown" ? "--accept cannot be combined with goal fields or unsupported arguments" : fault));
+    return { ...homes, acceptHash: accept };
+  }
+  const report = olderUsageErrors("add");
+  const { homeDir, somaHome, wording, ...fields } = parseFlags({ ...ADD_FLAGS, ...HOME_FLAGS }, rest, report);
+  if (!wording) throw new Error("goal add requires --wording");
+  // ISC-8: a goal says how it is measured, what moves it and what happens next.
+  const missing = missingActionableGoalFields(fields);
+  if (missing.length > 0) throw report(new FlagFault("required", missingActionableGoalFieldsMessage(missing)));
+  return { homeDir, somaHome, add: { ...fields, wording } };
+}
+
+function goalId(id: string | undefined): string {
+  if (!id || !/^G\d+$/.test(id)) throw new Error("Goal id must match G<n>");
+  return id;
+}
+
+function parseSetStatusArgs([id, status, ...rest]: string[]): Partial<GoalOptions> {
+  const checkedId = goalId(id);
+  if (status !== "paused" && status !== "achieved" && status !== "dropped" && status !== "draft") {
+    throw new Error("set-status accepts paused, achieved, dropped or draft; use activate to become active");
+  }
+  return { ...parseFlags(HOME_FLAGS, rest, olderUsageErrors("set-status")), id: checkedId, status };
+}
+
+function parsePrivateJsonArgs(action: "catalog" | "projects" | "project-edit", rest: string[]): Partial<GoalOptions> {
+  const { somaHome } = parseFlags(PRIVATE_JSON_FLAGS, rest, () => new SomaCliError(GOAL_COMMAND_HELP.subcommands[action], 2));
+  return { somaHome, includeWording: true };
+}
+
+function parseProjectSetArgs([subcommand, ...rest]: string[]): Partial<GoalOptions> {
+  const usage = usageErrors("soma goal project", GOAL_COMMAND_HELP.subcommands.project);
+  if (subcommand !== "set") throw usage("the only subcommand is set");
+  const { homeDir, somaHome, confirm, addGoal, ...set } = parseFlags(PROJECT_SET_FLAGS, rest, usage);
   // The JSON contract carries `confirmed: true`; the terminal spelling is --confirm.
-  if (!confirmed) throw usage("--confirm is required to write projects.yaml");
-  options.projectSet = { ...set, id: set.id };
+  if (!confirm) throw usage("--confirm is required to write projects.yaml");
+  return { homeDir, somaHome, projectSet: { ...set, addGoals: addGoal } };
 }
 
-function parseProposeArgs(rest: string[], options: ParsedGoalArgs["options"]): void {
-  const usage = (reason: string) => new SomaCliError(`soma goal propose: ${reason}. ${GOAL_COMMAND_HELP.subcommands.propose}`, 2);
-  const propose: GoalProposeOptions = { wording: "" };
+function parseProposeArgs(rest: string[]): Partial<GoalOptions> {
+  const { homeDir, somaHome, json, param, ...propose } = parseFlags(PROPOSE_FLAGS, rest, usageErrors("soma goal propose", GOAL_COMMAND_HELP.subcommands.propose));
   const params: Record<string, string> = Object.create(null) as Record<string, string>;
-  for (let index = 0; index < rest.length; index++) {
-    const arg = rest[index];
-    if (arg === "--json") { options.json = true; continue; }
-    if (!["--wording", "--hint", "--param", "--home-dir", "--soma-home"].includes(arg)) throw usage("unsupported argument");
-    const value = rest[++index];
-    if (!value || value.startsWith("--")) throw usage(`${arg} requires a value`);
-    if (arg === "--wording") propose.wording = value;
-    if (arg === "--hint") propose.hint = value;
-    if (arg === "--home-dir") options.homeDir = value;
-    if (arg === "--soma-home") options.somaHome = value;
-    if (arg === "--param") {
-      const equal = value.indexOf("=");
-      if (equal < 1 || equal === value.length - 1 || !/^[a-z][a-z0-9_.-]*$/.test(value.slice(0, equal))) throw usage("--param requires key=value");
-      params[value.slice(0, equal)] = value.slice(equal + 1);
-    }
-  }
-  if (!propose.wording.trim()) throw usage("--wording is required");
-  options.propose = { ...propose, params };
+  for (const [key, value] of param) params[key] = value;
+  return { homeDir, somaHome, json, propose: { ...propose, params } };
 }
 
-function parseAnnounceArgs(rest: string[], options: ParsedGoalArgs["options"]): void {
-  const usage = (reason: string) => new SomaCliError(`soma goal announce: ${reason}. ${GOAL_COMMAND_HELP.subcommands.announce}`, 2);
-  const announce: Partial<GoalAnnounceOptions> = {};
-  for (let index = 0; index < rest.length; index++) {
-    const arg = rest[index];
-    const value = rest[index + 1];
-    if (!["--goal", "--url", "--channels", "--home-dir", "--soma-home"].includes(arg)) throw usage("unsupported argument");
-    if (!value || value.startsWith("--")) throw usage(`${arg} requires a value`);
-    index++;
-    if (arg === "--goal") announce.goal = value;
-    if (arg === "--url") announce.url = value;
-    if (arg === "--channels") announce.channels = [...new Set(value.split(",").map((channel) => channel.trim()))];
-    if (arg === "--home-dir") options.homeDir = value;
-    if (arg === "--soma-home") options.somaHome = value;
-  }
-  if (!announce.goal) throw usage("--goal is required");
-  if (!announce.url) throw usage("--url is required");
-  if (!announce.channels) throw usage("--channels is required");
-  const complete = announce as GoalAnnounceOptions;
-  const refused = announceRefusal(complete);
+function parseAnnounceArgs(rest: string[]): Partial<GoalOptions> {
+  const usage = usageErrors("soma goal announce", GOAL_COMMAND_HELP.subcommands.announce);
+  const { homeDir, somaHome, ...announce } = parseFlags(ANNOUNCE_FLAGS, rest, usage);
+  const refused = announceRefusal(announce);
   if (refused) throw usage(refused);
-  options.announce = complete;
+  return { homeDir, somaHome, announce };
 }
 
-function parseOutlineArgs(rest: string[], options: ParsedGoalArgs["options"]): void {
-  const usage = (reason: string) => new SomaCliError(`soma goal outline: ${reason}. ${GOAL_COMMAND_HELP.subcommands.outline}`, 2);
-  const outline: Partial<GoalOutlineOptions> = { days: 7 };
-  for (let index = 0; index < rest.length; index++) {
-    const arg = rest[index];
-    const value = rest[index + 1];
-    if (!["--goal", "--tana-tag", "--drafts-dir", "--days", "--slot-minutes", "--home-dir", "--soma-home"].includes(arg)) {
-      throw usage("unsupported argument");
-    }
-    if (!value || value.startsWith("--")) throw usage(`${arg} requires a value`);
-    index++;
-    if (arg === "--goal") outline.goal = value;
-    if (arg === "--tana-tag") outline.tanaTag = value;
-    if (arg === "--drafts-dir") outline.draftsDir = value;
-    if (arg === "--days") outline.days = Number(value);
-    if (arg === "--slot-minutes") outline.slotMinutes = Number(value);
-    if (arg === "--home-dir") options.homeDir = value;
-    if (arg === "--soma-home") options.somaHome = value;
-  }
-  const { goal, tanaTag, draftsDir, days = 7, slotMinutes } = outline;
-  if (!goal?.trim()) throw usage("--goal is required");
-  if (!tanaTag?.trim()) throw usage("--tana-tag is required");
-  if (!draftsDir?.trim()) throw usage("--drafts-dir is required");
+function parseOutlineArgs(rest: string[]): Partial<GoalOptions> {
+  const usage = usageErrors("soma goal outline", GOAL_COMMAND_HELP.subcommands.outline);
+  const { homeDir, somaHome, days = 7, ...outline } = parseFlags(OUTLINE_FLAGS, rest, usage);
+  const { goal, slotMinutes } = outline;
   if (!/^G\d+$/.test(goal)) throw usage("--goal must match G<n>");
   if (!Number.isSafeInteger(days) || days < 1) throw usage("--days must be a positive integer");
   if (slotMinutes !== undefined && (!Number.isSafeInteger(slotMinutes) || slotMinutes < 1)) {
     throw usage("--slot-minutes must be a positive integer");
   }
-  options.outline = { goal, tanaTag, draftsDir, days, ...(slotMinutes === undefined ? {} : { slotMinutes }) };
+  return { homeDir, somaHome, outline: { ...outline, days } };
 }
 
-/** Usage errors exit 2, like the sensor's own refusals. */
-function parseQueueArgs(rest: string[], options: ParsedGoalArgs["options"]): void {
-  const usage = (reason: string) => new SomaCliError(`soma goal sense queue: ${reason}. ${GOAL_COMMAND_HELP.subcommands.sense}`, 2);
-  const queue: Record<string, unknown> = {};
-  for (let index = 0; index < rest.length; index++) {
-    const arg = rest[index];
-    if (!["--goal", "--source", "--max", "--route", "--home-dir", "--soma-home"].includes(arg)) throw usage("unsupported argument");
-    const value = rest[++index];
-    if (!value || value.startsWith("--")) throw usage(`${arg} requires a value`);
-    if (arg === "--home-dir") options.homeDir = value;
-    else if (arg === "--soma-home") options.somaHome = value;
-    else queue[arg.slice(2)] = arg === "--max" ? Number(value) : value;
-  }
-  const parsed = queueSensorParams.safeParse(queue);
-  if (!parsed.success) {
-    const fields = [...new Set(parsed.error.issues.map((issue) => issue.path[0] ?? "params"))];
-    throw usage(`invalid or missing ${fields.map((field) => `--${String(field)}`).join(", ")}`);
-  }
-  // Keep an omitted --route unset, so a declared source without routes can refuse an explicit one.
-  options.queue = "route" in queue ? parsed.data : { ...parsed.data, route: undefined };
+/** Check a sensor's flags against its params schema; a refusal names the flags, never their values. */
+function sensorParams<Params>(schema: ZodType<Params>, input: Record<string, unknown>, usage: (reason: string) => Error): Params {
+  const parsed = schema.safeParse(input);
+  if (parsed.success) return parsed.data;
+  const fields = [...new Set(parsed.error.issues.map((issue) => issue.path[0] ?? "params"))];
+  throw usage(`invalid or missing ${fields.map((field) => `--${String(field).replaceAll("_", "-")}`).join(", ")}`);
 }
 
-/** Usage errors exit 2, like the sensor's own refusals. */
-function parseRateArgs(rest: string[], options: ParsedGoalArgs["options"]): void {
-  const usage = (reason: string) => new SomaCliError(`soma goal sense rate: ${reason}. ${GOAL_COMMAND_HELP.subcommands.sense}`, 2);
-  const rate: Record<string, unknown> = {};
-  for (let index = 0; index < rest.length; index++) {
-    const arg = rest[index];
-    if (!["--goal", "--source", "--min", "--window-workdays", "--timezone", "--route", "--home-dir", "--soma-home"].includes(arg)) throw usage("unsupported argument");
-    const value = rest[++index];
-    if (!value || value.startsWith("--")) throw usage(`${arg} requires a value`);
-    if (arg === "--home-dir") options.homeDir = value;
-    else if (arg === "--soma-home") options.somaHome = value;
-    else rate[arg.slice(2).replaceAll("-", "_")] = arg === "--min" || arg === "--window-workdays" ? Number(value) : value;
-  }
-  const parsed = rateSensorParams.safeParse(rate);
-  if (!parsed.success) {
-    const fields = [...new Set(parsed.error.issues.map((issue) => issue.path[0] ?? "params"))];
-    throw usage(`invalid or missing ${fields.map((field) => `--${String(field).replaceAll("_", "-")}`).join(", ")}`);
-  }
-  options.rate = "route" in rate ? parsed.data : { ...parsed.data, route: undefined };
-}
-
-/** Usage errors exit 2, like the sensor's own refusals. */
-function parseWeeklyOutputArgs(rest: string[], options: ParsedGoalArgs["options"]): void {
-  const usage = (reason: string) => new SomaCliError(`soma goal sense weekly-output: ${reason}. ${GOAL_COMMAND_HELP.subcommands.sense}`, 2);
-  const input: Record<string, unknown> = {};
-  for (let index = 0; index < rest.length; index++) {
-    const arg = rest[index];
-    if (!["--goal", "--path", "--due-weekday", "--due-time", "--timezone", "--home-dir", "--soma-home"].includes(arg)) throw usage("unsupported argument");
-    const value = rest[++index];
-    if (!value || value.startsWith("--")) throw usage(`${arg} requires a value`);
-    if (arg === "--home-dir") options.homeDir = value;
-    else if (arg === "--soma-home") options.somaHome = value;
-    else input[arg.slice(2).replaceAll("-", "_")] = arg === "--due-weekday" ? Number(value) : value;
-  }
-  const parsed = weeklyOutputParams.safeParse(input);
-  if (!parsed.success) {
-    const fields = [...new Set(parsed.error.issues.map((issue) => issue.path[0] ?? "params"))];
-    throw usage(`invalid or missing ${fields.map((field) => `--${String(field).replaceAll("_", "-")}`).join(", ")}`);
-  }
-  options.weeklyOutput = parsed.data;
-}
-
-function parseSenseArgs(rest: string[], options: ParsedGoalArgs["options"]): void {
-  const usage = (reason: string) => new SomaCliError(`soma goal sense feed: ${reason}. ${GOAL_COMMAND_HELP.subcommands.sense}`, 2);
-  const kind = rest.shift();
-  if (kind === "active-item-limit") {
-    const input: Record<string, unknown> = {};
-    const invalid = () => new SomaCliError("soma goal sense active-item-limit: invalid arguments. " + GOAL_COMMAND_HELP.subcommands.sense, 2);
-    for (let i = 0; i < rest.length; i++) {
-      const arg = rest[i];
-      if (!["--goal", "--max", "--snapshot-weekday", "--home-dir", "--soma-home"].includes(arg)) throw invalid();
-      const value = rest[++i];
-      if (!value || value.startsWith("--")) throw invalid();
-      if (arg === "--home-dir") options.homeDir = value;
-      else if (arg === "--soma-home") options.somaHome = value;
-      else input[arg.slice(2).replaceAll("-", "_")] = arg === "--goal" ? value : Number(value);
+/** Usage errors exit 2, like the sensors' own refusals. */
+function parseSenseArgs([kind, ...rest]: string[]): Partial<GoalOptions> {
+  const usageFor = (sensor: string) => usageErrors(`soma goal sense ${sensor}`, GOAL_COMMAND_HELP.subcommands.sense);
+  switch (kind) {
+    case "feed": {
+      const { homeDir, somaHome, ...feed } = parseFlags(FEED_FLAGS, rest, usageFor(kind));
+      return { homeDir, somaHome, feed: { ...FEED_SENSOR_DEFAULTS, ...feed } };
     }
-    const parsed = activeItemLimitPublicParams.safeParse(input);
-    if (!parsed.success) throw invalid();
-    options.activeItems = parsed.data;
-    return;
-  }
-  if (kind === "rate") {
-    parseRateArgs(rest, options);
-    return;
-  }
-  if (kind === "queue") {
-    parseQueueArgs(rest, options);
-    return;
-  }
-  if (kind === "weekly-output") {
-    parseWeeklyOutputArgs(rest, options);
-    return;
-  }
-  if (kind !== "feed") throw usage("unsupported sensor kind");
-  const feed: Partial<FeedSensorOptions> = { ...FEED_SENSOR_DEFAULTS };
-  for (let index = 0; index < rest.length; index++) {
-    const arg = rest[index];
-    const value = rest[index + 1];
-    if (!["--goal", "--url", "--window-days", "--min", "--link-match", "--home-dir", "--soma-home"].includes(arg)) {
-      // Do not echo unknown arguments, as for the other goal verbs.
-      throw usage("unsupported argument");
+    case "queue": {
+      const usage = usageFor(kind);
+      const { homeDir, somaHome, ...input } = parseFlags(QUEUE_FLAGS, rest, usage);
+      const queue = sensorParams(queueSensorParams, input, usage);
+      // Keep an omitted --route unset, so a declared source without routes can refuse an explicit one.
+      return { homeDir, somaHome, queue: input.route === undefined ? { ...queue, route: undefined } : queue };
     }
-    if (!value || value.startsWith("--")) throw usage(`${arg} requires a value`);
-    index++;
-    if (arg === "--goal") feed.goal = value;
-    if (arg === "--url") feed.url = value;
-    if (arg === "--link-match") feed.linkMatch = value;
-    // The sensor refuses anything that is not a positive integer.
-    if (arg === "--window-days") feed.windowDays = Number(value);
-    if (arg === "--min") feed.min = Number(value);
-    if (arg === "--home-dir") options.homeDir = value;
-    if (arg === "--soma-home") options.somaHome = value;
+    case "rate": {
+      const usage = usageFor(kind);
+      const { homeDir, somaHome, windowWorkdays, ...input } = parseFlags(RATE_FLAGS, rest, usage);
+      const rate = sensorParams(rateSensorParams, { ...input, window_workdays: windowWorkdays }, usage);
+      return { homeDir, somaHome, rate: input.route === undefined ? { ...rate, route: undefined } : rate };
+    }
+    case "weekly-output": {
+      const usage = usageFor(kind);
+      const { homeDir, somaHome, dueWeekday, dueTime, ...input } = parseFlags(WEEKLY_OUTPUT_FLAGS, rest, usage);
+      return { homeDir, somaHome, weeklyOutput: sensorParams(weeklyOutputParams, { ...input, due_weekday: dueWeekday, due_time: dueTime }, usage) };
+    }
+    case "active-item-limit": {
+      const usage = () => usageFor(kind)("invalid arguments");
+      const { homeDir, somaHome, snapshotWeekday, ...input } = parseFlags(ACTIVE_ITEM_LIMIT_FLAGS, rest, usage);
+      return { homeDir, somaHome, activeItems: sensorParams(activeItemLimitPublicParams, { ...input, snapshot_weekday: snapshotWeekday }, usage) };
+    }
+    default:
+      throw usageFor("feed")("unsupported sensor kind");
   }
-  if (feed.goal === undefined) throw usage("--goal is required");
-  if (feed.url === undefined) throw usage("--url is required");
-  options.feed = feed as FeedSensorOptions;
+}
+
+const PARSE_ACTION: Record<GoalAction, (rest: string[]) => Partial<GoalOptions>> = {
+  add: parseAddArgs,
+  activate: ([id, ...rest]) => ({ id: goalId(id), ...parseFlags(HOME_FLAGS, rest, olderUsageErrors("activate")) }),
+  "set-status": parseSetStatusArgs,
+  list: (rest) => {
+    const { wording, ...homes } = parseFlags(LIST_FLAGS, rest, olderUsageErrors("list"));
+    return { ...homes, includeWording: wording };
+  },
+  catalog: (rest) => parsePrivateJsonArgs("catalog", rest),
+  projects: (rest) => parsePrivateJsonArgs("projects", rest),
+  "project-edit": (rest) => parsePrivateJsonArgs("project-edit", rest),
+  project: parseProjectSetArgs,
+  sense: parseSenseArgs,
+  outline: parseOutlineArgs,
+  announce: parseAnnounceArgs,
+  kinds: (rest) => parseFlags(KINDS_FLAGS, rest, olderUsageErrors("kinds")),
+  sweep: (rest) => parseFlags(SWEEP_FLAGS, rest, olderUsageErrors("sweep")),
+  propose: parseProposeArgs,
+};
+
+function isGoalAction(action: string | undefined): action is GoalAction {
+  return (GOAL_ACTIONS as readonly (string | undefined)[]).includes(action);
 }
 
 export function parseGoalArgs(args: string[]): ParsedGoalArgs {
   const [command, action, ...rest] = args;
-  if (command !== "goal" || !(GOAL_ACTIONS as readonly string[]).includes(action)) {
-    throw new Error(GOAL_COMMAND_HELP.usage);
-  }
-  const options: ParsedGoalArgs["options"] = { add: { wording: "", supports: [] }, includeWording: false };
-  if (action === "catalog" || action === "projects" || action === "project-edit") {
-    const home = rest[0] === "--wording" && rest[1] === "--soma-home" ? rest[2]
-      : rest[0] === "--soma-home" && rest[2] === "--wording" ? rest[1] : undefined;
-    if (rest.length !== 3 || !home || !isAbsolute(home) || resolve(home) !== home || home === "/" || home.includes("\0")) {
-      throw new SomaCliError(GOAL_COMMAND_HELP.subcommands[action], 2);
-    }
-    return { command, action, options: { ...options, somaHome: home, includeWording: true } };
-  }
-  if (action === "add" && rest.includes("--accept")) {
-    parseAcceptArgs(rest, options);
-    return { command: "goal", action, options };
-  }
-  if (action === "propose") {
-    parseProposeArgs(rest, options);
-    return { command: "goal", action, options };
-  }
-  if (action === "project") {
-    parseProjectSetArgs(rest, options);
-    return { command: "goal", action, options };
-  }
-  if (action === "announce") {
-    parseAnnounceArgs(rest, options);
-    return { command: "goal", action, options };
-  }
-  if (action === "outline") {
-    parseOutlineArgs(rest, options);
-    return { command: "goal", action, options };
-  }
-  if (action === "sense") {
-    parseSenseArgs(rest, options);
-    return { command: "goal", action, options };
-  }
-  if (action === "activate" || action === "set-status") {
-    options.id = rest.shift();
-    if (!options.id || !/^G\d+$/.test(options.id)) throw new Error("Goal id must match G<n>");
-  }
-  if (action === "set-status") {
-    const status = rest.shift();
-    if (status !== "paused" && status !== "achieved" && status !== "dropped" && status !== "draft") {
-      throw new Error("set-status accepts paused, achieved, dropped or draft; use activate to become active");
-    }
-    options.status = status;
-  }
-  for (let index = 0; index < rest.length; index++) {
-    const arg = rest[index];
-    const actionable = action === "add" ? ACTIONABLE_GOAL_FIELDS.find((field) => field.flag === arg) : undefined;
-    if (arg === "--home-dir" || arg === "--soma-home") {
-      const value = readOption(rest, index++, arg);
-      if (arg === "--home-dir") options.homeDir = value;
-      else options.somaHome = value;
-    } else if (arg === "--wording" && action === "list") {
-      options.includeWording = true;
-    } else if (arg === "--json" && action === "kinds") {
-      options.json = true;
-    } else if (arg === "--timezone" && action === "sweep") {
-      const value = readOption(rest, index++, arg);
-      if (!rateSensorParams.shape.timezone.safeParse(value).success) {
-        throw new SomaCliError(`soma goal sweep: invalid --timezone. ${GOAL_COMMAND_HELP.subcommands.sweep}`, 2);
-      }
-      options.timezone = value;
-    } else if (actionable) {
-      // An empty or absent value is a missing field: the ISC-8 check below names it and exits 2.
-      const value = rest[index + 1];
-      const present = index + 1 < rest.length && !value.startsWith("--");
-      if (present) index++;
-      options.add[actionable.key] = present ? value : "";
-    } else if (action === "add" && ["--wording", "--supports", "--review-by"].includes(arg)) {
-      const value = readOption(rest, index++, arg);
-      if (arg === "--wording") options.add.wording = value;
-      if (arg === "--supports") options.add.supports.push(value);
-      if (arg === "--review-by") options.add.reviewBy = value;
-    } else {
-      // Do not echo unknown arguments: they can contain private goal wording.
-      throw new Error(`Unsupported argument for goal ${action}. ${GOAL_COMMAND_HELP.usage}`);
-    }
-  }
-  if (action === "add" && !options.add.wording) throw new Error("goal add requires --wording");
-  if (action === "add") {
-    // ISC-8: a goal says how it is measured, what moves it and what happens next.
-    const missing = missingActionableGoalFields(options.add);
-    if (missing.length > 0) {
-      throw new SomaCliError(`soma goal add: ${missingActionableGoalFieldsMessage(missing)}. ${GOAL_COMMAND_HELP.subcommands.add}`, 2);
-    }
-  }
-  return { command: "goal", action: action as GoalAction, options };
+  if (command !== "goal" || !isGoalAction(action)) throw new Error(GOAL_COMMAND_HELP.usage);
+  return { command, action, options: { add: { wording: "", supports: [] }, includeWording: false, ...PARSE_ACTION[action](rest) } };
 }
 
 export async function runGoalCli(

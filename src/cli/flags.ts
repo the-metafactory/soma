@@ -1,0 +1,130 @@
+import { SomaCliError } from "./errors";
+import { optionValue } from "./parse-utils";
+
+/** A flag that takes the next argument as its value. */
+export interface ValueFlag {
+  /** Shown after the flag in usage text, for example `<dir>`. */
+  value: string;
+  /**
+   * Convert the raw text; throw a `FlagFault` to refuse it, without quoting it.
+   * Returning undefined leaves the flag unset, so `required` still applies.
+   */
+  parse?: (value: string) => unknown;
+  /** true: refused when unset. "by-caller": shown as required, but the command checks it. */
+  required?: true | "by-caller";
+  /** Collect every value, in order. Without it the last value wins. */
+  repeat?: true;
+  /** Refuse a second occurrence. */
+  once?: true;
+  /** A missing value is an empty string, not an error. */
+  emptyWhenMissing?: true;
+}
+
+/** A flag without a value: true when present. */
+export interface SwitchFlag {
+  value?: undefined;
+  required?: true | "by-caller";
+  once?: true;
+}
+
+export type FlagTable = Readonly<Record<`--${string}`, ValueFlag | SwitchFlag>>;
+
+type CamelCase<S extends string> = S extends `${infer Head}-${infer Tail}` ? `${Head}${Capitalize<CamelCase<Tail>>}` : S;
+type OptionName<Flag> = Flag extends `--${infer Name}` ? CamelCase<Name> : never;
+type SingleValue<Spec> = Spec extends { parse: (value: string) => infer Parsed } ? Exclude<Parsed, undefined> : string;
+type OptionValue<Spec> = Spec extends { value: string }
+  ? Spec extends { repeat: true } ? SingleValue<Spec>[] : SingleValue<Spec>
+  : boolean;
+type AlwaysSet<Spec> = Spec extends { value: string }
+  ? Spec extends { required: true } | { repeat: true } ? true : false
+  : true;
+
+/** `--tana-tag` becomes `tanaTag`. A value flag that was not given has no key. */
+export type FlagOptions<Table> =
+  & { [Flag in keyof Table as AlwaysSet<Table[Flag]> extends true ? OptionName<Flag> : never]: OptionValue<Table[Flag]> }
+  & { [Flag in keyof Table as AlwaysSet<Table[Flag]> extends true ? never : OptionName<Flag>]?: OptionValue<Table[Flag]> };
+
+/**
+ * Why the arguments were refused. The message names flags from the table and
+ * never quotes what was typed, because that can be private text.
+ */
+export class FlagFault extends Error {
+  constructor(readonly kind: "unknown" | "missing-value" | "duplicate" | "invalid" | "required", message: string) {
+    super(message);
+    this.name = "FlagFault";
+  }
+}
+
+/** Declare a table; its option types are inferred from the entries. */
+export function flagTable<const Table extends FlagTable>(table: Table): Table {
+  return table;
+}
+
+/** Spread into the table of each command that reads a Soma home. */
+export const HOME_FLAGS = flagTable({
+  "--home-dir": { value: "<dir>" },
+  "--soma-home": { value: "<dir>" },
+});
+
+/** The table's flags as usage text, in table order. */
+export function flagUsage(table: FlagTable): string {
+  return Object.entries(table).map(([flag, spec]) => {
+    const shown = spec.value === undefined ? flag : `${flag} ${spec.value}`;
+    const optional = spec.required === undefined ? `[${shown}]` : shown;
+    return spec.value !== undefined && spec.repeat ? `${optional}...` : optional;
+  }).join(" ");
+}
+
+/** The standard refusal: `<command>: <reason>. <usage>`, exit 2. */
+export function usageErrors(command: string, usage: string): (reason: string | FlagFault) => SomaCliError {
+  return (reason) => new SomaCliError(`${command}: ${typeof reason === "string" ? reason : reason.message}. ${usage}`, 2);
+}
+
+function optionName(flag: string): string {
+  return flag.slice(2).replace(/-(.)/g, (_match, letter: string) => letter.toUpperCase());
+}
+
+function readFlags(table: FlagTable, args: readonly string[]): Record<string, unknown> {
+  const specs = new Map(Object.entries(table));
+  const given = new Map<string, unknown[]>();
+  for (let index = 0; index < args.length; index += 1) {
+    const flag = args[index];
+    const spec = specs.get(flag);
+    if (spec === undefined) throw new FlagFault("unknown", "unsupported argument");
+    const values = given.get(flag) ?? [];
+    given.set(flag, values);
+    const raw = optionValue(args, index) ?? (spec.value === undefined || spec.emptyWhenMissing ? "" : undefined);
+    if (raw === undefined) throw new FlagFault("missing-value", `${flag} requires a value`);
+    if (spec.once && values.length > 0) throw new FlagFault("duplicate", `${flag} may only be supplied once`);
+    if (spec.value === undefined) {
+      values.push(true);
+      continue;
+    }
+    values.push(spec.parse ? spec.parse(raw) : raw);
+    // A following flag was not taken as the value, so it is read next.
+    if (!args[index + 1]?.startsWith("--")) index += 1;
+  }
+
+  const options: Record<string, unknown> = {};
+  for (const [flag, spec] of specs) {
+    const values = given.get(flag) ?? [];
+    const option = spec.value === undefined ? values.length > 0 : spec.repeat ? values : values.at(-1);
+    if (spec.required === true && (option === undefined || option === false)) throw new FlagFault("required", `${flag} is required`);
+    if (option !== undefined) options[optionName(flag)] = option;
+  }
+  return options;
+}
+
+/**
+ * Read `args` against the table. Every refusal goes through `report`, which
+ * turns the fault into the command's error; `usageErrors` is the usual one.
+ */
+export function parseFlags<Table extends FlagTable>(
+  table: Table, args: readonly string[], report: (fault: FlagFault) => Error,
+): FlagOptions<Table> {
+  try {
+    return readFlags(table, args) as FlagOptions<Table>;
+  } catch (error) {
+    throw error instanceof FlagFault ? report(error) : error;
+  }
+}

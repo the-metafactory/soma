@@ -9,7 +9,7 @@ const GOAL_USAGE = `Usage: soma goal <add|activate|set-status|list|catalog|proje
 /** Written out, not derived, so a change to how usage is built shows up here. */
 const USAGE = {
   propose: `Usage: soma goal propose --wording <text> [--hint <text>] [--param <key=value>]... [--json] ${HOMES}`,
-  add: `Usage: soma goal add (--accept <hash> | --wording <text> --sensor <activation-id> --mechanism <text> --first-move <text> [--supports M<n>...] [--review-by YYYY-MM-DD]) ${HOMES}`,
+  add: `Usage: soma goal add (--accept <hash> | --wording <text> --sensor <activation-id> --mechanism <text> --first-move <text> [--supports M<n>]... [--review-by YYYY-MM-DD]) ${HOMES}`,
   activate: `Usage: soma goal activate G<n> ${HOMES} ${ACTIVATIONS}`,
   "set-status": `Usage: soma goal set-status G<n> <paused|achieved|dropped|draft> ${HOMES}`,
   "project-edit": "Usage: soma goal project-edit --wording --soma-home <canonical-absolute-directory> (private JSON on stdin)",
