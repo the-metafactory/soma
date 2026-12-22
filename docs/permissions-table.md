@@ -285,15 +285,18 @@ command: a prefix, `export`, `declare -x` or a bare assignment), the match has
 no known directory and only a grant without `cwd` covers it. The same holds
 after a `cd` in `{ }`, an `if`, a loop, a `case`, a function body or the text of
 an `eval`, after a `cd` that `&&` or `||` may skip (`a && cd b; …`), after one
-in a pipe or in a list that ends in `&`, and after `command cd`. A `cd` inside
-`( )` or `$( )` counts for the commands beside it there and moves nothing after
-it. A script that changes directory and a variable exported before the tool call
-are not seen. Those stay under the prose rule and the principal's review.
+in a pipe or in a list that ends in `&`, and after `command cd` or `chdir`. A
+`cd` inside `( )` or `$( )` counts for the commands beside it there and moves
+nothing after it. A script that changes directory and a variable exported before
+the tool call are not seen. Those stay under the prose rule and the principal's
+review.
 
 A command with a quote or bracket that never closes is refused: the shell could
-not run it, or the guard misread it. A command that bash and zsh read
-differently, because of a single quote inside a quoted `"${ }"`, is refused when
-the two readings end in different places. A heredoc inside another command
+not run it, or the guard misread it. That does not hold inside a heredoc body,
+which may be another language, or the text of `bash -c`, `eval` or `rtk run`;
+those are judged as far as the guard can read them. A command that bash and zsh
+read differently, because of a single quote inside a quoted `"${ }"`, is refused
+when the two readings end in different places. A heredoc inside another command
 counts as plain text only when nothing in the tool call runs a shell.
 
 ## Pushes to the default branch

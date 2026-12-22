@@ -849,9 +849,13 @@ interface CwdState {
   grantCwd: string | undefined;
 }
 
-/** The directories after a `cd`, `pushd` or `popd` segment, or undefined when the segment does not change directory. */
+const DIRECTORY_VERBS: ReadonlySet<string> = new Set(["cd", "chdir", "pushd", "popd"]);
+
+/** The directories after a `cd`, `chdir`, `pushd` or `popd` segment, or undefined when the segment does not change directory. */
 function nextCwd(verb: string, args: string[], state: CwdState, homeDir: string | undefined): CwdState | undefined {
-  if (verb !== "cd" && verb !== "pushd" && verb !== "popd") return undefined;
+  if (!DIRECTORY_VERBS.has(verb)) return undefined;
+  // zsh knows `chdir` as `cd`; bash does not know it.
+  if (verb === "chdir") return { pathCwd: state.pathCwd, grantCwd: undefined };
   const dest = args.find((arg) => !arg.startsWith("-") && !arg.startsWith("+"));
   let pathCwd: string;
   if (verb === "cd" && dest === undefined && !args.includes("-")) pathCwd = resolve(homeDir ?? state.pathCwd);
@@ -925,12 +929,12 @@ interface PlacedSegment {
   args: string[];
   /** The directories the segment runs in. */
   state: CwdState;
-  /** The segment is a `cd`, `pushd` or `popd`. */
+  /** The segment is a `cd`, `chdir`, `pushd` or `popd`. */
   moves: boolean;
 }
 
 /** Text that `eval` or a `${ …; }` runs in this shell and that changes its directory or git's, or may: it holds a value known only at run time. */
-const MAY_CHANGE_DIRECTORY = /\b(?:cd|pushd|popd|GIT_DIR|GIT_WORK_TREE)\b|[$`]/u;
+const MAY_CHANGE_DIRECTORY = /\b(?:cd|chdir|pushd|popd|GIT_DIR|GIT_WORK_TREE)\b|[$`]/u;
 
 /** First words of a `cd` that every shell runs itself. zsh runs `command cd` as a program, which moves nothing. */
 const SHELL_CD: ReadonlySet<string> = new Set(["cd", "pushd", "popd", "builtin"]);
