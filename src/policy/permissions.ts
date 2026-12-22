@@ -845,6 +845,8 @@ function maskGhRepoWords(command: string): string {
 interface CwdState {
   /** Resolves relative paths as well as the guard can. */
   pathCwd: string;
+  /** The same in a shell without `chdir`: zsh knows it as `cd`, bash fails on it and stays. */
+  pathCwdWithoutChdir: string;
   /** The directory a grant is checked against; undefined once the command may have moved somewhere unknown. */
   grantCwd: string | undefined;
 }
@@ -854,15 +856,15 @@ const DIRECTORY_VERBS: ReadonlySet<string> = new Set(["cd", "chdir", "pushd", "p
 /** The directories after a `cd`, `chdir`, `pushd` or `popd` segment, or undefined when the segment does not change directory. */
 function nextCwd(verb: string, args: string[], state: CwdState, homeDir: string | undefined): CwdState | undefined {
   if (!DIRECTORY_VERBS.has(verb)) return undefined;
-  // zsh knows `chdir` as `cd`; bash does not know it.
-  if (verb === "chdir") return { pathCwd: state.pathCwd, grantCwd: undefined };
   const dest = args.find((arg) => !arg.startsWith("-") && !arg.startsWith("+"));
-  let pathCwd: string;
-  if (verb === "cd" && dest === undefined && !args.includes("-")) pathCwd = resolve(homeDir ?? state.pathCwd);
-  else if (verb !== "popd" && dest !== undefined && !isDynamicPath(dest)) pathCwd = absolutePath(dest, state.pathCwd, homeDir);
+  let move: (from: string) => string;
+  if ((verb === "cd" || verb === "chdir") && dest === undefined && !args.includes("-")) move = (from) => resolve(homeDir ?? from);
+  else if (verb !== "popd" && dest !== undefined && !isDynamicPath(dest)) move = (from) => absolutePath(dest, from, homeDir);
   // `popd`, `cd -`, a bare or `+N` `pushd`, or a run-time path: the directory stack is not tracked.
-  else return { pathCwd: state.pathCwd, grantCwd: undefined };
-  return { pathCwd, grantCwd: state.grantCwd === undefined ? undefined : pathCwd };
+  else return { ...state, grantCwd: undefined };
+  const pathCwd = move(state.pathCwd);
+  if (verb === "chdir") return { ...state, pathCwd, grantCwd: undefined };
+  return { pathCwd, pathCwdWithoutChdir: move(state.pathCwdWithoutChdir), grantCwd: state.grantCwd === undefined ? undefined : pathCwd };
 }
 
 /**
@@ -893,7 +895,7 @@ export function classifyPermissionActions(options: PermissionGateOptions, table?
   if (typeof command !== "string" || command.trim() === "") return matches;
 
   const run: ShellRun = { options, tablePath, table, matches, segments: 0 };
-  classifyShellCommand(run, command, { pathCwd: callCwd, grantCwd: callCwd }, { isShellCode: true, indirect: false, heredocsAreCode: false, runsShell: runsShell(command), ranCommand: false });
+  classifyShellCommand(run, command, { pathCwd: callCwd, pathCwdWithoutChdir: callCwd, grantCwd: callCwd }, { isShellCode: true, indirect: false, nested: false, runsShell: runsShell(command), ranCommand: false });
   return matches;
 }
 
@@ -912,8 +914,8 @@ interface ShellContext {
   isShellCode: boolean;
   /** The command around this one is `commandIsIndirect`. */
   indirect: boolean;
-  /** This command is nested in one that `runsShell`, so a heredoc in here may be shell code. */
-  heredocsAreCode: boolean;
+  /** This command stands inside another one. */
+  nested: boolean;
   /** The whole tool call `runsShell`. */
   runsShell: boolean;
   /** A command other than a directory change ran before this one: it may have moved HEAD. */
@@ -992,8 +994,8 @@ function setsGitLocation(tokens: string[], verb: string): boolean {
 /** Classify a command and, with the same rules, every command the shell runs inside it. */
 function classifyShellCommand(run: ShellRun, command: string, callerState: CwdState, context: ShellContext): void {
   const { homeDir } = run.options;
-  // A heredoc body fed to a data sink (`cat <<EOF > notes.md`) is text, not commands.
-  const source = context.heredocsAreCode ? command : stripDataHeredocBodies(command);
+  // A heredoc body fed to a data sink (`cat <<EOF > notes.md`) is text, not commands, unless a shell may read the command around it.
+  const source = context.nested && context.runsShell ? command : stripDataHeredocBodies(command);
   const { code, outer, fragments } = splitShellFragments(source, context.isShellCode);
   const mayMoveShell = fragments.some(({ text, inShell }) => inShell && MAY_CHANGE_DIRECTORY.test(text));
   const start = mayMoveShell ? { ...callerState, grantCwd: undefined } : callerState;
@@ -1002,7 +1004,7 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
   for (const { tokens } of [...new Set([code, outer])].flatMap((text) => shellSegments(commandTokens(maskGhRepoWords(text))))) {
     if (invokesTableWriteVerb(stripRedirectTokens(tokens), indirect)) run.matches.push({ action: "permissions-table-edit", detail: tokens.join(" ") });
   }
-  const nestedContext = { indirect, heredocsAreCode: context.runsShell, runsShell: context.runsShell };
+  const nestedContext = { indirect, nested: true, runsShell: context.runsShell };
   let { ranCommand } = context;
   for (const segment of placeSegments(commandTokens(outer), start, homeDir).segments) {
     run.segments += 1;
@@ -1036,7 +1038,7 @@ function classifySegment(run: ShellRun, segment: PlacedSegment, ranCommand: bool
   if (isRawMerge(verb, args)) matches.push({ action: "merge", detail: text, rawMerge: true, ...at(grantCwd) });
   for (const [action, rule] of CATALOG) if (rule(verb, args)) matches.push({ action, detail: text, ...at(grantCwd) });
   for (const target of shellWriteTargets(segment.tokens)) {
-    if (touchesTable(target, run.tablePath, state.pathCwd, options.homeDir)) matches.push({ action: "permissions-table-edit", detail: text, ...at(grantCwd) });
+    if ([state.pathCwd, state.pathCwdWithoutChdir].some((cwd) => touchesTable(target, run.tablePath, cwd, options.homeDir))) matches.push({ action: "permissions-table-edit", detail: text, ...at(grantCwd) });
     if (ENV_FILE.test(target.path)) matches.push({ action: "env-edit", detail: text, ...at(grantCwd) });
   }
   for (const [action, list] of Object.entries(table?.patterns ?? {}) as [PermissionAction, string[]][]) {
