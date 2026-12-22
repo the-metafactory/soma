@@ -4,8 +4,8 @@
  *
  *     bun run generate-hook-bundles
  *
- * The codex and grok hooks are `.mjs` files projected into the substrate home,
- * so they must run under both Bun and Node without a checkout on disk. They are
+ * The grok hooks are `.mjs` files projected into the substrate home, so they
+ * must run under both Bun and Node without a checkout on disk. They are
  * built from typed sources under `src/` with `bun build --target=node
  * --format=esm`, which is what keeps them standalone while leaving one owner
  * for the security logic in `src/policy/shell-policy-core.ts`.
@@ -49,12 +49,6 @@ const GROK_MARKERS = GROK_HOOK_FILE_MARKERS;
 
 /** The bundles the substrates ship. Order is the order they are written. */
 export const HOOK_BUNDLES: readonly HookBundleSpec[] = [
-  {
-    entry: "src/substrates/adapters/codex/hooks/codex-policy-targets.ts",
-    artifact: "src/substrates/adapters/codex/hooks/codex-policy-targets.mjs",
-    description:
-      "Codex hook policy-target extraction. Self-contained: the shared shell-policy core is bundled in, because codex ships its hook assets as inlined text.",
-  },
   {
     entry: "src/policy/shell-policy-core.ts",
     artifact: "src/substrates/adapters/grok/hooks/shell-policy-core.mjs",

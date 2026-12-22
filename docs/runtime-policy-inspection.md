@@ -144,16 +144,13 @@ decisions, and `--record none` evaluates without audit writes.
 The Codex home projection extends the existing Soma lifecycle hook:
 
 - `UserPromptSubmit` calls `soma policy inspect --surface prompt`.
-- `PreToolUse` calls `soma policy inspect --surface tool_call`.
+- `PreToolUse` calls `soma policy guard`, which runs the tool-call inspection
+  first, then the path/private-root guard and the DD-7 inbound-content scanner.
 - `deny` and `ask` decisions block the prompt/tool call.
 - malformed inspection output and CLI failures fail closed for these
   enforceable pre-action gates.
 - `alert` and `allow` decisions continue; advisory surfacing can be improved in
   a later projection slice.
-
-Existing Codex private-source policy and inbound-content scanning still run in
-the same hook. Runtime policy does not replace the path/private-root guard or
-the DD-7 inbound-content scanner.
 
 ## Claude Code Projection
 

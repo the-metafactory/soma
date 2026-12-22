@@ -92,15 +92,56 @@ test("graph close accepts only the active hash-checked CLI module", async () => 
   expect((await locateRuntimeArtifact(home, "cli")).status).toBe("ready");
   await expect(assertActiveCliRuntime(home, activeModule)).rejects.toThrow(/valid installed CLI runtime required/);
 });
+/** A runtime that answers every command with one guard decision; the build number keeps two of them apart. */
+const guardStub = (decision: string, build: number): string => `console.log(JSON.stringify({ decision: "${decision}", build: ${build} }));\n`;
+
 test("retains and explicitly rolls back the selected substrate predecessor", async () => {
   const { source, home } = await fixture();
+  await writeFile(join(source, "src", "cli.ts"), guardStub("deny", 1));
   const first = await stageRuntimeArtifact({ somaHome: home, target: "codex", sourceRoot: source });
-  await writeFile(join(source, "src", "cli.ts"), "export const cli = false;\n");
+  await writeFile(join(source, "src", "cli.ts"), guardStub("deny", 2));
   const second = await stageRuntimeArtifact({ somaHome: home, target: "codex", sourceRoot: source });
   expect(second.previous).toBe(first.hash);
   expect((await rollbackRuntimeArtifact(home, "codex")).active).toBe(first.hash);
   expect(await runRuntimeCli({ command: "runtime", action: "rollback", target: "codex", somaHome: home })).toContain(second.hash);
 });
+
+test.each([
+  ["codex", "allows the edit", guardStub("allow", 1), "does not check apply_patch"],
+  ["codex", "fails", 'if (process.argv[2] === "policy") process.exit(1);\n', "policy guard failed (exit 1)"],
+  ["codex", "gives no answer", "export const cli = 1;\n", "gave no answer"],
+] as const)("refuses to roll %s back to a runtime whose guard %s", async (target, _name, older, reason) => {
+  const { source, home } = await fixture();
+  await writeFile(join(source, "src", "cli.ts"), older);
+  await stageRuntimeArtifact({ somaHome: home, target, sourceRoot: source });
+  await writeFile(join(source, "src", "cli.ts"), guardStub("deny", 2));
+  await stageRuntimeArtifact({ somaHome: home, target, sourceRoot: source });
+  const before = await readRuntimeArtifactState(home, target);
+
+  const refusal = await runRuntimeCli({ command: "runtime", action: "rollback", target, somaHome: home }).catch((error: unknown) => String(error));
+  expect(refusal).toContain(reason);
+  expect(refusal).toContain(`soma install ${target} --apply`);
+  expect(await readRuntimeArtifactState(home, target)).toEqual(before);
+  expect(await readFile(join(home, "runtime", target, "current", "src", "cli.ts"), "utf8")).toBe(guardStub("deny", 2));
+});
+
+test.each(["claude-code", "grok"] as const)("rolls %s back without that check: its hook does not need it", async (target) => {
+  const { source, home } = await fixture();
+  await writeFile(join(source, "src", "cli.ts"), guardStub("allow", 1));
+  const first = await stageRuntimeArtifact({ somaHome: home, target, sourceRoot: source });
+  await writeFile(join(source, "src", "cli.ts"), guardStub("deny", 2));
+  await stageRuntimeArtifact({ somaHome: home, target, sourceRoot: source });
+  expect((await rollbackRuntimeArtifact(home, target)).active).toBe(first.hash);
+});
+
+test("rolls codex back to a runtime built from this source", async () => {
+  const { source, home } = await fixture();
+  const first = await stageRuntimeArtifact({ somaHome: home, target: "codex", sourceRoot: resolve(import.meta.dir, "..", "..") });
+  await writeFile(join(source, "src", "cli.ts"), guardStub("deny", 2));
+  await stageRuntimeArtifact({ somaHome: home, target: "codex", sourceRoot: source });
+  expect((await rollbackRuntimeArtifact(home, "codex")).active).toBe(first.hash);
+}, 120_000);
+
 test("keeps guarded substrate activations independent", async () => {
   const { source, home } = await fixture();
   const codex = await stageRuntimeArtifact({ somaHome: home, target: "codex", sourceRoot: source });

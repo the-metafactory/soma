@@ -491,7 +491,7 @@ function renderReconcile(
   return `${lines.join("\n")}\n`;
 }
 
-/** `soma vsa gate`: the read-the-VSA gate for hooks that shell out (Codex, Grok). Allow and deny exit 0; the hook denies on any other exit. */
+/** `soma vsa gate`: the read-the-VSA gate for a hook that shells out (Grok). Allow and deny exit 0; the hook denies on any other exit. */
 async function runGate(args: string[]): Promise<VsaCliResult> {
   const { options, flags: { cwd, toolName, toolInputEnv: inputEnv, sessionId, json } } = parseVsaFlags(args);
   if (cwd === undefined || !isAbsolute(cwd) || toolName === undefined || inputEnv === undefined) {

@@ -4,10 +4,9 @@
  * the keys its input uses.
  *
  * One owner, two readers. The policy guard looks a call's substrate up in
- * `TOOL_DIALECTS`. The Codex and Grok hook bundles import their own descriptor
- * from `codex-tool-dialect.ts` and `grok-tool-dialect.ts`, so run
- * `bun run generate-hook-bundles` after a change there. Each has its own module
- * so that a bundle carries no other substrate's.
+ * `TOOL_DIALECTS`. The Grok hook bundle imports its descriptor from
+ * `grok-tool-dialect.ts`, so run `bun run generate-hook-bundles` after a change
+ * there. Each has its own module so that a bundle carries no other substrate's.
  */
 import type { SubstrateId } from "../core/types";
 import { CODEX_SHELL_POLICY_DESCRIPTOR } from "./codex-tool-dialect";

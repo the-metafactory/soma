@@ -1,7 +1,7 @@
 /**
  * Slice S8 (ISC-10): the permissions table is enforced the same way on every
- * substrate's tool-call path. Claude Code runs it inside `soma policy guard`;
- * Codex and Grok run it through the installed hook's `soma policy inspect
+ * substrate's tool-call path. Claude Code and Codex run it inside `soma policy
+ * guard`; Grok runs it through the installed hook's `soma policy inspect
  * --permissions-cwd`; Pi.dev runs it in the projected extension. Each path must
  * deny an outbound send the table omits, deny an in-session `soma policy
  * grant`, and let an ordinary command through.

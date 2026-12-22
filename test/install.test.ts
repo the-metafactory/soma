@@ -34,9 +34,7 @@ const SOMA_PAI_BOUND_MEMORY_DIRS = SOMA_PAI_BOUND_MEMORY_CATEGORIES;
 // das Modul haette keine benannten Exporte. Darum aus einer Kopie laden: gleiche
 // Bytes, anderer aufgeloester Pfad. Testet zudem genau das, was ausgeliefert wird.
 const hookEntryDir = await mkdtemp(join(tmpdir(), "soma-hook-entry-"));
-for (const asset of ["codex-hook-entry.mjs", "codex-policy-hook.mjs", "codex-policy-targets.mjs", "policy-marker.mjs"]) {
-  await copyFile(new URL(`../src/substrates/adapters/codex/hooks/${asset}`, import.meta.url), join(hookEntryDir, asset));
-}
+await copyFile(new URL("../src/substrates/adapters/codex/hooks/codex-hook-entry.mjs", import.meta.url), join(hookEntryDir, "codex-hook-entry.mjs"));
 const { renderStartupContextSummary } = (await import(
   pathToFileURL(join(hookEntryDir, "codex-hook-entry.mjs")).href
 )) as { renderStartupContextSummary: (context: string | undefined) => string };
@@ -213,7 +211,7 @@ test("installs soma source home and codex home projection", async () => {
     expect(result.substrate).toBe("codex");
     expect(result.somaHome.somaHome).toBe(join(homeDir, ".soma"));
     expect(result.substrateHome.rootDir).toBe(join(homeDir, ".codex"));
-    expect(result.substrateHome.files).toHaveLength(93);
+    expect(result.substrateHome.files).toHaveLength(90);
 
     const telos = await readFile(join(homeDir, ".soma/profile/purpose.md"), "utf8");
     const rules = await readFile(join(homeDir, ".codex/rules/soma.rules"), "utf8");
@@ -397,6 +395,19 @@ test("soma#329: cursor reproject removes a stale .cursor/rules/soma/TELOS.md", a
       join(homeDir, ".cursor/rules/soma"),
       () => installSomaForCursor({ runtimeSourceRoot: STUB_RUNTIME_SOURCE, homeDir }),
     );
+  });
+});
+
+test("soma#1460: codex reinstall removes the hook modules the policy guard replaced", async () => {
+  await withTempHome(async (homeDir) => {
+    const hooks = join(homeDir, ".codex/hooks");
+    const retired = ["codex-policy-hook.mjs", "codex-policy-targets.mjs", "policy-marker.mjs"];
+    await mkdir(hooks, { recursive: true });
+    for (const name of [...retired, "own-hook.mjs"]) await writeFile(join(hooks, name), "export {};\n", "utf8");
+    await installSomaForCodex({ runtimeSourceRoot: STUB_RUNTIME_SOURCE, homeDir });
+    const left = await readdir(hooks);
+    expect(left.filter((name) => retired.includes(name))).toEqual([]);
+    expect(left).toContain("own-hook.mjs");
   });
 });
 

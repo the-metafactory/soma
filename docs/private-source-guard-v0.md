@@ -98,31 +98,23 @@ calls into `~/.soma/isa/*.md` and `~/.soma/memory/*/` pass while
 ## Codex Projection
 
 The Codex home projection installs a `PreToolUse` hook for `Write`, `Edit`,
-`MultiEdit`, `apply_patch`, shell tools, and inbound-content `Read` checks. The
-private-source write path calls:
+`MultiEdit`, `apply_patch`, shell tools, and `Read`. It makes one call per tool
+call:
 
 ```bash
-SOMA_POLICY_TARGETS='[{"filePath":"<path>","content":"<content>","action":"write"}]' \
-  bun run soma policy check --soma-home <home> --substrate codex --action write --targets-env SOMA_POLICY_TARGETS --private-root <adapter-memory-root> --record deny --json
+SOMA_SESSION_ID=<session> SOMA_RUNTIME_POLICY_TOOL_INPUT='{"command":"<command>"}' \
+  bun run soma policy guard --soma-home <home> --substrate codex --tool-name <tool> --tool-input-env SOMA_RUNTIME_POLICY_TOOL_INPUT --cwd <dir> --private-root <adapter-memory-root> --record deny --json
 ```
 
-The hook first performs a cheap in-process precheck. If the proposed write does
-not mention private Soma/projection roots and is not a destructive protected-path
-operation, it does not start the CLI or write an audit event. If a private marker
-or protected destructive operation is present, it calls the checker in JSON mode
-with `--record deny`. Denials and checker failures both return a Codex
-`PreToolUse` `permissionDecision: deny`.
-
-For inbound-content reads, the same hook scans files under
-`<soma-home>/memory/RAW/untrusted/` with `soma policy scan`. `ALLOWED` reads
-continue. `BLOCKED`, `HUMAN_REVIEW`, scanner failures, and malformed scanner
-output fail closed with a Codex `PreToolUse` denial. See
-[inbound-content-security.md](./inbound-content-security.md).
-
-For runtime prompt and tool-call policy, the hook calls `soma policy inspect`.
-This covers deterministic prompt and shell-command inspection that is not a
-path/private-source check. `deny` and `ask` decisions block the Codex action.
-See [runtime-policy-inspection.md](./runtime-policy-inspection.md).
+The guard checks private-source writes together with runtime policy, the
+permissions table, inbound content and the read-the-VSA gate. A `deny` or `ask`
+answer, a guard that fails, and output the hook cannot read all return a Codex
+`PreToolUse` `permissionDecision: deny`. The hook has no check of its own, so
+`soma runtime rollback` refuses a retained Codex runtime whose guard does not
+check `apply_patch`. To go back further, run `soma install codex
+--apply` from the older Soma version, which restores the matching hook. See
+[inbound-content-security.md](./inbound-content-security.md) and
+[runtime-policy-inspection.md](./runtime-policy-inspection.md).
 
 ## Non-Goals
 

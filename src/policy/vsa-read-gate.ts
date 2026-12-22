@@ -2,8 +2,8 @@
  * The read-the-VSA gate (VSA.md ISC-5 to ISC-7): in a project with a `VSA.md`,
  * a session's first file edit is denied until the session has read that file.
  *
- * The rule lives here. Claude Code reaches it through the policy guard, Codex
- * and Grok through `soma vsa gate`, and Pi.dev by importing this module.
+ * The rule lives here. Hooks reach it through the policy guard or
+ * `soma vsa gate`, and Pi.dev by importing this module.
  *
  * A read leaves a receipt under `<soma-home>/memory/STATE/vsa-read/`, keyed by
  * session id and canonical `VSA.md` path, so it outlives the hook process that
@@ -56,6 +56,8 @@ export interface VsaReadGateOptions {
 export interface VsaReadGateResult {
   decision: "allow" | "deny";
   reason: string;
+  /** Set when a missing session id let through an edit the gate would have judged. */
+  warning?: string;
 }
 
 function isOneOf(list: readonly string[], value: string): boolean {
@@ -198,17 +200,26 @@ function isInsideProject(projectRoot: string, target: string): boolean {
   return !leaves && !isAbsolute(fromRoot);
 }
 
+const OUTSIDE_PROJECT = "The edit lies outside the project this VSA governs.";
+
+/** Whether every target of an edit is known and lies outside the project. */
+async function liesOutsideProject({ targetPaths, cwd }: VsaReadGateOptions, projectRoot: string): Promise<boolean> {
+  const targets = await Promise.all(targetPaths.map((path) => canonical(path, cwd)));
+  return targets.length > 0 && !targets.some((target) => isInsideProject(projectRoot, target));
+}
+
 const allow = (reason: string): VsaReadGateResult => ({ decision: "allow", reason });
 
 /**
- * Allows a ranger worker session, a call without a session id, a project
- * without a `VSA.md`, every read and every shell command; a read of the
- * governing `VSA.md` records the receipt. Denies a file edit inside the
- * project (or one whose target it cannot see) until the receipt exists.
+ * Allows a ranger worker session, a project without a `VSA.md`, every read and
+ * every shell command; a read of the governing `VSA.md` records the receipt.
+ * Denies a file edit inside the project (or one whose target it cannot see)
+ * until the receipt exists; without a session id it allows that edit with a
+ * warning.
  */
 export async function evaluateVsaReadBeforeEditGate(options: VsaReadGateOptions): Promise<VsaReadGateResult> {
   const sessionId = options.sessionId?.trim();
-  if (options.actor === "ranger" || !sessionId) return allow("No interactive session to hold to the VSA.");
+  if (options.actor === "ranger") return allow("No interactive session to hold to the VSA.");
 
   const tool = options.toolName.toLowerCase();
   const mutating = isOneOf(MUTATING_TOOLS, tool);
@@ -217,11 +228,17 @@ export async function evaluateVsaReadBeforeEditGate(options: VsaReadGateOptions)
 
   // A read that never names VSA.md cannot earn a receipt; skip the directory walk.
   const namesVsa = [...options.targetPaths, options.command ?? ""].some((text) => text.includes(VSA_FILE_NAME));
-  if (!mutating && !namesVsa) return allow("The gate never blocks a read.");
+  if (!mutating && (!namesVsa || !sessionId)) return allow("The gate never blocks a read.");
 
   const governs = await findGoverningVsa(options.cwd);
   if (governs === undefined) return allow(`No ${VSA_FILE_NAME} governs this workspace.`);
   const { vsaPath, projectRoot } = governs;
+
+  if (!sessionId) {
+    if (await liesOutsideProject(options, projectRoot)) return allow(OUTSIDE_PROJECT);
+    const warning = `Soma VSA gate is off for this edit: the call carries no session id, so nothing shows whether ${vsaPath} was read.`;
+    return { ...allow("No session to hold to the VSA."), warning };
+  }
 
   const receipt = vsaReadReceiptPath(options.somaHome, sessionId, vsaPath);
 
@@ -243,10 +260,7 @@ export async function evaluateVsaReadBeforeEditGate(options: VsaReadGateOptions)
 
   if (await exists(receipt)) return allow(`This session has read ${vsaPath}.`);
 
-  // An edit with known targets that all lie outside the project is not this VSA's business.
-  const targets = await Promise.all(options.targetPaths.map((path) => canonical(path, options.cwd)));
-  const outsideProject = targets.length > 0 && !targets.some((target) => isInsideProject(projectRoot, target));
-  if (outsideProject) return allow("The edit lies outside the project this VSA governs.");
+  if (await liesOutsideProject(options, projectRoot)) return allow(OUTSIDE_PROJECT);
 
   return {
     decision: "deny",

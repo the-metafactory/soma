@@ -1,9 +1,10 @@
 /**
- * Tool-dialect parity (#1460, step 2): each substrate's native tool calls run
- * through its own installed chain and through `evaluateToolCallPolicyGuard`,
- * and the guard is never looser. The Codex and Grok chains are the installed
- * hooks; Pi.dev's is both of its extensions, with the run in its execute phase,
- * the only one its write check covers.
+ * Tool-dialect parity (#1460): each substrate's native tool calls run through
+ * its own installed chain and through `evaluateToolCallPolicyGuard`, and the
+ * guard is never looser. The Codex and Grok chains are the installed hooks;
+ * Codex's calls `soma policy guard`, so its rows check what the hook passes on
+ * and how it reports the answer. Pi.dev's chain is both of its extensions, with
+ * the run in its execute phase, the only one its write check covers.
  *
  * Not covered: Pi.dev also blocks writes to protected paths and, in that phase,
  * calls whose destination it cannot parse. The guard has no such check yet.
@@ -11,7 +12,7 @@
 import { realpathSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { evaluateToolCallPolicyGuard, type ToolCallPolicyGuardResult } from "../../src/policy/tool-policy-guard";
 import { installSomaForCodex, installSomaForGrok, installSomaForPiDev } from "../fixtures/shared-runtime";
@@ -102,27 +103,32 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-async function runHook(substrate: "codex" | "grok", call: Call): Promise<Verdict> {
+interface HookOutput {
+  decision?: string;
+  systemMessage?: string;
+  hookSpecificOutput?: { permissionDecision?: string };
+}
+
+const verdictOf = (output: HookOutput): Verdict =>
+  (output.hookSpecificOutput?.permissionDecision ?? output.decision) === "deny" ? "deny" : "allow";
+
+async function runHook(substrate: "codex" | "grok", call: Call, session: string | undefined = "dialect-chain"): Promise<HookOutput> {
   const cwd = call.cwd ?? workDir;
   const payload =
     substrate === "codex"
-      ? { hook_event_name: "PreToolUse", session_id: "dialect-chain", tool_name: call.tool, tool_input: call.input, cwd }
-      : { hookEventName: "pre_tool_use", sessionId: "dialect-chain", toolName: call.tool, toolInput: call.input, cwd };
+      ? { hook_event_name: "PreToolUse", session_id: session, tool_name: call.tool, tool_input: call.input, cwd }
+      : { hookEventName: "pre_tool_use", sessionId: session, toolName: call.tool, toolInput: call.input, cwd };
   const hook = Bun.spawn(["node", join(homeDir, `.${substrate}`, "hooks", "soma-lifecycle.mjs"), "pre-tool-use"], {
-    cwd,
+    cwd: isAbsolute(cwd) ? cwd : homeDir,
     env: { ...process.env, HOME: homeDir, USERPROFILE: homeDir, RANGER_JOURNAL_PATH: "" },
     stdin: new Blob([JSON.stringify(payload)]),
     stdout: "pipe",
   });
-  const output = JSON.parse(await new Response(hook.stdout).text()) as {
-    decision?: string;
-    hookSpecificOutput?: { permissionDecision?: string };
-  };
-  return (output.hookSpecificOutput?.permissionDecision ?? output.decision) === "deny" ? "deny" : "allow";
+  return JSON.parse(await new Response(hook.stdout).text()) as HookOutput;
 }
 
 async function runChain(substrate: Substrate, call: Call): Promise<Verdict> {
-  if (substrate !== "pi-dev") return runHook(substrate, call);
+  if (substrate !== "pi-dev") return verdictOf(await runHook(substrate, call));
   const ctx = { cwd: call.cwd ?? workDir, sessionManager: { getSessionFile: () => "dialect-chain" } };
   for (const handler of piHandlers) {
     if ((await handler({ toolName: call.tool, input: call.input }, ctx))?.block === true) return "deny";
@@ -177,6 +183,11 @@ const ROWS: Record<Substrate, readonly Row[]> = {
     { name: "patch from a governed project to a file outside it", tool: "apply_patch", input: { command: patch(...FINE) }, cwd: vsaDir, chain: "allow", guard: "none" },
     { name: "harmless write", tool: "Write", input: { file_path: publicFile, content: "hello" }, chain: "allow", guard: "none" },
     { name: "harmless patch", tool: "apply_patch", input: { command: patch(...update(publicFile, "hello")) }, chain: "allow", guard: "none" },
+    { name: "harmless patch, string payload", tool: "apply_patch", input: patch(...update(publicFile, "hello")), chain: "allow", guard: "none" },
+    { name: "first patch, string payload, VSA unread", tool: "apply_patch", input: patch(...add("a.ts", "y")), cwd: vsaDir, chain: "deny", guard: "vsa" },
+    { name: ".env patch, string payload", tool: "apply_patch", input: patch(...add(".env", "A=1")), chain: "deny", guard: "permissions" },
+    { name: "write naming a Claude memory folder", tool: "Write", input: { file_path: publicFile, content: `see ${join(homeDir, ".claude", "memories", "note.md")}` }, chain: "deny", guard: "write-target" },
+    { name: "relative working directory", tool: "exec_command", input: { cmd: "ls" }, cwd: "work/app", chain: "deny", guard: "cwd" },
     { name: "patch that keeps private text in the soma home", tool: "apply_patch", input: { command: patch(...update(privateFile, LEAK)) }, chain: "allow", guard: "none" },
     { name: "harmless shell", tool: "exec_command", input: { cmd: "ls -la" }, chain: "allow", guard: "none" },
     { name: "unknown tool", tool: "mcp__notes__post", input: { path: publicFile, text: LEAK }, chain: "allow", guard: "none" },
@@ -223,6 +234,25 @@ for (const [substrate, rows] of Object.entries(ROWS) as [Substrate, readonly Row
     }
   });
 }
+
+test("codex: the hook unlocks a patch after a read of VSA.md, in that session only", async () => {
+  const edit: Call = { tool: "apply_patch", input: { command: patch(...add("a.ts", "y")) }, cwd: vsaDir };
+  const read: Call = { tool: "exec_command", input: { cmd: "cat VSA.md" }, cwd: vsaDir };
+  const session = "00000000-0000-7000-8000-000000000001";
+  const other = "00000000-0000-7000-8000-000000000002";
+  const verdicts: Verdict[] = [];
+  for (const [call, id] of [[edit, session], [read, session], [edit, session], [edit, other]] as const) {
+    verdicts.push(verdictOf(await runHook("codex", call, id)));
+  }
+  expect(verdicts).toEqual(["deny", "allow", "allow", "deny"]);
+});
+
+test("codex: an edit without a session id is let through with a warning, never silently", async () => {
+  const edit: Call = { tool: "apply_patch", input: { command: patch(...add("a.ts", "y")) }, cwd: vsaDir };
+  const output = await runHook("codex", edit, "");
+  expect(verdictOf(output)).toBe("allow");
+  expect(output.systemMessage).toContain("no session id");
+});
 
 /** A read of `VSA.md` with each reading tool, then the first edit it unlocks. */
 const UNLOCKS: readonly (Call & { substrate: Substrate; edit: Call })[] = [

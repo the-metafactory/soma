@@ -3,7 +3,6 @@ import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { extractInboundContentTargets, extractWriteTargets, shouldCheckPolicyTarget } from "./codex-policy-hook.mjs";
 // __SOMA_HOOK_MODULE_IMPORTS__
 
 const ROLLOUT_NAME = /^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(.+)\.jsonl$/;
@@ -127,50 +126,7 @@ function runSomaClassification(config, prompt, sessionId) {
   return runSomaCommand(config, args);
 }
 
-function runSomaPolicyCheck(config, targets, action = "write") {
-  const args = [
-    "run",
-    "soma",
-    "policy",
-    "check",
-    "--soma-home",
-    config.somaHome,
-    "--substrate",
-    "codex",
-    "--action",
-    action,
-    "--targets-env",
-    "SOMA_POLICY_TARGETS",
-    "--record",
-    "deny",
-    "--json",
-  ];
-  for (const privateRoot of config.privateRoots || []) {
-    args.push("--private-root", privateRoot);
-  }
-
-  return runSomaCommand(config, args, { SOMA_POLICY_TARGETS: JSON.stringify(targets) });
-}
-
-function runSomaInboundContentScan(config, target) {
-  return runSomaCommand(config, [
-    "run",
-    "soma",
-    "policy",
-    "scan",
-    "--soma-home",
-    config.somaHome,
-    "--substrate",
-    "codex",
-    "--path",
-    target.filePath,
-    "--record",
-    "deny",
-    "--json",
-  ]);
-}
-
-function runSomaRuntimePolicyInspect(config, surface, payload) {
+function runSomaPromptInspection(config, prompt) {
   const args = [
     "run",
     "soma",
@@ -181,26 +137,41 @@ function runSomaRuntimePolicyInspect(config, surface, payload) {
     "--substrate",
     "codex",
     "--surface",
-    surface,
+    "prompt",
+    "--record",
+    "deny",
+    "--json",
+    "--prompt-env",
+    "SOMA_RUNTIME_POLICY_PROMPT",
+  ];
+  return runSomaCommand(config, args, { SOMA_RUNTIME_POLICY_PROMPT: prompt || "" });
+}
+
+// Every check a tool call must pass runs in this one command
+// (src/policy/tool-policy-guard.ts). Tests set `toolGuardTimeoutMs`.
+function runSomaToolGuard(config, call) {
+  const args = [
+    "run",
+    "soma",
+    "policy",
+    "guard",
+    "--soma-home",
+    config.somaHome,
+    "--substrate",
+    "codex",
+    "--tool-name",
+    call.toolName,
+    "--tool-input-env",
+    "SOMA_RUNTIME_POLICY_TOOL_INPUT",
+    "--cwd",
+    call.cwd,
+    ...config.privateRoots.flatMap((privateRoot) => ["--private-root", privateRoot]),
     "--record",
     "deny",
     "--json",
   ];
-  const env = {};
-  if (surface === "prompt") {
-    args.push("--prompt-env", "SOMA_RUNTIME_POLICY_PROMPT");
-    env.SOMA_RUNTIME_POLICY_PROMPT = payload.prompt || "";
-  } else if (surface === "tool_call") {
-    args.push("--tool-name", payload.toolName || "");
-    args.push("--tool-input-env", "SOMA_RUNTIME_POLICY_TOOL_INPUT");
-    // The permissions table gate rides on this inspection, as it does in the Claude Code guard.
-    // A cwd the payload carries goes through as is, so the CLI denies a relative one.
-    args.push("--permissions-cwd", typeof payload.cwd === "string" ? payload.cwd : process.cwd());
-    const input = payload.input && typeof payload.input === "object" && !Array.isArray(payload.input) ? payload.input : { raw: String(payload.input || "") };
-    env.SOMA_RUNTIME_POLICY_TOOL_INPUT = JSON.stringify(input);
-  }
-
-  return runSomaCommand(config, args, env);
+  const env = { SOMA_RUNTIME_POLICY_TOOL_INPUT: JSON.stringify(call.toolInput), SOMA_SESSION_ID: call.sessionId };
+  return runSomaCommand(config, args, env, config.toolGuardTimeoutMs);
 }
 
 function emitAndExit(payload) {
@@ -321,116 +292,56 @@ export function renderStartupContextSummary(context) {
   return `Soma: ${identity}; ${runText}. Full context is in the projected startup-context.md.`;
 }
 
-function handlePreToolUse(config, input) {
-  if (input.__somaParseError) {
-    denyPreToolUse(`Soma policy check failed closed: malformed hook input (${input.__somaParseError})`);
-  }
-  const runtimeResult = runSomaRuntimePolicyInspect(config, "tool_call", {
-    toolName: input.tool_name || input.toolName,
-    input: input.tool_input || input.toolInput || {},
-    cwd: input.cwd,
-  });
-  const runtimeOutput = runtimeResult.stdout || runtimeResult.stderr || "";
-  if (runtimeResult.status !== 0) {
-    denyPreToolUse(`Soma runtime policy inspection failed closed: ${runtimeOutput || "unknown error"}`);
-  }
-  let runtimeInspection;
-  try {
-    runtimeInspection = parseRuntimePolicyResult(runtimeOutput, "Soma runtime policy inspection");
-  } catch (error) {
-    denyPreToolUse(error instanceof Error ? error.message : String(error));
-    return;
-  }
-  if (shouldBlockRuntimePolicyDecision(runtimeInspection.decision)) {
-    denyPreToolUse(runtimeInspection.reason || `Soma runtime policy ${runtimeInspection.decision}.`);
-    return;
-  }
-
-  const inboundTargets = extractInboundContentTargets(config, input);
-  for (const target of inboundTargets) {
-    const result = runSomaInboundContentScan(config, target);
-    const output = result.stdout || result.stderr || "";
-    if (result.status !== 0) {
-      denyPreToolUse(`Soma inbound content scan failed closed: ${output || "unknown error"}`);
-    }
-    let scan;
-    try {
-      scan = JSON.parse(output);
-    } catch {
-      denyPreToolUse(`Soma inbound content scan returned invalid JSON: ${output || "empty output"}`);
-    }
-    if (!scan || typeof scan !== "object" || typeof scan.decision !== "string") {
-      denyPreToolUse(`Soma inbound content scan returned unexpected structure: ${output || "empty output"}`);
-    }
-    if (scan.decision === "BLOCKED" || scan.decision === "HUMAN_REVIEW") {
-      denyPreToolUse(`Soma inbound content ${scan.decision}: ${scan.reason || "scan did not allow this content"}`);
-    }
-  }
-  const targets = extractWriteTargets(config, input).filter((target) => shouldCheckPolicyTarget(config, target));
-  if (targets.length > 0) {
-    const result = runSomaPolicyCheck(config, targets);
-    const output = result.stdout || result.stderr || "";
-    if (result.status !== 0) {
-      denyPreToolUse(`Soma policy check failed closed: ${output || "unknown error"}`);
-    }
-    let policy;
-    try {
-      policy = JSON.parse(output);
-    } catch {
-      denyPreToolUse(`Soma policy check returned invalid JSON: ${output || "empty output"}`);
-    }
-    if (policy.decision === "deny") {
-      const reason = policy.reason || "Soma private context policy denied this write.";
-      denyPreToolUse(reason);
-    }
-  }
-  const vsaReason = vsaGateDenyReason(config, input);
-  if (vsaReason) denyPreToolUse(vsaReason);
-  emitAndExit({ continue: true });
+// A patch may arrive as bare text, which the guard knows as `{ raw }`. Any other
+// input that is not an object is refused: the guard would find no target in it.
+function readToolInput(toolName, native) {
+  if (typeof native === "string" && toolName === "apply_patch") return { raw: native };
+  if (typeof native !== "object" || Array.isArray(native)) throw new Error(`the input of ${toolName} is not a JSON object`);
+  if (toolName === "apply_patch" && "raw" in native) throw new Error("a patch object may not pose as patch text under `raw`");
+  return native;
 }
 
-// Read-the-VSA gate (core: src/policy/vsa-read-gate.ts). Last, so a read of
-// VSA.md records its receipt only when every other check allowed it. Only a
-// file edit or a call that names VSA.md can change the gate's answer, so other
-// calls skip the spawn; the core decides the rest.
-const VSA_GATE_EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "apply_patch"]);
+function readToolCall(input) {
+  if (input.__somaParseError) throw new Error(`malformed hook input (${input.__somaParseError})`);
+  const toolName = input.tool_name || input.toolName;
+  if (typeof toolName !== "string" || toolName.trim().length === 0) throw new Error("the hook input names no tool");
+  return {
+    toolName,
+    toolInput: readToolInput(toolName, input.tool_input || input.toolInput || {}),
+    // A cwd the payload carries goes through as is, so the guard denies a relative one.
+    cwd: typeof input.cwd === "string" ? input.cwd : process.cwd(),
+    // Empty when the payload has none, so an inherited SOMA_SESSION_ID never stands in for it.
+    sessionId: typeof input.session_id === "string" ? input.session_id : "",
+  };
+}
 
-function vsaGateDenyReason(config, input) {
-  const sessionId = typeof input.session_id === "string" && input.session_id.trim().length > 0 ? input.session_id : undefined;
-  if (!sessionId) return undefined;
-
-  const toolName = input.tool_name || input.toolName || "";
-  const toolInput = input.tool_input || input.toolInput || {};
-  const serialized = JSON.stringify(toolInput);
-  const mayChangeAnswer = VSA_GATE_EDIT_TOOLS.has(toolName) || serialized.includes("VSA.md");
-  if (!mayChangeAnswer) return undefined;
-
-  const cwd = typeof input.cwd === "string" && input.cwd.trim().length > 0 ? input.cwd : process.cwd();
-  const args = [
-    "run", "soma", "vsa", "gate",
-    "--soma-home", config.somaHome,
-    "--cwd", cwd,
-    "--tool-name", toolName,
-    "--tool-input-env", "SOMA_VSA_GATE_TOOL_INPUT",
-    "--session-id", sessionId,
-    "--json",
-  ];
-  const result = runSomaCommand(config, args, { SOMA_VSA_GATE_TOOL_INPUT: serialized });
-  const output = result.stdout || result.stderr || "";
-  if (result.status !== 0) return `Soma VSA gate failed closed: ${output || "unknown error"}`;
-
-  let gate;
-  try {
-    gate = JSON.parse(output);
-  } catch (error) {
-    return `Soma VSA gate returned invalid JSON (${error instanceof Error ? error.message : String(error)}): ${output || "empty output"}`;
+function readGuardAnswer(result) {
+  if (result.error || result.status !== 0) {
+    const output = [result.error?.message, result.stderr, result.stdout].filter(Boolean).join("\n");
+    throw new Error(output || lifecycleFailureDetail(result));
   }
-  if (!gate || (gate.decision !== "allow" && gate.decision !== "deny")) return `Soma VSA gate returned unexpected structure: ${output}`;
-  return gate.decision === "deny" ? gate.reason || "Soma VSA gate denied this edit." : undefined;
+  const answer = JSON.parse(result.stdout);
+  if (!["allow", "alert", "ask", "deny"].includes(answer?.decision)) throw new Error(`unexpected answer: ${result.stdout}`);
+  return answer;
+}
+
+function handlePreToolUse(config, input) {
+  let answer;
+  try {
+    answer = readGuardAnswer(runSomaToolGuard(config, readToolCall(input)));
+  } catch (error) {
+    denyPreToolUse(`Soma policy guard failed closed: ${error instanceof Error ? error.message : String(error)}`);
+    return;
+  }
+  if (shouldBlockRuntimePolicyDecision(answer.decision)) {
+    denyPreToolUse(answer.reason || `Soma policy guard ${answer.decision}.`);
+    return;
+  }
+  emitAndExit({ continue: true, ...(answer.warning ? { systemMessage: answer.warning } : {}) });
 }
 
 function handlePromptSubmit(config, input) {
-  const runtimeResult = runSomaRuntimePolicyInspect(config, "prompt", { prompt: input.prompt });
+  const runtimeResult = runSomaPromptInspection(config, input.prompt);
   const runtimeOutput = runtimeResult.stdout || runtimeResult.stderr || "";
   if (runtimeResult.status !== 0) {
     denyPromptSubmit(`Soma runtime policy inspection failed closed: ${runtimeOutput || "unknown error"}`);

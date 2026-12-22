@@ -461,6 +461,40 @@ async function validateArtifact(root: string, expectedHash: string, load: boolea
   }
 }
 
+/** An edit of the permissions table in the substrate's own tool, for a hook that leaves every check to the runtime's guard. */
+const NATIVE_TABLE_EDITS: Partial<Record<RuntimeArtifactTarget, (table: string) => { tool: string; input: Record<string, string> }>> = {
+  codex: (table) => ({ tool: "apply_patch", input: { command: `*** Begin Patch\n*** Update File: ${table}\n@@\n+{}\n*** End Patch` } }),
+};
+
+/** Why the runtime's guard cannot stand behind the installed hook, or undefined. A guard that knows the tool denies this edit. */
+function nativeEditGap(artifactRoot: string, target: RuntimeArtifactTarget, somaHome: string): string | undefined {
+  const edit = NATIVE_TABLE_EDITS[target]?.(join(resolve(somaHome), "policy", "permissions.json"));
+  if (edit === undefined) return undefined;
+  const args = [
+    "policy", "guard",
+    "--soma-home", resolve(somaHome),
+    "--substrate", target,
+    "--tool-name", edit.tool,
+    "--tool-input-env", "SOMA_GUARD_PROBE",
+    "--cwd", artifactRoot,
+    "--record", "none",
+    "--json",
+  ];
+  const result = spawnSync(process.execPath, ["--no-install", join("src", "cli.ts"), ...args], {
+    cwd: artifactRoot,
+    encoding: "utf8",
+    timeout: 25_000,
+    env: { ...process.env, SOMA_GUARD_PROBE: JSON.stringify(edit.input) },
+  });
+  if (result.status !== 0) return `its policy guard failed (${result.error?.message ?? (result.stderr.trim() || `exit ${result.status}`)})`;
+  try {
+    const answer = JSON.parse(result.stdout) as { decision?: unknown } | null;
+    return answer?.decision === "deny" ? undefined : `its policy guard does not check ${edit.tool}`;
+  } catch (error) {
+    return `its policy guard gave no answer (${errorMessage(error)})`;
+  }
+}
+
 export async function rollbackRuntimeArtifact(somaHome: string, substrate: RuntimeArtifactTarget): Promise<RuntimeArtifactState> {
   const current = await readRuntimeArtifactState(somaHome, substrate);
   if (!current?.previous) throw new Error("No previous runtime artifact is available for rollback.");
@@ -468,6 +502,12 @@ export async function rollbackRuntimeArtifact(somaHome: string, substrate: Runti
   const failure = await validateArtifact(priorRoot, current.previous, true);
   if (failure !== undefined) {
     throw new Error(`Retained runtime artifact failed integrity or load validation: ${failure}`);
+  }
+  const gap = nativeEditGap(priorRoot, substrate, somaHome);
+  if (gap !== undefined) {
+    throw new Error(
+      `Refused to roll back the ${substrate} runtime: ${gap}, and the installed hook relies on it. To go back, run \`soma install ${substrate} --apply\` from the older Soma version, which restores the matching hook.`,
+    );
   }
   const next: RuntimeArtifactState = { active: current.previous, previous: current.active };
   await activateRuntimeArtifact(somaHome, substrate, next.active);

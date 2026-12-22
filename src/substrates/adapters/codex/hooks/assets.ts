@@ -17,38 +17,17 @@
 // @ts-expect-error text import: inlined by bun, unknown to tsc
 import codexHookEntry from "./codex-hook-entry.mjs" with { type: "text" };
 // @ts-expect-error text import: inlined by bun, unknown to tsc
-import codexPolicyTargets from "./codex-policy-targets.mjs" with { type: "text" };
-// @ts-expect-error text import: inlined by bun, unknown to tsc
-import policyMarker from "./policy-marker.mjs" with { type: "text" };
-// @ts-expect-error text import: inlined by bun, unknown to tsc
 import somaLifecycle from "./soma-lifecycle.mjs" with { type: "text" };
 
 type CodexHookAsset =
   | "codex-hook-entry.mjs"
-  | "codex-policy-targets.mjs"
-  | "policy-marker.mjs"
   | "soma-lifecycle.mjs";
 
 const ASSETS: Record<CodexHookAsset, string> = {
   "codex-hook-entry.mjs": codexHookEntry as string,
-  "codex-policy-targets.mjs": codexPolicyTargets as string,
-  "policy-marker.mjs": policyMarker as string,
   "soma-lifecycle.mjs": somaLifecycle as string,
 };
 
 export function readCodexHookAsset(name: CodexHookAsset): string {
   return ASSETS[name];
-}
-
-export function renderCodexPolicyHook(): string {
-  return `export {
-  extractInboundContentTargets,
-  extractWriteTargets,
-  shouldCheckPolicyTarget,
-} from "./codex-policy-targets.mjs";
-`;
-}
-
-export function renderCodexPolicyTargets(): string {
-  return readCodexHookAsset("codex-policy-targets.mjs");
 }

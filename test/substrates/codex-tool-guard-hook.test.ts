@@ -1,0 +1,200 @@
+/**
+ * The Codex PreToolUse hook translates (#1460): one `soma policy guard` call
+ * in, Codex's deny shape out. A stub stands in for bun, so each row sets what
+ * the guard answers or how it fails; test/policy/tool-dialect-hook-parity.test.ts
+ * runs the installed hook against the real guard.
+ */
+import { spawnSync } from "node:child_process";
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+
+const HOOK_ASSETS = join(import.meta.dir, "../../src/substrates/adapters/codex/hooks");
+const SESSION = "00000000-0000-7000-8000-000000000001";
+
+const root = realpathSync.native(mkdtempSync(join(tmpdir(), "soma-codex-tool-guard-")));
+const stub = join(root, "bun-stub");
+const stubReply = join(root, "reply.json");
+const callLog = join(root, "calls.jsonl");
+const privateRoots = [join(root, "private-a"), join(root, "private-b")];
+const CONFIG = { somaHome: join(root, ".soma"), homeDir: root, trustedSomaRepo: root, bunPath: stub, privateRoots };
+
+for (const asset of ["soma-lifecycle.mjs", "codex-hook-entry.mjs"]) copyFileSync(join(HOOK_ASSETS, asset), join(root, asset));
+writeFileSync(
+  stub,
+  `#!${process.execPath}
+import { appendFileSync, readFileSync } from "node:fs";
+const { SOMA_SESSION_ID: session, SOMA_RUNTIME_POLICY_TOOL_INPUT: input } = process.env;
+appendFileSync(${JSON.stringify(callLog)}, JSON.stringify({ args: process.argv.slice(2), session, input }) + "\\n");
+const { stdout = "", stderr = "", status = 0, hang = false } = JSON.parse(readFileSync(${JSON.stringify(stubReply)}, "utf8"));
+if (hang) await new Promise((resolve) => setTimeout(resolve, 600_000));
+process.stdout.write(stdout);
+process.stderr.write(stderr);
+process.exitCode = status;
+`,
+);
+chmodSync(stub, 0o755);
+
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+beforeEach(() => rmSync(callLog, { force: true }));
+
+interface StubReply {
+  stdout?: string;
+  stderr?: string;
+  status?: number;
+  hang?: boolean;
+}
+
+interface GuardCall {
+  args: string[];
+  session?: string;
+  input: string;
+}
+
+interface HookOutput {
+  continue?: boolean;
+  systemMessage?: string;
+  hookSpecificOutput?: { hookEventName: string; permissionDecision: string; permissionDecisionReason: string };
+}
+
+const answer = (decision: unknown, extra: Record<string, unknown> = {}): StubReply => ({
+  stdout: JSON.stringify({ decision, reason: `guard says ${String(decision)}`, ...extra }),
+});
+
+function runHook(
+  payload: unknown,
+  reply: StubReply,
+  config: Record<string, unknown> = {},
+  env: NodeJS.ProcessEnv = {},
+): { output: HookOutput; calls: GuardCall[] } {
+  writeFileSync(join(root, "soma-lifecycle.config.json"), JSON.stringify({ ...CONFIG, ...config }));
+  writeFileSync(stubReply, JSON.stringify(reply));
+  const run = spawnSync(process.execPath, [join(root, "soma-lifecycle.mjs"), "pre-tool-use"], {
+    cwd: root,
+    env: { ...process.env, HOME: root, ...env },
+    input: typeof payload === "string" ? payload : JSON.stringify(payload),
+    encoding: "utf8",
+  });
+  expect({ status: run.status, stderr: run.stderr }).toEqual({ status: 0, stderr: "" });
+  const calls = existsSync(callLog)
+    ? readFileSync(callLog, "utf8").trim().split("\n").map((line) => JSON.parse(line) as GuardCall)
+    : [];
+  return { output: JSON.parse(run.stdout) as HookOutput, calls };
+}
+
+function denialReason(output: HookOutput): string {
+  expect(output).toEqual({
+    hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: expect.any(String) },
+  });
+  return output.hookSpecificOutput?.permissionDecisionReason ?? "";
+}
+
+const optionValues = (args: readonly string[], name: string): string[] =>
+  args.flatMap((arg, index) => (arg === name ? [args[index + 1]] : []));
+
+const CALL = { hook_event_name: "PreToolUse", session_id: SESSION, tool_name: "Bash", tool_input: { command: "ls" }, cwd: "/work/app" };
+const PATCH = "*** Begin Patch\n*** Add File: a.md\n+hello\n*** End Patch";
+
+describe("payload in", () => {
+  test("one call makes one guard run, with the session, the directory and every configured private root", () => {
+    const { output, calls } = runHook(CALL, answer("allow"));
+    expect(output).toEqual({ continue: true });
+    expect(calls).toHaveLength(1);
+    const [{ args, session, input }] = calls;
+    expect(args.slice(0, 4)).toEqual(["run", "soma", "policy", "guard"]);
+    expect(optionValues(args, "--substrate")).toEqual(["codex"]);
+    expect(optionValues(args, "--soma-home")).toEqual([CONFIG.somaHome]);
+    expect(optionValues(args, "--tool-name")).toEqual(["Bash"]);
+    expect(optionValues(args, "--cwd")).toEqual(["/work/app"]);
+    expect(optionValues(args, "--private-root")).toEqual(privateRoots);
+    expect(optionValues(args, "--record")).toEqual(["deny"]);
+    expect([session, JSON.parse(input)]).toEqual([SESSION, { command: "ls" }]);
+  });
+
+  test("camelCase tool keys are read", () => {
+    const { calls } = runHook({ session_id: SESSION, toolName: "Write", toolInput: { filePath: "a.md" }, cwd: "/work/app" }, answer("allow"));
+    expect([optionValues(calls[0].args, "--tool-name"), JSON.parse(calls[0].input)]).toEqual([["Write"], { filePath: "a.md" }]);
+  });
+
+  test("a relative directory reaches the guard as it came, so the guard can refuse it", () => {
+    const { calls } = runHook({ ...CALL, cwd: "work/app" }, answer("deny"));
+    expect(optionValues(calls[0].args, "--cwd")).toEqual(["work/app"]);
+  });
+
+  test("a payload without a directory uses the hook's own, where Codex starts it", () => {
+    const { calls } = runHook({ ...CALL, cwd: undefined }, answer("allow"));
+    expect(optionValues(calls[0].args, "--cwd")).toEqual([root]);
+  });
+
+  test("a payload without a session id never borrows one from the environment", () => {
+    const { calls } = runHook({ ...CALL, session_id: undefined }, answer("allow"), {}, { SOMA_SESSION_ID: "another-session" });
+    expect(calls[0].session).toBe("");
+  });
+
+  test("a string patch reaches the guard whole", () => {
+    const { output, calls } = runHook({ ...CALL, tool_name: "apply_patch", tool_input: PATCH }, answer("allow"));
+    expect(output).toEqual({ continue: true });
+    expect(JSON.parse(calls[0].input)).toEqual({ raw: PATCH });
+  });
+
+  test("an absent input is an empty one", () => {
+    const { calls } = runHook({ ...CALL, tool_input: null }, answer("allow"));
+    expect(JSON.parse(calls[0].input)).toEqual({});
+  });
+
+  test.each([
+    ["text that is not JSON", "{"],
+    ["no payload", ""],
+    ["a JSON list", "[]"],
+    ["no tool name", { ...CALL, tool_name: undefined }],
+    ["an empty tool name", { ...CALL, tool_name: "" }],
+    ["a blank tool name", { ...CALL, tool_name: "  " }],
+    ["a tool name that is not text", { ...CALL, tool_name: 7 }],
+    ["string input for a tool that takes an object", { ...CALL, tool_input: "ls" }],
+    ["list input", { ...CALL, tool_input: ["ls"] }],
+    ["a patch object that poses as patch text", { ...CALL, tool_name: "apply_patch", tool_input: { raw: PATCH } }],
+    ["number input", { ...CALL, tool_name: "apply_patch", tool_input: 7 }],
+    ["a tool name the system cannot pass on", { ...CALL, tool_name: "Ba\0sh" }],
+  ])("%s is denied before the guard runs", (_name, payload) => {
+    const { output, calls } = runHook(payload, answer("allow"));
+    expect(denialReason(output)).toContain("failed closed");
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("decision out", () => {
+  test.each(["deny", "ask"])("%s blocks the call with the guard's reason", (decision) => {
+    expect(denialReason(runHook(CALL, answer(decision)).output)).toBe(`guard says ${decision}`);
+  });
+
+  test("alert lets the call through", () => {
+    expect(runHook(CALL, answer("alert")).output).toEqual({ continue: true });
+  });
+
+  test("a guard warning is shown and the call goes through", () => {
+    expect(runHook(CALL, answer("allow", { warning: "no session id" })).output).toEqual({ continue: true, systemMessage: "no session id" });
+  });
+});
+
+describe("a guard that gives no answer is a denial", () => {
+  test.each<[string, StubReply, Record<string, unknown>]>([
+    ["cannot start", answer("allow"), { bunPath: join(root, "absent") }],
+    ["times out", { ...answer("allow"), hang: true }, { toolGuardTimeoutMs: 1_000 }],
+    ["exits non-zero after allowing", { ...answer("allow"), stderr: "boom", status: 3 }, {}],
+    ["prints nothing", {}, {}],
+    ["prints no JSON", { stdout: "allow" }, {}],
+    ["prints null", { stdout: "null" }, {}],
+    ["prints no decision", { stdout: "{}" }, {}],
+    ["prints an unknown decision", answer("maybe"), {}],
+    ["prints a decision that is not text", answer(["allow"]), {}],
+    ["answers on stderr only", { stderr: answer("allow").stdout }, {}],
+    ["has no private roots configured", answer("allow"), { privateRoots: undefined }],
+  ])("%s", (_name, reply, config) => {
+    expect(denialReason(runHook(CALL, reply, config).output)).toContain("failed closed");
+  }, 60_000);
+
+  test("the denial carries the guard's own error text", () => {
+    expect(denialReason(runHook(CALL, { stderr: "boom", status: 3 }).output)).toContain("boom");
+  });
+});

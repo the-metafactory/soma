@@ -5,7 +5,7 @@ import type { SomaAdapter, Projection } from "../../types";
 import type { ProjectionInput } from "../../../home/types";
 import { defaultSomaRepoPath } from "../../../core/index";
 import { resolveBunExecutable } from "../../../core/index";
-import { readCodexHookAsset, renderCodexPolicyHook, renderCodexPolicyTargets } from "./hooks/assets";
+import { readCodexHookAsset } from "./hooks/assets";
 import { renderFeedbackHookModule } from "../shared/feedback-helper";
 import { buildPortableSkillFiles, communicationContractFile, workingMethodFile, renderAssistantCore, renderMemoryLayout, renderPolicyProjection, renderProfilePointer, renderSkills, renderSubstrateInstructions } from "../shared/index";
 import { renderAlgorithmRenderingContract } from "../shared/algorithm-rendering-contract";
@@ -13,9 +13,7 @@ import { SELF_HEALING_DOCTRINE_ADVISORY } from "../../../policy/self-healing-doc
 import { withProvenance } from "../shared/provenance";
 import { activeVsaBundleFile } from "../../../vsa/index";
 import { behaviorPolicyAdvisory } from "../../../policy/behavior-policy";
-import { somaPolicyPrivateMarkers } from "../../../policy/policy";
 import { somaMemoryPrivateRoots, somaProjectionPrivateRoots } from "../../../policy/projection-private-roots";
-import { defaultInboundContentSecurityConfig } from "../../../policy/inbound-security";
 
 export function isCodexSkillProjectionPath(path: string): boolean {
   return path.startsWith("skills/");
@@ -35,11 +33,6 @@ function codexLifecycleConfig(somaHome: string, homeDir?: string, somaRepoPath =
   trustedSomaRepo: string;
   bunPath: string;
   privateRoots: string[];
-  policyMarkers: string[];
-  inboundSecurity: {
-    untrustedRoots: string[];
-    traceRoot: string;
-  };
 } {
   const home = resolve(homeDir ?? homedir());
   // Codex's hook can operate over the principal's existing Claude/PAI
@@ -53,15 +46,12 @@ function codexLifecycleConfig(somaHome: string, homeDir?: string, somaRepoPath =
     join(home, ".claude", "memories"),
     join(home, ".claude", "PAI", "MEMORY"),
   ].map((path) => resolve(path));
-  const policyMarkers = somaPolicyPrivateMarkers(somaHome, homeDir, privateRoots);
   return {
     somaHome,
     homeDir: home,
     trustedSomaRepo: somaRepoPath,
     bunPath: bunPath ?? resolveBunExecutable(),
     privateRoots,
-    policyMarkers,
-    inboundSecurity: defaultInboundContentSecurityConfig({ somaHome }),
   };
 }
 
@@ -437,18 +427,6 @@ export function projectCodexHome(input: ProjectionInput, somaHome: string, homeD
       {
         path: "hooks/soma-feedback-capture.mjs",
         content: renderCodexFeedbackHook(),
-      },
-      {
-        path: "hooks/codex-policy-hook.mjs",
-        content: renderCodexPolicyHook(),
-      },
-      {
-        path: "hooks/codex-policy-targets.mjs",
-        content: renderCodexPolicyTargets(),
-      },
-      {
-        path: "hooks/policy-marker.mjs",
-        content: readCodexHookAsset("policy-marker.mjs"),
       },
       {
         // Starlark permission-rules file (comment-only by construction —

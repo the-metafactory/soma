@@ -5,12 +5,10 @@ import { join } from "node:path";
 import { somaPolicyPrivateMarkers } from "../../src/policy/policy";
 import { checkSomaPolicyBatch } from "../../src/policy/policy-audit";
 import { somaMemoryPrivateRoots, somaProjectionPrivateRoots } from "../../src/policy/projection-private-roots";
+import { CODEX_SHELL_POLICY_DESCRIPTOR } from "../../src/policy/codex-tool-dialect";
+import { createAdapterPolicyTargets } from "../../src/policy/shell-policy-core";
 import { evaluateToolCallPolicyGuard } from "../../src/policy/tool-policy-guard";
 import type { SomaPolicyBatchTarget } from "../../src/policy/types";
-import {
-  extractWriteTargets as codexExtractWriteTargets,
-  shouldCheckPolicyTarget as codexShouldCheckTarget,
-} from "../../src/substrates/adapters/codex/hooks/codex-policy-targets.mjs";
 import {
   extractWriteTargets as grokExtractWriteTargets,
   shouldCheckPolicyTarget as grokShouldCheckTarget,
@@ -19,12 +17,16 @@ import {
 /**
  * Cross-substrate parity for the shell-policy engine.
  *
- * Codex and Grok ship generated `.mjs` bundles of one TypeScript engine
- * (`src/policy/shell-policy-core.ts`); Claude Code reaches the same engine
- * through the tool-call guard. This suite drives the same shell commands
- * through both bundles and the real guard, so a descriptor, bundle or guard
- * change on one adapter cannot silently drift from the others.
+ * Grok ships a generated `.mjs` bundle of one TypeScript engine
+ * (`src/policy/shell-policy-core.ts`); Claude Code and Codex reach the same
+ * engine through the tool-call guard. This suite drives the same shell commands
+ * through Grok's bundle, the engine under Codex's descriptor and the real
+ * guard, so a descriptor, bundle or guard change on one adapter cannot silently
+ * drift from the others.
  */
+
+const { extractWriteTargets: codexExtractWriteTargets, shouldCheckPolicyTarget: codexShouldCheckTarget } =
+  createAdapterPolicyTargets(CODEX_SHELL_POLICY_DESCRIPTOR);
 
 type Engine = "claude-code" | "codex" | "grok";
 type Decision = "allow" | "deny";
@@ -35,7 +37,7 @@ let homeDir = "";
 let somaHome = "";
 let privateRootsByEngine: Record<Engine, string[]> = { "claude-code": [], codex: [], grok: [] };
 
-/** The private roots and markers each adapter installs into its hook config. */
+/** The private roots each adapter's hook passes on. */
 function privateRootsFor(engine: Engine): string[] {
   if (engine === "claude-code") return [...somaMemoryPrivateRoots({ homeDir, substrate: "claude-code" })];
   if (engine === "codex") {
@@ -53,7 +55,7 @@ function targetConfigFor(engine: Engine) {
   return { somaHome, homeDir, privateRoots, policyMarkers: somaPolicyPrivateMarkers(somaHome, homeDir, privateRoots) };
 }
 
-/** Extract the write targets one shipped bundle sees for a shell command. */
+/** Extract the write targets one adapter's extractor sees for a shell command. */
 function targetsFor(engine: "codex" | "grok", command: string, cwd = homeDir): SomaPolicyBatchTarget[] {
   const hookConfig = { ...targetConfigFor(engine), trustedSomaRepo: somaHome, bunPath: "bun" };
   const extract = engine === "codex" ? codexExtractWriteTargets : grokExtractWriteTargets;
@@ -65,10 +67,19 @@ function targetsFor(engine: "codex" | "grok", command: string, cwd = homeDir): S
   );
 }
 
-/** The decision the substrate reaches: the guard's own, or the batch check on the bundle's targets. */
+/** The decision the substrate reaches: the guard's own, or for Grok the batch check on its bundle's targets. */
 async function decide(engine: Engine, command: string, cwd = homeDir): Promise<Decision> {
-  if (engine === "claude-code") {
-    const guard = await evaluateToolCallPolicyGuard({ substrate: engine, somaHome, homeDir, cwd, toolName: "Bash", toolInput: { command }, record: "none" });
+  if (engine !== "grok") {
+    const guard = await evaluateToolCallPolicyGuard({
+      substrate: engine,
+      somaHome,
+      homeDir,
+      privateRoots: engine === "codex" ? privateRootsByEngine.codex : undefined,
+      cwd,
+      toolName: "Bash",
+      toolInput: { command },
+      record: "none",
+    });
     return guard.decision === "deny" || guard.decision === "ask" ? "deny" : "allow";
   }
   const targets = targetsFor(engine, command, cwd);
@@ -179,8 +190,8 @@ test("claude-code, codex and grok reach the same decision on every shared-surfac
   );
 }, 60_000);
 
-test("the codex and grok bundles extract identical targets for the shared surface", () => {
-  // Both adapters ship a bundle of the same engine; only the descriptor (paths
+test("the codex and grok extractors find identical targets for the shared surface", () => {
+  // Both adapters use the same engine; only the descriptor (paths
   // and tool names) differs, so with the same tool payload the target lists
   // must match exactly, not just in their resulting decision.
   for (const entry of SHARED_SURFACE) {
@@ -245,10 +256,10 @@ test("a target directory glued to its flag is the destination, even from inside 
   );
 }, 60_000);
 
-test("the codex and grok bundles allow rsync into a private root", async () => {
-  // Claude Code's runtime policy refuses rsync on a private path before this engine runs.
+test("the shell engine allows rsync into a private root, and the guard's runtime policy refuses it", async () => {
   const command = "rsync -avt /tmp/note ~/.soma/memory/note";
-  expect([await decide("codex", command), await decide("grok", command)]).toEqual(["allow", "allow"]);
+  expect(targetsFor("codex", command)).toEqual(targetsFor("grok", command));
+  expect([await decide("claude-code", command), await decide("codex", command), await decide("grok", command)]).toEqual(["deny", "deny", "allow"]);
 }, 60_000);
 
 test("every engine allows POSIX writes into a private root", async () => {
@@ -422,6 +433,6 @@ test("apply_patch input under an unlisted key is still checked for private marke
     cwd: homeDir,
     tool_name: "apply_patch",
     tool_input: { diff: `+see ${somaHome}/profile/identity.md` },
-  }) as SomaPolicyBatchTarget[];
+  });
   expect(targets.filter((target) => codexShouldCheckTarget(config, target))).toHaveLength(1);
 });

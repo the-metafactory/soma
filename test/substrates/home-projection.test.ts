@@ -70,9 +70,6 @@ test("builds codex home projection bundle for default availability", () => {
     "hooks/soma-lifecycle.config.json",
     "hooks/codex-hook-entry.mjs",
     "hooks/soma-feedback-capture.mjs",
-    "hooks/codex-policy-hook.mjs",
-    "hooks/codex-policy-targets.mjs",
-    "hooks/policy-marker.mjs",
     "skills/soma/SKILL.md",
     "memories/soma/context.md",
     "memories/soma/profile.md",
@@ -90,13 +87,11 @@ test("builds codex home projection bundle for default availability", () => {
   expect(projection.bundle.instructions).toContain("/tmp/soma-test-home/.soma");
   // soma#73: lifecycle hook is shipped verbatim, config lives in colocated JSON.
   expect(projection.bundle.files.find((file) => file.path === "hooks/soma-lifecycle.mjs")?.content).toContain("#!/usr/bin/env bun");
-  expect(projection.bundle.files.find((file) => file.path === "hooks/soma-lifecycle.config.json")?.content).toContain("policyMarkers");
-  expect(projection.bundle.files.find((file) => file.path === "hooks/soma-lifecycle.config.json")?.content).toContain("memory/RAW/untrusted");
-  expect(projection.bundle.files.find((file) => file.path === "hooks/codex-hook-entry.mjs")?.content).toContain("runSomaPolicyCheck");
-  expect(projection.bundle.files.find((file) => file.path === "hooks/codex-hook-entry.mjs")?.content).toContain("runSomaInboundContentScan");
-  expect(projection.bundle.files.find((file) => file.path === "hooks/codex-hook-entry.mjs")?.content).toContain("runSomaRuntimePolicyInspect");
-  expect(projection.bundle.files.find((file) => file.path === "hooks/codex-hook-entry.mjs")?.content).toContain("unexpected structure");
-  expect(projection.bundle.files.find((file) => file.path === "hooks/codex-hook-entry.mjs")?.content).toContain('"./codex-policy-hook.mjs"');
+  // The Claude memory folders: the policy guard learns them only from this config.
+  const hookConfig = JSON.parse(projection.bundle.files.find((file) => file.path === "hooks/soma-lifecycle.config.json")?.content ?? "{}") as { privateRoots?: string[] };
+  expect(hookConfig.privateRoots).toEqual(
+    [".codex/skills/soma", ".codex/memories", ".claude/memory", ".claude/memories", ".claude/PAI/MEMORY"].map((path) => join("/tmp/soma-test-home", path)),
+  );
   expect(projection.bundle.files.find((file) => file.path === "hooks/codex-hook-entry.mjs")?.content).toContain(
     '"./soma-feedback-capture.mjs"',
   );
@@ -104,10 +99,6 @@ test("builds codex home projection bundle for default availability", () => {
   expect(projection.bundle.files.find((file) => file.path === "hooks/soma-feedback-capture.mjs")?.content).not.toContain(
     "__SOMA_FEEDBACK_TRIGGER_PATTERN_SOURCE__",
   );
-  expect(projection.bundle.files.find((file) => file.path === "hooks/codex-policy-hook.mjs")?.content).toContain("./codex-policy-targets.mjs");
-  expect(projection.bundle.files.find((file) => file.path === "hooks/codex-policy-hook.mjs")?.content).toContain("extractInboundContentTargets");
-  expect(projection.bundle.files.find((file) => file.path === "hooks/codex-policy-targets.mjs")?.content).toContain("targetExtractors");
-  expect(projection.bundle.files.find((file) => file.path === "hooks/codex-policy-targets.mjs")?.content).toContain("inboundTargetExtractors");
   expect(projection.bundle.files.find((file) => file.path === "skills/the-algorithm/SKILL.md")?.content).toContain(
     "━━━ 👁️ OBSERVE ━━━ 1/7",
   );
@@ -153,11 +144,8 @@ test("soma#73: codex lifecycle hook ships verbatim with bun shebang + colocated 
   expect(parsed.trustedSomaRepo).toBeDefined();
   expect(parsed.bunPath).toBeDefined();
   expect(Array.isArray(parsed.privateRoots)).toBe(true);
-  expect(Array.isArray(parsed.policyMarkers)).toBe(true);
-  expect(parsed.inboundSecurity).toMatchObject({
-    untrustedRoots: ["/tmp/soma-test-home/.soma/memory/RAW/untrusted"],
-    traceRoot: "/tmp/soma-test-home/.soma/memory/SECURITY/inbound-content",
-  });
+  // The policy guard owns the untrusted roots and the markers, so the config carries no copy.
+  expect(Object.keys(parsed).sort()).toEqual(["bunPath", "homeDir", "privateRoots", "somaHome", "trustedSomaRepo"]);
 });
 
 test("builds pi.dev home projection bundle for default availability", () => {
@@ -446,15 +434,13 @@ test("installs codex home projection into a substrate home", async () => {
     expect(result.substrate).toBe("codex");
     expect(result.rootDir).toBe(join(homeDir, ".codex"));
     // +1 for the working method (memories/soma/principles.md).
-    expect(result.files).toHaveLength(21);
+    expect(result.files).toHaveLength(18);
 
     const rules = await readFile(join(homeDir, ".codex/rules/soma.rules"), "utf8");
     const hooks = await readFile(join(homeDir, ".codex/hooks.json"), "utf8");
     const hookScript = await readFile(join(homeDir, ".codex/hooks/soma-lifecycle.mjs"), "utf8");
     const hookEntry = await readFile(join(homeDir, ".codex/hooks/codex-hook-entry.mjs"), "utf8");
     const feedbackHook = await readFile(join(homeDir, ".codex/hooks/soma-feedback-capture.mjs"), "utf8");
-    const policyHook = await readFile(join(homeDir, ".codex/hooks/codex-policy-hook.mjs"), "utf8");
-    const policyTargets = await readFile(join(homeDir, ".codex/hooks/codex-policy-targets.mjs"), "utf8");
     const skill = await readFile(join(homeDir, ".codex/skills/soma/SKILL.md"), "utf8");
     const algorithmSkill = await readFile(join(homeDir, ".codex/skills/the-algorithm/SKILL.md"), "utf8");
     const context = await readFile(join(homeDir, ".codex/memories/soma/context.md"), "utf8");
@@ -491,13 +477,9 @@ test("installs codex home projection into a substrate home", async () => {
     ) as Record<string, unknown>;
     expect(hookConfig.somaHome).toBe(join(homeDir, ".soma"));
     expect(Array.isArray(hookConfig.privateRoots)).toBe(true);
-    expect(Array.isArray(hookConfig.policyMarkers)).toBe(true);
     expect(hookEntry).toContain('"./soma-feedback-capture.mjs"');
     expect(feedbackHook).toContain("--stdin");
     expect(feedbackHook).not.toContain("__SOMA_FEEDBACK_TRIGGER_PATTERN_SOURCE__");
-    expect(policyHook).toContain("./codex-policy-targets.mjs");
-    expect(policyTargets).toContain("targetExtractors");
-    expect(policyTargets).toContain("normalizeToolInvocation");
     expect(hookScript).not.toContain("function privateRoots");
     expect(rules.split("\n").filter((line) => line.trim() !== "")).toSatisfy((lines: string[]) =>
       lines.every((line) => line.startsWith("#")),
