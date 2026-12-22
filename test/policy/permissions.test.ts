@@ -745,6 +745,10 @@ const NESTED_FORMS: readonly ((command: string) => string)[] = [
   (command) => `echo "\${| { true; }; ${command}; }"; echo x`,
   (command) => `echo \${ echo a}; ${command}; }`,
   (command) => `echo "\${ true; }"; ${command}`,
+  (command) => `echo "\${ if true; then ls; fi }"; (${command})`,
+  (command) => `echo "\${ { (ls) } }"; (${command})`,
+  (command) => `echo "\${ [[ a == b ]] }"; (${command})`,
+  (command) => `echo "$(case x in x) if true; then ls; fi esac; ${command})"`,
   (command) => `bash <<'EOF'\necho "it's"\n(${command})\nEOF`,
   (command) => `f() { ${command}; }; f`,
   (command) => `f () { true; ${command}; }; f`,
@@ -778,6 +782,13 @@ test("a gated command is matched wherever the shell runs it", () => {
 
 test("a table edit in a plain command is matched once", () => {
   expect(classifyPermissionActions({ somaHome: "/h/.soma", homeDir: "/h", cwd: "/work", ...bash("soma policy grant push") })).toHaveLength(1);
+});
+
+test("a quote or bracket that never closes cannot be judged", () => {
+  const classify = (command: string) => () => classifyPermissionActions({ somaHome: "/h/.soma", homeDir: "/h", cwd: "/work", ...bash(command) });
+  for (const command of ['echo "a', "echo 'a", "echo $(ls", "(ls", "echo ${x", "echo `ls", 'echo "$(ls)', "echo $'a\\'"]) expect(classify(command)).toThrow("never closes");
+  // The body of a heredoc need not be shell code.
+  for (const command of ["python3 - <<'EOF'\nx = \"it's\" + '('\nEOF", "python3 - <<EOF\n# it's (\nEOF", "echo a\\", "eval \"it's\"", "# it's", "echo it\\'s"]) expect(classify(command)).not.toThrow();
 });
 
 test("a command that bash and zsh read differently cannot be judged", () => {
@@ -856,6 +867,8 @@ test("a nested push is checked against the directory it runs in", async () => {
     ["/work/repo", `eval "ls"; ${push}`, "allow"],
     ["/work/repo", `echo "\${ cd /work/other; }"; ${push}`, "ask"],
     ["/work/repo", `echo "\${ ls; }"; ${push}`, "allow"],
+    ["/work/repo", `echo "\${ export GIT_DIR=/work/other/.git; }"; ${push}`, "ask"],
+    ["/work/repo", `eval "export GIT_DIR=/work/other/.git"; ${push}`, "ask"],
     ["/work/other", `bash <<'EOF'\ncd /work/repo\nEOF\n${push}`, "ask"],
     ["/work/other", `bash <<'EOF'\ncd /work/repo\n${push}\nEOF`, "allow"],
     // bash and zsh disagree on whether these move the shell.
@@ -885,7 +898,7 @@ test("reading nested commands stays fast on a long command", () => {
   const start = performance.now();
   editsTable("echo " + '"$(echo '.repeat(200) + "x" + ')"'.repeat(200));
   editsTable('echo "$(date)" & '.repeat(500));
-  editsTable('echo "' + "$(".repeat(300));
+  expect(() => editsTable('echo "' + "$(".repeat(300))).toThrow("never closes");
   editsTable("eval $(".repeat(40) + "x" + ")".repeat(40));
   editsTable('eval "$('.repeat(40) + "x" + ')"'.repeat(40));
   editsTable('echo "' + "${x:-'a'".repeat(40) + "}".repeat(40) + '"');
