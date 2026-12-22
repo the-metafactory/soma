@@ -121,9 +121,9 @@ function pathGuardDenial(toolName: string, input: PiToolInput, cwd: string): str
     if (details.length > 0) return "Soma path guard blocked command targeting protected path: " + details.join("; ") + ".";
   }
   if (tool === "write" || tool === "edit") {
-    // Pi opens \`path\`. Both keys count, so neither can hide the other.
-    const targets = [input.path, input.file_path].filter((path) => typeof path === "string" && path !== "");
-    const details = blockedTargets(targets.map((path) => resolvePath(piDevToolPath(path as string), cwd)), cwd, "modify");
+    // Pi opens \`path\`. Both keys count, so neither can hide the other. A path that is not a string throws, which denies.
+    const targets = [input.path, input.file_path].filter((path) => path !== undefined && path !== null && path !== "") as string[];
+    const details = blockedTargets(targets.map((path) => resolvePath(piDevToolPath(path), cwd)), cwd, "modify");
     if (details.length > 0) return "Soma path guard blocked write to protected path: " + details.join("; ") + ".";
   }
   return undefined;
