@@ -259,7 +259,9 @@ Current home install behavior:
 - It installs a fail-closed policy guard,
   `<claude-home>/hooks/soma/soma-policy-guard.mjs`. The guard runs on
   `UserPromptSubmit` and on `PreToolUse` for `Bash`, `Read`, `Grep`, `Edit`,
-  `Write`, `MultiEdit`, and `NotebookEdit`. See
+  `Write`, `MultiEdit`, and `NotebookEdit`. An edit in a project with a
+  `VSA.md` whose payload has no session id goes through with a `systemMessage`
+  that says the read-the-VSA gate is off. See
   [runtime-policy-inspection.md](./runtime-policy-inspection.md#claude-code-projection).
   Pass `--no-policy-guard` to skip it.
 - Both hooks run Soma inside their own process. Each hook loads a Worker from

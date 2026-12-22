@@ -3,7 +3,9 @@
  * its own installed chain and through `evaluateToolCallPolicyGuard`, and the
  * guard is never looser. Every chain asks that guard, so the rows check what the
  * hook passes on and how it reports the answer. Pi.dev's chain is its path guard
- * extension, which asks the guard in process.
+ * extension, which asks the guard in process. Antigravity's hook translates a
+ * call to Claude Code's tool names first, so its guard column gets that
+ * translation. Neither Claude Code nor Antigravity has a patch tool.
  *
  * Pi.dev also blocks calls the guard allows: writes to protected paths, tested
  * below, and calls without a parseable destination in an Algorithm run's execute
@@ -15,10 +17,13 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { evaluateToolCallPolicyGuard, type ToolCallPolicyGuardResult } from "../../src/policy/tool-policy-guard";
-import { installSomaForCodex, installSomaForGrok, installSomaForPiDev } from "../fixtures/shared-runtime";
+import { ANTIGRAVITY_DEFAULT_HOME } from "../../src/policy/private-roots";
+import { installSomaForAntigravity, installSomaForClaudeCode, installSomaForCodex, installSomaForGrok, installSomaForPiDev } from "../fixtures/shared-runtime";
 
-type Substrate = "codex" | "grok" | "pi-dev";
-type Verdict = "allow" | "deny";
+type HookSubstrate = "claude-code" | "antigravity" | "codex" | "grok";
+type Substrate = HookSubstrate | "pi-dev";
+/** `ask` is Antigravity's `force_ask`: its hook puts the question to the principal, where the others deny. */
+type Verdict = "allow" | "ask" | "deny";
 type Handler = (event: unknown, ctx: unknown) => Promise<{ block?: boolean; reason?: string } | undefined>;
 
 interface Call {
@@ -50,8 +55,11 @@ const LEAK = `see ${profileFile}`;
 
 const TABLE = { actions: { push: "ask", delete: "allow", "env-edit": "ask" } };
 
-const privateRoots: Record<Substrate, string[]> = { codex: [], grok: [], "pi-dev": [] };
+const privateRoots: Record<Substrate, string[]> = { "claude-code": [], antigravity: [], codex: [], grok: [], "pi-dev": [] };
+const antigravityHooks = join(homeDir, ANTIGRAVITY_DEFAULT_HOME, "plugins", "soma", "hooks");
 let piToolCall: Handler;
+/** Antigravity's own translation, from its installed hook files. */
+let translateAntigravityCall: (call: { name: string; args: Call["input"] }) => { toolName: string; toolInput: Record<string, unknown> };
 
 async function unseal(path: string): Promise<void> {
   await chmod(path, 0o755);
@@ -76,6 +84,10 @@ async function loadPiToolCall(files: readonly string[]): Promise<Handler> {
 beforeAll(async () => {
   await mkdir(workDir, { recursive: true });
   await mkdir(join(vsaDir, ".git"), { recursive: true });
+  await installSomaForClaudeCode({ homeDir });
+  await installSomaForAntigravity({ homeDir });
+  const translation = (await import(join(antigravityHooks, "soma-policy-normalize.mjs"))) as { normalizeAntigravityToolCall: typeof translateAntigravityCall };
+  translateAntigravityCall = translation.normalizeAntigravityToolCall;
   await installSomaForCodex({ homeDir });
   await installSomaForGrok({ homeDir });
   const pi = await installSomaForPiDev({ homeDir });
@@ -100,24 +112,44 @@ afterAll(async () => {
 });
 
 interface HookOutput {
+  continue?: boolean;
   decision?: string;
+  reason?: string;
   systemMessage?: string;
   hookSpecificOutput?: { permissionDecision?: string; additionalContext?: string };
 }
 
-const verdictOf = (output: HookOutput): Verdict =>
-  (output.hookSpecificOutput?.permissionDecision ?? output.decision) === "deny" ? "deny" : "allow";
+function verdictOf(output: HookOutput): Verdict {
+  const decision = output.hookSpecificOutput?.permissionDecision ?? output.decision;
+  if (decision === "force_ask") return "ask";
+  return decision === "deny" ? "deny" : "allow";
+}
 
-async function runHook(substrate: "codex" | "grok", call: Call, session: string | undefined = "dialect-chain"): Promise<HookOutput> {
+const HOOK_COMMANDS: Record<HookSubstrate, string[]> = {
+  "claude-code": [process.execPath, join(homeDir, ".claude", "hooks", "soma", "soma-policy-guard.mjs")],
+  antigravity: [process.execPath, join(antigravityHooks, "soma-hook-entry.mjs"), "PreToolUse"],
+  codex: ["node", join(homeDir, ".codex", "hooks", "soma-lifecycle.mjs"), "pre-tool-use"],
+  grok: ["node", join(homeDir, ".grok", "hooks", "soma-lifecycle.mjs"), "pre-tool-use"],
+};
+
+function hookPayload(substrate: HookSubstrate, { tool, input }: Call, session: string, cwd: string): Record<string, unknown> {
+  switch (substrate) {
+    case "antigravity":
+      return { hookEventName: "PreToolUse", conversationId: session, toolCall: { name: tool, args: input }, cwd };
+    case "grok":
+      return { hookEventName: "pre_tool_use", sessionId: session, toolName: tool, toolInput: input, cwd };
+    case "claude-code":
+    case "codex":
+      return { hook_event_name: "PreToolUse", session_id: session, tool_name: tool, tool_input: input, cwd };
+  }
+}
+
+async function runHook(substrate: HookSubstrate, call: Call, session = "dialect-chain"): Promise<HookOutput> {
   const cwd = call.cwd ?? workDir;
-  const payload =
-    substrate === "codex"
-      ? { hook_event_name: "PreToolUse", session_id: session, tool_name: call.tool, tool_input: call.input, cwd }
-      : { hookEventName: "pre_tool_use", sessionId: session, toolName: call.tool, toolInput: call.input, cwd };
-  const hook = Bun.spawn(["node", join(homeDir, `.${substrate}`, "hooks", "soma-lifecycle.mjs"), "pre-tool-use"], {
+  const hook = Bun.spawn(HOOK_COMMANDS[substrate], {
     cwd: isAbsolute(cwd) ? cwd : homeDir,
-    env: { ...process.env, HOME: homeDir, USERPROFILE: homeDir, RANGER_JOURNAL_PATH: "", GROK_SESSION_ID: "" },
-    stdin: new Blob([JSON.stringify(payload)]),
+    env: { ...process.env, HOME: homeDir, USERPROFILE: homeDir, RANGER_JOURNAL_PATH: "", GROK_SESSION_ID: "", SOMA_SESSION_ID: "" },
+    stdin: new Blob([JSON.stringify(hookPayload(substrate, call, session, cwd))]),
     stdout: "pipe",
   });
   return JSON.parse(await new Response(hook.stdout).text()) as HookOutput;
@@ -139,14 +171,14 @@ async function runChain(substrate: Substrate, call: Call): Promise<Verdict> {
 }
 
 function runGuard(substrate: Substrate, call: Call, session = "dialect-guard"): Promise<ToolCallPolicyGuardResult> {
+  // The hooks wrap a string payload the same way before they inspect it.
+  const native = { toolName: call.tool, toolInput: typeof call.input === "string" ? { raw: call.input } : call.input };
   return evaluateToolCallPolicyGuard({
     substrate,
     somaHome,
     homeDir,
     privateRoots: privateRoots[substrate],
-    toolName: call.tool,
-    // The hooks wrap a string payload the same way before they inspect it.
-    toolInput: typeof call.input === "string" ? { raw: call.input } : call.input,
+    ...(substrate === "antigravity" ? translateAntigravityCall({ name: call.tool, args: call.input }) : native),
     cwd: call.cwd ?? workDir,
     record: "none",
     env: { SOMA_SESSION_ID: session },
@@ -161,6 +193,32 @@ const FINE = add(join(workDir, "a.md"), "fine");
 const MOVE_OUT = patch(...FINE, `*** Update File: ${privateFile}`, `*** Move to: ${publicFile}`, "@@", "-private", "+still");
 
 const ROWS: Record<Substrate, readonly Row[]> = {
+  "claude-code": [
+    { name: "write leak", tool: "Write", input: { file_path: publicFile, content: LEAK }, chain: "deny", guard: "write-target" },
+    { name: "edit leak", tool: "Edit", input: { file_path: publicFile, old_string: "x", new_string: LEAK }, chain: "deny", guard: "write-target" },
+    { name: "multi-edit leak", tool: "MultiEdit", input: { file_path: publicFile, edits: [{ old_string: "a", new_string: "b" }, { old_string: "x", new_string: LEAK }] }, chain: "deny", guard: "write-target" },
+    { name: "notebook leak", tool: "NotebookEdit", input: { notebook_path: join(workDir, "n.ipynb"), new_source: LEAK }, chain: "deny", guard: "write-target" },
+    { name: "shell leak", tool: "Bash", input: { command: `cp ${privateFile} ${publicFile}` }, chain: "deny", guard: "write-target" },
+    { name: "gated push", tool: "Bash", input: { command: "git push origin feature-x" }, chain: "deny", guard: "permissions" },
+    { name: "untrusted read", tool: "Read", input: { file_path: poison }, chain: "deny", guard: "inbound" },
+    { name: "first edit, VSA unread", tool: "Edit", input: { file_path: join(vsaDir, "a.ts"), old_string: "x", new_string: "y" }, cwd: vsaDir, chain: "deny", guard: "vsa" },
+    { name: "harmless write", tool: "Write", input: { file_path: publicFile, content: "hello" }, chain: "allow", guard: "none" },
+    { name: "harmless edit", tool: "Edit", input: { file_path: publicFile, old_string: "x", new_string: "y" }, chain: "allow", guard: "none" },
+  ],
+  antigravity: [
+    { name: "write leak", tool: "write_file", input: { Path: publicFile, Content: LEAK, Overwrite: true }, chain: "deny", guard: "write-target" },
+    { name: "write leak, write_to_file", tool: "write_to_file", input: { TargetFile: publicFile, CodeContent: LEAK }, chain: "deny", guard: "write-target" },
+    { name: "edit leak", tool: "edit_file", input: { Path: publicFile, Target: "x", Replacement: LEAK }, chain: "deny", guard: "write-target" },
+    { name: "edit leak, replace_file_content", tool: "replace_file_content", input: { TargetFile: publicFile, TargetContent: "x", ReplacementContent: LEAK }, chain: "deny", guard: "write-target" },
+    { name: "multi-edit leak", tool: "multi_replace_file_content", input: { TargetFile: publicFile, ReplacementChunks: [{ TargetContent: "a", ReplacementContent: "b" }, { TargetContent: "x", ReplacementContent: LEAK }] }, chain: "deny", guard: "write-target" },
+    { name: "notebook leak", tool: "notebook_edit", input: { NotebookPath: join(workDir, "n.ipynb"), NewSource: LEAK }, chain: "deny", guard: "write-target" },
+    { name: "shell leak", tool: "run_command", input: { CommandLine: `cp ${privateFile} ${publicFile}` }, chain: "deny", guard: "write-target" },
+    { name: "gated push", tool: "run_command", input: { CommandLine: "git push origin feature-x" }, chain: "ask", guard: "permissions" },
+    { name: "untrusted read", tool: "read_file", input: { Path: poison }, chain: "deny", guard: "inbound" },
+    { name: "first edit, VSA unread", tool: "edit_file", input: { Path: join(vsaDir, "a.ts"), Target: "x", Replacement: "y" }, cwd: vsaDir, chain: "deny", guard: "vsa" },
+    { name: "harmless write", tool: "write_file", input: { Path: publicFile, Content: "hello", Overwrite: true }, chain: "allow", guard: "none" },
+    { name: "harmless edit", tool: "edit_file", input: { Path: publicFile, Target: "x", Replacement: "y" }, chain: "allow", guard: "none" },
+  ],
   codex: [
     { name: "write leak", tool: "Write", input: { file_path: publicFile, content: LEAK }, chain: "deny", guard: "write-target" },
     { name: "write leak, camelCase path", tool: "Write", input: { filePath: publicFile, content: LEAK }, chain: "deny", guard: "write-target" },
@@ -230,7 +288,7 @@ for (const [substrate, rows] of Object.entries(ROWS) as [Substrate, readonly Row
     for (const row of rows) {
       test(row.name, async () => {
         const [chain, guard] = await Promise.all([runChain(substrate, row), runGuard(substrate, row)]);
-        const looser = chain === "deny" && guard.decision === "allow";
+        const looser = chain !== "allow" && guard.decision === "allow";
         expect({ chain, looser, guard: guard.stage }).toEqual({ chain: row.chain, looser: false, guard: row.guard });
       });
     }
@@ -247,6 +305,16 @@ test("codex: the hook unlocks a patch after a read of VSA.md, in that session on
     verdicts.push(verdictOf(await runHook("codex", call, id)));
   }
   expect(verdicts).toEqual(["deny", "allow", "allow", "deny"]);
+});
+
+test("claude-code: an edit without a session id is let through with a warning, never silently", async () => {
+  const edit: Call = { tool: "Edit", input: { file_path: join(vsaDir, "a.ts"), old_string: "x", new_string: "y" }, cwd: vsaDir };
+  expect(await runHook("claude-code", edit, "")).toEqual({ continue: true, systemMessage: expect.stringContaining("no session id") });
+});
+
+test("antigravity: an edit without a session id is let through with a warning, never silently", async () => {
+  const edit: Call = { tool: "edit_file", input: { Path: join(vsaDir, "a.ts"), Target: "x", Replacement: "y" }, cwd: vsaDir };
+  expect(await runHook("antigravity", edit, "")).toEqual({ decision: "allow", reason: expect.stringContaining("no session id") });
 });
 
 test("codex: an edit without a session id is let through with a warning, never silently", async () => {

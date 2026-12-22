@@ -234,7 +234,7 @@ async function guard(input, surfaceEvent, deny) {
     return;
   }
 
-  emitAndExit({ continue: true });
+  emitAndExit({ continue: true, ...(inspection.warning ? { systemMessage: inspection.warning } : {}) });
 }
 
 /**
