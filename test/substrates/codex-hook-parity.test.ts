@@ -67,10 +67,19 @@ function targetsFor(engine: "codex" | "grok", command: string, cwd = homeDir): S
   );
 }
 
-/** The decision the substrate reaches: the guard's own, or the batch check on the extractor's targets. */
+/** The decision the substrate reaches: the guard's own, or for Grok the batch check on its bundle's targets. */
 async function decide(engine: Engine, command: string, cwd = homeDir): Promise<Decision> {
-  if (engine === "claude-code") {
-    const guard = await evaluateToolCallPolicyGuard({ substrate: engine, somaHome, homeDir, cwd, toolName: "Bash", toolInput: { command }, record: "none" });
+  if (engine !== "grok") {
+    const guard = await evaluateToolCallPolicyGuard({
+      substrate: engine,
+      somaHome,
+      homeDir,
+      privateRoots: engine === "codex" ? privateRootsByEngine.codex : undefined,
+      cwd,
+      toolName: "Bash",
+      toolInput: { command },
+      record: "none",
+    });
     return guard.decision === "deny" || guard.decision === "ask" ? "deny" : "allow";
   }
   const targets = targetsFor(engine, command, cwd);
@@ -247,10 +256,10 @@ test("a target directory glued to its flag is the destination, even from inside 
   );
 }, 60_000);
 
-test("the codex and grok extractors allow rsync into a private root", async () => {
-  // Claude Code's runtime policy refuses rsync on a private path before this engine runs.
+test("the shell engine allows rsync into a private root, and the guard's runtime policy refuses it", async () => {
   const command = "rsync -avt /tmp/note ~/.soma/memory/note";
-  expect([await decide("codex", command), await decide("grok", command)]).toEqual(["allow", "allow"]);
+  expect(targetsFor("codex", command)).toEqual(targetsFor("grok", command));
+  expect([await decide("claude-code", command), await decide("codex", command), await decide("grok", command)]).toEqual(["deny", "deny", "allow"]);
 }, 60_000);
 
 test("every engine allows POSIX writes into a private root", async () => {

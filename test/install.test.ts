@@ -398,11 +398,6 @@ test("soma#329: cursor reproject removes a stale .cursor/rules/soma/TELOS.md", a
   });
 });
 
-// soma#1243: a Cursor home installed before the change still holds README.md,
-// PROFILE.md and PURPOSE.md. The owned-subtree reconcile removes them, and a
-// second install with unchanged sources writes the same bytes.
-const CURSOR_DROPPED_IN_1243 = ["README.md", "PROFILE.md", "PURPOSE.md"];
-
 test("soma#1460: codex reinstall removes the hook modules the policy guard replaced", async () => {
   await withTempHome(async (homeDir) => {
     const hooks = join(homeDir, ".codex/hooks");
@@ -415,6 +410,11 @@ test("soma#1460: codex reinstall removes the hook modules the policy guard repla
     expect(left).toContain("own-hook.mjs");
   });
 });
+
+// soma#1243: a Cursor home installed before the change still holds README.md,
+// PROFILE.md and PURPOSE.md. The owned-subtree reconcile removes them, and a
+// second install with unchanged sources writes the same bytes.
+const CURSOR_DROPPED_IN_1243 = ["README.md", "PROFILE.md", "PURPOSE.md"];
 
 test("soma#1243: cursor reinstall removes README, PROFILE and PURPOSE and writes the same bytes twice", async () => {
   await withTempHome(async (homeDir) => {
