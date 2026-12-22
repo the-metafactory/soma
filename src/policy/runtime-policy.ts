@@ -649,14 +649,22 @@ interface TokenizeOptions {
   newlineAsSeparator?: boolean;
   /** Keep `<`, `>` and `>>` as tokens (cleanup strips them) so a redirect target can be told from an argument. */
   keepRedirects?: boolean;
+  /** End a command at an unquoted `&`, which starts the next one without a blank (`true&git push`). */
+  splitBackground?: boolean;
 }
+
+/** What `splitBackground` returns for `&`. No command text holds a NUL, so a quoted `"&"` stays an argument. */
+export const BACKGROUND_OPERATOR = "\0&";
 
 export function tokenizeCommand(command: string, options: TokenizeOptions = {}): string[] {
   const source = options.newlineAsSeparator ? command.replace(/\\\n/gu, " ") : command;
-  const pattern = new RegExp(String.raw`"([^"]*)"|'([^']*)'|&&|\|\||[|;<>]{1,2}${options.newlineAsSeparator ? String.raw`|\n` : ""}|[^\s|;<>]+`, "gu");
+  // `2>&1`, `&>file` and `\&` start no command.
+  const word = options.splitBackground ? String.raw`(?<background>(?<![<>\\])&(?![&>]))|(?:\\&|[^\s|;<>&])+|&[^\s|;<>&]*` : String.raw`[^\s|;<>]+`;
+  const pattern = new RegExp(String.raw`"([^"]*)"|'([^']*)'|&&|\|\||[|;<>]{1,2}${options.newlineAsSeparator ? String.raw`|\n` : ""}|${word}`, "gu");
   return [...source.matchAll(pattern)]
     .map((match) => {
       if (match[0] === "\n") return ";";
+      if (match.groups?.background !== undefined) return BACKGROUND_OPERATOR;
       if (options.keepRedirects && /^(?:<|>|>>)$/u.test(match[0])) return match[0];
       return cleanShellToken(match[1] || match[2] || match[0]);
     })
@@ -664,7 +672,7 @@ export function tokenizeCommand(command: string, options: TokenizeOptions = {}):
 }
 
 function isShellOperator(token: string): boolean {
-  return token === "&&" || token === "||" || token === "|" || token === ";";
+  return token === "&&" || token === "||" || token === "|" || token === ";" || token === BACKGROUND_OPERATOR;
 }
 
 export function shellSegments(tokens: string[]): { tokens: string[]; operatorAfter?: string }[] {

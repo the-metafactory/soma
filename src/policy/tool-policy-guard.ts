@@ -252,7 +252,24 @@ function markerRoots({ substrate, homeDir, privateRoots = [] }: ToolCallPolicyGu
  * thrown error maps to fail-closed; this function only throws on genuine engine
  * faults so the hook can deny on them.
  */
-export async function evaluateToolCallPolicyGuard(options: ToolCallPolicyGuardOptions): Promise<ToolCallPolicyGuardResult> {
+export async function evaluateToolCallPolicyGuard(call: ToolCallPolicyGuardOptions): Promise<ToolCallPolicyGuardResult> {
+  return evaluateResolvedToolCall({ ...call, toolInput: withOpenedPaths(call) });
+}
+
+/** The input with each path as the substrate's tool opens it, so every check reads the file the call reaches. */
+function withOpenedPaths({ substrate, toolInput, homeDir }: ToolCallPolicyGuardOptions): Record<string, unknown> {
+  const dialect = TOOL_DIALECTS[substrate];
+  const toolPath = dialect?.toolPath;
+  if (dialect === undefined || toolPath === undefined) return toolInput;
+  const opened = { ...toolInput };
+  for (const key of dialect.keys.filePath) {
+    const written = opened[key];
+    if (typeof written === "string") opened[key] = toolPath(written, homeDir);
+  }
+  return opened;
+}
+
+async function evaluateResolvedToolCall(options: ToolCallPolicyGuardOptions): Promise<ToolCallPolicyGuardResult> {
   const record = options.record ?? "deny";
 
   // 0. The tool call's working directory. Relative paths, `cd` segments and

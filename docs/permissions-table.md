@@ -24,8 +24,13 @@ An `mv` or `rm` of the file or of any directory that holds it is denied too,
 since a missing table turns the gate off. Relative paths resolve against the
 call's directory after any `cd` earlier in the command.
 
+Every check in the gate reads the commands inside a command by the same rules:
+inside `( )`, `{ }`, `$( )`, `<( )` and backticks, double-quoted or not, after
+`then`, `do` or another reserved word, after a single `&`, and in the text of
+`bash -c '…'`, `eval '…'` and `rtk run '…'`.
+
 The verb check also catches options before either word (`soma --soma-home x
-policy grant`), the verb inside `( )`, `$( )` or backticks, text a shell runs
+policy grant`), text a shell runs
 (`bash -c '…'`, `eval '…'`, `printf '…' | sh`, a heredoc fed to `bash`,
 `… | xargs soma`), a shell function or alias defined in the same command
 (`f() { soma "$@"; }; f policy grant push`), and a variable standing in for
@@ -262,7 +267,7 @@ no table the raw command runs as before; with an invalid table it stays denied.
 This is a pattern gate over named commands. It does not catch: a single-file
 `rm`, a push or send done from inside a script, an interpreter or an API call
 (`gh api`, `curl` to a non-webhook URL), a `gh` or `glab` alias, a command built from variables, MCP
-tools, a `cd` inside a subshell or script, or a push that names only a source
+tools, a `cd` inside a script, or a push that names only a source
 branch (`git push origin feat/x`) that git remaps to the default branch
 through `remote.<name>.push` (set in config, by `git -c` or by `GIT_CONFIG_*`):
 the guard matches such a push by the branch name it names and does not read
@@ -276,8 +281,11 @@ command can point itself somewhere the guard cannot resolve (`cd $X`, `cd ~user`
 a path with a backtick, `cd -`, `popd`, a bare or `+N` `pushd`, `git --git-dir`,
 `git --work-tree`, or `GIT_DIR=` or `GIT_WORK_TREE=` anywhere in the command:
 a prefix, `export`, `declare -x` or a bare assignment), the match has no known directory and only a grant without
-`cwd` covers it. A `cd` inside `$( )`, a script that changes directory, and a
-variable exported before the tool call are not seen.
+`cwd` covers it. The same holds after a `cd` that runs only sometimes (`if …;
+then cd …`). A `cd` inside `( )` or `$( )`, or in a list that ends in `&`,
+counts for the commands beside it there and moves nothing after it. A script
+that changes directory and a variable exported before the tool call are not
+seen, and neither is a command after a `case` pattern inside `$( )`.
 Those stay under the prose rule and the principal's review.
 
 ## Pushes to the default branch
