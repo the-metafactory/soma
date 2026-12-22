@@ -9,8 +9,9 @@
  *
  * Two promises callers rely on:
  *
- * - **Every refusal that can be made before the probes run is made before them.**
- *   A probe may be a 900-second test suite.
+ * - **The refusals in {@link refuseBeforeProbes} cost no probe run.** A probe may
+ *   be a 900-second test suite. The gate itself judges the finished receipt, so
+ *   what only it checks, such as a mismatched checkpoint id, is refused after.
  * - **Refusals are values.** An expected "no" comes back as a {@link CloseRefusal}
  *   carrying the facts; wording and flag names are the caller's. Only a broken
  *   backend or effect throws.
