@@ -739,6 +739,12 @@ const NESTED_FORMS: readonly ((command: string) => string)[] = [
   (command) => `echo "\${x#it's}"; (${command}); echo 'x'`,
   (command) => `echo "\${x:-"a b"}"; ${command}; echo "\${x:-"$(${command})"}"`,
   (command) => `echo "\${x:-"$(${command})"}"`,
+  // bash 5.3 runs the commands in `${ …; }` and `${| …; }`.
+  (command) => `echo \${ true; ${command}; }`,
+  (command) => `echo "\${ ${command}; }"`,
+  (command) => `echo "\${| { true; }; ${command}; }"; echo x`,
+  (command) => `echo \${ echo a}; ${command}; }`,
+  (command) => `echo "\${ true; }"; ${command}`,
   (command) => `bash <<'EOF'\necho "it's"\n(${command})\nEOF`,
   (command) => `f() { ${command}; }; f`,
   (command) => `f () { true; ${command}; }; f`,
@@ -768,6 +774,10 @@ test("a gated command is matched wherever the shell runs it", () => {
       expect([command, actions.includes(action as (typeof actions)[number])]).toEqual([command, true]);
     }
   }
+});
+
+test("a table edit in a plain command is matched once", () => {
+  expect(classifyPermissionActions({ somaHome: "/h/.soma", homeDir: "/h", cwd: "/work", ...bash("soma policy grant push") })).toHaveLength(1);
 });
 
 test("a command that bash and zsh read differently cannot be judged", () => {
@@ -844,6 +854,8 @@ test("a nested push is checked against the directory it runs in", async () => {
     ["/work/repo", `eval "cd /work/other"; ${push}`, "ask"],
     ["/work/repo", `eval "ls && cd /work/other" && ${push}`, "ask"],
     ["/work/repo", `eval "ls"; ${push}`, "allow"],
+    ["/work/repo", `echo "\${ cd /work/other; }"; ${push}`, "ask"],
+    ["/work/repo", `echo "\${ ls; }"; ${push}`, "allow"],
     ["/work/other", `bash <<'EOF'\ncd /work/repo\nEOF\n${push}`, "ask"],
     ["/work/other", `bash <<'EOF'\ncd /work/repo\n${push}\nEOF`, "allow"],
     // bash and zsh disagree on whether these move the shell.
