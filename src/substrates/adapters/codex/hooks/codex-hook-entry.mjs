@@ -28,7 +28,8 @@ function readHookInput() {
 }
 
 // Codex stops a SessionEnd hook after 3 s, together with its children. Giving up
-// before that leaves time to say why.
+// before that leaves time to say why. Tests set `sessionDigestTimeoutMs` in the
+// hook config, so a loaded host does not decide their outcome.
 const SESSION_DIGEST_TIMEOUT_MS = 2_500;
 
 function runSomaCommand(config, args, env = {}, timeout = 25_000) {
@@ -103,7 +104,7 @@ function runSomaLifecycle(config, event, input) {
     }
   }
 
-  return runSomaCommand(config, args, {}, event === "session-digest" ? SESSION_DIGEST_TIMEOUT_MS : undefined);
+  return runSomaCommand(config, args, {}, event === "session-digest" ? (config.sessionDigestTimeoutMs ?? SESSION_DIGEST_TIMEOUT_MS) : undefined);
 }
 
 function lifecycleFailureDetail(result) {

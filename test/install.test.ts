@@ -1190,9 +1190,17 @@ test("installed codex session-end hook points failures at the durable event log"
   });
 });
 
+/** Gives the digest hook time on a loaded host; the 2.5 s it allows itself is tested in codex-session-end-hook.test.ts. */
+async function installCodexWithPatientDigest(homeDir: string): Promise<void> {
+  await installSomaForCodex({ homeDir });
+  const configPath = join(homeDir, ".codex/hooks/soma-lifecycle.config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
+  await writeFile(configPath, JSON.stringify({ ...config, sessionDigestTimeoutMs: 30_000 }), "utf8");
+}
+
 test("installed codex session-digest hook resolves transcript and writes one digest", async () => {
   await withTempHome(async (homeDir) => {
-    await installSomaForCodex({ homeDir });
+    await installCodexWithPatientDigest(homeDir);
     const sessionId = "codex-hook-digest";
     const transcriptDir = join(homeDir, ".codex", "sessions");
     const transcriptPath = join(transcriptDir, `${sessionId}.jsonl`);
@@ -1221,7 +1229,7 @@ test("installed codex session-digest hook resolves transcript and writes one dig
 
 test("installed codex session-digest hook does not resolve substring transcript names", async () => {
   await withTempHome(async (homeDir) => {
-    await installSomaForCodex({ homeDir });
+    await installCodexWithPatientDigest(homeDir);
     const sessionId = "codex-hook-digest";
     const transcriptDir = join(homeDir, ".codex", "sessions");
     await mkdir(transcriptDir, { recursive: true });
@@ -1239,7 +1247,7 @@ test("installed codex session-digest hook does not resolve substring transcript 
 
 test("installed codex session-digest hook refuses unsafe explicit transcript without fallback", async () => {
   await withTempHome(async (homeDir) => {
-    await installSomaForCodex({ homeDir });
+    await installCodexWithPatientDigest(homeDir);
     const sessionId = "codex-hook-digest";
     const transcriptDir = join(homeDir, ".codex", "sessions");
     const outsidePath = join(homeDir, "outside.jsonl");

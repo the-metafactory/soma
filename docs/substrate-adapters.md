@@ -55,7 +55,8 @@ archive or delete, on a normal close, or after 30 idle minutes with no client
 open, and not for sub-agents. Codex waits for the hook, but stops it after 3 s,
 so it does no other session-end work. `Stop` runs after every turn; it calls
 `session-end` for the lifecycle metadata and writes no digest. A session resumed
-after `SessionEnd` keeps its first digest.
+after `SessionEnd` keeps its first digest. A session that is killed or crashes
+may never reach `SessionEnd`, and then gets no fallback digest.
 
 Codex 0.145.0 introduced `SessionEnd`. An older Codex ignores the event and
 loads the other hooks, the policy guard included, but gets no fallback digest.

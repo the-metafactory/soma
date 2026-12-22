@@ -975,6 +975,13 @@ async function runTranscriptDigest(
   }
 }
 
+/** Why no digest was attempted. */
+function digestNotAttempted(options: SomaLifecycleOptions): string {
+  if (!options.sessionId) return "no session id";
+  if (!options.transcriptPath) return "no transcript";
+  return `no transcript handler for ${substrate(options)}`;
+}
+
 /**
  * Only the digest part of session end, for a substrate whose session-end hook
  * has too little time for the rest: Codex stops a `SessionEnd` hook after 3 s.
@@ -986,7 +993,7 @@ export async function runSomaLifecycleSessionDigest(options: SomaLifecycleOption
   await appendSomaMemoryEvent(somaHome, {
     substrate: substrate(options),
     kind: "lifecycle.session_digest",
-    summary: `Session digest: ${digest?.outcome ?? "no transcript"}`,
+    summary: `Session digest: ${digest?.outcome ?? digestNotAttempted(options)}`,
     timestamp,
     metadata: { sessionId: options.sessionId, substrate: substrate(options) },
   });

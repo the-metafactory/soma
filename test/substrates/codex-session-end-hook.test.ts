@@ -46,6 +46,14 @@ async function projectHook(): Promise<void> {
     await mkdir(dirname(target), { recursive: true });
     await writeFile(target, file.content, "utf8");
   }
+  // Time for a loaded host; the give-up has its own test.
+  await configureHook({ sessionDigestTimeoutMs: 30_000 });
+}
+
+async function configureHook(change: Record<string, unknown>): Promise<void> {
+  const configPath = join(homeDir, ".codex", "hooks", "soma-lifecycle.config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
+  await writeFile(configPath, JSON.stringify({ ...config, ...change }), "utf8");
 }
 
 async function put(path: string, transcript = TRANSCRIPT): Promise<string> {
@@ -191,6 +199,11 @@ test("a Stop hook still records the lifecycle event, without a digest outcome", 
   expect(await eventSummaries("lifecycle.session_end")).toEqual(["Session ended; captured 0 Algorithm learning artifact(s)."]);
 }, 60_000);
 
+test("a SessionEnd without a session id says so", async () => {
+  await put(join(sessions, DAY, rollout(SESSION)));
+  expect(await sessionEnd({})).toBe("no session id");
+}, 60_000);
+
 test("a digest the assistant wrote is not overwritten", async () => {
   const body = Array.from({ length: 8 }, (_, index) => `- authored line ${index + 1}`).join("\n");
   await writeSessionDigest({ somaHome, sessionId: SESSION, substrate: "codex", body });
@@ -216,10 +229,11 @@ test("the SessionEnd registration stays within the 3 s Codex allows", async () =
   expect((await registered("SessionEnd")).map((hook) => hook.timeout)).toEqual([3]);
 });
 
-test("a digest that cannot run fails the hook, so Codex reports it", async () => {
-  const configPath = join(homeDir, ".codex", "hooks", "soma-lifecycle.config.json");
-  const config = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
-  await writeFile(configPath, JSON.stringify({ ...config, bunPath: join(root, "missing-bun") }), "utf8");
+test.each([
+  ["cannot start", () => ({ bunPath: join(root, "missing-bun") }), "ENOENT"],
+  ["takes too long", () => ({ sessionDigestTimeoutMs: 1 }), "ETIMEDOUT"],
+])("a digest that %s fails the hook, so Codex reports it", async (_name, change, code) => {
+  await configureHook(change());
 
   const result = spawnSync(process.execPath, [join(homeDir, ".codex", "hooks", "soma-lifecycle.mjs"), "session-digest"], {
     cwd: root,
@@ -228,5 +242,5 @@ test("a digest that cannot run fails the hook, so Codex reports it", async () =>
     encoding: "utf8",
   });
   expect(result.status).toBe(1);
-  expect(result.stderr).toBe("Soma session digest failed (command error ENOENT)\n");
+  expect(result.stderr).toBe(`Soma session digest failed (command error ${code})\n`);
 });
