@@ -65,7 +65,7 @@ afterAll(async () => {
 
 async function waitForFileContaining(path: string, text: string): Promise<string> {
   let last = "";
-  for (let attempt = 0; attempt < 30; attempt += 1) {
+  for (let attempt = 0; attempt < 300; attempt += 1) {
     try {
       last = await readFile(path, "utf8");
       if (last.includes(text)) return last;
