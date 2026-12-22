@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { GRAPH_COMMAND_HELP, parseGraphArgs } from "../src/cli/graph";
+import { GRAPH_COMMAND_HELP, GRAPH_FLAGS, parseGraphArgs } from "../src/cli/graph";
 
 type GraphVerb = keyof typeof GRAPH_COMMAND_HELP.subcommands;
 
@@ -253,4 +253,12 @@ test("the checks after the flags are read", () => {
     [["decisions", "7", "--write", ...read], "Scoped graph reads cannot write decisions"],
   ];
   for (const [args, message] of refused) expect(refusal(...args)).toBe(message);
+});
+
+test("usage names every flag its verb reads, except add --home-project", () => {
+  const unnamed = Object.entries(GRAPH_FLAGS).flatMap(([verb, table]) => {
+    const usage = GRAPH_COMMAND_HELP.subcommands[verb as keyof typeof GRAPH_FLAGS];
+    return Object.keys(table).filter((flag) => !new RegExp(`${flag}(?![\\w-])`, "u").test(usage)).map((flag) => `${verb} ${flag}`);
+  });
+  expect(unnamed).toEqual(["add --home-project"]);
 });

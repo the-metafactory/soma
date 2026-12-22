@@ -199,7 +199,7 @@ const CLOSE_DETAIL_FLAGS = flagTable({
 const RUN_PROBES_FLAGS = flagTable({ "--run-probes": {} });
 const RULING_FLAGS = flagTable({ "--text": { value: "<ruling>" }, "--text-file": { value: "<path>" } });
 
-const GRAPH_FLAGS = {
+export const GRAPH_FLAGS = {
   maps: flagTable({ "--root": { value: `${REPO_REF}#<iid>`, required: "by-caller", repeat: true, parse: parseMapRoot }, ...READ_SCOPE_FLAGS, ...OUTPUT_FLAGS }),
   list: flagTable({
     ...REPO_FLAGS,
