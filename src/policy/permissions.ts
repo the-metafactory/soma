@@ -788,16 +788,35 @@ function invokesTableWriteVerb(tokens: string[], indirect: boolean, depth = 0): 
  * blanks, a harmless redirect, the end of a simple command, or a word of plain
  * characters, closed quotes, `$NAME` and `${NAME}`. Substitutions, grouping,
  * `&`, comments, heredocs, other redirects and other escapes match nothing.
+ * After `$` and one letter, the plain characters take the rest of a name: a
+ * second way to match it makes the time grow exponentially.
  */
 const SIMPLE_SHELL_PIECE =
-  /(?:[ \t]|\\\n)+|[12]?>(?:&[12]| ?\/dev\/null)(?=[\s;|]|$)|(?<end>&&|\|\|?|;|\n)|(?<word>(?!#)(?:[\w./:=@%+,~*?[\]^#-]|\\\n|'[^']*'|"(?:[^"\\$\x60]|\\[^]|\$[A-Za-z_]\w*|\$\{\w+\})*"|\$[A-Za-z_]\w*|\$\{\w+\})+)/gy;
+  /(?:[ \t]|\\\n)+|[12]?>(?:&[12]| ?\/dev\/null)(?=[\s;|]|$)|(?<end>&&|\|\|?|;|\n)|(?<word>(?!#)(?:[\w./:=@%+,~*?[\]^#-]|\\\n|'[^']*'|"(?:[^"\\$\x60]|\\[^]|\$[A-Za-z_]|\$\{\w+\})*"|\$[A-Za-z_]|\$\{\w+\})+)/gy;
 /** gh commands that take `--repo` and run none of their arguments; gh refuses an alias over a built-in command. */
 const GH_REPO_TOPICS = new Set(["pr", "issue", "run", "release", "label", "workflow", "cache"]);
 /** Commands that may share a line with a gh call whose repository word is ignored: none can redefine `gh` or run its arguments. */
 const GH_COMPANIONS = new Set(["cd", "echo", "cat", "head", "tail", "grep", "jq", "wc"]);
 /** `S=/tmp/x`: a literal without blanks, and not a search path, which could change what `gh` is. */
 const PLAIN_ASSIGNMENT = /^(?!\w*path=)[a-z_]\w*=(["']?)[\w./:@%+,~-]*\1$/iu;
+const GH_REPO_FLAGS = new Set(["-R", "--repo"]);
 const GH_REPO_WORD = /^(?:--repo=)?(?:[\w.-]+\/)?\w[\w-]*\/[\w.-]+$/u;
+
+interface ShellWord {
+  text: string;
+  index: number;
+}
+
+/** The plain repository words of a gh call, or undefined for a call the guard cannot judge. */
+function ghRepoWords([program, ...rest]: ShellWord[]): ShellWord[] | undefined {
+  if (program.text !== "gh") return undefined;
+  const optionsEnd = rest.findIndex((word) => word.text === "--");
+  const args = optionsEnd === -1 ? rest : rest.slice(0, optionsEnd);
+  const repoWords = new Set(args.filter((word, index) => word.text.startsWith("--repo=") || GH_REPO_FLAGS.has(args[index - 1]?.text)));
+  const topic = args.find((word) => !repoWords.has(word) && !GH_REPO_FLAGS.has(word.text));
+  if (topic === undefined || !GH_REPO_TOPICS.has(topic.text)) return undefined;
+  return [...repoWords].filter((word) => GH_REPO_WORD.test(word.text));
+}
 
 /**
  * The command with each plain `[HOST/]OWNER/REPO` that a gh call takes through
@@ -807,7 +826,7 @@ const GH_REPO_WORD = /^(?:--repo=)?(?:[\w.-]+\/)?\w[\w-]*\/[\w.-]+$/u;
  * of its own. A command with any part it cannot judge comes back unchanged.
  */
 function maskGhRepoWords(command: string): string {
-  const commands: { text: string; index: number }[][] = [[]];
+  const commands: ShellWord[][] = [[]];
   let end = 0;
   for (const piece of command.matchAll(SIMPLE_SHELL_PIECE)) {
     end = piece.index + piece[0].length;
@@ -815,16 +834,12 @@ function maskGhRepoWords(command: string): string {
     if (piece.groups?.word !== undefined) commands[commands.length - 1].push({ text: piece[0], index: piece.index });
   }
   if (end !== command.length) return command;
-  const repoWords: { text: string; index: number }[] = [];
+  const repoWords: ShellWord[] = [];
   for (const words of commands) {
     if (words.every((word) => PLAIN_ASSIGNMENT.test(word.text)) || GH_COMPANIONS.has(words[0].text)) continue;
-    if (words[0].text !== "gh") return command;
-    const optionsEnd = words.findIndex((word) => word.text === "--");
-    const args = words.slice(1, optionsEnd === -1 ? undefined : optionsEnd);
-    const isRepo = args.map((word, index) => word.text.startsWith("--repo=") || ["-R", "--repo"].includes(args[index - 1]?.text));
-    const topic = args.find((word, index) => !isRepo[index] && word.text !== "-R" && word.text !== "--repo");
-    if (topic === undefined || !GH_REPO_TOPICS.has(topic.text)) return command;
-    repoWords.push(...args.filter((word, index) => isRepo[index] && GH_REPO_WORD.test(word.text)));
+    const named = ghRepoWords(words);
+    if (named === undefined) return command;
+    repoWords.push(...named);
   }
   return repoWords.reduceRight((text, word) => text.slice(0, word.index) + "owner/repo" + text.slice(word.index + word.text.length), command);
 }

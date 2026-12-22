@@ -743,6 +743,17 @@ test("#1473: a gh repository word hides no soma policy grant, and a command the 
   }
 });
 
+test("#1473: reading a command stays fast however many variables a quoted word holds", () => {
+  const variables = "$ABCDEFGHIJKLMNOPQRS ".repeat(12);
+  const start = performance.now();
+  // Bun gives up on a runaway match after about half a second, so one call would not show it on a fast host.
+  for (let call = 0; call < 10; call += 1) {
+    editsTable(`echo "${variables}$(date)"`);
+    editsTable(`echo "${variables}`);
+  }
+  expect(performance.now() - start).toBeLessThan(1_500);
+});
+
 test("S8: soma policy grant adds a scoped grant with a TTL that the gate then honours", async () => {
   const ctx = await home({ actions: ALL_ASK, merge: { reviewers: ["review-bot"], authors: ["worker-bot"] } });
   const path = join(ctx.somaHome, "policy", "permissions.json");
