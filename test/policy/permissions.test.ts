@@ -665,6 +665,260 @@ function editsTable(command: string): boolean {
   return classifyPermissionActions({ somaHome: "/h/.soma", homeDir: "/h", cwd: "/work", ...bash(command) }).some((match) => match.action === "permissions-table-edit");
 }
 
+/** Each way the shell runs a command that is not the first word of a segment. */
+const NESTED_FORMS: readonly ((command: string) => string)[] = [
+  (command) => `echo $(${command})`,
+  (command) => `echo "$(${command})"`,
+  (command) => `echo "a $(echo "b $(${command})") c"`,
+  (command) => `x="$(${command})"`,
+  (command) => `echo \`${command}\``,
+  (command) => `echo "\`${command}\`"`,
+  (command) => `cat <(${command})`,
+  (command) => `(${command})`,
+  (command) => `(true; (${command}))`,
+  (command) => `{ ${command}; }`,
+  (command) => `if true; then ${command}; fi`,
+  (command) => `for i in 1; do ${command}; done`,
+  (command) => `case x in x) ${command};; esac`,
+  (command) => `case x in y) true;; x) ${command};; esac`,
+  (command) => `case x in (y) true;; (x) ${command};; esac`,
+  (command) => `echo "$(case x in y) true;; x) ${command};; esac)"`,
+  (command) => `echo "$(case "$x y" in (y) true;; (x) ${command};; esac)"`,
+  (command) => `echo "$(case x in x) true;; esac)"; ${command}`,
+  // `case` and `esac` as plain arguments.
+  (command) => `echo "$(echo this case is in scope)"; ${command}`,
+  (command) => `echo "$(echo case x in y)"; ${command}`,
+  (command) => `echo "$(echo then case x in y)"; ${command}`,
+  (command) => `echo "$(case y in x) echo esac;; y) ${command};; esac)"`,
+  (command) => `echo "$(case x in x | y) case a in (a) true;; esac; ${command};; esac)"`,
+  (command) => `echo "$(case $(echo x in y) in\n  x) true;;\n  *)\n    ${command}\n    ;;\nesac)"`,
+  (command) => `echo "$(if true; then case x in x) ${command};; esac; fi)"`,
+  (command) => `echo "$(f() case x in x) ${command};; esac; f)"`,
+  (command) => `echo "$(case x in esac)"; ${command}`,
+  (command) => `time { ${command}; }`,
+  // Line continuations, redirects and subjects of several parts.
+  (command) => `echo "$(true && \\\n case x in x) ${command};; esac)"`,
+  (command) => `echo "$(case x \\\n in x) ${command};; esac)"`,
+  (command) => `echo "$(ca\\\nse x in x) ${command};; esac)"`,
+  (command) => `echo "$\\\n(${command})"`,
+  (command) => `echo "$(case $(uname -s)-$(uname -m) in x-y) ${command};; esac)"`,
+  (command) => `echo "$(case "$a"/'b'$c in x) ${command};; esac)"`,
+  (command) => `echo "$(case a\\ case in x) ${command};; esac)"`,
+  (command) => `>/dev/null case x in; (${command})`,
+  (command) => `echo a # b \\\n${command}`,
+  // Quotes that are not where a word starts must not pair with a later one.
+  (command) => `x="a "; ${command}; y=" b"`,
+  (command) => `x='a '; ${command}; y=' b'`,
+  (command) => `echo a # it's\n${command}\necho 'x'`,
+  (command) => `echo "a \\" b"; ${command}; echo "x"`,
+  (command) => `echo it\\'s; ${command}; echo it\\'s`,
+  (command) => `echo $'it\\'s'; ${command}; echo 'x'`,
+  (command) => `echo \${x:- #y}; (${command})`,
+  (command) => `echo \${x:-")"}; (${command})`,
+  (command) => `echo \${x//'"'/}; (${command})`,
+  (command) => `echo \${x:-'}'}; (${command}); echo 'x'`,
+  (command) => `echo \${x:-'}'} "$(${command})"`,
+  (command) => `echo "\${x:-it's}"; (${command}); echo 'x'`,
+  // A heredoc body and the commands after it do not share quotes.
+  (command) => `python3 <<EOF\n# it's\nEOF\n${command}\necho 'x'`,
+  (command) => `python3 <<'EOF'\n# it's\nEOF\n${command}\necho 'x'`,
+  (command) => `python3 <<EOF\n# it's $(${command})\nEOF`,
+  (command) => `bash <<EOF\n${command}\nEOF`,
+  // A heredoc that is plain text to the command that reads it, but reaches a shell.
+  (command) => `bash <(cat <<'EOF'\n${command}\nEOF\n)`,
+  (command) => `. <(cat <<'EOF'\n${command}\nEOF\n)`,
+  (command) => `(cat <<'EOF'\n${command}\nEOF\n) | bash`,
+  (command) => `bash -c "$(cat <<'EOF'\n${command}\nEOF\n)"`,
+  (command) => `x=$(cat <<'EOF'\n${command}\nEOF\n); eval "$x"`,
+  (command) => `echo "$(eval "$(cat <<'EOF'\n${command}\nEOF\n)")"`,
+  (command) => `(cat <<'EOF'\n${command}\nEOF\n) | (bash)`,
+  (command) => `x=$(cat <<'EOF'\n${command}\nEOF\n); (eval "$x")`,
+  // Only bash can run the first two, and only zsh the third.
+  (command) => `echo "\${x//'"'/}"; (${command})`,
+  (command) => `echo "\${x//'"'/}"; ${command}; echo 'x'`,
+  (command) => `echo "\${x#it's}"; (${command}); echo 'x'`,
+  (command) => `echo "\${x:-"a b"}"; ${command}; echo "\${x:-"$(${command})"}"`,
+  (command) => `echo "\${x:-"$(${command})"}"`,
+  // bash 5.3 runs the commands in `${ …; }` and `${| …; }`.
+  (command) => `echo \${ true; ${command}; }`,
+  (command) => `echo "\${ ${command}; }"`,
+  (command) => `echo "\${| { true; }; ${command}; }"; echo x`,
+  (command) => `echo \${ echo a}; ${command}; }`,
+  (command) => `echo "\${ true; }"; ${command}`,
+  (command) => `echo "\${ if true; then ls; fi }"; (${command})`,
+  (command) => `echo "\${ { (ls) } }"; (${command})`,
+  (command) => `echo "\${ [[ a == b ]] }"; (${command})`,
+  (command) => `echo "$(case x in x) if true; then ls; fi esac; ${command})"`,
+  (command) => `bash <<'EOF'\necho "it's"\n(${command})\nEOF`,
+  (command) => `f() { ${command}; }; f`,
+  (command) => `f () { true; ${command}; }; f`,
+  (command) => `function f { ${command}; }; f`,
+  (command) => `cat <<END-OF\nit's\nEND-OF\n(${command})`,
+  (command) => `cat <<'END OF'\n( it's\nEND OF\n(${command})`,
+  (command) => `bash -c '${command}'`,
+  (command) => `eval '${command}'`,
+  (command) => `true&${command}`,
+  (command) => `true &${command}`,
+  (command) => `true & ${command}`,
+  (command) => `${command}&`,
+  (command) => `# don't\necho "$(${command})"`,
+  (command) => `cat <<EOF\nit's $(${command})\nEOF`,
+  (command) => `echo "$(cat <<'EOF'\n1) it's\nEOF\n)" "$(${command})"`,
+];
+
+test("a gated command is matched wherever the shell runs it", () => {
+  const gated = {
+    "permissions-table-edit": ["soma policy grant push", "rm -r /h/.soma/policy/permissions.json", "rm -r $HOME/.soma/policy", "echo x | tee /h/.soma/policy/permissions.json"],
+    push: ["git push origin feat/x"],
+    delete: ["rm -r build"],
+  };
+  for (const [action, commands] of Object.entries(gated)) {
+    for (const command of commands.flatMap((gatedCommand) => NESTED_FORMS.map((form) => form(gatedCommand)))) {
+      const actions = classifyPermissionActions({ somaHome: "/h/.soma", homeDir: "/h", cwd: "/work", ...bash(command) }).map((match) => match.action);
+      expect([command, actions.includes(action as (typeof actions)[number])]).toEqual([command, true]);
+    }
+  }
+});
+
+test("a table edit is seen whether or not the shell knows chdir", () => {
+  // zsh moves on `chdir`; bash does not know it and stays.
+  const edits = (cwd: string, command: string) => classifyPermissionActions({ somaHome: "/h/.soma", homeDir: "/h", cwd, ...bash(command) }).some((match) => match.action === "permissions-table-edit");
+  const write = "echo '{}' > permissions.json";
+  for (const command of [`chdir /h/.soma/policy; ${write}`, `builtin chdir /h/.soma/policy && ${write}`, `chdir /h/.soma; cd policy; ${write}`, `(chdir /h/.soma/policy; ${write})`]) expect([command, edits("/work", command)]).toEqual([command, true]);
+  for (const command of [`chdir /work; ${write}`, `chdir /work; chdir /tmp; ${write}`]) expect([command, edits("/h/.soma/policy", command)]).toEqual([command, true]);
+  expect(edits("/work", `chdir /tmp; ${write}`)).toBe(false);
+});
+
+test("a table edit in a plain command is matched once", () => {
+  expect(classifyPermissionActions({ somaHome: "/h/.soma", homeDir: "/h", cwd: "/work", ...bash("soma policy grant push") })).toHaveLength(1);
+});
+
+test("a quote or bracket that never closes cannot be judged", () => {
+  const classify = (command: string) => () => classifyPermissionActions({ somaHome: "/h/.soma", homeDir: "/h", cwd: "/work", ...bash(command) });
+  for (const command of ['echo "a', "echo 'a", "echo $(ls", "(ls", "echo ${x", "echo `ls", 'echo "$(ls)', "echo $'a\\'"]) expect(classify(command)).toThrow("never closes");
+  // The body of a heredoc need not be shell code.
+  for (const command of ["python3 - <<'EOF'\nx = \"it's\" + '('\nEOF", "python3 - <<EOF\n# it's (\nEOF", "echo a\\", "eval \"it's\"", "# it's", "echo it\\'s"]) expect(classify(command)).not.toThrow();
+});
+
+test("a command that bash and zsh read differently cannot be judged", () => {
+  const classify = (command: string) => () => classifyPermissionActions({ somaHome: "/h/.soma", homeDir: "/h", cwd: "/work", ...bash(command) });
+  expect(classify(`echo "\${x//'}'/}"; (git push origin feat/x)`)).toThrow("bash and zsh");
+  expect(classify(`echo "\${x//'"'/}"; (git push origin feat/x); echo }`)).toThrow("bash and zsh");
+  expect(classify(`echo "\${x:-'a b'}" "\${y:-it's}"`)).not.toThrow();
+});
+
+test("text the shell does not run is not a gated command", () => {
+  for (const command of [
+    "echo '$(git push origin feat/x)'",
+    "echo '`rm -r build`'",
+    'echo "\\$(git push origin feat/x)"',
+    'git commit -m "docs: \\`git push origin feat/x\\`"',
+    "echo \"$(cat <<'EOF'\n1) `git push origin feat/x` isn't run\n$(rm -r build)\nEOF\n)\"",
+    "gh pr create --body \"$(cat <<'EOF'\nrun soma policy grant push & (rm -r build)\nEOF\n)\"",
+    "ls 2>&1 &>/dev/null",
+    "echo 'a & rm -r build'",
+    'echo "a & rm -r build"',
+    "ls # $(git push origin feat/x)",
+    "args=(rm -r build)",
+  ]) {
+    const matches = classifyPermissionActions({ somaHome: "/h/.soma", homeDir: "/h", cwd: "/work", ...bash(command) });
+    expect([command, matches.map((match) => match.action)]).toEqual([command, []]);
+  }
+});
+
+test("a nested push is checked against the directory it runs in", async () => {
+  const ctx = await home({ actions: ALL_ASK, grants: [{ action: "push", cwd: "/work/repo" }] });
+  const push = "git push origin feat/x";
+  for (const [cwd, command, decision] of [
+    ["/work/repo", `echo "$(${push})"`, "allow"],
+    ["/work/other", `echo "$(${push})"`, "ask"],
+    ["/work/other", `cd /work/repo && echo "$(${push})"`, "allow"],
+    ["/work/repo", `cd /work/other && echo "$(${push})"`, "ask"],
+    ["/work/repo", `echo "$(cd /work/other && ${push})"`, "ask"],
+    ["/work/other", `echo "$(cd /work/repo)"; ${push}`, "ask"],
+    // A background list and a conditional cd do not move the shell for certain.
+    ["/work/other", `cd /work/repo & ${push}`, "ask"],
+    ["/work/other", `cd /work/repo && ls & ${push}`, "ask"],
+    ["/work/other", `cd /work/repo & echo "$(${push})"`, "ask"],
+    ["/work/other", `if false; then cd /work/repo; fi; ${push}`, "ask"],
+    ["/work/repo", `sleep 1 & ${push}`, "allow"],
+    // A cd inside a subshell, a block or a function body.
+    ["/work/other", `(true && cd /work/repo && ls); ${push}`, "ask"],
+    ["/work/other", `( true; cd /work/repo; ); ${push}`, "ask"],
+    ["/work/other", `(true\ncd /work/repo\n)\n${push}`, "ask"],
+    ["/work/other", `(true; cd /work/repo; ls); echo "$(${push})"`, "ask"],
+    ["/work/other", `x=$(true; cd /work/repo; ls); ${push}`, "ask"],
+    ["/work/other", `x=\`true; cd /work/repo; ls\`; ${push}`, "ask"],
+    ["/work/other", `(true; cd /work/repo; ${push})`, "allow"],
+    ["/work/other", `if false; then true; cd /work/repo; fi; ${push}`, "ask"],
+    ["/work/other", `for i in $x; do true; cd /work/repo; done; ${push}`, "ask"],
+    ["/work/other", `case a in b) true; cd /work/repo;; esac; ${push}`, "ask"],
+    ["/work/other", `f() { true; cd /work/repo; }; ${push}`, "ask"],
+    ["/work/repo", `if true; then ls; fi; ${push}`, "allow"],
+    // A cd that && or || may skip, and one that a pipe runs in a subshell.
+    ["/work/other", `false && cd /work/repo; ${push}`, "ask"],
+    ["/work/other", `false && cd /work/repo || ${push}`, "ask"],
+    ["/work/other", `true || cd /work/repo; ${push}`, "ask"],
+    ["/work/other", `true || cd /work/repo && ${push}`, "ask"],
+    ["/work/other", `cd /work/repo | true; ${push}`, "ask"],
+    ["/work/other", `true | cd /work/repo; ${push}`, "ask"],
+    ["/work/other", `true | cd /work/repo && ${push}`, "ask"],
+    ["/work/other", `false && cd /work/repo; echo "$(${push})"`, "ask"],
+    ["/work/other", `false && { true; cd /work/repo; }; ${push}`, "ask"],
+    ["/work/other", `{ cd /work/repo; ls; } | cat; ${push}`, "ask"],
+    ["/work/other", `{ true; cd /work/repo; } & ${push}`, "ask"],
+    ["/work/other", `{ cd /work/repo; ls; } && ${push}`, "ask"],
+    ["/work/repo", `{ ls; }; ${push}`, "allow"],
+    // A cd behind builtin or eval moves the shell too.
+    ["/work/repo", `builtin cd /work/other; ${push}`, "ask"],
+    ["/work/repo", `eval "cd /work/other"; ${push}`, "ask"],
+    ["/work/repo", `eval "ls && cd /work/other" && ${push}`, "ask"],
+    ["/work/repo", `eval "ls"; ${push}`, "allow"],
+    ["/work/repo", `echo "\${ cd /work/other; }"; ${push}`, "ask"],
+    ["/work/repo", `echo "\${ ls; }"; ${push}`, "allow"],
+    ["/work/repo", `echo "\${ export GIT_DIR=/work/other/.git; }"; ${push}`, "ask"],
+    ["/work/repo", `eval "export GIT_DIR=/work/other/.git"; ${push}`, "ask"],
+    ["/work/other", `bash <<'EOF'\ncd /work/repo\nEOF\n${push}`, "ask"],
+    ["/work/other", `bash <<'EOF'\ncd /work/repo\n${push}\nEOF`, "allow"],
+    // bash and zsh disagree on whether these move the shell.
+    ["/work/repo", `cd /work/other && ls & ${push}`, "ask"],
+    ["/work/other", `command cd /work/repo; ${push}`, "ask"],
+    ["/work/repo", `command cd /work/other; ${push}`, "ask"],
+    ["/work/repo", `ls && ls & ${push}`, "allow"],
+    ["/work/repo", `chdir /work/other; ${push}`, "ask"],
+    ["/work/other", `chdir /work/repo; ${push}`, "ask"],
+    ["/work/other", `builtin chdir /work/repo; ${push}`, "ask"],
+    ["/work/repo", `eval "chdir /work/other"; ${push}`, "ask"],
+    ["/work/repo", `X='cd /work/other'; eval "$X"; ${push}`, "ask"],
+    ["/work/repo", `eval "$(cat x)"; ${push}`, "ask"],
+    ["/work/other", `false && time { true; cd /work/repo; }; ${push}`, "ask"],
+    ["/work/other", `false && time -p { true; cd /work/repo; }; ${push}`, "ask"],
+    ["/work/other", `$(echo true) cd /work/repo; ${push}`, "ask"],
+    ["/work/repo", `cd /work/other; { ls; ls & ${push}; }`, "ask"],
+    ["/work/other", `cd /work/repo || for i in; do ls; done & ${push}`, "ask"],
+    ["/work/other", `echo "$(case a in b) ls;; a) cd /work/repo;; esac)"; ${push}`, "ask"],
+    ["/work/repo", `bash -c "cd /work/other"; ${push}`, "allow"],
+    ["/work/other", `ls && cd /work/repo && ${push}`, "allow"],
+    ["/work/other", `ls && cd /work/repo && echo "$(${push})"`, "allow"],
+    ["/work/other", `cd /work/repo || exit 1; ${push}`, "allow"],
+    ["/work/other", `cd /work/repo; ls | head; ${push} | tail -3`, "allow"],
+  ] as const) {
+    expect([cwd, command, (await evaluatePermissionGate({ ...ctx, ...bash(command), cwd })).decision]).toEqual([cwd, command, decision]);
+  }
+});
+
+test("reading nested commands stays fast on a long command", () => {
+  const start = performance.now();
+  editsTable("echo " + '"$(echo '.repeat(200) + "x" + ')"'.repeat(200));
+  editsTable('echo "$(date)" & '.repeat(500));
+  expect(() => editsTable('echo "' + "$(".repeat(300))).toThrow("never closes");
+  editsTable("eval $(".repeat(40) + "x" + ")".repeat(40));
+  editsTable('eval "$('.repeat(40) + "x" + ')"'.repeat(40));
+  editsTable('echo "' + "${x:-'a'".repeat(40) + "}".repeat(40) + '"');
+  editsTable("echo " + `"\${x:-'a'$(echo `.repeat(40) + "x" + ')}"'.repeat(40));
+  expect(performance.now() - start).toBeLessThan(3_000);
+});
+
 test("#1473: the repository a gh call names is not the soma command", () => {
   for (const command of [
     "gh pr edit 123 -R acme/soma --body-file $S/pr.md",
@@ -749,7 +1003,7 @@ test("#1473: reading a command stays fast however many variables a quoted word h
   // Bun gives up on a runaway match after about half a second, so one call would not show it on a fast host.
   for (let call = 0; call < 10; call += 1) {
     editsTable(`echo "${variables}$(date)"`);
-    editsTable(`echo "${variables}`);
+    expect(() => editsTable(`echo "${variables}`)).toThrow("never closes");
   }
   expect(performance.now() - start).toBeLessThan(1_500);
 });

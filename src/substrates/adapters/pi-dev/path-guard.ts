@@ -34,6 +34,7 @@ export function renderPathGuardExtension(
 ): string {
   const runtimeModuleSpecifier = pathToFileURL(join(somaRepoPath, "src/policy/policy-path-guard.ts")).href;
   const runtimePolicyModuleSpecifier = pathToFileURL(join(somaRepoPath, "src/policy/runtime-policy.ts")).href;
+  const toolPathModuleSpecifier = pathToFileURL(join(somaRepoPath, "src/policy/pi-dev-tool-path.ts")).href;
   const toolGuardModuleSpecifier = pathToFileURL(join(somaRepoPath, "src/policy/tool-policy-guard.ts")).href;
   return `import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
 import { resolve } from "node:path";
@@ -45,6 +46,7 @@ import {
   SOMA_HOME_ALLOWED_MODIFY_SUBPATHS,
 } from ${JSON.stringify(runtimeModuleSpecifier)};
 import { inspectRuntimePolicy } from ${JSON.stringify(runtimePolicyModuleSpecifier)};
+import { piDevToolPath } from ${JSON.stringify(toolPathModuleSpecifier)};
 import { evaluateToolCallPolicyGuard } from ${JSON.stringify(toolGuardModuleSpecifier)};
 
 const SOMA_HOME = ${JSON.stringify(somaHome)};
@@ -118,9 +120,10 @@ function pathGuardDenial(toolName: string, input: PiToolInput, cwd: string): str
     const details = blockedTargets(parseBashDestructivePaths(input.command, cwd).targetPaths, cwd, "delete");
     if (details.length > 0) return "Soma path guard blocked command targeting protected path: " + details.join("; ") + ".";
   }
-  const targetPath = tool === "write" || tool === "edit" ? input.file_path ?? input.path : undefined;
-  if (targetPath) {
-    const details = blockedTargets([resolvePath(targetPath, cwd)], cwd, "modify");
+  if (tool === "write" || tool === "edit") {
+    // Pi opens \`path\`. Both keys count, so neither can hide the other. A path that is not a string throws, which denies.
+    const targets = [input.path, input.file_path].filter((path) => path !== undefined && path !== null && path !== "") as string[];
+    const details = blockedTargets(targets.map((path) => resolvePath(piDevToolPath(path), cwd)), cwd, "modify");
     if (details.length > 0) return "Soma path guard blocked write to protected path: " + details.join("; ") + ".";
   }
   return undefined;

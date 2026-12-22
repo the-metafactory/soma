@@ -6,7 +6,7 @@ function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-const PATH_KEYS = ["Path", "AbsolutePath", "TargetFile", "NotebookPath", "file_path", "notebook_path"];
+const PATH_KEYS = ["Path", "AbsolutePath", "TargetFile", "NotebookPath", "target_file", "file_path", "notebook_path"];
 const COMMAND_KEYS = ["CommandLine", "command"];
 const CONTENT_KEYS = ["Content", "CodeContent", "content"];
 const OLD_TEXT_KEYS = ["Target", "TargetContent", "old_string"];
@@ -77,6 +77,16 @@ function normalizeGlob(value) {
   return "";
 }
 
+/** The text `sed_file` can add: its expressions and the blocks that `r` appends. */
+function sedText(args) {
+  const { expressions, file_content: blocks = {} } = args;
+  if (!Array.isArray(expressions)) throw new Error("toolCall argument expressions must be an array");
+  if (!isRecord(blocks)) throw new Error("toolCall argument file_content must be an object");
+  const texts = [...expressions, ...Object.values(blocks)];
+  if (!texts.every((text) => typeof text === "string")) throw new Error("toolCall sed text must be strings");
+  return texts.join("\n");
+}
+
 export function normalizeAntigravityToolCall(toolCall) {
   if (!isRecord(toolCall)) {
     throw new Error("hook payload is missing a toolCall object");
@@ -126,6 +136,11 @@ export function normalizeAntigravityToolCall(toolCall) {
       }
       return { toolName: "Edit", toolInput: { file_path: filePath, ...edit } };
     }
+    case "sed_file":
+      return {
+        toolName: "Edit",
+        toolInput: { file_path: requiredString(args, PATH_KEYS), old_string: "", new_string: sedText(args) },
+      };
     case "grep_search":
       if (presentKeys(args, ["Includes", "glob"]).length > 1) {
         throw new Error("toolCall arguments Includes, glob conflict");

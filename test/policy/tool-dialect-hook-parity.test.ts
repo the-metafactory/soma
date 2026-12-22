@@ -15,6 +15,7 @@ import { realpathSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { evaluateToolCallPolicyGuard, type ToolCallPolicyGuardResult } from "../../src/policy/tool-policy-guard";
 import { ANTIGRAVITY_DEFAULT_HOME } from "../../src/policy/private-roots";
@@ -216,6 +217,12 @@ const ROWS: Record<Substrate, readonly Row[]> = {
     { name: "gated push", tool: "run_command", input: { CommandLine: "git push origin feature-x" }, chain: "ask", guard: "permissions" },
     { name: "untrusted read", tool: "read_file", input: { Path: poison }, chain: "deny", guard: "inbound" },
     { name: "first edit, VSA unread", tool: "edit_file", input: { Path: join(vsaDir, "a.ts"), Target: "x", Replacement: "y" }, cwd: vsaDir, chain: "deny", guard: "vsa" },
+    { name: "sed leak", tool: "sed_file", input: { target_file: publicFile, expressions: [`1a ${LEAK}`] }, chain: "deny", guard: "write-target" },
+    { name: "sed leak in an appended block", tool: "sed_file", input: { target_file: publicFile, expressions: ["1r new"], file_content: { new: LEAK } }, chain: "deny", guard: "write-target" },
+    { name: ".env sed", tool: "sed_file", input: { target_file: envFile, expressions: ["s/A/B/"] }, chain: "ask", guard: "permissions" },
+    { name: "sed of the permissions table", tool: "sed_file", input: { target_file: tableFile, expressions: ["s/ask/allow/"] }, chain: "deny", guard: "permissions" },
+    { name: "first sed, VSA unread", tool: "sed_file", input: { target_file: join(vsaDir, "a.ts"), expressions: ["s/x/y/"] }, cwd: vsaDir, chain: "deny", guard: "vsa" },
+    { name: "harmless sed", tool: "sed_file", input: { target_file: publicFile, expressions: ["s/x/y/"] }, chain: "allow", guard: "none" },
     { name: "harmless write", tool: "write_file", input: { Path: publicFile, Content: "hello", Overwrite: true }, chain: "allow", guard: "none" },
     { name: "harmless edit", tool: "edit_file", input: { Path: publicFile, Target: "x", Replacement: "y" }, chain: "allow", guard: "none" },
   ],
@@ -278,7 +285,13 @@ const ROWS: Record<Substrate, readonly Row[]> = {
     { name: ".env edit", tool: "edit", input: { path: envFile, edits: [{ oldText: "A", newText: "B" }] }, chain: "deny", guard: "permissions" },
     { name: "untrusted read", tool: "read", input: { path: poison }, chain: "deny", guard: "inbound" },
     { name: "first edit, VSA unread", tool: "edit", input: { path: join(vsaDir, "a.ts"), edits: [{ oldText: "x", newText: "y" }] }, cwd: vsaDir, chain: "deny", guard: "vsa" },
+    { name: ".env write, @ path", tool: "write", input: { path: `@${envFile}`, content: "A=1" }, chain: "deny", guard: "permissions" },
+    { name: "write of the permissions table, @ path", tool: "write", input: { path: `@${tableFile}`, content: "{}" }, chain: "deny", guard: "permissions" },
+    { name: "write of the permissions table, file URL", tool: "write", input: { path: pathToFileURL(tableFile).href, content: "{}" }, chain: "deny", guard: "permissions" },
+    { name: "untrusted read, @ path", tool: "read", input: { path: `@${poison}` }, chain: "deny", guard: "inbound" },
+    { name: "first edit, @ path, VSA unread", tool: "edit", input: { path: "@a.ts", edits: [{ oldText: "x", newText: "y" }] }, cwd: vsaDir, chain: "deny", guard: "vsa" },
     { name: "harmless write", tool: "write", input: { path: publicFile, content: "hello" }, chain: "allow", guard: "none" },
+    { name: "harmless write, @ path", tool: "write", input: { path: `@${publicFile}`, content: "hello" }, chain: "allow", guard: "none" },
     { name: "harmless edit", tool: "edit", input: { path: publicFile, edits: [{ oldText: "x", newText: "y" }] }, chain: "allow", guard: "none" },
   ],
 };
@@ -339,9 +352,14 @@ test("pi-dev: an edit without a session id is let through with a warning, never 
 });
 
 test("pi-dev: the extension still blocks a protected write the guard allows", async () => {
-  const write: Call = { tool: "write", input: { path: profileFile, content: "hello" } };
-  expect((await runGuard("pi-dev", write)).stage).toBe("none");
-  expect((await runPi(write)).reason).toContain("Soma path guard blocked write to protected path");
+  const spaced = join(somaHome, "profile", "my note.md");
+  for (const path of [profileFile, `@${profileFile}`, pathToFileURL(profileFile).href, `@${pathToFileURL(profileFile).href}`, spaced.replace(" ", "\u00a0")]) {
+    for (const input of [{ path }, { file_path: publicFile, path }, { file_path: path, path: publicFile }]) {
+      const write: Call = { tool: "write", input: { ...input, content: "hello" } };
+      expect((await runGuard("pi-dev", write)).stage).toBe("none");
+      expect([input, (await runPi(write)).reason]).toEqual([input, expect.stringContaining("Soma path guard blocked write to protected path")]);
+    }
+  }
 });
 
 test("pi-dev: a read of VSA.md unlocks an edit in that session only, and a blocked read does not", async () => {

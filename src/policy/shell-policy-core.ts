@@ -75,6 +75,8 @@ export interface AdapterPolicyTargetDescriptor extends ShellPolicyPathDescriptor
   /** Substrate tool names whose payload is an inbound read of an untrusted root. */
   readonly inboundTargetExtractors: readonly string[];
   readonly keys: AdapterPolicyToolKeys;
+  /** The file a tool opens for a path the model wrote, when it is not the path as written. */
+  readonly toolPath?: (written: string, homeDir?: string) => string;
 }
 
 /** The config the substrate hook writes to `soma-lifecycle.config.json`. */
