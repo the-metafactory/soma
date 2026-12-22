@@ -18,7 +18,7 @@ import { reconcileGrokPortableSkillProjection, writeGrokInstallManifest } from "
 import { writeProjection } from "../../projection";
 // The file sets are install facts declared in `./spec`; this module exports
 // them unchanged so its own consumers keep working.
-import { GROK_HOME_FILES, GROK_LIFECYCLE_FILES, GROK_PATCH_TARGETS, GROK_PROJECTED_SKILL_NAMES, GROK_STATIC_PROJECTION_FILES, grokInstallFacts } from "./spec";
+import { GROK_HOME_FILES, GROK_LIFECYCLE_FILES, GROK_PATCH_TARGETS, GROK_PROJECTED_SKILL_NAMES, GROK_RETIRED_HOOK_FILE_MARKERS, GROK_RETIRED_HOOK_FILES, GROK_STATIC_PROJECTION_FILES, grokInstallFacts } from "./spec";
 
 export { GROK_HOME_FILES, GROK_LIFECYCLE_FILES, GROK_PATCH_TARGETS, GROK_PROJECTED_SKILL_NAMES, GROK_STATIC_PROJECTION_FILES };
 
@@ -54,10 +54,7 @@ export const GROK_HOOK_FILE_MARKERS: Record<string, string> = {
   "soma-lifecycle.mjs": "soma-lifecycle.config.json",
   "soma-lifecycle.config.json": '"somaHome"',
   "grok-hook-entry.mjs": "runGrokHook",
-  "grok-policy-targets.mjs": "extractWriteTargets",
-  "shell-policy-core.mjs": "soma:grok:shell-policy-core",
   "grok-hook-verbs.mjs": "GROK_PRE_TOOL_USE_VERB",
-  "policy-marker.mjs": "hasSomaPolicyPrivateMarker",
   "soma-feedback-capture.mjs": "runSomaFeedbackCapture",
 };
 
@@ -79,7 +76,7 @@ async function shouldRemoveGrokTarget(target: string): Promise<boolean> {
   try {
     const parent = basename(dirname(target));
     if (parent === "hooks") {
-      const marker = GROK_HOOK_FILE_MARKERS[basename(target)];
+      const marker = GROK_HOOK_FILE_MARKERS[basename(target)] ?? GROK_RETIRED_HOOK_FILE_MARKERS[`hooks/${basename(target)}`];
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- Record lookup by a runtime key: undefined is reachable
       return marker !== undefined && (await readFile(target, "utf8")).includes(marker);
     }
@@ -191,6 +188,7 @@ export const grokInstallSpec: SubstrateInstallSpec<"grok"> = {
       // Individual hook files derived from the static projection list —
       // the shared hooks/ dir itself stays (it may hold user hooks).
       ...GROK_STATIC_PROJECTION_FILES.filter((file) => file.startsWith("hooks/")),
+      ...GROK_RETIRED_HOOK_FILES,
       // native subagent surfaces in shared dirs — individual files,
       // marker-guarded; the personas/roles/agents dirs themselves stay.
       ...GROK_STATIC_PROJECTION_FILES.filter(

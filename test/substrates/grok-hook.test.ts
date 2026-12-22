@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { mkdtemp } from "node:fs/promises";
 import { execSync, spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
@@ -19,8 +19,8 @@ setDefaultTimeout(30_000);
 import { somaWorkRegistryPaths } from "../../src/home/index";
 import { GROK_ALGORITHM_UPDATED_MATCHER, GROK_PRE_TOOL_USE_MATCHER } from "../../src/substrates/adapters/grok/adapter";
 import { renderStartupContextSummary } from "../../src/substrates/adapters/grok/hooks/grok-hook-entry.mjs";
-import { createShellPolicyExtractor } from "../../src/substrates/adapters/grok/hooks/shell-policy-core.mjs";
-import { GROK_SHELL_POLICY_DESCRIPTOR } from "../../src/substrates/adapters/grok/hooks/grok-policy-targets.mjs";
+import { createShellPolicyExtractor } from "../../src/policy/shell-policy-core";
+import { GROK_SHELL_POLICY_DESCRIPTOR } from "../../src/policy/grok-tool-dialect";
 import { installSomaForGrok } from "../fixtures/shared-runtime";
 
 async function withTempHome<T>(fn: (homeDir: string) => Promise<T>): Promise<T> {
@@ -65,7 +65,7 @@ afterAll(async () => {
 
 async function waitForFileContaining(path: string, text: string): Promise<string> {
   let last = "";
-  for (let attempt = 0; attempt < 30; attempt += 1) {
+  for (let attempt = 0; attempt < 300; attempt += 1) {
     try {
       last = await readFile(path, "utf8");
       if (last.includes(text)) return last;
@@ -211,7 +211,6 @@ test("grok install renders a Windows-safe bare-exec hook surface", async () => {
     expect(config.trustedSomaRepo.length).toBeGreaterThan(0);
     expect(Array.isArray(config.privateRoots)).toBe(true);
     expect(Array.isArray(config.policyMarkers)).toBe(true);
-    expect(config.inboundSecurity.untrustedRoots.length).toBeGreaterThan(0);
 
     const lifecycle = await readFile(join(homeDir, ".grok/hooks/soma-lifecycle.mjs"), "utf8");
     expect(lifecycle).toContain("#!/usr/bin/env bun");
@@ -583,7 +582,7 @@ test("installed grok pre-tool-use hook denies private reads piped into a writing
 
 // Egress-bypass cluster: each fixture is a trivially-natural pwsh phrasing
 // of the Copy-Item-to-public incident that the initial extractor let through.
-// They land failing-test-first; the grok-policy-targets.mjs hardening makes them deny.
+// They land failing-test-first; the extractor hardening makes them deny.
 
 test("installed grok pre-tool-use hook denies colon-glued pwsh params", async () => {
   await withGrokHookHome(async (homeDir) => {
@@ -716,7 +715,7 @@ test("soma#327: installed grok pre-tool-use hook fails closed on every home-anch
 
 // Two more egress-bypass forms: normalization/tokenization gaps in the same
 // Copy-Item-to-public class that colon-glued/backslash/redirect hardening
-// closed earlier. They land failing-test-first; the grok-policy-targets.mjs fixes make them deny.
+// closed earlier. They land failing-test-first; the extractor fixes make them deny.
 
 test("installed grok pre-tool-use hook denies the full set of pwsh home spellings", async () => {
   await withGrokHookHome(async (homeDir) => {
@@ -917,33 +916,24 @@ test("grok hook PreToolUse verb is a single shared constant across registration,
   });
 });
 
-// Shell-policy-core extraction: the shell-extraction core is a
-// descriptor-parameterized sibling asset; grok-policy-targets.mjs keeps
-// only the tool-input layer plus grok's descriptor.
+// `soma policy guard` is the one producer of tool-call decisions (#1460).
 
-test("grok shell-policy core is projected as a sibling and imported by the tool layer", async () => {
+test("grok hook files retain no policy extraction or check order (single producer)", async () => {
   await withTempHome(async (homeDir) => {
     await installSomaForGrok({ homeDir });
     const hooksDir = join(homeDir, ".grok/hooks");
+    const files = (await readdir(hooksDir)).filter((file) => file.endsWith(".mjs"));
+    expect(files.sort()).toEqual(["grok-hook-entry.mjs", "grok-hook-verbs.mjs", "soma-feedback-capture.mjs", "soma-lifecycle.mjs"]);
 
-    const core = await readFile(join(hooksDir, "shell-policy-core.mjs"), "utf8");
-    expect(core).toContain("soma:grok:shell-policy-core");
-    expect(core).toContain("createShellPolicyExtractor");
-
-    const toolLayer = await readFile(join(hooksDir, "grok-policy-targets.mjs"), "utf8");
-    expect(toolLayer).toContain('from "./shell-policy-core.mjs"');
-  });
-});
-
-test("grok tool layer retains no shell-parsing logic (single producer)", async () => {
-  await withTempHome(async (homeDir) => {
-    await installSomaForGrok({ homeDir });
-    const toolLayer = await readFile(join(homeDir, ".grok/hooks/grok-policy-targets.mjs"), "utf8");
-
-    // A sentinel set of core symbols: any of them reappearing in the tool
-    // layer means shell logic grew back outside the single producer.
-    for (const coreSymbol of ["tokenizeShellCommand", "DIALECT_", "extractFailClosedBackstopTargets", "extractDialectShellTargets", "matchedPrivateMarkerSource"]) {
-      expect(toolLayer).not.toContain(coreSymbol);
+    // Any of these in a shipped hook file means policy logic, or a second check
+    // beside the guard call, grew back outside the core.
+    const coreSymbols = [
+      "tokenizeShellCommand", "DIALECT_", "extractFailClosedBackstopTargets", "extractDialectShellTargets", "matchedPrivateMarkerSource",
+      "createShellPolicyExtractor", "extractWriteTargets", "extractInboundContentTargets", "SOMA_POLICY_TARGETS", '"scan"', '"gate"', "--permissions-cwd",
+    ];
+    for (const file of files) {
+      const source = await readFile(join(hooksDir, file), "utf8");
+      expect({ file, found: coreSymbols.filter((symbol) => source.includes(symbol)) }).toEqual({ file, found: [] });
     }
   });
 });

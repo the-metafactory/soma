@@ -219,7 +219,7 @@ describe("the core gate", () => {
   });
 });
 
-describe("`soma vsa gate`, the shell-out the Codex and Grok hooks call", () => {
+describe("`soma vsa gate`, the shell-out of earlier Codex and Grok hooks", () => {
   async function gate(somaHome: string, cwd: string, toolName: string, toolInput: Record<string, unknown>) {
     process.env.SOMA_VSA_GATE_TEST_INPUT = JSON.stringify(toolInput);
     try {

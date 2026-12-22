@@ -1,8 +1,8 @@
 /**
  * Tool-dialect parity (#1460): each substrate's native tool calls run through
  * its own installed chain and through `evaluateToolCallPolicyGuard`, and the
- * guard is never looser. The Codex and Grok chains are the installed hooks;
- * Codex's calls `soma policy guard`, so its rows check what the hook passes on
+ * guard is never looser. The Codex and Grok chains are the installed hooks,
+ * which call `soma policy guard`, so their rows check what the hook passes on
  * and how it reports the answer. Pi.dev's chain is both of its extensions, with
  * the run in its execute phase, the only one its write check covers.
  *
@@ -106,7 +106,7 @@ afterAll(async () => {
 interface HookOutput {
   decision?: string;
   systemMessage?: string;
-  hookSpecificOutput?: { permissionDecision?: string };
+  hookSpecificOutput?: { permissionDecision?: string; additionalContext?: string };
 }
 
 const verdictOf = (output: HookOutput): Verdict =>
@@ -120,7 +120,7 @@ async function runHook(substrate: "codex" | "grok", call: Call, session: string 
       : { hookEventName: "pre_tool_use", sessionId: session, toolName: call.tool, toolInput: call.input, cwd };
   const hook = Bun.spawn(["node", join(homeDir, `.${substrate}`, "hooks", "soma-lifecycle.mjs"), "pre-tool-use"], {
     cwd: isAbsolute(cwd) ? cwd : homeDir,
-    env: { ...process.env, HOME: homeDir, USERPROFILE: homeDir, RANGER_JOURNAL_PATH: "" },
+    env: { ...process.env, HOME: homeDir, USERPROFILE: homeDir, RANGER_JOURNAL_PATH: "", GROK_SESSION_ID: "" },
     stdin: new Blob([JSON.stringify(payload)]),
     stdout: "pipe",
   });
@@ -252,6 +252,13 @@ test("codex: an edit without a session id is let through with a warning, never s
   const output = await runHook("codex", edit, "");
   expect(verdictOf(output)).toBe("allow");
   expect(output.systemMessage).toContain("no session id");
+});
+
+test("grok: an edit without a session id is let through with a warning, never silently", async () => {
+  const edit: Call = { tool: "StrReplace", input: { path: "a.ts", old_string: "x", new_string: "y" }, cwd: vsaDir };
+  const output = await runHook("grok", edit, "");
+  expect(verdictOf(output)).toBe("allow");
+  expect(output.hookSpecificOutput?.additionalContext).toContain("no session id");
 });
 
 /** A read of `VSA.md` with each reading tool, then the first edit it unlocks. */

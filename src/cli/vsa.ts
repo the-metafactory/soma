@@ -387,7 +387,7 @@ async function runSkill(args: string[]): Promise<VsaCliResult> {
   if (flags.dryRun) {
     return { exitCode: 0, text: `[dry-run] Would re-run VSA skill installer.\n` };
   }
-  // Loaded here, not at the top: `soma vsa gate` runs on every hooked edit and must not pay for the installers.
+  // Loaded here, not at the top: an older hook runs `soma vsa gate` on every edit and must not pay for the installers.
   const { installVsaSkill } = await import("../substrates/index");
   const result = await installVsaSkill({ ...options, force: true });
   return {
@@ -491,7 +491,7 @@ function renderReconcile(
   return `${lines.join("\n")}\n`;
 }
 
-/** `soma vsa gate`: the read-the-VSA gate for a hook that shells out (Grok). Allow and deny exit 0; the hook denies on any other exit. */
+/** `soma vsa gate`: the read-the-VSA gate on its own, for Codex and Grok hooks installed before they called `soma policy guard`. Allow and deny exit 0; such a hook denies on any other exit. */
 async function runGate(args: string[]): Promise<VsaCliResult> {
   const { options, flags: { cwd, toolName, toolInputEnv: inputEnv, sessionId, json } } = parseVsaFlags(args);
   if (cwd === undefined || !isAbsolute(cwd) || toolName === undefined || inputEnv === undefined) {

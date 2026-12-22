@@ -163,6 +163,12 @@ export interface InstallSpecFacts<S extends InstallSubstrate = InstallSubstrate>
    */
   obsoleteHomeFiles?: readonly string[];
   /**
+   * For an obsolete file in a directory the user shares, a string every Soma
+   * version of it contains. A file of that name without it is the user's own,
+   * and an install keeps it.
+   */
+  obsoleteHomeFileMarkers?: Readonly<Partial<Record<string, string>>>;
+  /**
    * Directories under the substrate home that Soma OWNS exclusively (every file
    * inside is a Soma projection). After projecting, each owned subtree is
    * reconciled to exactly the projected file set — any file Soma no longer emits

@@ -1,27 +1,13 @@
-import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { pathToFileURL } from "node:url";
 import { expect, test } from "bun:test";
 import { bootstrapSomaHome } from "../src/flows/onboarding/index";
 import { checkSomaPolicy } from "../src/policy/policy-audit";
 import { evaluateSomaPolicy } from "../src/policy/index";
 import { somaMemoryEventsPath } from "../src/events/index";
 import { somaPolicyPrivateMarkers } from "../src/policy/policy";
-import { hasSomaPolicyPrivateMarker as hasSomaPolicyPrivateMarkerTs, renderPolicyMarkerMjs } from "../src/policy/policy-marker";
-
-// policy-marker.mjs wird von hooks/assets.ts als Text eingebettet, damit die
-// kompilierte Binary projizieren kann (soma#531). Derselbe Pfad zusaetzlich als
-// Modul importiert kollidiert in bun's Modulregistry, darum aus einer Kopie laden:
-// gleiche Bytes, anderer aufgeloester Pfad.
-const policyMarkerDir = await mkdtemp(join(tmpdir(), "soma-policy-marker-"));
-await copyFile(
-  new URL("../src/substrates/adapters/grok/hooks/policy-marker.mjs", import.meta.url),
-  join(policyMarkerDir, "policy-marker.mjs"),
-);
-const { hasSomaPolicyPrivateMarker: hasSomaPolicyPrivateMarkerJs } = (await import(
-  pathToFileURL(join(policyMarkerDir, "policy-marker.mjs")).href
-)) as { hasSomaPolicyPrivateMarker: (content: string | undefined, marker: string) => boolean };
+import { hasSomaPolicyPrivateMarker } from "../src/policy/policy-marker";
 
 async function withTempHome<T>(fn: (homeDir: string) => Promise<T>): Promise<T> {
   const homeDir = await mkdtemp(join(tmpdir(), "soma-policy-"));
@@ -33,7 +19,7 @@ async function withTempHome<T>(fn: (homeDir: string) => Promise<T>): Promise<T> 
   }
 }
 
-test("keeps TypeScript and hook marker matchers in parity", () => {
+test("a private marker matches as a whole path, not as the start of a longer name", () => {
   const cases = [
     ["Copy ~/.soma/memory/private.md", "~/.soma"],
     ["Ignore ~/.soma-backup/private.md", "~/.soma"],
@@ -42,14 +28,7 @@ test("keeps TypeScript and hook marker matchers in parity", () => {
     ["/tmp/home/.soma/file", "/tmp/home/.soma"],
   ] as const;
 
-  for (const [content, marker] of cases) {
-    expect(hasSomaPolicyPrivateMarkerJs(content, marker)).toBe(hasSomaPolicyPrivateMarkerTs(content, marker));
-  }
-});
-
-test("keeps hook marker asset generated from TypeScript source", async () => {
-  const asset = await readFile(join(import.meta.dir, "../src/substrates/adapters/grok/hooks/policy-marker.mjs"), "utf8");
-  expect(asset).toBe(renderPolicyMarkerMjs());
+  expect(cases.map(([content, marker]) => hasSomaPolicyPrivateMarker(content, marker))).toEqual([true, false, true, false, true]);
 });
 
 test("renders portable tilde markers POSIX-shaped on every platform", async () => {
