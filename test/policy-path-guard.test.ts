@@ -1153,7 +1153,23 @@ test("generated pi.dev guard denies an outbound credential-exfil command", async
       { cwd: "/tmp" },
     );
     expect(exfil).toMatchObject({ block: true });
-    expect((exfil as { reason?: string }).reason).toContain("Soma runtime policy");
+    expect((exfil as { reason?: string }).reason).toContain("Runtime policy denied this action");
+  });
+});
+
+test("generated pi.dev guard denies with a reason when a check throws", async () => {
+  await withRenderedPiPathGuardHandler("soma-guard-ext-throws-", async ({ tmpDir, handler }) => {
+    const notices: string[] = [];
+    const ctx = { cwd: tmpDir, ui: { notify: (message: string) => notices.push(message) } };
+    const failedClosed = { block: true, reason: expect.stringContaining("Soma policy guard failed closed: ") };
+
+    const pathGuardThrows = await handler({ toolName: "write", input: { path: 42 as unknown as string } }, ctx);
+    await symlink("VSA.md", join(tmpDir, "VSA.md"));
+    const guardThrows = await handler({ toolName: "write", input: { path: "a.ts" } }, ctx);
+
+    expect(pathGuardThrows).toMatchObject(failedClosed);
+    expect(guardThrows).toMatchObject({ block: true, reason: expect.stringMatching(/^Soma policy guard failed closed: ELOOP/) });
+    expect(notices).toHaveLength(2);
   });
 });
 

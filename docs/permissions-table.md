@@ -165,7 +165,7 @@ Every substrate with a tool-call guard runs the same gate:
 | Substrate | Path to the gate |
 | --- | --- |
 | Claude Code, Codex, Grok | the PreToolUse hook runs `soma policy guard` |
-| Pi.dev | the projected `soma-path-guard.ts` extension calls `evaluatePermissionGate` after the runtime inspection |
+| Pi.dev | the projected `soma-path-guard.ts` extension calls the same guard, `evaluateToolCallPolicyGuard`, inside pi's process |
 
 Called with `--substrate codex`, `grok` or `pi-dev`, `soma policy guard` and
 `soma policy inspect --permissions-cwd` know that substrate's own edit tools, so
@@ -175,9 +175,9 @@ destinations included) and a Grok `StrReplace`. No current hook uses the
 `src/policy/tool-dialects.ts` maps each substrate to its tool names and
 input keys, and `test/policy/tool-dialect-hook-parity.test.ts` runs a sample of
 calls through each substrate's own chain and the guard, and fails when the guard
-allows one the chain denies. One gap is known and not in the sample: Pi.dev's
-chain also blocks writes to protected paths and calls whose destination it
-cannot parse, and the guard does not.
+allows one the chain denies. Pi.dev keeps two checks the guard does not have:
+its path guard blocks writes to protected paths, and in an Algorithm run's
+execute phase `soma-algorithm.ts` blocks calls whose destination it cannot parse.
 
 `test/policy/permissions-hook-parity.test.ts` drives an outbound send the table
 omits, an in-session `soma policy grant` and an ordinary command through all

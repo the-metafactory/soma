@@ -1,13 +1,13 @@
 /**
  * Tool-dialect parity (#1460): each substrate's native tool calls run through
  * its own installed chain and through `evaluateToolCallPolicyGuard`, and the
- * guard is never looser. The Codex and Grok chains are the installed hooks,
- * which call `soma policy guard`, so their rows check what the hook passes on
- * and how it reports the answer. Pi.dev's chain is both of its extensions, with
- * the run in its execute phase, the only one its write check covers.
+ * guard is never looser. Every chain asks that guard, so the rows check what the
+ * hook passes on and how it reports the answer. Pi.dev's chain is its path guard
+ * extension, which asks the guard in process.
  *
- * Not covered: Pi.dev also blocks writes to protected paths and, in that phase,
- * calls whose destination it cannot parse. The guard has no such check yet.
+ * Pi.dev also blocks calls the guard allows: writes to protected paths, tested
+ * below, and calls without a parseable destination in an Algorithm run's execute
+ * phase, which `soma-algorithm.ts` checks.
  */
 import { realpathSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -19,7 +19,7 @@ import { installSomaForCodex, installSomaForGrok, installSomaForPiDev } from "..
 
 type Substrate = "codex" | "grok" | "pi-dev";
 type Verdict = "allow" | "deny";
-type Handler = (event: unknown, ctx: unknown) => Promise<{ block?: boolean } | undefined>;
+type Handler = (event: unknown, ctx: unknown) => Promise<{ block?: boolean; reason?: string } | undefined>;
 
 interface Call {
   tool: string;
@@ -51,7 +51,7 @@ const LEAK = `see ${profileFile}`;
 const TABLE = { actions: { push: "ask", delete: "allow", "env-edit": "ask" } };
 
 const privateRoots: Record<Substrate, string[]> = { codex: [], grok: [], "pi-dev": [] };
-const piHandlers: Handler[] = [];
+let piToolCall: Handler;
 
 async function unseal(path: string): Promise<void> {
   await chmod(path, 0o755);
@@ -63,18 +63,14 @@ async function unseal(path: string): Promise<void> {
   }
 }
 
-/** Both Pi.dev extensions' `tool_call` handlers, with the Algorithm run moved into its execute phase. */
-async function loadPiHandlers(files: readonly string[]): Promise<void> {
-  for (const name of ["soma-path-guard.ts", "soma-algorithm.ts"]) {
-    const file = files.find((candidate) => candidate.endsWith(name));
-    if (file === undefined) throw new Error(`the pi-dev install projected no ${name}`);
-    const handlers: Record<string, Handler | undefined> = {};
-    const register = ((await import(file)) as { default: (pi: unknown) => unknown }).default;
-    await register({ on: (event: string, handler: Handler) => (handlers[event] = handler), registerCommand: () => undefined });
-    await handlers.message_update?.({ delta: "━━━ ⚡ EXECUTE ━━━ 5/7\n" }, { cwd: workDir });
-    if (handlers.tool_call === undefined) throw new Error(`${name} registered no tool_call handler`);
-    piHandlers.push(handlers.tool_call);
-  }
+async function loadPiToolCall(files: readonly string[]): Promise<Handler> {
+  const file = files.find((candidate) => candidate.endsWith("soma-path-guard.ts"));
+  if (file === undefined) throw new Error("the pi-dev install projected no soma-path-guard.ts");
+  const handlers: Record<string, Handler | undefined> = {};
+  const register = ((await import(file)) as { default: (pi: unknown) => void }).default;
+  register({ on: (event: string, handler: Handler) => (handlers[event] = handler) });
+  if (handlers.tool_call === undefined) throw new Error("soma-path-guard.ts registered no tool_call handler");
+  return handlers.tool_call;
 }
 
 beforeAll(async () => {
@@ -95,7 +91,7 @@ beforeAll(async () => {
     const configFile = join(homeDir, `.${substrate}`, "hooks", "soma-lifecycle.config.json");
     privateRoots[substrate] = (JSON.parse(await readFile(configFile, "utf8")) as { privateRoots: string[] }).privateRoots;
   }
-  await loadPiHandlers(pi.substrateHome.files);
+  piToolCall = await loadPiToolCall(pi.substrateHome.files);
 }, 240_000);
 
 afterAll(async () => {
@@ -127,13 +123,19 @@ async function runHook(substrate: "codex" | "grok", call: Call, session: string 
   return JSON.parse(await new Response(hook.stdout).text()) as HookOutput;
 }
 
+async function runPi(call: Call, session = "dialect-chain"): Promise<{ verdict: Verdict; reason?: string; notices: string[] }> {
+  const notices: string[] = [];
+  const ctx = {
+    cwd: call.cwd ?? workDir,
+    sessionManager: { getSessionFile: () => session || undefined },
+    ui: { notify: (message: string, level: string) => notices.push(`${level}: ${message}`) },
+  };
+  const result = await piToolCall({ toolName: call.tool, input: call.input }, ctx);
+  return { verdict: result?.block === true ? "deny" : "allow", reason: result?.reason, notices };
+}
+
 async function runChain(substrate: Substrate, call: Call): Promise<Verdict> {
-  if (substrate !== "pi-dev") return verdictOf(await runHook(substrate, call));
-  const ctx = { cwd: call.cwd ?? workDir, sessionManager: { getSessionFile: () => "dialect-chain" } };
-  for (const handler of piHandlers) {
-    if ((await handler({ toolName: call.tool, input: call.input }, ctx))?.block === true) return "deny";
-  }
-  return "allow";
+  return substrate === "pi-dev" ? (await runPi(call)).verdict : verdictOf(await runHook(substrate, call));
 }
 
 function runGuard(substrate: Substrate, call: Call, session = "dialect-guard"): Promise<ToolCallPolicyGuardResult> {
@@ -212,11 +214,11 @@ const ROWS: Record<Substrate, readonly Row[]> = {
   ],
   "pi-dev": [
     { name: "write leak", tool: "write", input: { path: publicFile, content: LEAK }, chain: "deny", guard: "write-target" },
-    { name: "edit leak", tool: "edit", input: { path: publicFile, edits: [{ oldText: "a", newText: "b" }, { oldText: "x", newText: LEAK }] }, chain: "allow", guard: "write-target" },
+    { name: "edit leak", tool: "edit", input: { path: publicFile, edits: [{ oldText: "a", newText: "b" }, { oldText: "x", newText: LEAK }] }, chain: "deny", guard: "write-target" },
     { name: "shell leak", tool: "bash", input: { command: `cp ${privateFile} ${publicFile}` }, chain: "deny", guard: "write-target" },
     { name: "gated push", tool: "bash", input: { command: "git push origin feature-x" }, chain: "deny", guard: "permissions" },
     { name: ".env edit", tool: "edit", input: { path: envFile, edits: [{ oldText: "A", newText: "B" }] }, chain: "deny", guard: "permissions" },
-    { name: "untrusted read", tool: "read", input: { path: poison }, chain: "allow", guard: "inbound" },
+    { name: "untrusted read", tool: "read", input: { path: poison }, chain: "deny", guard: "inbound" },
     { name: "first edit, VSA unread", tool: "edit", input: { path: join(vsaDir, "a.ts"), edits: [{ oldText: "x", newText: "y" }] }, cwd: vsaDir, chain: "deny", guard: "vsa" },
     { name: "harmless write", tool: "write", input: { path: publicFile, content: "hello" }, chain: "allow", guard: "none" },
     { name: "harmless edit", tool: "edit", input: { path: publicFile, edits: [{ oldText: "x", newText: "y" }] }, chain: "allow", guard: "none" },
@@ -259,6 +261,32 @@ test("grok: an edit without a session id is let through with a warning, never si
   const output = await runHook("grok", edit, "");
   expect(verdictOf(output)).toBe("allow");
   expect(output.hookSpecificOutput?.additionalContext).toContain("no session id");
+});
+
+test("pi-dev: an edit without a session id is let through with a warning, never silently", async () => {
+  const edit: Call = { tool: "edit", input: { path: "a.ts", edits: [{ oldText: "x", newText: "y" }] }, cwd: vsaDir };
+  const { verdict, notices } = await runPi(edit, "");
+  expect(verdict).toBe("allow");
+  expect(notices).toEqual([expect.stringMatching(/^warning: .*no session id/)]);
+});
+
+test("pi-dev: the extension still blocks a protected write the guard allows", async () => {
+  const write: Call = { tool: "write", input: { path: profileFile, content: "hello" } };
+  expect((await runGuard("pi-dev", write)).stage).toBe("none");
+  expect((await runPi(write)).reason).toContain("Soma path guard blocked write to protected path");
+});
+
+test("pi-dev: a read of VSA.md unlocks an edit in that session only, and a blocked read does not", async () => {
+  const edit: Call = { tool: "edit", input: { path: "a.ts", edits: [{ oldText: "x", newText: "y" }] }, cwd: vsaDir };
+  const blockedRead: Call = { tool: "bash", input: { command: `cat VSA.md > ${profileFile}` }, cwd: vsaDir };
+  const read: Call = { tool: "read", input: { path: "VSA.md" }, cwd: vsaDir };
+  const session = "00000000-0000-7000-8000-000000000003";
+  const other = "00000000-0000-7000-8000-000000000004";
+  const verdicts: Verdict[] = [];
+  for (const [call, id] of [[blockedRead, session], [edit, session], [read, session], [edit, session], [edit, other]] as const) {
+    verdicts.push((await runPi(call, id)).verdict);
+  }
+  expect(verdicts).toEqual(["deny", "deny", "allow", "allow", "deny"]);
 });
 
 /** A read of `VSA.md` with each reading tool, then the first edit it unlocks. */
