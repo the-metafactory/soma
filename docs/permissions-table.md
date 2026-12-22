@@ -177,7 +177,7 @@ Every substrate with a tool-call guard runs the same gate:
 Called with `--substrate codex`, `grok` or `pi-dev`, `soma policy guard` and
 `soma policy inspect --permissions-cwd` know that substrate's own edit tools, so
 the gate also covers a Codex `apply_patch` (every file it names, move
-destinations included) and a Grok `StrReplace`. No current hook uses the
+destinations included) and a Grok `StrReplace` or `search_replace`. No current hook uses the
 `inspect` form; it stays for Codex and Grok hooks from earlier installs.
 `src/policy/tool-dialects.ts` maps Codex, Grok and Pi.dev to their tool names
 and input keys, and `test/policy/tool-dialect-hook-parity.test.ts` runs a sample of

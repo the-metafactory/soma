@@ -284,6 +284,8 @@ const ROWS: Record<Substrate, readonly Row[]> = {
     { name: ".env edit, search_replace", tool: "search_replace", input: { file_path: envFile, old_string: "A", new_string: "B" }, chain: "deny", guard: "permissions" },
     { name: "edit of the permissions table, file URL", tool: "search_replace", input: { file_path: pathToFileURL(tableFile).href, old_string: "ask", new_string: "allow" }, chain: "deny", guard: "permissions" },
     { name: "delete of the permissions table", tool: "Delete", input: { path: tableFile }, chain: "deny", guard: "permissions" },
+    { name: "secret read, run_terminal_command", tool: "run_terminal_command", input: { command: `cat ${envFile}` }, chain: "deny", guard: "runtime" },
+    { name: "secret read, read_file", tool: "read_file", input: { target_file: envFile }, chain: "deny", guard: "runtime" },
     { name: "untrusted read, read_file", tool: "read_file", input: { target_file: poison }, chain: "deny", guard: "inbound" },
     { name: "untrusted read, hashline_read", tool: "hashline_read", input: { target_file: poison }, chain: "deny", guard: "inbound" },
     { name: "first edit, search_replace, VSA unread", tool: "search_replace", input: { file_path: join(vsaDir, "a.ts"), old_string: "x", new_string: "y" }, cwd: vsaDir, chain: "deny", guard: "vsa" },

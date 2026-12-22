@@ -464,7 +464,7 @@ async function validateArtifact(root: string, expectedHash: string, load: boolea
 /** An edit of the permissions table in the substrate's own tool, for a hook that leaves every check to the runtime's guard. */
 const NATIVE_TABLE_EDITS: Partial<Record<RuntimeArtifactTarget, (table: string) => { tool: string; input: Record<string, string> }>> = {
   codex: (table) => ({ tool: "apply_patch", input: { command: `*** Begin Patch\n*** Update File: ${table}\n@@\n+{}\n*** End Patch` } }),
-  grok: (table) => ({ tool: "StrReplace", input: { path: table, old_string: "ask", new_string: "allow" } }),
+  grok: (table) => ({ tool: "search_replace", input: { file_path: table, old_string: "ask", new_string: "allow" } }),
 };
 
 /** Why the runtime's guard cannot stand behind the installed hook, or undefined. A guard that knows the tool denies this edit. */

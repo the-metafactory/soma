@@ -145,7 +145,7 @@ test("grok install renders a Windows-safe bare-exec hook surface", async () => {
     await installSomaForGrok({ homeDir });
 
     const hooksJson = JSON.parse(await readFile(join(homeDir, ".grok/hooks/soma-lifecycle.json"), "utf8")) as {
-      hooks: Record<string, { matcher?: string; hooks: { type: string; command: string; timeout: number }[] }[]>;
+      hooks: Record<string, { matcher?: string; hooks: { type: string; command: string; timeout: number; failClosed?: boolean }[] }[]>;
     };
 
     // Per the grok hooks doc: lifecycle events REJECT a

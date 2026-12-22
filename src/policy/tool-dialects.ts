@@ -9,7 +9,7 @@
 import type { SubstrateId } from "../core/types";
 import { CODEX_SHELL_POLICY_DESCRIPTOR } from "./codex-tool-dialect";
 import { GROK_SHELL_POLICY_DESCRIPTOR } from "./grok-tool-dialect";
-import { piDevToolPath } from "./pi-dev-tool-path";
+import { piDevToolPath } from "./tool-path";
 import type { AdapterPolicyTargetDescriptor, ShellPolicyPathDescriptor } from "./shell-policy-core";
 
 /** The relative paths treated as private or protected when a substrate adds none of its own. */

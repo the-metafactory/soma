@@ -34,7 +34,7 @@ export function renderPathGuardExtension(
 ): string {
   const runtimeModuleSpecifier = pathToFileURL(join(somaRepoPath, "src/policy/policy-path-guard.ts")).href;
   const runtimePolicyModuleSpecifier = pathToFileURL(join(somaRepoPath, "src/policy/runtime-policy.ts")).href;
-  const toolPathModuleSpecifier = pathToFileURL(join(somaRepoPath, "src/policy/pi-dev-tool-path.ts")).href;
+  const toolPathModuleSpecifier = pathToFileURL(join(somaRepoPath, "src/policy/tool-path.ts")).href;
   const toolGuardModuleSpecifier = pathToFileURL(join(somaRepoPath, "src/policy/tool-policy-guard.ts")).href;
   return `import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
 import { resolve } from "node:path";
