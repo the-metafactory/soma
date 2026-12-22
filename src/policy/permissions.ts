@@ -927,7 +927,7 @@ interface PlacedSegment {
   moves: boolean;
 }
 
-/** Text that `eval` runs in this shell and that changes its directory, or may: it holds a value known only at run time. */
+/** Text that `eval` or a `${ …; }` runs in this shell and that changes its directory, or may: it holds a value known only at run time. */
 const MAY_CHANGE_DIRECTORY = /\b(?:cd|pushd|popd)\b|[$`]/u;
 
 /** First words of a `cd` that every shell runs itself. zsh runs `command cd` as a program, which moves nothing. */
@@ -984,14 +984,16 @@ function setsGitLocation(tokens: string[], verb: string): boolean {
 }
 
 /** Classify a command and, with the same rules, every command the shell runs inside it. */
-function classifyShellCommand(run: ShellRun, command: string, start: CwdState, context: ShellContext): void {
+function classifyShellCommand(run: ShellRun, command: string, callerState: CwdState, context: ShellContext): void {
   const { homeDir } = run.options;
   // A heredoc body fed to a data sink (`cat <<EOF > notes.md`) is text, not commands.
   const source = context.heredocsAreCode ? command : stripDataHeredocBodies(command);
   const { code, outer, fragments } = splitShellFragments(source);
+  const mayMoveShell = fragments.some(({ text, inShell }) => inShell && MAY_CHANGE_DIRECTORY.test(text));
+  const start = mayMoveShell ? { ...callerState, grantCwd: undefined } : callerState;
   const indirect = context.indirect || commandIsIndirect(commandTokens(source));
   // This check reads words wherever they stand, so it sees the text with its fragments, and without them, where their quotes pair with nothing.
-  for (const { tokens } of [code, outer].flatMap((text) => shellSegments(commandTokens(maskGhRepoWords(text))))) {
+  for (const { tokens } of [...new Set([code, outer])].flatMap((text) => shellSegments(commandTokens(maskGhRepoWords(text))))) {
     if (invokesTableWriteVerb(stripRedirectTokens(tokens), indirect)) run.matches.push({ action: "permissions-table-edit", detail: tokens.join(" ") });
   }
   const nestedContext = { indirect, heredocsAreCode: context.runsShell, runsShell: context.runsShell };

@@ -11,10 +11,12 @@ interface ShellSpan {
   /** The span in the source, the delimiters included. */
   start: number;
   end: number;
-  /** The commands inside; a comment and a `${ }` have none of their own. */
+  /** The commands inside; a comment and a `${name}` have none of their own. */
   commands?: string;
   /** What stands for the span in the command around it. */
   standIn: string;
+  /** The commands run in the shell itself, not a subshell, so a `cd` in them moves it: `${ …; }`. */
+  inShell?: boolean;
 }
 
 /** Stands for a nested command in the command around it: one word whose value is unknown. */
@@ -26,16 +28,16 @@ const FRAGMENT_PLACEHOLDER = "$(…)";
  * is not read as part of the command around it. `before` is the part of `outer`
  * ahead of the fragment.
  */
-export function splitShellFragments(source: string): { code: string; outer: string; fragments: { text: string; before: string }[] } {
+export function splitShellFragments(source: string): { code: string; outer: string; fragments: { text: string; before: string; inShell: boolean }[] } {
   let code = "";
   let outer = "";
   let end = 0;
-  const fragments: { text: string; before: string }[] = [];
+  const fragments: { text: string; before: string; inShell: boolean }[] = [];
   const spans: ShellSpan[] = [];
-  new ShellReader(source).commands(0, source.length, false, spans);
-  for (const { start, end: next, commands, standIn } of spans) {
+  new ShellReader(source).commands(0, source.length, undefined, spans);
+  for (const { start, end: next, commands, standIn, inShell = false } of spans) {
     const between = source.slice(end, start);
-    if (commands !== undefined) fragments.push({ text: commands, before: outer + between });
+    if (commands !== undefined) fragments.push({ text: commands, before: outer + between, inShell });
     code += between + (standIn === FRAGMENT_PLACEHOLDER ? source.slice(start, next) : standIn);
     outer += between + standIn;
     end = next;
@@ -89,8 +91,11 @@ function casePatternLength(tokens: string[], index: number): number {
 }
 
 function reservedWordLength(tokens: string[], index: number): number {
-  if (tokens[index] === "time" && tokens.at(index + 1) === "-p") return 2;
-  return COMMAND_LEADERS.includes(tokens[index]) ? 1 : 0;
+  return isCommandLeader(tokens[index], tokens.at(index - 1)) ? 1 : 0;
+}
+
+function isCommandLeader(word: string, previous: string | undefined): boolean {
+  return COMMAND_LEADERS.includes(word) || (word === "-p" && previous === "time");
 }
 
 interface Heredoc {
@@ -106,6 +111,7 @@ const HEREDOC_OPENER = /<<(?<dash>-?)[ \t]*(?:(?<quote>['"])(?<quoted>[^\n]*?)\k
 const LINE_CONTINUATION = "\\\n";
 const WORD = /(?:\\\n|[^\s;&|()<>])+/y;
 const COMMAND_SUBSTITUTION = /\$(?:\\\n)*\(/y;
+const SHELL_SUBSTITUTION = /\$\{(?:\\\n)*[\s|]/y;
 const PROCESS_SUBSTITUTION = /[<>](?:\\\n)*\(/y;
 const ARM_END = /;(?:\\\n)*[;&]/y;
 const FUNCTION_PARENTHESES = /\([ \t]*\)/y;
@@ -118,11 +124,13 @@ const FUNCTION_PARENTHESES = /\([ \t]*\)/y;
 class CasePosition {
   openCases = 0;
   pattern = false;
-  private commandStart = true;
+  commandStart = true;
+  private previous: string | undefined;
   private awaits: "subject" | "in" | "function name" | undefined;
 
   word(word: string): void {
-    const { awaits, commandStart } = this;
+    const { awaits, commandStart, previous } = this;
+    this.previous = word;
     this.awaits = undefined;
     this.commandStart = false;
     if (awaits === "subject") this.awaits = "in";
@@ -136,7 +144,7 @@ class CasePosition {
     } else if (commandStart && !this.pattern) {
       if (word === "case") this.awaits = "subject";
       else if (word === "function") this.awaits = "function name";
-      else this.commandStart = word === "-p" || COMMAND_LEADERS.includes(word);
+      else this.commandStart = isCommandLeader(word, previous);
     }
   }
 
@@ -182,13 +190,14 @@ class ShellReader {
 
   constructor(private readonly source: string) {}
 
-  /** Read shell code up to `end`, or past the `)` that closes it. */
-  commands(start: number, end: number, closes: boolean, found: Found): number {
+  /** Read shell code up to `end`, or past the `)` or `}` that closes it. */
+  commands(start: number, end: number, closer: ")" | "}" | undefined, found: Found): number {
     const { source } = this;
     const heredocs: Heredoc[] = [];
     const position = new CasePosition();
     let index = start;
     let inWord = false;
+    let openGroups = 0;
     while (index < end) {
       if (source.startsWith(LINE_CONTINUATION, index)) {
         index += 2;
@@ -196,6 +205,11 @@ class ShellReader {
       }
       const char = source[index];
       const startsWord = !inWord;
+      if (closer === "}" && startsWord && position.commandStart) {
+        if (char === "}" && openGroups === 0) return index + 1;
+        if (char === "}") openGroups -= 1;
+        if (this.match(WORD, index) === "{") openGroups += 1;
+      }
       const word = startsWord ? this.match(WORD, index)?.replaceAll(LINE_CONTINUATION, "") : undefined;
       if (word !== undefined && !word.startsWith("#")) position.word(word);
       inWord = !/[\s;&|()<>]/u.test(char);
@@ -213,9 +227,9 @@ class ShellReader {
         index += 1;
       } else if (char === "(") {
         const isFunction = this.match(FUNCTION_PARENTHESES, index) !== undefined;
-        index = startsWord ? this.parenthesis(index, index, end, found) : this.commands(index + 1, end, true, found);
+        index = startsWord ? this.parenthesis(index, index, end, found) : this.commands(index + 1, end, ")", found);
         if (isFunction) position.startCommand();
-      } else if (char === ")" && closes) return index + 1;
+      } else if (char === ")" && closer === ")") return index + 1;
       else if (char === "#" && startsWord) {
         const next = this.lineEnd(index, end);
         found?.push({ start: index, end: next, standIn: "" });
@@ -231,7 +245,7 @@ class ShellReader {
         index = char === "\n" ? this.heredocBodies(index + 1, end, heredocs.splice(0), found) : index + 1;
       }
     }
-    if (closes && position.openCases > 0) throw new Error("A `case` inside a nested command does not end, so the command cannot be judged.");
+    if (closer !== undefined && position.openCases > 0) throw new Error("A `case` inside a nested command does not end, so the command cannot be judged.");
     return end;
   }
 
@@ -257,6 +271,8 @@ class ShellReader {
     if (source[index] === "\\") return index + 2;
     if (source[index] === "`") return this.backticks(index, end, found);
     if (source[index] !== "$") return undefined;
+    const inShell = this.match(SHELL_SUBSTITUTION, index);
+    if (inShell !== undefined) return this.shellSubstitution(index, index + inShell.length, end, found);
     if (source[index + 1] === "{") return this.parameter(index, end, inQuotes, found);
     const opener = this.match(COMMAND_SUBSTITUTION, index);
     return opener === undefined ? undefined : this.parenthesis(index, index + opener.length - 1, end, found);
@@ -293,10 +309,18 @@ class ShellReader {
   }
 
   private parenthesis(start: number, open: number, end: number, found: Found): number {
-    const next = this.commands(open + 1, end, true, undefined);
+    const next = this.commands(open + 1, end, ")", undefined);
     const commands = this.source.slice(open + 1, this.source[next - 1] === ")" ? next - 1 : next);
     // The `()` of a function definition holds no command.
     if (commands.trim() !== "") found?.push({ start, end: next, commands, standIn: FRAGMENT_PLACEHOLDER });
+    return next;
+  }
+
+  /** Read a `${ …; }` or `${| …; }`, whose commands bash 5.3 runs in the shell itself. */
+  private shellSubstitution(start: number, body: number, end: number, found: Found): number {
+    const next = this.commands(body, end, "}", undefined);
+    const commands = this.source.slice(body, this.source[next - 1] === "}" ? next - 1 : next);
+    found?.push({ start, end: next, commands, standIn: FRAGMENT_PLACEHOLDER, inShell: true });
     return next;
   }
 
@@ -388,5 +412,5 @@ function replaceSpans(source: string, start: number, end: number, spans: readonl
 
 /** The commands of spans whose text is already replaced, at the index after it. */
 function withoutPlace(spans: readonly ShellSpan[], index: number): ShellSpan[] {
-  return spans.filter(({ commands }) => commands !== undefined).map(({ commands }) => ({ start: index, end: index, commands, standIn: "" }));
+  return spans.filter(({ commands }) => commands !== undefined).map(({ commands, inShell }) => ({ start: index, end: index, commands, standIn: "", inShell }));
 }
