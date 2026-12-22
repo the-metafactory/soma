@@ -1,30 +1,41 @@
 import { defaultSomaHome } from "../core/index";
 import { inspectRuntimeArtifact, isRuntimeArtifactTarget, rollbackRuntimeArtifact, RUNTIME_ARTIFACT_TARGETS, type RuntimeArtifactTarget } from "../substrates/index";
+import { FlagFault, HOME_FLAGS, flagError, flagTable, flagUsage, parseFlags } from "./flags";
 
 export interface ParsedRuntimeArgs { command: "runtime"; action: "status" | "rollback"; target: RuntimeArtifactTarget; somaHome?: string; }
-const RUNTIME_TARGETS_USAGE = RUNTIME_ARTIFACT_TARGETS.join("|");
+const TARGET_VALUE = { value: `<${RUNTIME_ARTIFACT_TARGETS.join("|")}>`, required: "by-caller", parse: parseTarget } as const;
+const RUNTIME_FLAGS = flagTable({ "--target": TARGET_VALUE, "--soma-home": HOME_FLAGS["--soma-home"] });
+/** `--substrate` is the older spelling of `--target`. Recovery hints still print it; the usage leaves it out. */
+const PARSED_FLAGS = flagTable({ ...RUNTIME_FLAGS, "--substrate": TARGET_VALUE });
+
 export const RUNTIME_COMMAND_HELP = {
-  usage: `Usage: soma runtime <status|rollback> --target <${RUNTIME_TARGETS_USAGE}> [--soma-home <dir>]`,
+  usage: `Usage: soma runtime <status|rollback> ${flagUsage(RUNTIME_FLAGS)}`,
   subcommands: {
-    status: `Usage: soma runtime status --target <${RUNTIME_TARGETS_USAGE}> [--soma-home <dir>]`,
-    rollback: `Usage: soma runtime rollback --target <${RUNTIME_TARGETS_USAGE}> [--soma-home <dir>]`,
+    status: `Usage: soma runtime status ${flagUsage(RUNTIME_FLAGS)}`,
+    rollback: `Usage: soma runtime rollback ${flagUsage(RUNTIME_FLAGS)}`,
   },
 };
+
+function parseTarget(value: string): RuntimeArtifactTarget {
+  if (!isRuntimeArtifactTarget(value)) throw new FlagFault("invalid", `unknown runtime target ${value}`);
+  return value;
+}
+
 export function parseRuntimeArgs(args: string[]): ParsedRuntimeArgs {
   const [, action, ...rest] = args;
   if (action !== "status" && action !== "rollback") throw new Error(RUNTIME_COMMAND_HELP.usage);
-  let somaHome: string | undefined;
-  let target: RuntimeArtifactTarget | undefined;
-  for (let i = 0; i < rest.length; i += 1) {
-    const flag = rest[i]; const value = rest[++i];
-    if (!value) throw new Error(RUNTIME_COMMAND_HELP.subcommands[action]);
-    if (flag === "--soma-home") somaHome = value;
-    else if ((flag === "--target" || flag === "--substrate") && isRuntimeArtifactTarget(value)) target = value;
-    else throw new Error(RUNTIME_COMMAND_HELP.subcommands[action]);
-  }
-  if (!target) throw new Error(RUNTIME_COMMAND_HELP.subcommands[action]);
-  return { command: "runtime", action, target, somaHome };
+  const usage = RUNTIME_COMMAND_HELP.subcommands[action];
+  const { target, substrate, somaHome } = parseFlags(
+    PARSED_FLAGS,
+    rest,
+    (fault) => fault.kind === "invalid" ? new Error(usage) : flagError(fault),
+    () => { throw new Error(usage); },
+  );
+  const last = rest.lastIndexOf("--substrate") > rest.lastIndexOf("--target") ? substrate : target;
+  if (last === undefined) throw new Error(usage);
+  return { command: "runtime", action, target: last, somaHome };
 }
+
 export async function runRuntimeCli(args: ParsedRuntimeArgs): Promise<string> {
   const somaHome = defaultSomaHome({ somaHome: args.somaHome });
   if (args.action === "rollback") {
