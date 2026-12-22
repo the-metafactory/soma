@@ -46,14 +46,16 @@ pattern check misses. It reads only the environment, so a command that clears
 those variables first gets past it (#1435).
 
 The third check closes that gap: before either verb writes, it asks for the
-principal's presence (see "Presence check" below). An in-substrate assistant
+principal's presence (see "Principal presence check" below). An in-substrate assistant
 cannot press the fingerprint sensor or type into the system dialog, so a
 command that clears the session variables still cannot change the table
 through the verbs.
 
 What still holds: a direct edit of the file, through an interpreter or any
 other write the pattern check misses, is guarded only by the session write
-hook described above, and the presence check does not see it. Signing the
+hook described above, and the presence check does not see it. The same holds
+for a script that imports Soma's own table functions and hands them a check of
+its own: it is a write from a script, like any other. Signing the
 table, so the guard could reject an edit the verbs did not make, is not part
 of this change. Keep the file writable only by the principal's account if a
 session runs under another, and read `soma policy permissions list` after a
@@ -122,11 +124,12 @@ soma policy permissions list
 Both verbs write through a temporary file and a rename, keep the file's mode,
 and leave the other keys as they were.
 
-### Presence check
+### Principal presence check
 
 Grant and revoke each ask for the principal's presence after every other check
 passes and just before the write, with a prompt that names the edit, such as
-`Soma: grant merge in ~/work/acme/app until 2027-01-31T00:00:00Z`. A grant the
+`Soma: grant merge in ~/work/acme/app for 2h`. A grant's `--ttl` runs from the
+confirmation, so a slow prompt does not shorten it. A grant the
 table refuses, a revoke that matches nothing, `soma policy permissions`, and
 `--help` never prompt. The prompt is shown while the verb holds the edit lock,
 so what the principal confirms is what the verb writes; a second grant or

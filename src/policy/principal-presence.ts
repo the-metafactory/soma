@@ -22,7 +22,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ConfirmPresence } from "./permissions";
+import type { ConfirmPrincipalPresence } from "./permissions";
 
 const HELPER_SOURCE = `import Foundation
 import LocalAuthentication
@@ -57,7 +57,7 @@ const COMPILE_TIMEOUT_MS = 120_000;
 const PROMPT_TIMEOUT_MS = 120_000;
 const FIXED_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 
-export interface PresenceCheckOptions {
+export interface PrincipalPresenceCheckOptions {
   platform: NodeJS.Platform;
   /** Absolute path of the Swift compiler. */
   swiftc: string;
@@ -66,30 +66,24 @@ export interface PresenceCheckOptions {
 }
 
 /** The check the CLI uses: macOS, the system Swift compiler at its fixed path. */
-export const confirmPrincipalPresence: ConfirmPresence = (reason) => createPresenceCheck({ platform: process.platform, swiftc: "/usr/bin/swiftc" })(reason);
+export const confirmPrincipalPresence: ConfirmPrincipalPresence = (reason) => createPrincipalPresenceCheck({ platform: process.platform, swiftc: "/usr/bin/swiftc" })(reason);
 
 /**
- * A presence check for one platform and compiler. Resolves when the principal
- * confirmed, and rejects with a message that says the table is unchanged
- * otherwise. Tests build one with a missing compiler or another platform to
- * reach the refusals without showing a prompt.
+ * A principal presence check for one platform and compiler. Resolves when the
+ * principal confirmed, and rejects with a message that says the table is
+ * unchanged otherwise. Tests build one with a stand-in compiler or another
+ * platform to reach every outcome without showing a prompt.
  */
-export function createPresenceCheck(options: PresenceCheckOptions): ConfirmPresence {
+export function createPrincipalPresenceCheck(options: PrincipalPresenceCheckOptions): ConfirmPrincipalPresence {
   return async (reason) => {
     if (options.platform !== "darwin") {
       throw new Error(
         `${reason}: refused. Grant and revoke need the principal's presence (Touch ID or the login password), which Soma can check only on macOS; the table is unchanged. On this platform, edit policy/permissions.json in the soma home by hand.`,
       );
     }
-    const workDir = await mkdtemp(join(tmpdir(), "soma-presence-"));
-    try {
-      const helper = await buildHelper(workDir, options);
-      const outcome = await run(helper, ["--evaluate", reason], workDir, options.promptTimeoutMs ?? PROMPT_TIMEOUT_MS);
-      if (outcome.kind === "exit" && outcome.code === 0) return;
-      throw new Error(`${reason}: refused, the principal's presence was not confirmed (${describeOutcome(outcome, HELPER_EXIT)}); the table is unchanged.`);
-    } finally {
-      await rm(workDir, { recursive: true, force: true });
-    }
+    const outcome = await runHelper(options, ["--evaluate", reason], options.promptTimeoutMs ?? PROMPT_TIMEOUT_MS);
+    if (outcome.kind === "exit" && outcome.code === 0) return;
+    throw new Error(`${reason}: refused, the principal's presence was not confirmed (${describeOutcome(outcome, HELPER_EXIT)}); the table is unchanged.`);
   };
 }
 
@@ -99,19 +93,23 @@ export function createPresenceCheck(options: PresenceCheckOptions): ConfirmPrese
  * probe can confirm the build on a Mac. Resolves true when the check is
  * available.
  */
-export async function presenceHelperAvailable(options: PresenceCheckOptions): Promise<boolean> {
+export async function principalPresenceHelperAvailable(options: PrincipalPresenceCheckOptions): Promise<boolean> {
   if (options.platform !== "darwin") return false;
+  const outcome = await runHelper(options, ["--check-available"], options.compileTimeoutMs ?? COMPILE_TIMEOUT_MS);
+  return outcome.kind === "exit" && outcome.code === 0;
+}
+
+/** Build the helper in a new private directory, run it once with `args`, and remove the directory. Rejects only when the build fails. */
+async function runHelper(options: PrincipalPresenceCheckOptions, args: string[], timeoutMs: number): Promise<RunOutcome> {
   const workDir = await mkdtemp(join(tmpdir(), "soma-presence-"));
   try {
-    const helper = await buildHelper(workDir, options);
-    const outcome = await run(helper, ["--check-available"], workDir, options.compileTimeoutMs ?? COMPILE_TIMEOUT_MS);
-    return outcome.kind === "exit" && outcome.code === 0;
+    return await run(await buildHelper(workDir, options), args, workDir, timeoutMs);
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
 }
 
-async function buildHelper(workDir: string, options: PresenceCheckOptions): Promise<string> {
+async function buildHelper(workDir: string, options: PrincipalPresenceCheckOptions): Promise<string> {
   const source = join(workDir, "presence.swift");
   const helper = join(workDir, "soma-presence");
   await writeFile(source, HELPER_SOURCE, { mode: 0o600 });
@@ -163,7 +161,7 @@ function run(program: string, args: string[], workDir: string, timeoutMs: number
 }
 
 function describeOutcome(outcome: RunOutcome, meanings: Readonly<Record<number, string>>): string {
-  if (outcome.kind === "timeout") return `no answer within ${Math.round(outcome.ms / 1000)} s`;
+  if (outcome.kind === "timeout") return `no answer within ${outcome.ms / 1000} s`;
   if (outcome.kind === "spawn-error") return outcome.message;
   if (outcome.signal !== null) return `stopped by ${outcome.signal}`;
   return (outcome.code === null ? undefined : meanings[outcome.code]) ?? `exit status ${String(outcome.code)}`;

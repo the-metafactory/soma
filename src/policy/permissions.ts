@@ -252,12 +252,12 @@ function grantRefusal(action: PermissionAction, decision: PermissionDecision | u
   return `"${action}" is not in the table, so it is denied whatever the grants say. Add it as ask by hand first.`;
 }
 
-/** Resolves once the principal proved presence for the edit `reason` names, else rejects with the verb's message (src/policy/presence.ts). Called just before the write. */
-export type ConfirmPresence = (reason: string) => Promise<void>;
+/** Resolves once the principal proved presence for the edit `reason` names, else rejects with the verb's message (src/policy/principal-presence.ts). Called just before the write. */
+export type ConfirmPrincipalPresence = (reason: string) => Promise<void>;
 
 export interface PermissionGrantRequest {
   action: PermissionAction;
-  confirmPresence: ConfirmPresence;
+  confirmPrincipalPresence: ConfirmPrincipalPresence;
   /** An absolute directory; the grant covers tool calls in it or below it. Absent: every directory. */
   cwd?: string;
   ttlMs?: number;
@@ -303,6 +303,9 @@ async function appendGrant(somaHome: string, request: PermissionGrantRequest): P
   const { path, raw, table } = await readTableForEdit(somaHome);
   const decision = table.actions[request.action];
   if (decision !== "ask") throw new Error(grantRefusal(request.action, decision));
+  const ttl = request.ttlMs === undefined ? "" : ` for ${request.ttlMs % 3_600_000 === 0 ? `${request.ttlMs / 3_600_000}h` : `${Math.round(request.ttlMs / 60_000)}m`}`;
+  await request.confirmPrincipalPresence(`Soma: grant ${request.action} in ${request.cwd ?? "any directory"}${ttl}${request.note === undefined ? "" : ` (${request.note})`}`);
+  // The TTL runs from the confirmation, so a slow prompt does not shorten or expire the grant.
   const now = request.now ?? new Date();
   const grant: PermissionGrant = {
     action: request.action,
@@ -311,7 +314,6 @@ async function appendGrant(somaHome: string, request: PermissionGrantRequest): P
     ...(request.note === undefined ? {} : { note: request.note }),
   };
   const grants: unknown[] = Array.isArray(raw.grants) ? raw.grants : [];
-  await request.confirmPresence(`Soma: grant ${describeGrant(grant)}`);
   await writeTableAtomically(path, { ...raw, grants: [...grants, grant] });
   return { path, grant };
 }
@@ -325,7 +327,7 @@ export interface PermissionRevokeRequest {
   expired?: boolean;
   homeDir?: string;
   now?: Date;
-  confirmPresence: ConfirmPresence;
+  confirmPrincipalPresence: ConfirmPrincipalPresence;
 }
 
 /** A grant as one line: what it allows, where, and until when. The presence prompt and the verbs' output both use it. */
@@ -351,7 +353,7 @@ async function removeGrants(somaHome: string, request: PermissionRevokeRequest):
   const removed = table.grants.filter(matches);
   if (removed.length === 0) return { path, removed, kept: table.grants.length };
   const kept = rawGrants.filter((_grant, index) => !matches(table.grants[index]));
-  await request.confirmPresence(`Soma: revoke ${removed.length === 1 ? describeGrant(removed[0]) : `${removed.length} grants: ${removed.map(describeGrant).join("; ")}`}`);
+  await request.confirmPrincipalPresence(`Soma: revoke ${removed.length === 1 ? describeGrant(removed[0]) : `${removed.length} grants: ${removed.map(describeGrant).join("; ")}`}`);
   await writeTableAtomically(path, { ...raw, grants: kept });
   return { path, removed, kept: kept.length };
 }

@@ -15,7 +15,7 @@ import {
   PERMISSION_ACTIONS,
   permissionBoundaryCoverage,
   revokePermissionGrants,
-  type ConfirmPresence,
+  type ConfirmPrincipalPresence,
   type PermissionAction,
   type PermissionBoundaryItem,
   type PermissionsTableLoad,
@@ -434,8 +434,8 @@ function parsePolicyProbesArgs(command: "policy", action: "probes", rest: string
   return { command, action, options, json };
 }
 
-/** `confirmPresence` is a test seam, so tests show no real prompt; the CLI never passes one, and no flag, variable or file replaces it. */
-export async function runPolicyCli(parsed: ParsedPolicyArgs, env: Readonly<Record<string, string | undefined>> = process.env, confirmPresence: ConfirmPresence = confirmPresenceOnMac): Promise<string> {
+/** `confirmPrincipalPresence` is a test seam, so tests show no real prompt; the CLI never passes one, and no flag, variable or file replaces it. */
+export async function runPolicyCli(parsed: ParsedPolicyArgs, env: Readonly<Record<string, string | undefined>> = process.env, confirmPrincipalPresence: ConfirmPrincipalPresence = confirmPrincipalPresenceOnMac): Promise<string> {
   if (parsed.action === "permissions") return runPolicyPermissions(parsed);
 
   if (parsed.action === "probes") {
@@ -455,8 +455,8 @@ export async function runPolicyCli(parsed: ParsedPolicyArgs, env: Readonly<Recor
   }
 
   if (parsed.action === "grant" || parsed.action === "revoke") refuseInsideSession(parsed.action, env);
-  if (parsed.action === "grant") return runPolicyGrant(parsed, confirmPresence);
-  if (parsed.action === "revoke") return runPolicyRevoke(parsed, confirmPresence);
+  if (parsed.action === "grant") return runPolicyGrant(parsed, confirmPrincipalPresence);
+  if (parsed.action === "revoke") return runPolicyRevoke(parsed, confirmPrincipalPresence);
 
   if (parsed.action === "inspect") {
     const result = await withPermissionGate(await inspectRuntimePolicy(parsed.options), parsed);
@@ -559,17 +559,17 @@ function refuseInsideSession(action: "grant" | "revoke", env: Readonly<Record<st
 }
 
 // Touch ID or the login password; loaded only when a grant or revoke is about to write, never on the guard's start-up path.
-const confirmPresenceOnMac: ConfirmPresence = async (reason) => (await import("../policy/presence")).confirmPrincipalPresence(reason);
+const confirmPrincipalPresenceOnMac: ConfirmPrincipalPresence = async (reason) => (await import("../policy/principal-presence")).confirmPrincipalPresence(reason);
 
 /**
  * Add a grant. The policy guard denies this verb inside every substrate's tool
  * calls, so only the principal, from a terminal outside the session, runs it.
  */
-async function runPolicyGrant(parsed: ParsedPolicyGrantArgs, confirmPresence: ConfirmPresence): Promise<string> {
+async function runPolicyGrant(parsed: ParsedPolicyGrantArgs, confirmPrincipalPresence: ConfirmPrincipalPresence): Promise<string> {
   const { grant: action, cwd, ttlMs, note } = parsed.options;
   const result = await grantPermission(createPaths(parsed.options).root(), {
     action,
-    confirmPresence,
+    confirmPrincipalPresence,
     ...(cwd === undefined ? {} : { cwd }),
     ...(ttlMs === undefined ? {} : { ttlMs }),
     ...(note === undefined ? {} : { note }),
@@ -578,10 +578,10 @@ async function runPolicyGrant(parsed: ParsedPolicyGrantArgs, confirmPresence: Co
 }
 
 /** Remove grants. Exits 1 when an action was named and no grant matched, so a mistyped directory does not read as a revoke. */
-async function runPolicyRevoke(parsed: ParsedPolicyRevokeArgs, confirmPresence: ConfirmPresence): Promise<string> {
+async function runPolicyRevoke(parsed: ParsedPolicyRevokeArgs, confirmPrincipalPresence: ConfirmPrincipalPresence): Promise<string> {
   const { revoke: action, cwd, expired } = parsed.options;
   const result = await revokePermissionGrants(createPaths(parsed.options).root(), {
-    confirmPresence,
+    confirmPrincipalPresence,
     ...(action === undefined ? {} : { action }),
     ...(cwd === undefined ? {} : { cwd }),
     expired,
