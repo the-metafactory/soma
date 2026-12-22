@@ -4,7 +4,7 @@ slug: soma
 effort: E3
 phase: observe
 started: 2026-11-16
-updated: 2026-11-16
+updated: 2026-12-22
 ---
 
 ## Problem
@@ -58,31 +58,31 @@ Soma has a confirmed `VSA.md` that `soma vsa check --project` passes. Interactiv
 ## Checkpoints
 
 ### Ideal state
-- [ ] ISC-1: `soma vsa check --project .` exits 0 on the soma repo root.
+- [x] ISC-1: `soma vsa check --project .` exits 0 on the soma repo root.
 - [x] ISC-2: Decisions records the maintainers' dated confirmation of Levels 1 and 2 (`confirmed: levels 1-2`).
 - [x] ISC-3: AGENTS.md names `VSA.md`, not `ISA.md`, as the source of truth.
 
 ### VSA format and gate
-- [ ] ISC-4: On main, `soma vsa check --project` exits non-zero on a VSA whose Vision lacks Level 2, and the message names "Level 2".
-- [ ] ISC-5: In a repo with a `VSA.md`, the Claude Code hook denies the first Edit or Write of an interactive session that has not read that file.
-- [ ] ISC-6: After a Read of `VSA.md`, the same session's Edit is allowed, and ranger worker sessions are never denied.
-- [ ] ISC-7: Anti: The hook never blocks a session in a repo without a `VSA.md`, and never blocks a read.
+- [x] ISC-4: On main, `soma vsa check --project` exits non-zero on a VSA whose Vision lacks Level 2, and the message names "Level 2".
+- [x] ISC-5: In a repo with a `VSA.md`, the Claude Code hook denies the first Edit or Write of an interactive session that has not read that file.
+- [x] ISC-6: After a Read of `VSA.md`, the same session's Edit is allowed, and ranger worker sessions are never denied.
+- [x] ISC-7: Anti: The hook never blocks a session in a repo without a `VSA.md`, and never blocks a read.
 
 ### Goals carry measure, mover, first move
-- [ ] ISC-8: `soma goal add` without any one of Sensor, Mechanism or First move fails with an error that names the missing field.
+- [x] ISC-8: `soma goal add` without any one of Sensor, Mechanism or First move fails with an error that names the missing field.
 
 ### Errata feed evals
 - [ ] ISC-9: An errata entry for "rejected after passing" cannot close until it links an eval check that fails on the rejected artifact and passes on the fix.
 
 ### Permissions
-- [ ] ISC-10: One permissions table covers deploy, money, delete and outbound message, and the policy guard denies an outbound send that the table does not allow.
-- [ ] ISC-11: Anti: No ask or deny rule stated in a home's `policy/behavior.md` "Permission boundaries" section is missing from the table.
+- [x] ISC-10: One permissions table covers deploy, money, delete and outbound message, and the policy guard denies an outbound send that the table does not allow.
+- [x] ISC-11: Anti: No ask or deny rule stated in a home's `policy/behavior.md` "Permission boundaries" section is missing from the table.
 
 ### Portable core (carried from ISA.md)
 - [x] ISC-12: `bun run test:portability` passes: the projections keep the same semantic content and active VSA state across substrates.
 - [x] ISC-13: `bun run check:boundaries` reports 0 violations.
 - [x] ISC-14: Anti: `bun run check-release-privacy` finds no private markers in the repo.
-- [ ] ISC-15: `bun run test` and `bun run typecheck` pass on main.
+- [x] ISC-15: `bun run test` and `bun run typecheck` pass on main.
 
 ## Test Strategy
 
@@ -124,3 +124,6 @@ Order: F-levels, then F-vsa, then F-hook, because the hook gates on a VSA that m
 - 2026-11-16: Effort is E3, the project-VSA minimum. Changelog and Verification sections can be added when the first ISC flips.
 - 2026-11-16: ISC-12–14 were verified on a main checkout at `b7d5d7a` (2026-10-31): portability 3 pass, boundaries 0 violations over 329 files, release privacy ok. ISC-4's tests pass (6/6) on the #1171 branch but are not on main, so ISC-4 stays open.
 - 2026-11-16: confirmed: levels 1-2 (jcfischer). Level 3 stays the builders' to change.
+- 2026-12-22: ISC-1, ISC-4–8, ISC-10 and ISC-11 were verified on main at `659a459`. ISC-1: `soma vsa check --project .` exits 0. ISC-4: `test/vsa-project-check.test.ts`. ISC-5–7: `test/policy/vsa-read-gate.test.ts`, which also runs the Claude Code hook for deny before a read and allow after it. ISC-8: three `soma goal add` runs in a temp home, each missing one field, exit 2 and name the field. ISC-10, ISC-11: `test/policy/permissions.test.ts` and `test/policy/permissions-hook-parity.test.ts`.
+- 2026-12-22: ISC-9 stays open. `soma errata close` enforces the linked check (`test/errata.test.ts`), but a forged ledger entry still passes replay (#1437).
+- 2026-12-22: ISC-15 was verified on main at `9efeabe`: `bun run typecheck` exits 0 and `bun run test` gives 5102 pass, 2 skip, 0 fail. An intermittent macOS failure in `test/errata.test.ts` (`EPERM` from the group kill in `src/flows/errata/errata.ts`) was fixed first in #1455; 300 timed-out checks then ran with 0 failures, against 8 before.
