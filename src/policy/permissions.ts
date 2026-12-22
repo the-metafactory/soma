@@ -17,7 +17,7 @@ import { invocationCwd } from "../core/index";
 import type { BehaviorPolicy } from "./behavior-policy";
 import type { RuntimePolicyDecision } from "./types";
 import { BACKGROUND_OPERATOR, shellCommandName, shellSegments, skipCommandPrefixes, stripDataHeredocBodies, tokenizeCommand } from "./runtime-policy";
-import { nestedShellFragments } from "./shell-fragments";
+import { nestedShellFragments, skipCommandLeaders } from "./shell-fragments";
 
 export const PERMISSIONS_TABLE_RELATIVE_PATH = "policy/permissions.json";
 
@@ -915,16 +915,6 @@ interface ShellContext {
 
 function gateTokens(text: string): string[] {
   return tokenizeCommand(text, { newlineAsSeparator: true, keepRedirects: true, splitBackground: true });
-}
-
-/** Reserved words that may stand before a command, and the ones after which it runs only sometimes. */
-const CONDITIONAL_WORDS: readonly string[] = ["if", "then", "elif", "else", "while", "until", "do"];
-const COMMAND_LEADERS = new Set(["{", "!", ...CONDITIONAL_WORDS]);
-
-function skipCommandLeaders(tokens: string[]): { tokens: string[]; conditional: boolean } {
-  let start = 0;
-  while (COMMAND_LEADERS.has(tokens[start])) start += 1;
-  return { tokens: tokens.slice(start), conditional: tokens.slice(0, start).some((token) => CONDITIONAL_WORDS.includes(token)) };
 }
 
 interface PlacedSegment {

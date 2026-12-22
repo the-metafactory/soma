@@ -12,6 +12,16 @@ export interface ShellFragment {
   offset: number;
 }
 
+/** Reserved words that may stand before a command, and the ones after which it runs only sometimes. */
+const CONDITIONAL_WORDS: readonly string[] = ["if", "then", "elif", "else", "while", "until", "do"];
+const COMMAND_LEADERS = new Set(["{", "!", ...CONDITIONAL_WORDS]);
+
+export function skipCommandLeaders(tokens: string[]): { tokens: string[]; conditional: boolean } {
+  let start = 0;
+  while (COMMAND_LEADERS.has(tokens[start])) start += 1;
+  return { tokens: tokens.slice(start), conditional: tokens.slice(0, start).some((token) => CONDITIONAL_WORDS.includes(token)) };
+}
+
 interface Heredoc {
   delimiter: string;
   stripTabs: boolean;

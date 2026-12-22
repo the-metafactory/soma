@@ -1,3 +1,4 @@
+import { nestedShellFragments, skipCommandLeaders } from "./shell-fragments";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -1164,34 +1165,9 @@ function printedFileArguments(verb: string, args: string[]): string[] {
   return args.filter((arg) => !(arg.startsWith("-") && arg.length > 1));
 }
 
-/**
- * Blank the contents of single-quoted spans. The shell substitutes nothing
- * inside `'…'`, so `git commit -m 'docs: \`cat .env\` is denied'` runs no
- * `cat`; double-quoted spans keep their `$(…)`, because bash does run those.
- */
-function blankSingleQuoted(command: string): string {
-  let out = "";
-  let quote: "'" | '"' | null = null;
-  for (const char of command) {
-    if (quote === "'") {
-      if (char === "'") quote = null;
-      out += char === "'" ? char : " ";
-      continue;
-    }
-    if (char === quote) quote = null;
-    else if (!quote && (char === "'" || char === '"')) quote = char;
-    out += char;
-  }
-  return out;
-}
-
-/** Nested command text: `$(…)`, backticks, `sh -c "…"`, `rtk run "…"`, `eval …`. */
+/** Nested command text: every `nestedShellFragments` fragment, `sh -c "…"`, `rtk run "…"`, `eval …`. */
 function nestedCommands(rawCommand: string, segments: { tokens: string[] }[]): string[] {
-  const substitutable = blankSingleQuoted(rawCommand);
-  const nested = [
-    ...[...substitutable.matchAll(/\$\(([^()]*)\)/gu)].map((match) => match[1]),
-    ...[...substitutable.matchAll(/`([^`]*)`/gu)].map((match) => match[1]),
-  ];
+  const nested = nestedShellFragments(rawCommand).map((fragment) => fragment.text);
   for (const { tokens } of segments) {
     const index = skipCommandPrefixes(tokens);
     const name = shellCommandName(tokens[index]);
@@ -1216,7 +1192,10 @@ function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandI
   // Data-heredoc bodies are stdin, not arguments: `cat <<'EOF' > notes.md`
   // whose body mentions `.env` reads nothing (#540).
   const stripped = stripDataHeredocBodies(command);
-  const segments = shellSegments(tokenizeCommand(stripped, { newlineAsSeparator: true, keepRedirects: true }));
+  const segments = shellSegments(tokenizeCommand(stripped, { newlineAsSeparator: true, keepRedirects: true, splitBackground: true })).map((segment) => ({
+    ...segment,
+    tokens: skipCommandLeaders(segment.tokens).tokens,
+  }));
   const patterns = secretReadPatterns(config);
   const findings: RuntimePolicyFinding[] = [];
 
