@@ -43,7 +43,7 @@ substrate's session variable (`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`,
 `CODEX_THREAD_ID`, `GROK_SESSION_ID`, `PI_SESSION_ID` or `SOMA_SESSION_ID`, any
 non-empty value). This catches the script file and the predefined alias the
 pattern check misses. It reads only the environment, so a command that clears
-those variables first still gets through (tracked in #1435). Keep the file writable only by
+those variables first still gets through. This is an accepted limit (#1435). Keep the file writable only by
 the principal's account if a session runs under another, and read `soma policy
 permissions list` after a session that had shell access.
 
