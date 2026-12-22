@@ -126,6 +126,24 @@ test("a skipped file warns through console.warn when no handler is given", async
   }
 });
 
+test("each goal-record warning prints once per process, and a handler still gets it on every load (#1452)", async () => {
+  // A goal id no other test uses: the printed set lives for the whole process.
+  const somaHome = await homeWith({ "G1452.md": goal("id: G1452\nstatus: active\nsupports: [M1]\nreview_by: 2026-12-31") });
+  const message = "soma: goal G1452 (G1452.md) is active without sensor";
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    for (let load = 0; load < 3; load++) await loadSomaHome(somaHome, { includeSkills: false });
+    expect(warn.mock.calls.filter(([printed]) => printed === message)).toHaveLength(1);
+  } finally {
+    warn.mockRestore();
+  }
+  const handled: string[] = [];
+  for (let load = 0; load < 3; load++) {
+    await loadSomaHome(somaHome, { includeSkills: false, onGoalWarning: (warning) => handled.push(warning.message) });
+  }
+  expect(handled).toEqual([message, message, message]);
+});
+
 test("an active goal without sensor or review_by loads, with a warning naming it", async () => {
   const { goals, warnings } = await load({
     "G8.md": goal("id: G8\nstatus: active\nsupports: [M0]\nreview_by: 2027-01-01"),
