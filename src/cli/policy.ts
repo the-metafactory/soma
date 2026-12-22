@@ -25,11 +25,11 @@ import { createPaths, invocationCwd } from "../core/index";
 import { isAbsolute, resolve } from "node:path";
 import { SomaCliError } from "./errors";
 import { readFile } from "node:fs/promises";
-import type { InboundContentScanOptions, RuntimePolicyConfigChange, RuntimePolicyInspectOptions, RuntimePolicyPermissionRequest, RuntimePolicySurface, SomaPolicyBatchTarget, SomaPolicyCheckOptions, SomaPolicyCheckResult } from "../policy/types";
+import type { InboundContentScanOptions, RuntimePolicyConfigChange, RuntimePolicyInspectOptions, RuntimePolicyPermissionRequest, RuntimePolicySurface, SomaPolicyBatchTarget, SomaPolicyCheckOptions, SomaPolicyCheckResult, SomaProtectedPath } from "../policy/types";
 // Type-only: the policy-guard worker loads this file on every tool call, and
 // only `policy probes` needs the work-graph code, so it imports it on use (#1448).
 import type { DeclaredCommand, ProbeRegistry } from "../graph/index";
-import { HOME_FLAGS, flagError, flagTable, flagUsage, parseFlags, refuseUnknown } from "./flags";
+import { FlagFault, HOME_FLAGS, flagError, flagTable, flagUsage, oneOfUsage, parseFlags, refuseUnknown, requireTogether } from "./flags";
 import { readOption } from "./parse-utils";
 import { parseSubstrate } from "./substrate";
 
@@ -117,9 +117,48 @@ export type ParsedPolicyArgs =
 
 const COMMON_FLAGS = flagTable({ "--soma-home": HOME_FLAGS["--soma-home"], "--home-dir": HOME_FLAGS["--home-dir"], "--json": {} });
 const GRANT_CWD_FLAGS = flagTable({ "--cwd": { value: "<dir>", parse: grantDirectory } });
+const EVENT_FLAGS = flagTable({
+  "--substrate": { value: "<id>", parse: parseSubstrate },
+  "--record": { value: "<all|deny|none>", parse: recordMode },
+  ...COMMON_FLAGS,
+});
+const PRIVATE_ROOT_FLAGS = flagTable({ "--private-root": { value: "<dir>", repeat: true } });
+const CONTENT_FLAGS = flagTable({ "--content": { value: "<text>" }, "--content-env": { value: "<name>", parse: (name) => envText("--content-env", name) } });
+const ACTION_FLAGS = flagTable({ "--action": { value: "<write|delete|modify>", required: "by-caller", parse: policyAction } });
+const DESTINATION_FLAGS = flagTable({ "--destination": { value: "<path>", required: "by-caller" } });
+const TARGETS_FLAGS = flagTable({ "--targets-env": { value: "<name>", required: "by-caller" } });
+const SOURCE_FLAGS = flagTable({ "--source": { value: "<path>" } });
+const INBOUND_FLAGS = flagTable({ "--source-uri": { value: "<uri>" }, ...EVENT_FLAGS });
+
+/** A new table for each parse, because a name belongs to the path before it. */
+function protectedPathFlags() {
+  const paths: SomaProtectedPath[] = [];
+  return flagTable({
+    "--protected-path": {
+      value: "<path>",
+      repeat: true,
+      parse: (path): SomaProtectedPath => {
+        const entry = { path, description: path };
+        paths.push(entry);
+        return entry;
+      },
+    },
+    "--protected-path-name": {
+      value: "<name>",
+      parse: (name) => {
+        const last = paths.at(-1);
+        if (last === undefined) throw new FlagFault("invalid", "--protected-path-name requires a preceding --protected-path");
+        last.description = name;
+      },
+    },
+  });
+}
 
 /** The flags each verb reads. */
 export const POLICY_FLAGS = {
+  check: flagTable({ ...ACTION_FLAGS, ...DESTINATION_FLAGS, ...TARGETS_FLAGS, ...CONTENT_FLAGS, ...SOURCE_FLAGS, ...protectedPathFlags(), ...PRIVATE_ROOT_FLAGS, ...EVENT_FLAGS }),
+  scan: flagTable({ "--path": { value: "<path>" }, ...CONTENT_FLAGS, ...INBOUND_FLAGS }),
+  promote: flagTable({ "--path": { value: "<path>" }, ...CONTENT_FLAGS, ...INBOUND_FLAGS }),
   probes: flagTable({ "--repo": { value: "<forge>:<host>/<path>" }, ...COMMON_FLAGS }),
   permissions: COMMON_FLAGS,
   grant: flagTable({ ...GRANT_CWD_FLAGS, "--ttl": { value: "<minutes>m|<hours>h", parse: parseGrantTtl }, "--note": { value: "<text>" }, ...COMMON_FLAGS }),
@@ -127,11 +166,9 @@ export const POLICY_FLAGS = {
 };
 
 const POLICY_CHECK_USAGE =
-  "Usage: soma policy check --action write --destination <path> [--content <text>|--content-env <name>] [--source <path>] [--substrate <id>] [--record <all|deny|none>] [--json]";
-const POLICY_SCAN_USAGE =
-  "Usage: soma policy scan (--path <path>|--content <text>|--content-env <name>) [--source-uri <uri>] [--substrate <id>] [--record <all|deny|none>] [--json]";
-const POLICY_PROMOTE_USAGE =
-  "Usage: soma policy promote --path <path> [--source-uri <uri>] [--substrate <id>] [--record <all|deny|none>] [--json]";
+  `Usage: soma policy check ${flagUsage(ACTION_FLAGS)} (${flagUsage(DESTINATION_FLAGS)} | ${flagUsage(TARGETS_FLAGS)}) ${oneOfUsage(CONTENT_FLAGS)} ${flagUsage(SOURCE_FLAGS)} [--protected-path <path> [--protected-path-name <name>]]... ${flagUsage(PRIVATE_ROOT_FLAGS)} ${flagUsage(EVENT_FLAGS)}`;
+const POLICY_SCAN_USAGE = `Usage: soma policy scan [--path <path>] ${oneOfUsage(CONTENT_FLAGS)} ${flagUsage(INBOUND_FLAGS)}. Needs --path, --content or --content-env.`;
+const POLICY_PROMOTE_USAGE = `Usage: soma policy promote --path <path> ${oneOfUsage(CONTENT_FLAGS)} ${flagUsage(INBOUND_FLAGS)}`;
 const POLICY_INSPECT_USAGE =
   "Usage: soma policy inspect --surface <prompt|tool_call|permission_request|config_change|governance_event> [--prompt <text>|--prompt-env <name>] [--tool-name <name> --tool-input-env <name> [--permissions-cwd <dir>]] [--permission-request-env <name>] [--config-change-env <name>] [--substrate <id>] [--record <all|deny|none>] [--json]";
 const POLICY_GUARD_USAGE =
@@ -157,6 +194,22 @@ export const POLICY_COMMAND_HELP: { usage: string; subcommands: Record<ParsedPol
   },
 };
 
+function policyAction(value: string): SomaPolicyCheckOptions["action"] {
+  if (value !== "write" && value !== "delete" && value !== "modify") throw new FlagFault("invalid", "--action must be one of write, delete, or modify");
+  return value;
+}
+
+function recordMode(value: string): NonNullable<RuntimePolicyInspectOptions["record"]> {
+  if (value !== "all" && value !== "deny" && value !== "none") throw new FlagFault("invalid", "--record must be one of all, deny, or none");
+  return value;
+}
+
+function envText(flag: string, name: string): string {
+  const text = process.env[name];
+  if (text === undefined) throw new Error(`${flag} ${name} is not set.`);
+  return text;
+}
+
 export function parsePolicyArgs(args: string[]): ParsedPolicyArgs {
   const [command, action, ...rest] = args;
 
@@ -172,110 +225,39 @@ export function parsePolicyArgs(args: string[]): ParsedPolicyArgs {
   if (action === "permissions") return parsePolicyPermissionsArgs(command, action, rest);
   if (action === "grant") return parsePolicyGrantArgs(command, action, rest);
   if (action === "revoke") return parsePolicyRevokeArgs(command, action, rest);
-  if (action !== "check") throw new Error(POLICY_COMMAND_HELP.usage);
+  if (action === "check") return parsePolicyCheckArgs(command, action, rest);
+  throw new Error(POLICY_COMMAND_HELP.usage);
+}
 
-  const options: Partial<SomaPolicyCheckOptions> = {};
-  let json = false;
-  let targetsEnv = "";
+/** `--content` and `--content-env` set one option, and the last one given wins. A value never starts with "--", so each match is the flag itself. */
+function lastOf(args: string[], flag: string, typed: string | undefined, fromEnv: string | undefined): string | undefined {
+  return args.lastIndexOf(`${flag}-env`) > args.lastIndexOf(flag) ? fromEnv : typed;
+}
 
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
+/** Drop the options that were not given. */
+function whenSet<Options extends object>(options: Options): { [Key in keyof Options]?: Exclude<Options[Key], undefined> } {
+  return Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined)) as { [Key in keyof Options]?: Exclude<Options[Key], undefined> };
+}
 
-    switch (arg) {
-      case "--home-dir":
-        options.homeDir = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        options.somaHome = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--substrate":
-        options.substrate = parseSubstrate(readOption(rest, index, arg));
-        index += 1;
-        break;
-      case "--action": {
-        const value = readOption(rest, index, arg);
-        if (value !== "write" && value !== "delete" && value !== "modify") throw new Error("--action must be one of write, delete, or modify.");
-        options.action = value;
-        index += 1;
-        break;
-      }
-      case "--destination":
-        options.destinationPath = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--source":
-        options.sourcePath = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--content":
-        options.content = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--content-env": {
-        const envName = readOption(rest, index, arg);
-        const envContent = process.env[envName];
-        if (envContent === undefined) {
-          throw new Error(`--content-env ${envName} is not set.`);
-        }
-        options.content = envContent;
-        index += 1;
-        break;
-      }
-      case "--record": {
-        const value = readOption(rest, index, arg);
-        if (value !== "all" && value !== "deny" && value !== "none") {
-          throw new Error("--record must be one of all, deny, or none.");
-        }
-        options.record = value;
-        index += 1;
-        break;
-      }
-      case "--protected-path": {
-        const protectedPath = readOption(rest, index, arg);
-        (options.protectedPaths ??= []).push({ path: protectedPath, description: protectedPath });
-        index += 1;
-        break;
-      }
-      case "--protected-path-name": {
-        const name = readOption(rest, index, arg);
-        if (!options.protectedPaths || options.protectedPaths.length === 0) {
-          throw new Error("--protected-path-name requires a preceding --protected-path.");
-        }
-        options.protectedPaths[options.protectedPaths.length - 1].description = name;
-        index += 1;
-        break;
-      }
-      case "--private-root": {
-        (options.privateRoots ??= []).push(readOption(rest, index, arg));
-        index += 1;
-        break;
-      }
-      case "--json":
-        json = true;
-        break;
-      case "--targets-env":
-        targetsEnv = readOption(rest, index, arg);
-        index += 1;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-
-  const missing: string[] = [];
-  if (!options.action) missing.push("--action");
-  if (!options.destinationPath && !targetsEnv) missing.push("--destination");
-  if (missing.length > 0) {
-    throw new Error(`soma policy ${action} is missing required option(s): ${missing.join(", ")}.`);
-  }
-
+function parsePolicyCheckArgs(command: "policy", action: "check", rest: string[]): ParsedPolicyCheckArgs {
+  const { action: change, destination, source, content, contentEnv, protectedPath, protectedPathName: _named, privateRoot, targetsEnv, json, ...options } =
+    parseFlags({ ...POLICY_FLAGS.check, ...protectedPathFlags() }, rest, flagError, refuseUnknown);
+  requireTogether("policy check", { "--action": change, ...(targetsEnv === undefined ? { "--destination": destination } : {}) });
   return {
     command,
     action,
-    options: options as SomaPolicyCheckOptions,
-    targetsEnv: targetsEnv || undefined,
+    options: {
+      ...options,
+      ...whenSet({
+        action: change,
+        destinationPath: destination,
+        sourcePath: source,
+        content: lastOf(rest, "--content", content, contentEnv),
+        protectedPaths: protectedPath.length > 0 ? protectedPath : undefined,
+        privateRoots: privateRoot.length > 0 ? privateRoot : undefined,
+      }),
+    } as SomaPolicyCheckOptions,
+    targetsEnv,
     json,
   };
 }
@@ -663,83 +645,23 @@ function formatPolicyCheckResult(result: SomaPolicyCheckResult): string {
     .join("\n");
 }
 
-function parseInboundPolicyOptions(rest: string[], requirePath: boolean): { options: InboundContentScanOptions; json: boolean } {
-  const options: Partial<InboundContentScanOptions> = {};
-  let json = false;
-
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-
-    switch (arg) {
-      case "--home-dir":
-        options.homeDir = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        options.somaHome = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--substrate":
-        options.substrate = parseSubstrate(readOption(rest, index, arg));
-        index += 1;
-        break;
-      case "--path":
-        options.sourcePath = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--source-uri":
-        options.sourceUri = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--content":
-        options.content = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--content-env": {
-        const envName = readOption(rest, index, arg);
-        const envContent = process.env[envName];
-        if (envContent === undefined) {
-          throw new Error(`--content-env ${envName} is not set.`);
-        }
-        options.content = envContent;
-        index += 1;
-        break;
-      }
-      case "--record": {
-        const value = readOption(rest, index, arg);
-        if (value !== "all" && value !== "deny" && value !== "none") {
-          throw new Error("--record must be one of all, deny, or none.");
-        }
-        options.record = value;
-        index += 1;
-        break;
-      }
-      case "--json":
-        json = true;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-
-  if (requirePath && !options.sourcePath) {
-    throw new Error("soma policy promote is missing required option: --path.");
-  }
-  if (!requirePath && !options.sourcePath && options.content === undefined) {
-    throw new Error("soma policy scan requires --path, --content, or --content-env.");
-  }
-
-  return { options, json };
+function inboundOptions(table: typeof POLICY_FLAGS.scan, args: string[]): { options: InboundContentScanOptions; json: boolean } {
+  const { path, content, contentEnv, json, ...options } = parseFlags(table, args, flagError, refuseUnknown);
+  return { options: { ...options, ...whenSet({ sourcePath: path, content: lastOf(args, "--content", content, contentEnv) }) }, json };
 }
 
 function parsePolicyScanArgs(command: "policy", action: "scan", rest: string[]): ParsedPolicyScanArgs {
-  const parsed = parseInboundPolicyOptions(rest, false);
-  return { command, action, ...parsed };
+  const { options, json } = inboundOptions(POLICY_FLAGS.scan, rest);
+  if (options.sourcePath === undefined && options.content === undefined) {
+    throw new Error("soma policy scan requires --path, --content, or --content-env.");
+  }
+  return { command, action, options, json };
 }
 
 function parsePolicyPromoteArgs(command: "policy", action: "promote", rest: string[]): ParsedPolicyPromoteArgs {
-  const parsed = parseInboundPolicyOptions(rest, true);
-  return { command, action, options: parsed.options as InboundContentScanOptions & { sourcePath: string }, json: parsed.json };
+  const { options: { sourcePath, ...options }, json } = inboundOptions(POLICY_FLAGS.promote, rest);
+  if (sourcePath === undefined) throw new Error("soma policy promote is missing required option: --path.");
+  return { command, action, options: { ...options, sourcePath }, json };
 }
 
 function parsePolicyInspectArgs(command: "policy", action: "inspect", rest: string[]): ParsedPolicyInspectArgs {
