@@ -40,6 +40,7 @@ const BLOCK_CLOSERS: readonly string[] = ["}", "fi", "done", "esac"];
 /** Reserved words that may stand before a command. */
 const COMMAND_LEADERS: readonly string[] = ["{", "!", "if", "then", "elif", "else", "while", "until", "do"];
 const FUNCTION_HEAD = /^[A-Za-z_][\w-]*\(\)\{?$/u;
+/** A pattern written `(x)` reads as a fragment, so it is the placeholder. */
 const CASE_PATTERN = /^[^()]+\)$/u;
 
 /** A segment without the reserved words, function head or `case` pattern before its command. */
@@ -62,7 +63,7 @@ export function skipCommandLeaders(tokens: string[]): CommandWords {
     if (BLOCK_CLOSERS.includes(word)) blocks -= 1;
     const functionHead = word === "function" || tokens.at(index + 1) === "()" ? 2 : FUNCTION_HEAD.test(word) ? 1 : 0;
     if (functionHead > 0) definesFunction = true;
-    const casePattern = word === "case" && tokens[index + 2] === "in" ? 3 : CASE_PATTERN.test(word) ? 1 : 0;
+    const casePattern = word === "case" && tokens[index + 2] === "in" ? 3 : CASE_PATTERN.test(word) || word === FRAGMENT_PLACEHOLDER ? 1 : 0;
     const skipped = functionHead || casePattern || (COMMAND_LEADERS.includes(word) ? 1 : 0);
     if (skipped === 0) break;
     index += skipped;
@@ -78,6 +79,8 @@ interface Heredoc {
 }
 
 const HEREDOC_OPENER = /<<(?<dash>-?)[ \t]*(?:(?<quote>['"])(?<quoted>[^\n]*?)\k<quote>|(?<escape>\\?)(?<word>[^\s;&|<>()'"\\`\d][^\s;&|<>()'"\\`]*))/y;
+const CASE_HEAD = /case\s[^\n;]*?\sin(?=\s)/y;
+const CASE_END = /esac(?![\w-])/y;
 /** What may stand before a `(` that opens a subshell, or a `#` that opens a comment. */
 const COMMAND_BREAK = /[\s;&|()]/u;
 
@@ -91,16 +94,20 @@ export function nestedShellFragments(source: string): ShellFragment[] {
 function scanCommands(source: string, start: number, end: number, closes: boolean, found?: ShellFragment[]): number {
   const heredocs: Heredoc[] = [];
   let index = start;
+  let openCases = 0;
   while (index < end) {
     const char = source[index];
     const startsWord = index === start || COMMAND_BREAK.test(source[index - 1]);
+    if (startsWord && matchesAt(CASE_HEAD, source, index)) openCases += 1;
+    else if (startsWord && openCases > 0 && matchesAt(CASE_END, source, index)) openCases -= 1;
     if (char === "\\") index += 2;
     else if (char === "'") index = skipSingleQuotes(source, index, end);
     else if (char === '"') index = scanExpansions(source, index + 1, end, true, found);
     else if (isExpansion(source, index)) index = readExpansion(source, index, end, found);
     else if ((char === "<" || char === ">") && source[index + 1] === "(") index = readParenthesis(source, index, index + 1, end, found);
     else if (char === "(") index = startsWord ? readParenthesis(source, index, index, end, found) : scanCommands(source, index + 1, end, true, found);
-    else if (char === ")" && closes) return index + 1;
+    // In an open `case`, a `)` on its own ends a pattern.
+    else if (char === ")" && closes && openCases === 0) return index + 1;
     else if (char === "#" && startsWord) index = lineEnd(source, index, end);
     else if (source.startsWith("<<<", index)) index += 3;
     else if (source.startsWith("<<", index)) index = readHeredocOpener(source, index, heredocs);
@@ -108,6 +115,11 @@ function scanCommands(source: string, start: number, end: number, closes: boolea
     else index += 1;
   }
   return end;
+}
+
+function matchesAt(pattern: RegExp, source: string, index: number): boolean {
+  pattern.lastIndex = index;
+  return pattern.test(source);
 }
 
 /** Read text in which the shell only expands: a double-quoted string or an unquoted heredoc body. */

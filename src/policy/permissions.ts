@@ -967,8 +967,9 @@ function placeSegments(tokens: string[], start: CwdState, homeDir: string | unde
     const chainEnds = operatorAfter !== undefined && operatorAfter !== "&&";
     if (chainEnds && movedInAndChain) state = { ...state, grantCwd: undefined };
     if (chainEnds) movedInAndChain = false;
-    if (operatorAfter === BACKGROUND_OPERATOR) state = listStart;
-    if (operatorAfter === BACKGROUND_OPERATOR || operatorAfter === ";") listStart = state;
+    // Inside a block a `;` or `&` ends no list out here, and a `cd` there has already made the directory unknown.
+    if (openBlocks === 0 && operatorAfter === BACKGROUND_OPERATOR) state = listStart;
+    if (openBlocks === 0 && (operatorAfter === BACKGROUND_OPERATOR || operatorAfter === ";")) listStart = state;
     operatorBefore = operatorAfter;
   }
   return { segments, end: state };
