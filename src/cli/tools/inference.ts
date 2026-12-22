@@ -2,6 +2,8 @@ import { advisor, inference } from "../../tools/inference/index";
 import { createAutoInferenceBackend } from "../../tools/index";
 import { createAnthropicApiBackend } from "../../tools/index";
 import { createClaudeCodeBackend } from "../../tools/index";
+import { FlagFault, HOME_FLAGS, flagTable, flagUsage, parseFlags } from "../flags";
+import { flagError } from "./tool-flags";
 import type { InferenceBackend, InferenceLevel, InferenceMode, InferenceOptions } from "../../tools/inference/index";
 
 type InferenceCliBackendKind = "auto" | "claude-code" | "anthropic-api";
@@ -24,7 +26,7 @@ function parseLevel(value: string): InferenceLevel {
   if (LEVELS.has(value)) {
     return value as InferenceLevel;
   }
-  throw new Error("--level must be one of fast, standard, or smart.");
+  throw new FlagFault("invalid", "--level must be one of fast, standard, or smart");
 }
 
 function parseMode(value: string): InferenceMode {
@@ -34,79 +36,44 @@ function parseMode(value: string): InferenceMode {
   if (value === "inference") {
     return "inference";
   }
-  throw new Error("--mode must be one of inference or advisor.");
+  throw new FlagFault("invalid", "--mode must be one of inference or advisor");
 }
 
 function parseBackend(value: string): InferenceCliBackendKind {
   if (value === "auto" || value === "claude-code" || value === "anthropic-api") {
     return value;
   }
-  throw new Error("--backend must be one of auto, claude-code, or anthropic-api.");
+  throw new FlagFault("invalid", "--backend must be one of auto, claude-code, or anthropic-api");
 }
 
-function readOption(args: string[], index: number, name: string): string {
-  const value = args[index + 1];
-  if (!value || value.startsWith("--")) {
-    throw new Error(`${name} requires a value.`);
+function parseTimeout(value: string): number {
+  const milliseconds = Number(value);
+  if (!Number.isInteger(milliseconds) || milliseconds <= 0) {
+    throw new FlagFault("invalid", "--timeout must be a positive integer number of milliseconds");
   }
-  return value;
+  return milliseconds;
 }
+
+const INFERENCE_FLAGS = flagTable({
+  "--level": { value: "<fast|standard|smart>", parse: parseLevel },
+  "--mode": { value: "<inference|advisor>", parse: parseMode },
+  "--backend": { value: "<auto|claude-code|anthropic-api>", parse: parseBackend },
+  "--allow-network": {},
+  "--json": {},
+  "--timeout": { value: "<ms>", parse: parseTimeout },
+  "--auto-state": {},
+  ...HOME_FLAGS,
+});
+
+export const INFERENCE_COMMAND_HELP = { usage: `Usage: soma inference ${flagUsage(INFERENCE_FLAGS)} [prompt...]` };
 
 export function parseInferenceCliArgs(args: string[]): InferenceCliOptions {
-  const options: InferenceCliOptions = {};
   const promptParts: string[] = [];
-
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-
-    switch (arg) {
-      case "--level":
-        options.level = parseLevel(readOption(args, index, arg));
-        index += 1;
-        break;
-      case "--mode":
-        options.mode = parseMode(readOption(args, index, arg));
-        index += 1;
-        break;
-      case "--json":
-        options.json = true;
-        break;
-      case "--timeout":
-        options.timeoutMs = Number(readOption(args, index, arg));
-        if (!Number.isInteger(options.timeoutMs) || options.timeoutMs <= 0) {
-          throw new Error("--timeout must be a positive integer number of milliseconds.");
-        }
-        index += 1;
-        break;
-      case "--home-dir":
-        options.homeDir = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        options.somaHome = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--auto-state":
-        options.autoState = true;
-        break;
-      case "--allow-network":
-        options.allowNetwork = true;
-        break;
-      case "--backend":
-        options.backendKind = parseBackend(readOption(args, index, arg));
-        index += 1;
-        break;
-      default:
-        if (arg.startsWith("--")) {
-          throw new Error(`Unknown option: ${arg}`);
-        }
-        promptParts.push(arg);
-        break;
-    }
-  }
-
-  options.prompt = promptParts.join(" ").trim();
-  return options;
+  const { backend, timeout, ...options } = parseFlags(INFERENCE_FLAGS, args, flagError, (argument) => {
+    if (argument.startsWith("--")) throw new Error(`Unknown option: ${argument}`);
+    promptParts.push(argument);
+  });
+  return { ...options, backendKind: backend, timeoutMs: timeout, prompt: promptParts.join(" ").trim() };
 }
 
 async function readNodeStdin(): Promise<string> {

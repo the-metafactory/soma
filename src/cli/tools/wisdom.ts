@@ -1,86 +1,66 @@
 import { classifyDomains, listFrames, normalizeSimilarityThreshold, synthesizeWisdom, updateFrame } from "../../tools/wisdom/index";
-import type { WisdomObservationType, WisdomToolOptions } from "../../tools/wisdom/index";
+import type { WisdomObservationType } from "../../tools/wisdom/index";
+import { HOME_FLAGS, flagTable, flagUsage, parseFlags } from "../flags";
+import { flagError, readHomes, readKnownFlags } from "./tool-flags";
 
-function readOption(args: string[], index: number, name: string): string {
-  const value = args[index + 1];
-  if (!value || value.startsWith("--")) throw new Error(`${name} requires a value.`);
-  return value;
-}
+const UPDATE_FLAGS = flagTable({
+  "--domain": { value: "<domain>", required: "by-caller" },
+  "--type": {
+    value: "<principle|contextual-rule|prediction|anti-pattern|evolution>",
+    required: "by-caller",
+    parse: (value) => value as WisdomObservationType,
+  },
+  "--observation": { value: "<text>", required: "by-caller" },
+});
+const SYNTHESIZE_FLAGS = flagTable({ "--dry-run": {}, "--threshold": { value: "<0..1>", parse: Number }, ...HOME_FLAGS });
 
-function readOptionText(args: string[], index: number, name: string): string {
-  const values: string[] = [];
-  for (let cursor = index + 1; cursor < args.length; cursor += 1) {
-    const value = args[cursor];
-    if (value.startsWith("--")) break;
-    values.push(value);
-  }
-  if (values.length === 0) throw new Error(`${name} requires a value.`);
-  return values.join(" ");
-}
+const HOMES = flagUsage(HOME_FLAGS);
+const UPDATE_USAGE = `Usage: soma wisdom update ${flagUsage(UPDATE_FLAGS)}`;
 
-function commonOptions(args: string[]): WisdomToolOptions {
-  const options: WisdomToolOptions = {};
+export const WISDOM_COMMAND_HELP = {
+  usage: "Usage: soma wisdom <classify|list|update|synthesize|health> ...",
+  subcommands: {
+    classify: `Usage: soma wisdom classify <text> ${HOMES}`,
+    list: `Usage: soma wisdom list ${HOMES}`,
+    update: `${UPDATE_USAGE} ${HOMES}`,
+    synthesize: `Usage: soma wisdom synthesize ${flagUsage(SYNTHESIZE_FLAGS)}`,
+    health: `Usage: soma wisdom health ${flagUsage(SYNTHESIZE_FLAGS)}`,
+  },
+};
+
+/** `--observation` takes every word up to the next flag, and a home flag between the words does not end it. */
+function joinObservation(args: string[]): string[] {
+  const joined: string[] = [];
+  let observation: number | undefined;
   for (let index = 0; index < args.length; index += 1) {
-    if (args[index] === "--home-dir") options.homeDir = readOption(args, index, "--home-dir");
-    if (args[index] === "--soma-home") options.somaHome = readOption(args, index, "--soma-home");
-  }
-  return options;
-}
-
-function stripCommon(args: string[]): string[] {
-  const stripped: string[] = [];
-  for (let index = 0; index < args.length; index += 1) {
-    if (args[index] === "--home-dir" || args[index] === "--soma-home") {
-      if (index > 0 && ["--domain", "--type", "--observation"].includes(args[index - 1])) {
-        stripped.push(args[index]);
-        continue;
-      }
+    const arg = args[index];
+    if (Object.hasOwn(HOME_FLAGS, arg)) {
       index += 1;
-      continue;
+      joined.push(arg, args[index]);
+    } else if (arg.startsWith("--")) {
+      joined.push(arg);
+      observation = arg === "--observation" ? joined.length : undefined;
+    } else if (arg && observation !== undefined && joined[observation]) {
+      joined[observation] += ` ${arg}`;
+    } else {
+      joined.push(arg);
     }
-    stripped.push(args[index]);
   }
-  return stripped;
-}
-
-function parseThreshold(args: string[]): number | undefined {
-  const index = args.indexOf("--threshold");
-  if (index === -1) return undefined;
-  const value = readOption(args, index, "--threshold");
-  const parsed = Number(value);
-  return normalizeSimilarityThreshold(parsed, "--threshold");
+  return joined;
 }
 
 function parseUpdateArgs(args: string[]): { domain: string; type: WisdomObservationType; observation: string } {
-  const parsed: Partial<{ domain: string; type: WisdomObservationType; observation: string }> = {};
-  for (let index = 1; index < args.length; index += 1) {
-    const arg = args[index];
-    if (arg === "--domain") {
-      parsed.domain = readOption(args, index, "--domain");
-      index += 1;
-      continue;
-    }
-    if (arg === "--type") {
-      parsed.type = readOption(args, index, "--type") as WisdomObservationType;
-      index += 1;
-      continue;
-    }
-    if (arg === "--observation") {
-      parsed.observation = readOptionText(args, index, "--observation");
-      while (args[index + 1] && !args[index + 1].startsWith("--")) index += 1;
-      continue;
-    }
-    throw new Error(`Unknown wisdom update argument: ${arg}`);
-  }
-  if (!parsed.domain || !parsed.type || !parsed.observation) {
-    throw new Error("Usage: soma wisdom update --domain <domain> --type <principle|contextual-rule|prediction|anti-pattern|evolution> --observation <text>");
-  }
-  return { domain: parsed.domain, type: parsed.type, observation: parsed.observation };
+  let actionRead = false;
+  const { domain, type, observation } = parseFlags({ ...UPDATE_FLAGS, ...HOME_FLAGS }, joinObservation(args), flagError, (argument) => {
+    if (actionRead) throw new Error(`Unknown wisdom update argument: ${argument}`);
+    actionRead = true;
+  });
+  if (!domain || !type || !observation) throw new Error(UPDATE_USAGE);
+  return { domain, type, observation };
 }
 
 export async function runWisdomCli(args: string[]): Promise<string> {
-  const options = commonOptions(args);
-  const local = stripCommon(args);
+  const { homes: options, local } = readHomes(args);
   const action = local[0];
 
   if (action === "classify") {
@@ -95,7 +75,7 @@ export async function runWisdomCli(args: string[]): Promise<string> {
   }
 
   if (action === "update") {
-    const parsed = parseUpdateArgs(local);
+    const parsed = parseUpdateArgs(args);
     const result = await updateFrame({
       ...options,
       ...parsed,
@@ -104,11 +84,12 @@ export async function runWisdomCli(args: string[]): Promise<string> {
   }
 
   if (action === "synthesize" || action === "health") {
+    const { dryRun, threshold } = readKnownFlags(SYNTHESIZE_FLAGS, args);
     const result = await synthesizeWisdom({
       ...options,
-      dryRun: local.includes("--dry-run"),
+      dryRun,
       healthOnly: action === "health",
-      similarityThreshold: parseThreshold(local),
+      similarityThreshold: normalizeSimilarityThreshold(threshold, "--threshold"),
     });
     return [
       `wisdom ${action}: ${result.principles.length} cross-frame principle(s), ${result.health.length} frame(s)`,
@@ -117,5 +98,5 @@ export async function runWisdomCli(args: string[]): Promise<string> {
     ].filter(Boolean).join("\n") + "\n";
   }
 
-  throw new Error("Usage: soma wisdom <classify|list|update|synthesize|health> ...");
+  throw new Error(WISDOM_COMMAND_HELP.usage);
 }
