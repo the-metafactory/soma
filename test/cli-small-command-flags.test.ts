@@ -257,7 +257,7 @@ describe("result", () => {
     expect(RESULT_COMMAND_HELP).toEqual({
       usage: "Usage: soma result <capture|search> ...",
       subcommands: {
-        capture: "Usage: soma result capture --substrate <id> --source <source> --summary <text> [--artifact-path <path>...] [--skill <id>] [--session-id <id>] [--kind <kind>] [--home-dir <dir>] [--soma-home <dir>]",
+        capture: "Usage: soma result capture --substrate <id> --source <source> --summary <text> [--artifact-path <path>]... [--skill <id>] [--session-id <id>] [--kind <kind>] [--home-dir <dir>] [--soma-home <dir>]",
         search: "Usage: soma result search --query <text> [--limit <n>] [--home-dir <dir>] [--soma-home <dir>]",
       },
     });
