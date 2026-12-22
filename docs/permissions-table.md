@@ -26,7 +26,8 @@ call's directory after any `cd` earlier in the command.
 
 Every check in the gate reads the commands inside a command by the same rules:
 inside `( )`, `{ }`, `$( )`, `<( )` and backticks, double-quoted or not, after
-`then`, `do` or another reserved word, after a single `&`, and in the text of
+`then`, `do` or another reserved word, in a function body, after a `case`
+pattern, after a single `&`, and in the text of
 `bash -c '…'`, `eval '…'` and `rtk run '…'`.
 
 The verb check also catches options before either word (`soma --soma-home x
@@ -281,11 +282,12 @@ command can point itself somewhere the guard cannot resolve (`cd $X`, `cd ~user`
 a path with a backtick, `cd -`, `popd`, a bare or `+N` `pushd`, `git --git-dir`,
 `git --work-tree`, or `GIT_DIR=` or `GIT_WORK_TREE=` anywhere in the command:
 a prefix, `export`, `declare -x` or a bare assignment), the match has no known directory and only a grant without
-`cwd` covers it. The same holds after a `cd` that runs only sometimes (`if …;
-then cd …`). A `cd` inside `( )` or `$( )`, or in a list that ends in `&`,
+`cwd` covers it. The same holds after a `cd` in an `if`, a loop, a
+`case` or a function body, which may not run. A `cd` inside `( )` or `$( )`, or in a list that ends in `&`,
 counts for the commands beside it there and moves nothing after it. A script
 that changes directory and a variable exported before the tool call are not
-seen, and neither is a command after a `case` pattern inside `$( )`.
+seen, and neither is a command after a `case` pattern that is written `(x)` or
+that stands inside `$( )`.
 Those stay under the prose rule and the principal's review.
 
 ## Pushes to the default branch

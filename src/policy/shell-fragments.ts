@@ -8,18 +8,66 @@
  */
 export interface ShellFragment {
   text: string;
-  /** Where the fragment starts in the source. */
-  offset: number;
+  /** The span in the source, the delimiters included. */
+  start: number;
+  end: number;
 }
 
-/** Reserved words that may stand before a command, and the ones after which it runs only sometimes. */
-const CONDITIONAL_WORDS: readonly string[] = ["if", "then", "elif", "else", "while", "until", "do"];
-const COMMAND_LEADERS = new Set(["{", "!", ...CONDITIONAL_WORDS]);
+/** Stands for a fragment in the command around it: one word whose value is unknown. */
+const FRAGMENT_PLACEHOLDER = "$(…)";
 
-export function skipCommandLeaders(tokens: string[]): { tokens: string[]; conditional: boolean } {
-  let start = 0;
-  while (COMMAND_LEADERS.has(tokens[start])) start += 1;
-  return { tokens: tokens.slice(start), conditional: tokens.slice(0, start).some((token) => CONDITIONAL_WORDS.includes(token)) };
+/**
+ * The command with each fragment replaced by one word, and the fragments, each
+ * with the replaced text that comes before it. What a subshell does, such as a
+ * `cd`, is then not read as part of the command around it.
+ */
+export function splitShellFragments(source: string): { outer: string; fragments: { text: string; before: string }[] } {
+  let outer = "";
+  let end = 0;
+  const fragments = nestedShellFragments(source).map((fragment) => {
+    outer += source.slice(end, fragment.start);
+    const before = outer;
+    outer += FRAGMENT_PLACEHOLDER;
+    end = fragment.end;
+    return { text: fragment.text, before };
+  });
+  return { outer: outer + source.slice(end), fragments };
+}
+
+/** Words that open a block whose commands run only sometimes, and the words that close one. */
+const BLOCK_OPENERS: readonly string[] = ["if", "while", "until", "for", "select", "case"];
+const BLOCK_CLOSERS: readonly string[] = ["fi", "done", "esac"];
+/** Reserved words that may stand before a command. */
+const COMMAND_LEADERS: readonly string[] = ["{", "!", "if", "then", "elif", "else", "while", "until", "do"];
+const FUNCTION_HEAD = /^[A-Za-z_][\w-]*\(\)\{?$/u;
+const CASE_PATTERN = /^[^()]+\)$/u;
+
+/** A segment without the reserved words, function head or `case` pattern before its command. */
+export interface CommandWords {
+  tokens: string[];
+  /** Blocks the segment opens, less the ones it closes. */
+  blocks: number;
+  /** The segment starts a function body, which runs only when the function is called. */
+  definesFunction: boolean;
+}
+
+export function skipCommandLeaders(tokens: string[]): CommandWords {
+  let index = 0;
+  let blocks = 0;
+  let definesFunction = false;
+  for (;;) {
+    const word = tokens.at(index);
+    if (word === undefined) break;
+    if (BLOCK_OPENERS.includes(word)) blocks += 1;
+    if (BLOCK_CLOSERS.includes(word)) blocks -= 1;
+    const functionHead = word === "function" || tokens.at(index + 1) === "()" ? 2 : FUNCTION_HEAD.test(word) ? 1 : 0;
+    if (functionHead > 0) definesFunction = true;
+    const casePattern = word === "case" && tokens[index + 2] === "in" ? 3 : CASE_PATTERN.test(word) ? 1 : 0;
+    const skipped = functionHead || casePattern || (COMMAND_LEADERS.includes(word) ? 1 : 0);
+    if (skipped === 0) break;
+    index += skipped;
+  }
+  return { tokens: tokens.slice(index), blocks, definesFunction };
 }
 
 interface Heredoc {
@@ -29,7 +77,7 @@ interface Heredoc {
   literal: boolean;
 }
 
-const HEREDOC_OPENER = /<<(-?)[ \t]*(?:\\([A-Za-z_]\w*)|(['"]?)([A-Za-z_]\w*)\3)/y;
+const HEREDOC_OPENER = /<<(?<dash>-?)[ \t]*(?:(?<quote>['"])(?<quoted>[^\n]*?)\k<quote>|(?<escape>\\?)(?<word>[^\s;&|<>()'"\\`\d][^\s;&|<>()'"\\`]*))/y;
 /** What may stand before a `(` that opens a subshell, or a `#` that opens a comment. */
 const COMMAND_BREAK = /[\s;&|()]/u;
 
@@ -50,8 +98,8 @@ function scanCommands(source: string, start: number, end: number, closes: boolea
     else if (char === "'") index = skipSingleQuotes(source, index, end);
     else if (char === '"') index = scanExpansions(source, index + 1, end, true, found);
     else if (isExpansion(source, index)) index = readExpansion(source, index, end, found);
-    else if ((char === "<" || char === ">") && source[index + 1] === "(") index = readParenthesis(source, index + 1, end, found);
-    else if (char === "(") index = startsWord ? readParenthesis(source, index, end, found) : scanCommands(source, index + 1, end, true, found);
+    else if ((char === "<" || char === ">") && source[index + 1] === "(") index = readParenthesis(source, index, index + 1, end, found);
+    else if (char === "(") index = startsWord ? readParenthesis(source, index, index, end, found) : scanCommands(source, index + 1, end, true, found);
     else if (char === ")" && closes) return index + 1;
     else if (char === "#" && startsWord) index = lineEnd(source, index, end);
     else if (source.startsWith("<<<", index)) index += 3;
@@ -79,19 +127,21 @@ function isExpansion(source: string, index: number): boolean {
 }
 
 function readExpansion(source: string, index: number, end: number, found?: ShellFragment[]): number {
-  return source[index] === "`" ? readBackticks(source, index, end, found) : readParenthesis(source, index + 1, end, found);
+  return source[index] === "`" ? readBackticks(source, index, end, found) : readParenthesis(source, index, index + 1, end, found);
 }
 
-function readParenthesis(source: string, open: number, end: number, found?: ShellFragment[]): number {
+function readParenthesis(source: string, start: number, open: number, end: number, found?: ShellFragment[]): number {
   const next = scanCommands(source, open + 1, end, true);
-  found?.push({ text: source.slice(open + 1, source[next - 1] === ")" ? next - 1 : next), offset: open + 1 });
+  const text = source.slice(open + 1, source[next - 1] === ")" ? next - 1 : next);
+  // The `()` of a function definition holds no command.
+  if (text.trim() !== "") found?.push({ text, start, end: next });
   return next;
 }
 
 function readBackticks(source: string, open: number, end: number, found?: ShellFragment[]): number {
   let close = open + 1;
   while (close < end && source[close] !== "`") close += source[close] === "\\" ? 2 : 1;
-  found?.push({ text: source.slice(open + 1, Math.min(close, end)).replace(/\\([$\\`])/gu, "$1"), offset: open + 1 });
+  found?.push({ text: source.slice(open + 1, Math.min(close, end)).replace(/\\([$\\`])/gu, "$1"), start: open, end: Math.min(close + 1, end) });
   return close + 1;
 }
 
@@ -114,8 +164,8 @@ function readHeredocOpener(source: string, index: number, heredocs: Heredoc[]): 
   HEREDOC_OPENER.lastIndex = index;
   const match = HEREDOC_OPENER.exec(source);
   if (match === null) return index + 2;
-  const escaped = match.at(2);
-  heredocs.push({ delimiter: escaped ?? match[4], stripTabs: match[1] === "-", literal: escaped !== undefined || match[3] !== "" });
+  const { dash, quoted, escape, word } = match.groups as Record<string, string | undefined>;
+  heredocs.push({ delimiter: quoted ?? word ?? "", stripTabs: dash === "-", literal: quoted !== undefined || escape === "\\" });
   return index + match[0].length;
 }
 

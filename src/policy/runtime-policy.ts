@@ -664,7 +664,7 @@ export function tokenizeCommand(command: string, options: TokenizeOptions = {}):
   const pattern = new RegExp(String.raw`"([^"]*)"|'([^']*)'|&&|\|\||[|;<>]{1,2}${options.newlineAsSeparator ? String.raw`|\n` : ""}|${word}`, "gu");
   return [...source.matchAll(pattern)]
     .map((match) => {
-      if (match[0] === "\n") return ";";
+      if (match[0] === "\n" || (options.splitBackground && match[0] === ";;")) return ";";
       if (match.groups?.background !== undefined) return BACKGROUND_OPERATOR;
       if (options.keepRedirects && /^(?:<|>|>>)$/u.test(match[0])) return match[0];
       return cleanShellToken(match[1] || match[2] || match[0]);
@@ -718,6 +718,21 @@ export function skipCommandPrefixes(tokens: string[]): number {
     break;
   }
   return index;
+}
+
+/** Commands that run a string argument as shell code. */
+const SHELL_STRING_RUNNERS = ["bash", "sh", "zsh", "dash", "ksh", "fish", "eval"] as const;
+export const SHELL_STRING_RUNNER_SET: ReadonlySet<string> = new Set(SHELL_STRING_RUNNERS);
+
+/** The text a segment hands to a shell: `bash -c '…'`, `eval …`, `rtk run '…'`, also through `rtk` or `rtk proxy`. */
+export function shellStringArgument(tokens: string[]): string | undefined {
+  const [program, ...args] = tokens.slice(skipCommandPrefixes(tokens));
+  const name = shellCommandName(program);
+  if (name === "rtk") return args[0] === "run" ? args[1] : shellStringArgument(args[0] === "proxy" ? args.slice(1) : args);
+  if (name === "eval") return args.join(" ");
+  if (!SHELL_STRING_RUNNER_SET.has(name)) return undefined;
+  const flag = args.findIndex((arg) => /^-[A-Za-z]*c$/u.test(arg));
+  return flag === -1 ? undefined : args[flag + 1];
 }
 
 // A heredoc body is DATA fed to a command's stdin — but only when the consumer
@@ -1169,16 +1184,8 @@ function printedFileArguments(verb: string, args: string[]): string[] {
 function nestedCommands(rawCommand: string, segments: { tokens: string[] }[]): string[] {
   const nested = nestedShellFragments(rawCommand).map((fragment) => fragment.text);
   for (const { tokens } of segments) {
-    const index = skipCommandPrefixes(tokens);
-    const name = shellCommandName(tokens[index]);
-    if (["sh", "bash", "zsh", "dash", "ksh"].includes(name)) {
-      const flag = tokens.findIndex((token, at) => at > index && /^-[A-Za-z]*c$/u.test(token));
-      if (flag !== -1 && tokens[flag + 1]) nested.push(tokens[flag + 1]);
-    } else if (name === "rtk" && tokens[index + 1] === "run" && tokens[index + 2]) {
-      nested.push(tokens[index + 2]);
-    } else if (name === "eval") {
-      nested.push(tokens.slice(index + 1).join(" "));
-    }
+    const text = shellStringArgument(tokens);
+    if (text) nested.push(text);
   }
   return nested;
 }
