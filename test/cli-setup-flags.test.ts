@@ -220,7 +220,7 @@ describe("init, doctor and adopt", () => {
 });
 
 describe("migrate claude-skills", () => {
-  const usage = "Usage: soma migrate claude-skills --from <skills-dir> [--dry-run] [--apply] [--status] [--home-dir <dir>] [--soma-home <dir>] [--include-claude-specific] [--smoke <codex|pi-dev|grok|all>] [--rewrite-descriptions <claude|codex|pi|none|auto>] [--quiet] [--verbose]";
+  const usage = "Usage: soma migrate claude-skills --from <skills-dir> [--dry-run] [--apply] [--status] [--home-dir <dir>] [--soma-home <dir>] [--include-claude-specific] [--smoke <codex|pi-dev|grok|all>]... [--rewrite-descriptions <claude|codex|pi|none|auto>] [--quiet] [--verbose]";
 
   test("usage", () => {
     expect(MIGRATE_COMMAND_HELP).toEqual({ usage, subcommands: { "claude-skills": usage } });
