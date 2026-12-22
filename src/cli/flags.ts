@@ -90,6 +90,20 @@ export function flagError(fault: FlagFault): Error {
   return new Error(`${fault.message}.`);
 }
 
+/** A `parse` for whole numbers from 1. `Number`, not `parseInt`, so "2.5" is refused instead of read as 2. */
+export function positiveInteger(flag: string): (value: string) => number {
+  return (value) => {
+    const parsed = Number(value);
+    if (!Number.isInteger(parsed) || parsed < 1) throw new FlagFault("invalid", `${flag} must be a positive integer`);
+    return parsed;
+  };
+}
+
+/** An `other` for `parseFlags` that, unlike the default, quotes the refused argument. */
+export function refuseUnknown(argument: string): never {
+  throw new Error(`Unknown option: ${argument}`);
+}
+
 function optionName(flag: string): string {
   return flag.slice(2).replace(/-(.)/g, (_match, letter: string) => letter.toUpperCase());
 }

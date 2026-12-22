@@ -53,7 +53,7 @@ interface MemoryReprojectOptions {
   substrate?: SubstrateId;
   substrateHome?: string;
 }
-import { FlagFault, HOME_FLAGS, flagError, flagTable, flagUsage, oneOfUsage, parseFlags, type FlagOptions, type FlagTable } from "./flags";
+import { FlagFault, HOME_FLAGS, flagError, flagTable, flagUsage, oneOfUsage, parseFlags, positiveInteger, refuseUnknown, type FlagOptions, type FlagTable } from "./flags";
 import { parseSubstrate } from "./substrate";
 import { SomaCliError } from "./errors";
 
@@ -420,15 +420,6 @@ function intentionOrigin(value: string): MemoryIntentionOrigin {
   return value;
 }
 
-/** `Number`, not `parseInt`, so "2.5" is refused instead of read as 2. */
-function positiveInteger(flag: string): (value: string) => number {
-  return (value) => {
-    const parsed = Number(value);
-    if (!Number.isInteger(parsed) || parsed < 1) throw new FlagFault("invalid", `${flag} must be a positive integer`);
-    return parsed;
-  };
-}
-
 function oneOf<Value extends string>(flag: string, values: readonly Value[]): (value: string) => Value {
   return (value) => {
     const known = values.find((candidate) => candidate === value);
@@ -473,10 +464,6 @@ function usageError(action: MemoryAction): Error {
 /** For the verbs that answer an unknown argument or an absent required flag with their usage. */
 function usageRefusal(action: MemoryAction): (fault: FlagFault) => Error {
   return (fault) => fault.kind === "unknown" || fault.kind === "required" ? usageError(action) : flagError(fault);
-}
-
-function refuseUnknown(argument: string): never {
-  throw new Error(`Unknown option: ${argument}`);
 }
 
 /** Name every missing flag at once, and give the values back as set. */
