@@ -1,6 +1,6 @@
 import { querySomaTelemetryEvents, summarizeSomaTelemetry } from "../events/index";
 import type { SomaMemoryEvent, SomaTelemetryQueryOptions, SomaTelemetryQueryResult, SomaTelemetrySummary, SomaTelemetrySummaryOptions } from "../events/index";
-import { readOption } from "./parse-utils";
+import { HOME_FLAGS, flagError, flagTable, flagUsage, parseFlags, refuseUnknown } from "./flags";
 import { parseSubstrate } from "./substrate";
 
 export interface ParsedTelemetryListArgs {
@@ -17,131 +17,44 @@ export interface ParsedTelemetryStatsArgs {
 
 export type ParsedTelemetryArgs = ParsedTelemetryListArgs | ParsedTelemetryStatsArgs;
 
-const TELEMETRY_LIST_USAGE =
-  "Usage: soma telemetry list [--limit <n>] [--substrate <id>] [--kind <event-kind>] [--json] [--home-dir <dir>] [--soma-home <dir>]";
-const TELEMETRY_STATS_USAGE = "Usage: soma telemetry stats [--json] [--home-dir <dir>] [--soma-home <dir>]";
+const STATS_FLAGS = flagTable({ "--json": {}, ...HOME_FLAGS });
+const LIST_FLAGS = flagTable({
+  "--limit": { value: "<n>", parse: parseLimit },
+  "--substrate": { value: "<id>", parse: parseSubstrate },
+  "--kind": { value: "<event-kind>" },
+  ...STATS_FLAGS,
+});
 
 export const TELEMETRY_COMMAND_HELP: { usage: string; subcommands: Record<"list" | "stats", string> } = {
   usage: "Usage: soma telemetry <list|stats> ...",
   subcommands: {
-    list: TELEMETRY_LIST_USAGE,
-    stats: TELEMETRY_STATS_USAGE,
+    list: `Usage: soma telemetry list ${flagUsage(LIST_FLAGS)}`,
+    stats: `Usage: soma telemetry stats ${flagUsage(STATS_FLAGS)}`,
   },
 };
 
 export const STATS_COMMAND_HELP: { usage: string } = {
-  usage: "Usage: soma stats [--json] [--home-dir <dir>] [--soma-home <dir>]",
+  usage: `Usage: soma stats ${flagUsage(STATS_FLAGS)}`,
 };
+
+function parseLimit(value: string): number {
+  const limit = Number(value);
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(limit) || limit < 1) throw new Error("--limit must be a positive integer.");
+  return limit;
+}
 
 export function parseTelemetryArgs(args: string[]): ParsedTelemetryArgs {
   const [command, action, ...rest] = args;
 
   if (command === "stats") {
-    return {
-      command,
-      action: "stats",
-      options: parseTelemetryStatsOptions(args.slice(1)),
-    };
+    return { command, action: "stats", options: parseFlags(STATS_FLAGS, args.slice(1), flagError, refuseUnknown) };
   }
-
   if (command !== "telemetry" || (action !== "list" && action !== "stats")) {
     throw new Error(TELEMETRY_COMMAND_HELP.usage);
   }
-
-  if (action === "list") {
-    return {
-      command,
-      action,
-      options: parseTelemetryListOptions(rest),
-    };
-  }
-
-  return {
-    command,
-    action,
-    options: parseTelemetryStatsOptions(rest),
-  };
-}
-
-function parseTelemetryListOptions(args: string[]): SomaTelemetryQueryOptions & { json?: boolean } {
-  const options: SomaTelemetryQueryOptions & { json?: boolean } = {};
-
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-    const commonIndex = parseTelemetryCommonOption(options, args, index, arg);
-    if (commonIndex !== undefined) {
-      index = commonIndex;
-      continue;
-    }
-
-    switch (arg) {
-      case "--substrate":
-        options.substrate = parseSubstrate(readOption(args, index, arg));
-        index += 1;
-        break;
-      case "--kind":
-        options.kind = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--limit":
-        options.limit = parsePositiveInteger(readOption(args, index, arg), "--limit");
-        index += 1;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-
-  return options;
-}
-
-function parsePositiveInteger(value: string, option: string): number {
-  if (!/^\d+$/.test(value)) {
-    throw new Error(`${option} must be a positive integer.`);
-  }
-  const parsed = Number(value);
-  if (!Number.isSafeInteger(parsed) || parsed < 1) {
-    throw new Error(`${option} must be a positive integer.`);
-  }
-  return parsed;
-}
-
-function parseTelemetryStatsOptions(args: string[]): SomaTelemetrySummaryOptions & { json?: boolean } {
-  const options: SomaTelemetrySummaryOptions & { json?: boolean } = {};
-
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-    const commonIndex = parseTelemetryCommonOption(options, args, index, arg);
-    if (commonIndex !== undefined) {
-      index = commonIndex;
-      continue;
-    }
-
-    throw new Error(`Unknown option: ${arg}`);
-  }
-
-  return options;
-}
-
-function parseTelemetryCommonOption(
-  options: SomaTelemetrySummaryOptions & { json?: boolean },
-  args: string[],
-  index: number,
-  arg: string,
-): number | undefined {
-  switch (arg) {
-    case "--home-dir":
-      options.homeDir = readOption(args, index, arg);
-      return index + 1;
-    case "--soma-home":
-      options.somaHome = readOption(args, index, arg);
-      return index + 1;
-    case "--json":
-      options.json = true;
-      return index;
-    default:
-      return undefined;
-  }
+  return action === "list"
+    ? { command, action, options: parseFlags(LIST_FLAGS, rest, flagError, refuseUnknown) }
+    : { command, action, options: parseFlags(STATS_FLAGS, rest, flagError, refuseUnknown) };
 }
 
 export async function runTelemetryCli(parsed: ParsedTelemetryArgs): Promise<string> {
