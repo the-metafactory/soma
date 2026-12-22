@@ -1,4 +1,4 @@
-import { cancelMemoryIntention, fireMemoryIntentions, listMemoryIntentions, resolveIntentionProject, writeMemoryIntention, type CancelMemoryIntentionOptions, type ListMemoryIntentionsOptions, type WriteMemoryIntentionOptions } from "../memory/index";
+import { cancelMemoryIntention, fireMemoryIntentions, listMemoryIntentions, resolveIntentionProject, writeMemoryIntention, type CancelMemoryIntentionOptions, type ListMemoryIntentionsOptions, type MemoryIntentionOrigin, type WriteMemoryIntentionOptions } from "../memory/index";
 import { computeNoteRetrievalCounts } from "../memory/index";
 import { MemoryNoteError, NOTE_ID_MAX_LEN } from "../memory/memory-note";
 import { collectDurableNotes, loadNoteById, resolveMutationGovernance, writeNotesAtomically, type LoadedNote } from "../memory/memory-write";
@@ -12,7 +12,6 @@ import type { SomaMemoryPromotionOptions, SomaMemoryPromotionResult } from "../f
 import type { SubstrateId } from "../core/types";
 import type { SomaFeedbackActor } from "../events/index";
 import type {
-  SomaMemoryActionApproval,
   SomaMemoryActionOptions,
   SomaMemoryActionResult,
   SomaMemoryAuditOptions,
@@ -38,8 +37,8 @@ import type {
   SomaMemoryWriteOptions,
   SomaMemoryWriteResult,
   SomaMemoryWriteTrigger,
+  WritableNoteType,
 } from "../memory/index";
-import type { SomaMemoryPromotionStore } from "../core/index";
 
 /** Parsed `soma memory reindex` — home overrides only; rebuild uses the real clock. */
 interface MemoryReindexOptions {
@@ -54,9 +53,10 @@ interface MemoryReprojectOptions {
   substrate?: SubstrateId;
   substrateHome?: string;
 }
-import { readOption } from "./parse-utils";
+import { FlagFault, HOME_FLAGS, flagTable, flagUsage, parseFlags, type FlagOptions, type FlagTable } from "./flags";
 import { parseSubstrate } from "./substrate";
 import { SomaCliError } from "./errors";
+import { flagError, oneOfUsage } from "./tools/tool-flags";
 
 export interface ParsedMemorySearchArgs {
   command: "memory";
@@ -185,16 +185,98 @@ export type ParsedMemoryArgs =
 const MEMORY_ACTIONS = ["intend", "intentions", "cancel-intention", "fire-intentions", "search", "recall", "promote", "write", "verify", "used", "reindex", "reproject", "digest", "action", "consolidate", "audit", "report", "backfill", "quarantine"] as const;
 type MemoryAction = (typeof MEMORY_ACTIONS)[number];
 
+const SUBSTRATE_FLAGS = flagTable({ "--substrate": { value: "<s>", parse: parseSubstrate }, ...HOME_FLAGS });
+const PROJECT_SCOPE_FLAGS = flagTable({ "--project": { value: "<key>", required: "by-caller" } });
+const GLOBAL_SCOPE_FLAGS = flagTable({ "--global": { required: "by-caller" } });
+const INTENTION_FLAGS = flagTable({
+  "--trigger": { value: "<phrase>", required: "by-caller", repeat: true },
+  "--body": { value: "<text>", required: true },
+  "--origin": { value: "<principal|assistant>", required: true, parse: intentionOrigin },
+});
+const EXPIRY_FLAGS = flagTable({ "--expires": { value: "<YYYY-MM-DD>" }, ...HOME_FLAGS });
+const INTENTIONS_FLAGS = flagTable({ "--all": {}, ...HOME_FLAGS });
+const CANCEL_INTENTION_FLAGS = flagTable({ "--session": { value: "<id>" }, ...HOME_FLAGS });
+const FIRE_INTENTIONS_FLAGS = flagTable({ "--session": { value: "<id>" }, "--cwd": { value: "<dir>" }, ...HOME_FLAGS });
+const LIMIT_FLAGS = flagTable({ "--limit": { value: "<n>", parse: positiveInteger("--limit") } });
+const QUERY_FLAGS = flagTable({ "--query": { value: "<text>" }, ...LIMIT_FLAGS });
+// Each include flag means something to one of the two query verbs only; the other refuses it.
+const SEARCH_FLAGS = flagTable({ ...QUERY_FLAGS, "--include-state": {}, ...HOME_FLAGS });
+const RECALL_FLAGS = flagTable({ ...QUERY_FLAGS, "--include-legacy": {}, ...HOME_FLAGS });
+const PROMOTE_FLAGS = flagTable({
+  "--from-run": { value: "<run-id>", required: "by-caller" },
+  "--store": { value: `<${SOMA_MEMORY_PROMOTION_STORES.join("|")}>`, required: "by-caller", parse: oneOf("--store", SOMA_MEMORY_PROMOTION_STORES) },
+  "--title": { value: "<text>", required: "by-caller" },
+  "--principal-authority": { required: "by-caller" },
+  "--lesson": { value: "<text>", required: "by-caller" },
+  "--applies-when": { value: "<text>", required: "by-caller" },
+  "--evidence": { value: "<pointer>", required: "by-caller", repeat: true },
+  ...SUBSTRATE_FLAGS,
+});
+const WRITE_FLAGS = flagTable({
+  "--trigger": { value: "<principal-correction|import>", required: "by-caller", parse: writeTrigger },
+  "--body": { value: "<text>", required: "by-caller" },
+});
+const CREATE_FLAGS = flagTable({
+  "--id": { value: "<slug>", required: "by-caller" },
+  "--type": { value: `<${WRITABLE_NOTE_TYPES.join("|")}>`, required: "by-caller", parse: writeType },
+});
+const COLLISION_FLAGS = flagTable({ "--force": {}, "--upsert": {} });
+const MERGE_FLAGS = flagTable({ "--merge": { value: "<id>", required: "by-caller" } });
+const SUPERSEDE_FLAGS = flagTable({ "--supersede": { value: "<id>", required: "by-caller" } });
+const NOTE_FIELD_FLAGS = flagTable({
+  "--principal-authority": {},
+  "--project": { value: "<key>" },
+  "--source-of-truth": { value: "<ref>" },
+  "--links": { value: "a,b", parse: noteLinks },
+  "--recall-trigger": { value: "<text>" },
+  "--review": { value: "<text>" },
+  "--provenance": { value: "<import|tool:name>" },
+  ...SUBSTRATE_FLAGS,
+});
+const USED_FLAGS = flagTable({ "--id": { value: "<id>" }, ...SUBSTRATE_FLAGS });
+const VERIFY_FLAGS = flagTable({ "--id": { value: "<id>" }, "--principal-authority": {}, ...SUBSTRATE_FLAGS });
+const REPROJECT_FLAGS = flagTable({ ...SUBSTRATE_FLAGS, "--substrate-home": { value: "<dir>" } });
+const DIGEST_FLAGS = flagTable({
+  "--session": { value: "<id>", required: "by-caller" },
+  "--body": { value: "<text>", required: "by-caller" },
+  ...SUBSTRATE_FLAGS,
+});
+const ACTION_FLAGS = flagTable({
+  "--slug": { value: "<slug>", required: "by-caller" },
+  "--planned-action": { value: "<text>", required: "by-caller" },
+  "--approval": { value: `<${SOMA_MEMORY_ACTION_APPROVALS.join("|")}>`, required: "by-caller", parse: oneOf("--approval", SOMA_MEMORY_ACTION_APPROVALS) },
+  "--outcome": { value: "<text>" },
+  "--session": { value: "<id>" },
+  ...SUBSTRATE_FLAGS,
+});
+const CONSOLIDATE_FLAGS = flagTable({ "--dry-run": {}, "--gc-state": {}, ...SUBSTRATE_FLAGS });
+const AUDIT_FLAGS = flagTable({ "--replication-stale-hours": { value: "<n>", parse: positiveInteger("--replication-stale-hours") }, ...HOME_FLAGS });
+const REPORT_FLAGS = flagTable({ "--out": { value: "<path>" }, ...HOME_FLAGS });
+const BACKFILL_FLAGS = flagTable({
+  "--from": { value: "<dir>" },
+  "--type": { value: `<${WRITABLE_NOTE_TYPES.join("|")}>`, parse: backfillType },
+  "--project": { value: "<key>" },
+  "--dry-run": {},
+  ...SUBSTRATE_FLAGS,
+});
+const QUARANTINE_LIST_FLAGS = flagTable({ ...LIMIT_FLAGS, ...HOME_FLAGS });
+const QUARANTINE_APPROVE_FLAGS = flagTable({
+  "--principal-authority": { required: "by-caller" },
+  "--body": { value: "<text>" },
+  "--id": { value: "<new-id>" },
+  ...SUBSTRATE_FLAGS,
+});
+
 export const MEMORY_COMMAND_HELP: { usage: string; subcommands: Record<MemoryAction, string> } = {
-  usage: "Usage: soma memory <intend|intentions|cancel-intention|fire-intentions|search|recall|promote|write|verify|used|reindex|reproject|digest|action|consolidate|audit|report|backfill|quarantine> ...",
+  usage: `Usage: soma memory <${MEMORY_ACTIONS.join("|")}> ...`,
   subcommands: {
-    intend: "Usage: soma memory intend --trigger <phrase> [--trigger <phrase> ...] --body <text> --origin <principal|assistant> (--project <key> | --global) [--expires <YYYY-MM-DD>] [--home-dir <dir>] [--soma-home <dir>]. Interactive sessions only; assistant intentions expire within 30 days and have a cap of 10 live entries.",
-    intentions: "Usage: soma memory intentions [--all] [--home-dir <dir>] [--soma-home <dir>]. Lists live intentions, or every intention with its state.",
-    "cancel-intention": "Usage: soma memory cancel-intention <id> [--session <id>] [--home-dir <dir>] [--soma-home <dir>]. Appends cancellation without editing the intention file.",
-    "fire-intentions": "Usage: soma memory fire-intentions [--session <id>] [--cwd <dir>] [--home-dir <dir>] [--soma-home <dir>] < prompt. Reads the prompt on stdin and prints the live intentions it matches, each fired once. Interactive sessions only.",
-    search: "Usage: soma memory search [query] [--query <text>] [--limit <n>] [--home-dir <dir>] [--soma-home <dir>]",
+    intend: `Usage: soma memory intend ${flagUsage(INTENTION_FLAGS)} (${flagUsage(PROJECT_SCOPE_FLAGS)} | ${flagUsage(GLOBAL_SCOPE_FLAGS)}) ${flagUsage(EXPIRY_FLAGS)}. Interactive sessions only; assistant intentions expire within 30 days and have a cap of 10 live entries.`,
+    intentions: `Usage: soma memory intentions ${flagUsage(INTENTIONS_FLAGS)}. Lists live intentions, or every intention with its state.`,
+    "cancel-intention": `Usage: soma memory cancel-intention <id> ${flagUsage(CANCEL_INTENTION_FLAGS)}. Appends cancellation without editing the intention file.`,
+    "fire-intentions": `Usage: soma memory fire-intentions ${flagUsage(FIRE_INTENTIONS_FLAGS)} < prompt. Reads the prompt on stdin and prints the live intentions it matches, each fired once. Interactive sessions only.`,
+    search: `Usage: soma memory search [query] ${flagUsage(SEARCH_FLAGS)}`,
     recall:
-      "Usage: soma memory recall <query> [--query <text>] [--limit <n>] [--include-legacy] [--home-dir <dir>] [--soma-home <dir>]. " +
+      `Usage: soma memory recall <query> ${flagUsage(RECALL_FLAGS)}. ` +
       "Note-aware retrieval over durable notes: term-scored whole-file matches (limit 3) + 1-hop links, " +
       "superseded notes excluded, each result carrying a verification banner. " +
       "--include-legacy also scores the pre-note markdown under memory/WORK, KNOWLEDGE and LEARNING and lists those matches " +
@@ -202,18 +284,13 @@ export const MEMORY_COMMAND_HELP: { usage: string; subcommands: Record<MemoryAct
       "Use `soma memory search` for a line-level grep over the whole memory tree. Mutates no note (read-only); " +
       "appends one `memory.recall` journal event per call for the retrieval-quality audit probe (`soma memory audit`).",
     promote:
-      "Usage: soma memory promote --from-run <run-id> --store <learning|knowledge|relationship|work> --title <text> " +
-      "--principal-authority --lesson <text> --applies-when <text> --evidence <pointer> [--evidence <pointer> ...] [--substrate <s>] [--home-dir <dir>] [--soma-home <dir>]. " +
+      `Usage: soma memory promote ${flagUsage(PROMOTE_FLAGS)}. ` +
       "--principal-authority is required: promotion mints a principal-trust durable note, a deliberate, logged escalation " +
       "(same surface as `soma memory write --principal-authority`); omitting it refuses the promotion (fail-closed). " +
       "Each lesson is one claim of at most 600 characters with a recall trigger and evidence; at most 3 promotions per source run across all stores.",
     write:
-      "Usage: soma memory write --trigger <principal-correction|import> --body <text> " +
-      "(create: --id <slug> --type <semantic|procedural> [--force | --upsert]) " +
-      "(--merge <id> | --supersede <id>) " +
-      "[--principal-authority] [--project <key>] [--source-of-truth <ref>] [--links a,b] " +
-      "[--recall-trigger <text>] [--review <text>] " +
-      "[--provenance <import|tool:name>] [--substrate <s>] [--home-dir <dir>] [--soma-home <dir>]. " +
+      `Usage: soma memory write ${flagUsage(WRITE_FLAGS)} (create: ${flagUsage(CREATE_FLAGS)} ${oneOfUsage(COLLISION_FLAGS)}) ` +
+      `(${flagUsage(MERGE_FLAGS)} | ${flagUsage(SUPERSEDE_FLAGS)}) ${flagUsage(NOTE_FIELD_FLAGS)}. ` +
       "Trust is DERIVED from --trigger; there is no --trust flag. principal-correction requires " +
       "--principal-authority. (The consolidation trigger, which mints assistant trust, is an internal " +
       "M6 SDK path and is not accepted on the public CLI.) " +
@@ -221,10 +298,10 @@ export const MEMORY_COMMAND_HELP: { usage: string; subcommands: Record<MemoryAct
       "(the existing --merge semantics, target chosen automatically) instead of refusing — an opt-in " +
       "resolution, not a silent auto-merge; governance is unchanged. Mutually exclusive with --force/--merge/--supersede.",
     verify:
-      "Usage: soma memory verify <id> [--id <id>] [--principal-authority] [--substrate <s>] [--home-dir <dir>] [--soma-home <dir>]. " +
+      `Usage: soma memory verify <id> ${flagUsage(VERIFY_FLAGS)}. ` +
       "Verifying a principal-trust note requires --principal-authority (assistant-trust notes are an internal SDK path).",
     used:
-      "Usage: soma memory used <id> [--id <id>] [--substrate <s>] [--home-dir <dir>] [--soma-home <dir>]. " +
+      `Usage: soma memory used <id> ${flagUsage(USED_FLAGS)}. ` +
       "#427 — the low-friction 'this recalled note helped' signal: performs the SAME bump verify does " +
       "(last_verified = today, resurface_count += 1), distinct from verify (an assertion the FACT still holds) " +
       "in that it asserts USEFULNESS observed and needs no authority flag. assistant-trust notes are bumped " +
@@ -232,51 +309,49 @@ export const MEMORY_COMMAND_HELP: { usage: string; subcommands: Record<MemoryAct
       "principal-trust notes no-op (already always-admitted); quarantined notes are refused. " +
       "Emits a `memory.resurface` event, counted by `soma memory audit`'s verify-follows-recall probe.",
     reindex:
-      "Usage: soma memory reindex [--home-dir <dir>] [--soma-home <dir>]. " +
+      `Usage: soma memory reindex ${flagUsage(HOME_FLAGS)}. ` +
       "Rebuild memory/INDEX.md from note frontmatter (earned-inclusion ladder, retention-score budget); " +
       "ages are computed against the current date, so 'verified Nd ago' advances day to day. Quarantined notes never appear.",
     reproject:
-      "Usage: soma memory reproject [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>] [--substrate-home <dir>]. " +
+      `Usage: soma memory reproject ${flagUsage(REPROJECT_FLAGS)}. ` +
       "The SessionStart-style SMART reproject (M8): rebuild memory/INDEX.md ONLY if a note file is newer than it " +
       "(an idle tree never rebuilds — no age restamp, no churn), then re-project JUST the substrate's memory " +
       "bundle file (e.g. claude-code's rules/soma/MEMORY.md) — CONTEXT.md/PURPOSE.md/SKILLS.md etc. are left " +
       "untouched. --substrate defaults to claude-code; a substrate with no memory-projecting adapter no-ops.",
     digest:
-      "Usage: soma memory digest --session <id> --body <text> [--substrate <s>] [--home-dir <dir>] [--soma-home <dir>]. " +
+      `Usage: soma memory digest ${flagUsage(DIGEST_FLAGS)}. ` +
       "Write the ONE assistant-authored session digest (8–15 non-empty lines). A second digest for the same session no-ops with an event. " +
       "(The deterministic SessionEnd fallback is a Claude Code adapter concern — see `soma lifecycle session-end`.)",
     action:
-      "Usage: soma memory action --slug <slug> --planned-action <text> --approval <proposed|approved|rejected|auto> " +
-      "[--outcome <text>] [--session <id>] [--substrate <s>] [--home-dir <dir>] [--soma-home <dir>]. " +
+      `Usage: soma memory action ${flagUsage(ACTION_FLAGS)}. ` +
       "Log one planned-action→approval→outcome entry (id YYYYMMDD-<slug>; collision refused).",
     consolidate:
-      "Usage: soma memory consolidate [--dry-run] [--gc-state] [--substrate <s>] [--home-dir <dir>] [--soma-home <dir>]. " +
+      `Usage: soma memory consolidate ${flagUsage(CONSOLIDATE_FLAGS)}. ` +
       "Deterministic maintenance: prune aged episodic → digest+archive, mark aged-unverified semantic review:stale, " +
       "list lexically-similar note pairs (near-duplicates for review; no semantic check), auto-merge the assistant-trust " +
       "subset of those pairs (#428 — delta-merge + close, never delete; principal-trust pairs always stay report-only), " +
       "rebuild INDEX. --gc-state additionally DELETES current-work state >7d (explicit override). " +
       "--dry-run prints the plan without touching anything.",
     audit:
-      "Usage: soma memory audit [--replication-stale-hours <n>] [--home-dir <dir>] [--soma-home <dir>]. " +
+      `Usage: soma memory audit ${flagUsage(AUDIT_FLAGS)}. ` +
       "Deterministic, read-only health check of the memory tree (no LLM): schema validity, INDEX freshness, " +
       "digest coverage, orphaned archive notes, event/note ratio, and (when the soma home is its own git clone) home replication. " +
       "EXITS NON-ZERO on any health-gating failure: an abnormal note root (root-integrity), a schema-invalid note, a stale INDEX, " +
       "or a stuck home-replication clone (rebase/merge in progress, detached HEAD, or an upstream ref not updated for " +
       "--replication-stale-hours, default 24).",
     report:
-      "Usage: soma memory report [--out <path>] [--home-dir <dir>] [--soma-home <dir>]. " +
+      `Usage: soma memory report ${flagUsage(REPORT_FLAGS)}. ` +
       "Writes one self-contained, read-only HTML page over the memory home: overview counts and audit probes, " +
       "durable notes, session and action digests, consolidate dry run and audit output. " +
       "Default output is soma-memory-report.html in the current directory, owner-readable only; " +
       "it holds note text, and a path inside the memory tree is refused. Never uploads or opens the file.",
     backfill:
-      "Usage: soma memory backfill [--from <dir>] [--type <semantic|procedural>] [--project <key>] [--dry-run] [--home-dir <dir>] [--soma-home <dir>]. " +
+      `Usage: soma memory backfill ${flagUsage(BACKFILL_FLAGS)}. ` +
       "Bulk-import legacy free-form markdown (default source: <somaHome>/memory category dirs) into schema-valid notes via the import trigger. " +
       "Every note lands at QUARANTINED trust (recall-discoverable with a ⚠ banner, excluded from INDEX until re-authored at higher trust); category dir → type is mapped (LEARNING→procedural, KNOWLEDGE→semantic) unless --type forces one. " +
       "Deterministic, idempotent (SHA manifest); --dry-run prints the plan without writing.",
     quarantine:
-      "Usage: soma memory quarantine list [--limit <n>] | approve <id> --principal-authority [--body <text>] [--id <new-id>] | archive <id> " +
-      "[--substrate <s>] [--home-dir <dir>] [--soma-home <dir>]. " +
+      `Usage: soma memory quarantine list ${flagUsage(QUARANTINE_LIST_FLAGS)} | approve <id> ${flagUsage(QUARANTINE_APPROVE_FLAGS)} | archive <id> ${flagUsage(SUBSTRATE_FLAGS)}. ` +
       "Triage the quarantined notes backfill imports. list ranks active quarantined notes by recall hits, then recency (default 20). " +
       "approve supersedes the note with a principal-trust copy (default id <id>-approved; --body replaces the text) and rebuilds the INDEX; " +
       "it requires --principal-authority. archive closes the note (valid_until = today) without a replacement; the file stays. " +
@@ -299,7 +374,7 @@ export function parseMemoryArgs(args: string[]): ParsedMemoryArgs {
     case "intend":
       return { command, action, options: parseMemoryIntendArgs(rest) };
     case "intentions":
-      return { command, action, options: parseMemoryIntentionsArgs(rest) };
+      return { command, action, options: parseFlags(INTENTIONS_FLAGS, rest, usageRefusal(action)) };
     case "cancel-intention":
       return { command, action, options: parseMemoryCancelIntentionArgs(rest) };
     case "fire-intentions":
@@ -317,21 +392,21 @@ export function parseMemoryArgs(args: string[]): ParsedMemoryArgs {
     case "used":
       return { command, action, options: parseMemoryUsedArgs(rest) };
     case "reindex":
-      return { command, action, options: parseMemoryReindexArgs(rest) };
+      return { command, action, options: parseFlags(HOME_FLAGS, rest, flagError, refuseUnknown) };
     case "reproject":
-      return { command, action, options: parseMemoryReprojectArgs(rest) };
+      return { command, action, options: parseFlags(REPROJECT_FLAGS, rest, flagError, refuseUnknown) };
     case "digest":
       return { command, action, options: parseMemoryDigestArgs(rest) };
     case "action":
       return { command, action, options: parseMemoryActionArgs(rest) };
     case "consolidate":
-      return { command, action, options: parseMemoryConsolidateArgs(rest) };
+      return { command, action, options: parseFlags(CONSOLIDATE_FLAGS, rest, flagError, refuseUnknown) };
     case "audit":
-      return { command, action, options: parseMemoryAuditArgs(rest) };
+      return { command, action, options: parseFlags(AUDIT_FLAGS, rest, usageRefusal(action)) };
     case "report":
-      return { command, action, options: parseMemoryReportArgs(rest) };
+      return { command, action, options: parseFlags(REPORT_FLAGS, rest, usageRefusal(action)) };
     case "backfill":
-      return { command, action, options: parseMemoryBackfillArgs(rest) };
+      return { command, action, options: parseFlags(BACKFILL_FLAGS, rest, usageRefusal(action)) };
     case "quarantine":
       return { command, action, options: parseMemoryQuarantineArgs(rest) };
   }
@@ -341,760 +416,235 @@ function isQuarantineAction(value: string | undefined): value is QuarantineActio
   return (QUARANTINE_ACTIONS as readonly (string | undefined)[]).includes(value);
 }
 
-function parseMemoryQuarantineArgs(args: string[]): MemoryQuarantineCliOptions {
-  const [quarantineAction, ...rest] = args;
-  if (!isQuarantineAction(quarantineAction)) {
-    throw new Error(MEMORY_COMMAND_HELP.subcommands.quarantine);
-  }
-  const shared: { homeDir?: string; somaHome?: string; substrate?: SubstrateId } = {};
-  let limit: number | undefined;
-  let principalAuthority = false;
-  let body: string | undefined;
-  let newId: string | undefined;
-  let positionalId: string | undefined;
+function intentionOrigin(value: string): MemoryIntentionOrigin {
+  if (value !== "principal" && value !== "assistant") throw new FlagFault("invalid", "--origin must be principal or assistant");
+  return value;
+}
 
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-    const consumed = consumeSharedMemoryOption(rest, index, arg, shared);
-    if (consumed > 0) {
-      index += consumed;
-      continue;
-    }
-    if (quarantineAction === "list" && arg === "--limit") {
-      const value = Number(readOption(rest, index, arg));
-      if (!Number.isInteger(value) || value < 1) throw new Error("--limit must be a positive integer.");
-      limit = value;
-      index += 1;
-    } else if (quarantineAction === "approve" && arg === "--principal-authority") {
-      principalAuthority = true;
-    } else if (quarantineAction === "approve" && arg === "--body") {
-      body = readOption(rest, index, arg);
-      index += 1;
-    } else if (quarantineAction === "approve" && arg === "--id") {
-      newId = readOption(rest, index, arg);
-      index += 1;
-    } else if (arg.startsWith("-") || quarantineAction === "list") {
-      throw new Error(`Unknown option for soma memory quarantine ${quarantineAction}: ${arg}`);
-    } else if (positionalId !== undefined) {
-      throw new Error(`soma memory quarantine ${quarantineAction} accepts only one note id; unexpected argument: ${arg}`);
-    } else {
-      positionalId = arg;
-    }
-  }
-
-  if (quarantineAction === "list") {
-    // list is read-only and appends no event, so a substrate tag would be inert.
-    if (shared.substrate !== undefined) throw new Error("Unknown option for soma memory quarantine list: --substrate");
-    return { quarantineAction, options: { homeDir: shared.homeDir, somaHome: shared.somaHome, ...(limit !== undefined ? { limit } : {}) } };
-  }
-  if (positionalId === undefined) {
-    throw new Error(`soma memory quarantine ${quarantineAction} needs the quarantined note id as its argument.`);
-  }
-  if (quarantineAction === "archive") {
-    return { quarantineAction, options: { ...shared, id: positionalId } };
-  }
-  // Fail closed at the parser too, so a missing flag is reported before any read.
-  if (!principalAuthority) {
-    throw new Error("soma memory quarantine approve mints a principal-trust note and requires --principal-authority.");
-  }
-  return {
-    quarantineAction,
-    options: {
-      ...shared,
-      id: positionalId,
-      principalAuthority,
-      ...(body !== undefined ? { body } : {}),
-      ...(newId !== undefined ? { newId } : {}),
-    },
+/** `Number`, not `parseInt`, so "2.5" is refused instead of read as 2. */
+function positiveInteger(flag: string): (value: string) => number {
+  return (value) => {
+    const parsed = Number(value);
+    if (!Number.isInteger(parsed) || parsed < 1) throw new FlagFault("invalid", `${flag} must be a positive integer`);
+    return parsed;
   };
 }
 
-function consumeIntentionHomeOption(args: string[], index: number, options: MemoryReindexOptions): boolean {
-  const arg = args[index];
-  if (arg === "--home-dir") options.homeDir = readOption(args, index, arg);
-  else if (arg === "--soma-home") options.somaHome = readOption(args, index, arg);
-  else return false;
-  return true;
+function oneOf<Value extends string>(flag: string, values: readonly Value[]): (value: string) => Value {
+  return (value) => {
+    const known = values.find((candidate) => candidate === value);
+    if (known === undefined) throw new FlagFault("invalid", `${flag} must be one of ${values.join(", ")}`);
+    return known;
+  };
 }
 
-function parseMemoryIntendArgs(args: string[]): MemoryIntendCliOptions {
-  const options: Partial<MemoryIntendCliOptions> & { triggers: string[] } = { triggers: [] };
-  for (let index = 0; index < args.length; index += 1) {
-    if (consumeIntentionHomeOption(args, index, options)) { index += 1; continue; }
-    const arg = args[index];
-    switch (arg) {
-      case "--trigger": options.triggers.push(readOption(args, index++, arg)); break;
-      case "--body": options.body = readOption(args, index++, arg); break;
-      case "--origin": {
-        const origin = readOption(args, index++, arg);
-        if (origin !== "principal" && origin !== "assistant") throw new Error("--origin must be principal or assistant.");
-        options.origin = origin;
-        break;
-      }
-      case "--project": options.project = readOption(args, index++, arg); break;
-      case "--global": options.global = true; break;
-      case "--expires": options.expires = readOption(args, index++, arg); break;
-      default: throw new Error(MEMORY_COMMAND_HELP.subcommands.intend);
-    }
-  }
-  const { body, origin } = options;
-  if (body === undefined || origin === undefined) throw new Error(MEMORY_COMMAND_HELP.subcommands.intend);
-  return { ...options, body, origin };
-}
-
-function parseMemoryIntentionsArgs(args: string[]): ListMemoryIntentionsOptions {
-  const options: ListMemoryIntentionsOptions = {};
-  for (let index = 0; index < args.length; index += 1) {
-    if (consumeIntentionHomeOption(args, index, options)) { index += 1; continue; }
-    if (args[index] === "--all") options.all = true;
-    else throw new Error(MEMORY_COMMAND_HELP.subcommands.intentions);
-  }
-  return options;
-}
-
-function parseMemoryFireIntentionsArgs(args: string[]): FireIntentionsCliOptions {
-  const options: FireIntentionsCliOptions = {};
-  for (let index = 0; index < args.length; index += 1) {
-    if (consumeIntentionHomeOption(args, index, options)) { index += 1; continue; }
-    const arg = args[index];
-    if (arg === "--session") options.sessionId = readOption(args, index++, arg);
-    else if (arg === "--cwd") options.cwd = readOption(args, index++, arg);
-    else throw new Error(MEMORY_COMMAND_HELP.subcommands["fire-intentions"]);
-  }
-  return options;
-}
-
-function parseMemoryCancelIntentionArgs(args: string[]): CancelMemoryIntentionOptions {
-  const options: Partial<CancelMemoryIntentionOptions> = {};
-  for (let index = 0; index < args.length; index += 1) {
-    if (consumeIntentionHomeOption(args, index, options)) { index += 1; continue; }
-    const arg = args[index];
-    if (arg === "--session") options.sessionId = readOption(args, index++, arg);
-    else if (!arg.startsWith("-") && options.id === undefined) options.id = arg;
-    else throw new Error(MEMORY_COMMAND_HELP.subcommands["cancel-intention"]);
-  }
-  const { id } = options;
-  if (!id) throw new Error(MEMORY_COMMAND_HELP.subcommands["cancel-intention"]);
-  return { ...options, id };
-}
-
-function parseMemoryBackfillArgs(args: string[]): SomaMemoryBackfillOptions {
-  const options: SomaMemoryBackfillOptions = {};
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-    switch (arg) {
-      case "--home-dir":
-        options.homeDir = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        options.somaHome = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--substrate":
-        options.substrate = parseSubstrate(readOption(args, index, arg));
-        index += 1;
-        break;
-      case "--from":
-        options.from = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--type": {
-        const value = readOption(args, index, arg);
-        if (value !== "semantic" && value !== "procedural") {
-          throw new Error(MEMORY_COMMAND_HELP.subcommands.backfill);
-        }
-        options.type = value;
-        index += 1;
-        break;
-      }
-      case "--project":
-        options.project = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--dry-run":
-        options.dryRun = true;
-        break;
-      default:
-        throw new Error(MEMORY_COMMAND_HELP.subcommands.backfill);
-    }
-  }
-  return options;
-}
-
-function parseMemoryAuditArgs(args: string[]): SomaMemoryAuditOptions {
-  // Audit takes ONLY home overrides — no --substrate (it has no substrate behavior;
-  // accepting it as a no-op is confusing for a health gate).
-  const options: SomaMemoryAuditOptions = {};
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-    if (arg === "--home-dir") {
-      options.homeDir = readOption(args, index, arg);
-      index += 1;
-    } else if (arg === "--soma-home") {
-      options.somaHome = readOption(args, index, arg);
-      index += 1;
-    } else if (arg === "--replication-stale-hours") {
-      const value = Number(readOption(args, index, arg));
-      if (!Number.isInteger(value) || value < 1) {
-        throw new Error("--replication-stale-hours must be a positive integer.");
-      }
-      options.replicationStaleHours = value;
-      index += 1;
-    } else {
-      throw new Error(MEMORY_COMMAND_HELP.subcommands.audit);
-    }
-  }
-  return options;
-}
-
-function parseMemoryReportArgs(args: string[]): MemoryReportCliOptions {
-  const options: MemoryReportCliOptions = {};
-  for (let index = 0; index < args.length; index += 1) {
-    if (consumeIntentionHomeOption(args, index, options)) { index += 1; continue; }
-    const arg = args[index];
-    if (arg === "--out") options.out = readOption(args, index++, arg);
-    else throw new Error(MEMORY_COMMAND_HELP.subcommands.report);
-  }
-  return options;
-}
-
-function parseMemoryConsolidateArgs(args: string[]): SomaMemoryConsolidateOptions {
-  const options: SomaMemoryConsolidateOptions = {};
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-    const consumed = consumeSharedMemoryOption(args, index, arg, options);
-    if (consumed > 0) {
-      index += consumed;
-      continue;
-    }
-    switch (arg) {
-      case "--dry-run":
-        options.dryRun = true;
-        break;
-      case "--gc-state":
-        options.gcState = true;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-  return options;
-}
-
-/**
- * Consume a shared home/substrate option (`--home-dir`, `--soma-home`,
- * `--substrate`) into `options`. Returns the number of EXTRA argv entries consumed
- * (the option's value) — so the caller advances by exactly that, never over-skipping
- * a following option — or 0 if `arg` was not a shared option. All shared options
- * take a value today; returning the count keeps that from being a hidden assumption.
- */
-function consumeSharedMemoryOption(
-  args: string[],
-  index: number,
-  arg: string,
-  options: { homeDir?: string; somaHome?: string; substrate?: SubstrateId },
-): number {
-  switch (arg) {
-    case "--home-dir":
-      options.homeDir = readOption(args, index, arg);
-      return 1;
-    case "--soma-home":
-      options.somaHome = readOption(args, index, arg);
-      return 1;
-    case "--substrate":
-      options.substrate = parseSubstrate(readOption(args, index, arg));
-      return 1;
-    default:
-      return 0;
-  }
-}
-
-function parseMemoryDigestArgs(args: string[]): SomaMemoryDigestOptions {
-  const options: Partial<SomaMemoryDigestOptions> = {};
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-    const consumed = consumeSharedMemoryOption(args, index, arg, options);
-    if (consumed > 0) {
-      index += consumed;
-      continue;
-    }
-    switch (arg) {
-      case "--session":
-        options.sessionId = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--body":
-        options.body = readOption(args, index, arg);
-        index += 1;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-  const missing: string[] = [];
-  if (!options.sessionId) missing.push("--session");
-  if (options.body === undefined) missing.push("--body");
-  if (missing.length > 0) {
-    throw new Error(`soma memory digest is missing required option(s): ${missing.join(", ")}.`);
-  }
-  return options as SomaMemoryDigestOptions;
-}
-
-function parseActionApproval(value: string): SomaMemoryActionApproval {
-  if ((SOMA_MEMORY_ACTION_APPROVALS as readonly string[]).includes(value)) {
-    return value as SomaMemoryActionApproval;
-  }
-  throw new Error(`--approval must be one of ${SOMA_MEMORY_ACTION_APPROVALS.join(", ")}.`);
-}
-
-function parseMemoryActionArgs(args: string[]): SomaMemoryActionOptions {
-  const options: Partial<SomaMemoryActionOptions> = {};
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-    const consumed = consumeSharedMemoryOption(args, index, arg, options);
-    if (consumed > 0) {
-      index += consumed;
-      continue;
-    }
-    switch (arg) {
-      case "--slug":
-        options.slug = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--session":
-        options.sessionId = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--planned-action":
-        options.plannedAction = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--approval":
-        options.approval = parseActionApproval(readOption(args, index, arg));
-        index += 1;
-        break;
-      case "--outcome":
-        options.outcome = readOption(args, index, arg);
-        index += 1;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-  const missing: string[] = [];
-  if (!options.slug) missing.push("--slug");
-  if (!options.plannedAction) missing.push("--planned-action");
-  if (!options.approval) missing.push("--approval");
-  if (missing.length > 0) {
-    throw new Error(`soma memory action is missing required option(s): ${missing.join(", ")}.`);
-  }
-  return options as SomaMemoryActionOptions;
-}
-
-function parseMemoryReindexArgs(args: string[]): MemoryReindexOptions {
-  const options: MemoryReindexOptions = {};
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-    switch (arg) {
-      case "--home-dir":
-        options.homeDir = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        options.somaHome = readOption(args, index, arg);
-        index += 1;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-  return options;
-}
-
-function parseMemoryReprojectArgs(args: string[]): MemoryReprojectOptions {
-  const options: MemoryReprojectOptions = {};
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-    const consumed = consumeSharedMemoryOption(args, index, arg, options);
-    if (consumed > 0) {
-      index += consumed;
-      continue;
-    }
-    switch (arg) {
-      case "--substrate-home":
-        options.substrateHome = readOption(args, index, arg);
-        index += 1;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-  return options;
-}
-
-/**
- * Parsed shape shared by the two query-style memory commands (`search`, `recall`):
- * both take a single query (positional or `--query`), an optional positive-integer
- * `--limit`, and the standard home overrides. One parser so a future flag change
- * can't drift the two apart (and so the `--limit` integer contract is enforced in
- * exactly one place).
- */
-interface QueryCommandArgs {
-  homeDir?: string;
-  somaHome?: string;
-  query: string;
-  limit?: number;
-}
-
-function parseQueryCommandArgs(args: string[], commandLabel: string): QueryCommandArgs {
-  const options: Partial<QueryCommandArgs> = {};
-  let positionalQuery: string | undefined;
-
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-
-    switch (arg) {
-      case "--home-dir":
-        options.homeDir = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        options.somaHome = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--query":
-        options.query = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--limit": {
-        // Strict integer: Number.parseInt would silently accept "2.5"→2 and
-        // "1e2"→1, contradicting the positive-integer contract the API also
-        // enforces. Number(...) rejects any non-numeric-integer spelling.
-        const raw = readOption(args, index, arg);
-        const value = Number(raw);
-        if (!Number.isInteger(value) || value < 1) {
-          throw new Error("--limit must be a positive integer.");
-        }
-        options.limit = value;
-        index += 1;
-        break;
-      }
-      default:
-        if (arg.startsWith("-")) {
-          throw new Error(`Unknown option: ${arg}`);
-        }
-        if (positionalQuery !== undefined) {
-          throw new Error(`soma memory ${commandLabel} accepts only one positional query; unexpected argument: ${arg}`);
-        }
-        positionalQuery = arg;
-    }
-  }
-
-  options.query ??= positionalQuery;
-
-  if (!options.query) {
-    throw new Error(`soma memory ${commandLabel} needs a query; pass it as the first argument or --query <text>.`);
-  }
-
-  return options as QueryCommandArgs;
-}
-
-function parseMemorySearchArgs(args: string[]): SomaMemorySearchOptions {
-  // Handled here rather than in `parseQueryCommandArgs`, which `recall` shares:
-  // recall reads curated notes only, so a flag about the operational-state tree
-  // would be inert there and inert flags read as supported ones.
-  const includeState = args.includes("--include-state");
-  const rest = args.filter((arg) => arg !== "--include-state");
-  const options = parseQueryCommandArgs(rest, "search");
-  return includeState ? { ...options, includeState: true } : options;
-}
-
-function parseMemoryRecallArgs(args: string[]): SomaMemoryRecallOptions {
-  // Same split as search's --include-state: the flag means something only to recall.
-  const includeLegacy = args.includes("--include-legacy");
-  const options = parseQueryCommandArgs(args.filter((arg) => arg !== "--include-legacy"), "recall");
-  return includeLegacy ? { ...options, includeLegacy: true } : options;
-}
-
-function parseMemoryPromoteArgs(args: string[]): SomaMemoryPromotionOptions {
-  const options: Partial<SomaMemoryPromotionOptions> = {};
-
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-
-    switch (arg) {
-      case "--home-dir":
-        options.homeDir = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        options.somaHome = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--substrate":
-        options.substrate = parseSubstrate(readOption(args, index, arg));
-        index += 1;
-        break;
-      case "--from-run":
-        options.fromRun = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--store":
-        options.store = parseMemoryPromotionStore(readOption(args, index, arg));
-        index += 1;
-        break;
-      case "--title":
-        options.title = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--lesson":
-        options.lesson = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--applies-when":
-        options.appliesWhen = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--evidence":
-        (options.evidence ??= []).push(readOption(args, index, arg));
-        index += 1;
-        break;
-      case "--principal-authority":
-        options.principalAuthority = true;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-
-  const missing: string[] = [];
-  if (!options.fromRun) missing.push("--from-run");
-  if (!options.store) missing.push("--store");
-  if (!options.title) missing.push("--title");
-  if (missing.length > 0) {
-    throw new Error(`soma memory promote is missing required option(s): ${missing.join(", ")}.`);
-  }
-
-  return options as SomaMemoryPromotionOptions;
-}
-
-function parseMemoryPromotionStore(value: string): SomaMemoryPromotionStore {
-  // Delegates to the canonical enumeration (types.ts) instead of re-listing the
-  // store literals — the same array `paths.promoted()` maps to on-disk dirs.
-  if ((SOMA_MEMORY_PROMOTION_STORES as readonly string[]).includes(value)) {
-    return value as SomaMemoryPromotionStore;
-  }
-
-  throw new Error(`--store must be one of ${SOMA_MEMORY_PROMOTION_STORES.join(", ")}.`);
-}
-
-function parseWriteTrigger(value: string): SomaMemoryWriteTrigger {
+function writeTrigger(value: string): SomaMemoryWriteTrigger {
   // `consolidation` is a valid SDK trigger but not a public-CLI one — it needs
   // consolidationAuthority, which is SDK-only. Reject it here with a clear parse
   // error instead of letting it fail later inside the writer.
   if (value === "consolidation") {
-    throw new Error("--trigger consolidation is an internal (M6) SDK path, not available on the public CLI.");
+    throw new FlagFault("invalid", "--trigger consolidation is an internal (M6) SDK path, not available on the public CLI");
   }
   if (value === "principal-correction" || value === "import") {
     return value;
   }
-  throw new Error(`--trigger must be principal-correction or import (consolidation is SDK-only).`);
+  throw new FlagFault("invalid", "--trigger must be principal-correction or import (consolidation is SDK-only)");
 }
 
-function parseWriteType(value: string): SomaMemoryNoteType {
+function writeType(value: string): SomaMemoryNoteType {
   if (!isWritableNoteType(value)) {
-    throw new Error(`--type must be ${WRITABLE_NOTE_TYPES.join(" or ")} (episodic writes go through digest/action, M5).`);
+    throw new FlagFault("invalid", `--type must be ${WRITABLE_NOTE_TYPES.join(" or ")} (episodic writes go through digest/action, M5)`);
   }
   return value;
 }
 
-function parseMemoryWriteArgs(args: string[]): SomaMemoryWriteOptions {
-  const options: Partial<SomaMemoryWriteOptions> = {};
-  let mergeTarget: string | undefined;
-  let supersedeTarget: string | undefined;
+function backfillType(value: string): WritableNoteType {
+  if (!isWritableNoteType(value)) throw usageError("backfill");
+  return value;
+}
 
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
+function noteLinks(value: string): string[] {
+  return value.split(",").map((entry) => entry.trim()).filter((entry) => entry.length > 0);
+}
 
-    switch (arg) {
-      case "--home-dir":
-        options.homeDir = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        options.somaHome = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--substrate":
-        options.substrate = parseSubstrate(readOption(args, index, arg));
-        index += 1;
-        break;
-      case "--trigger":
-        options.trigger = parseWriteTrigger(readOption(args, index, arg));
-        index += 1;
-        break;
-      case "--id":
-        options.id = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--type":
-        options.type = parseWriteType(readOption(args, index, arg));
-        index += 1;
-        break;
-      case "--body":
-        options.body = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--project":
-        options.project = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--source-of-truth":
-        options.sourceOfTruth = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--links":
-        options.links = readOption(args, index, arg)
-          .split(",")
-          .map((entry) => entry.trim())
-          .filter((entry) => entry.length > 0);
-        index += 1;
-        break;
-      case "--recall-trigger":
-        // Maps to the note's `hook` frontmatter field (M0 schema). The
-        // user-facing flag avoids the reserved `hook` term (CONTEXT.md).
-        options.hook = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--review":
-        options.review = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--provenance":
-        options.provenance = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--merge":
-        mergeTarget = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--supersede":
-        supersedeTarget = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--force":
-        options.force = true;
-        break;
-      case "--upsert":
-        options.upsert = true;
-        break;
-      case "--principal-authority":
-        options.principalAuthority = true;
-        break;
-      case "--trust":
-        throw new Error(
-          "soma memory write has no --trust flag: trust is derived from --trigger " +
-            "(principal-correction→principal, import→quarantined, consolidation→assistant).",
-        );
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
+function usageError(action: MemoryAction): Error {
+  return new Error(MEMORY_COMMAND_HELP.subcommands[action]);
+}
+
+/** For the verbs that answer an unknown argument or an absent required flag with their usage. */
+function usageRefusal(action: MemoryAction): (fault: FlagFault) => Error {
+  return (fault) => fault.kind === "unknown" || fault.kind === "required" ? usageError(action) : flagError(fault);
+}
+
+function refuseUnknown(argument: string): never {
+  throw new Error(`Unknown option: ${argument}`);
+}
+
+/** Name every missing flag at once, and give the values back as set. */
+function requireTogether<Values extends Record<`--${string}`, unknown>>(
+  command: string, values: Values,
+): { [Flag in keyof Values]: NonNullable<Values[Flag]> } {
+  const missing = Object.keys(values).filter((flag) => values[flag as keyof Values] === undefined);
+  if (missing.length > 0) throw new Error(`soma memory ${command} is missing required option(s): ${missing.join(", ")}.`);
+  return values as { [Flag in keyof Values]: NonNullable<Values[Flag]> };
+}
+
+/** The refusals of a verb with one positional argument: a dash-led argument is unknown, any other is one too many. */
+function refuseArgument(command: string, noun: string, unknown = "Unknown option"): (argument: string) => Error {
+  return (argument) => new Error(argument.startsWith("-")
+    ? `${unknown}: ${argument}`
+    : `soma memory ${command} accepts only one ${noun}; unexpected argument: ${argument}`);
+}
+
+/** Read the table's flags and at most one positional argument; `refuse` makes the error for any other. */
+function readOnePositional<Table extends FlagTable>(
+  table: Table, args: string[], refuse: (argument: string) => Error, report: (fault: FlagFault) => Error = flagError,
+): [options: FlagOptions<Table>, positional: string | undefined] {
+  const positional: string[] = [];
+  const options = parseFlags(table, args, report, (argument) => {
+    if (argument.startsWith("-") || positional.length > 0) throw refuse(argument);
+    positional.push(argument);
+  });
+  return [options, positional.at(0)];
+}
+
+function parseMemoryQuarantineArgs([quarantineAction, ...rest]: string[]): MemoryQuarantineCliOptions {
+  if (!isQuarantineAction(quarantineAction)) throw usageError("quarantine");
+  const unknown = `Unknown option for soma memory quarantine ${quarantineAction}`;
+  if (quarantineAction === "list") {
+    return { quarantineAction, options: parseFlags(QUARANTINE_LIST_FLAGS, rest, flagError, (argument) => { throw new Error(`${unknown}: ${argument}`); }) };
   }
+  const refuse = refuseArgument(`quarantine ${quarantineAction}`, "note id", unknown);
+  const noteId = (id: string | undefined): string => {
+    if (id === undefined) throw new Error(`soma memory quarantine ${quarantineAction} needs the quarantined note id as its argument.`);
+    return id;
+  };
+  if (quarantineAction === "archive") {
+    const [options, id] = readOnePositional(SUBSTRATE_FLAGS, rest, refuse);
+    return { quarantineAction, options: { ...options, id: noteId(id) } };
+  }
+  const [{ id: newId, ...options }, positional] = readOnePositional(QUARANTINE_APPROVE_FLAGS, rest, refuse);
+  const id = noteId(positional);
+  // Fail closed at the parser too, so a missing flag is reported before any read.
+  if (!options.principalAuthority) {
+    throw new Error("soma memory quarantine approve mints a principal-trust note and requires --principal-authority.");
+  }
+  return { quarantineAction, options: { ...options, id, newId } };
+}
 
-  if (mergeTarget !== undefined && supersedeTarget !== undefined) {
+function parseMemoryIntendArgs(args: string[]): MemoryIntendCliOptions {
+  const { trigger, ...options } = parseFlags(
+    { ...INTENTION_FLAGS, ...PROJECT_SCOPE_FLAGS, ...GLOBAL_SCOPE_FLAGS, ...EXPIRY_FLAGS }, args, usageRefusal("intend"),
+  );
+  return { ...options, triggers: trigger };
+}
+
+function parseMemoryCancelIntentionArgs(args: string[]): CancelMemoryIntentionOptions {
+  const usage = () => usageError("cancel-intention");
+  const [{ session, ...options }, id] = readOnePositional(CANCEL_INTENTION_FLAGS, args, usage, usageRefusal("cancel-intention"));
+  if (!id) throw usage();
+  return { ...options, sessionId: session, id };
+}
+
+function parseMemoryFireIntentionsArgs(args: string[]): FireIntentionsCliOptions {
+  const { session, ...options } = parseFlags(FIRE_INTENTIONS_FLAGS, args, usageRefusal("fire-intentions"));
+  return { ...options, sessionId: session };
+}
+
+function parseMemoryDigestArgs(args: string[]): SomaMemoryDigestOptions {
+  const { session, body, ...options } = parseFlags(DIGEST_FLAGS, args, flagError, refuseUnknown);
+  const given = requireTogether("digest", { "--session": session, "--body": body });
+  return { ...options, sessionId: given["--session"], body: given["--body"] };
+}
+
+function parseMemoryActionArgs(args: string[]): SomaMemoryActionOptions {
+  const { slug, plannedAction, approval, session, ...options } = parseFlags(ACTION_FLAGS, args, flagError, refuseUnknown);
+  const given = requireTogether("action", { "--slug": slug, "--planned-action": plannedAction, "--approval": approval });
+  return { ...options, sessionId: session, slug: given["--slug"], plannedAction: given["--planned-action"], approval: given["--approval"] };
+}
+
+function requireQuery(command: "search" | "recall", query: string | undefined): string {
+  if (!query) throw new Error(`soma memory ${command} needs a query; pass it as the first argument or --query <text>.`);
+  return query;
+}
+
+function parseMemorySearchArgs(args: string[]): SomaMemorySearchOptions {
+  const [{ query, includeState, ...options }, positional] = readOnePositional(SEARCH_FLAGS, args, refuseArgument("search", "positional query"));
+  return { ...options, query: requireQuery("search", query ?? positional), ...(includeState ? { includeState } : {}) };
+}
+
+function parseMemoryRecallArgs(args: string[]): SomaMemoryRecallOptions {
+  const [{ query, includeLegacy, ...options }, positional] = readOnePositional(RECALL_FLAGS, args, refuseArgument("recall", "positional query"));
+  return { ...options, query: requireQuery("recall", query ?? positional), ...(includeLegacy ? { includeLegacy } : {}) };
+}
+
+function parseMemoryPromoteArgs(args: string[]): SomaMemoryPromotionOptions {
+  const { fromRun, store, title, ...options } = parseFlags(PROMOTE_FLAGS, args, flagError, refuseUnknown);
+  const given = requireTogether("promote", { "--from-run": fromRun, "--store": store, "--title": title });
+  // The promotion itself refuses a missing lesson, recall condition, evidence or authority.
+  return { ...options, fromRun: given["--from-run"], store: given["--store"], title: given["--title"] } as SomaMemoryPromotionOptions;
+}
+
+function refuseWriteArgument(argument: string): never {
+  if (argument !== "--trust") refuseUnknown(argument);
+  throw new Error(
+    "soma memory write has no --trust flag: trust is derived from --trigger " +
+      "(principal-correction→principal, import→quarantined, consolidation→assistant).",
+  );
+}
+
+function parseMemoryWriteArgs(args: string[]): SomaMemoryWriteOptions {
+  const { trigger, body, merge, supersede, recallTrigger, ...fields } = parseFlags(
+    { ...WRITE_FLAGS, ...CREATE_FLAGS, ...COLLISION_FLAGS, ...MERGE_FLAGS, ...SUPERSEDE_FLAGS, ...NOTE_FIELD_FLAGS },
+    args, flagError, refuseWriteArgument,
+  );
+
+  if (merge !== undefined && supersede !== undefined) {
     throw new Error("soma memory write accepts --merge or --supersede, not both.");
   }
-  if (options.upsert === true && (mergeTarget !== undefined || supersedeTarget !== undefined)) {
+  if (fields.upsert && (merge !== undefined || supersede !== undefined)) {
     throw new Error("soma memory write --upsert only applies to a create-mode collision; it cannot be combined with --merge or --supersede.");
   }
-  if (options.upsert === true && options.force === true) {
+  if (fields.upsert && fields.force) {
     throw new Error("soma memory write --upsert and --force are mutually exclusive (force skips the dedup scan entirely; upsert needs it to run).");
   }
-  if (!options.trigger) {
+  if (!trigger) {
     throw new Error("soma memory write needs --trigger <principal-correction|import>.");
   }
-  if (options.body === undefined) {
+  if (body === undefined) {
     throw new Error("soma memory write needs --body <text>.");
   }
 
-  if (mergeTarget !== undefined) {
+  // `--recall-trigger` is the note's `hook` frontmatter field (M0 schema); the
+  // flag avoids the reserved `hook` term (CONTEXT.md).
+  const options = { ...fields, trigger, body, ...(recallTrigger !== undefined ? { hook: recallTrigger } : {}) };
+  if (merge !== undefined) {
     // merge edits an existing note in place — it takes neither a new id nor a
     // type. Reject them rather than silently ignoring (the target is --merge <id>).
-    if (options.id !== undefined || options.type !== undefined) {
+    if (fields.id !== undefined || fields.type !== undefined) {
       throw new Error("soma memory write --merge takes neither --id nor --type; the target is --merge <id>.");
     }
-    options.mode = "merge";
-    options.targetId = mergeTarget;
-  } else if (supersedeTarget !== undefined) {
-    options.mode = "supersede";
-    options.targetId = supersedeTarget;
-  } else {
-    options.mode = "create";
+    return { ...options, mode: "merge", targetId: merge };
   }
-
   // create + supersede both mint a new note and need id + type.
-  if (options.mode !== "merge") {
-    const missing: string[] = [];
-    if (!options.id) missing.push("--id");
-    if (!options.type) missing.push("--type");
-    if (missing.length > 0) {
-      throw new Error(`soma memory ${options.mode} is missing required option(s): ${missing.join(", ")}.`);
-    }
-  }
+  const mode = supersede === undefined ? "create" : "supersede";
+  requireTogether(mode, { "--id": fields.id, "--type": fields.type });
+  return { ...options, mode, ...(supersede !== undefined ? { targetId: supersede } : {}) };
+}
 
-  return options as SomaMemoryWriteOptions;
+/** Both verbs change the note, so two different ids are refused rather than one silently preferred. */
+function requireNoteId(command: "verify" | "used", id: string | undefined, positional: string | undefined): string {
+  if (id !== undefined && positional !== undefined && id !== positional) {
+    throw new Error(`soma memory ${command} got two different ids ("${positional}" and --id "${id}"); pass only one.`);
+  }
+  const noteId = id ?? positional;
+  if (!noteId) throw new Error(`soma memory ${command} needs a note id; pass it as the first argument or --id <id>.`);
+  return noteId;
 }
 
 function parseMemoryVerifyArgs(args: string[]): SomaMemoryVerifyOptions {
-  const options: Partial<SomaMemoryVerifyOptions> = {};
-  let positionalId: string | undefined;
-
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-
-    switch (arg) {
-      case "--home-dir":
-        options.homeDir = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        options.somaHome = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--substrate":
-        options.substrate = parseSubstrate(readOption(args, index, arg));
-        index += 1;
-        break;
-      case "--id":
-        options.id = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--principal-authority":
-        options.principalAuthority = true;
-        break;
-      default:
-        if (arg.startsWith("-")) {
-          throw new Error(`Unknown option: ${arg}`);
-        }
-        if (positionalId !== undefined) {
-          throw new Error(`soma memory verify accepts only one positional id; unexpected argument: ${arg}`);
-        }
-        positionalId = arg;
-    }
-  }
-
-  // Reject a conflicting positional + --id rather than silently preferring one —
-  // verify is a mutating command, so an ignored id must not slip through.
-  if (options.id !== undefined && positionalId !== undefined && options.id !== positionalId) {
-    throw new Error(`soma memory verify got two different ids ("${positionalId}" and --id "${options.id}"); pass only one.`);
-  }
-  options.id ??= positionalId;
-  if (!options.id) {
-    throw new Error("soma memory verify needs a note id; pass it as the first argument or --id <id>.");
-  }
-
-  return options as SomaMemoryVerifyOptions;
+  const [{ id, ...options }, positional] = readOnePositional(VERIFY_FLAGS, args, refuseArgument("verify", "positional id"));
+  return { ...options, id: requireNoteId("verify", id, positional) };
 }
 
 /**
@@ -1103,51 +653,8 @@ function parseMemoryVerifyArgs(args: string[]): SomaMemoryVerifyOptions {
  * `resurfaceMemoryNote`'s docstring in `memory-write.ts` for the trust-scoping).
  */
 function parseMemoryUsedArgs(args: string[]): SomaMemoryResurfaceOptions {
-  const options: Partial<SomaMemoryResurfaceOptions> = {};
-  let positionalId: string | undefined;
-
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-
-    switch (arg) {
-      case "--home-dir":
-        options.homeDir = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        options.somaHome = readOption(args, index, arg);
-        index += 1;
-        break;
-      case "--substrate":
-        options.substrate = parseSubstrate(readOption(args, index, arg));
-        index += 1;
-        break;
-      case "--id":
-        options.id = readOption(args, index, arg);
-        index += 1;
-        break;
-      default:
-        if (arg.startsWith("-")) {
-          throw new Error(`Unknown option: ${arg}`);
-        }
-        if (positionalId !== undefined) {
-          throw new Error(`soma memory used accepts only one positional id; unexpected argument: ${arg}`);
-        }
-        positionalId = arg;
-    }
-  }
-
-  // Reject a conflicting positional + --id rather than silently preferring one —
-  // used is a mutating command, so an ignored id must not slip through.
-  if (options.id !== undefined && positionalId !== undefined && options.id !== positionalId) {
-    throw new Error(`soma memory used got two different ids ("${positionalId}" and --id "${options.id}"); pass only one.`);
-  }
-  options.id ??= positionalId;
-  if (!options.id) {
-    throw new Error("soma memory used needs a note id; pass it as the first argument or --id <id>.");
-  }
-
-  return options as SomaMemoryResurfaceOptions;
+  const [{ id, ...options }, positional] = readOnePositional(USED_FLAGS, args, refuseArgument("used", "positional id"));
+  return { ...options, id: requireNoteId("used", id, positional) };
 }
 
 export function memoryIntentionActor(env: NodeJS.ProcessEnv = process.env, headless = false): SomaFeedbackActor {
