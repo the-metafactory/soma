@@ -19,7 +19,7 @@ import {
   formatPlan,
   parseOnboardingSubstrate,
 } from "./substrate-lifecycle";
-import { HOME_FLAGS, flagError, flagTable, flagUsage, lastSwitch, parseFlags, refuseUnknown } from "./flags";
+import { HOME_FLAGS, flagError, flagTable, flagUsage, lastSwitch, parseFlags, refuseUnknown, whenSet } from "./flags";
 import { warnDeprecatedYesFlag } from "./deprecated-flags";
 import { SomaCliError } from "./errors";
 
@@ -104,11 +104,7 @@ export function parseAdoptArgs(args: string[]): ParsedAdoptArgs {
     command: "adopt",
     substrate: "claude",
     mode: last === "--apply" ? "apply" : last === "--uninstall" ? "uninstall" : "plan",
-    options: {
-      ...(homeDir !== undefined && { homeDir }),
-      ...(somaHome !== undefined && { somaHome }),
-      ...(substrateHome !== undefined && { substrateHome }),
-    },
+    options: whenSet({ homeDir, somaHome, substrateHome }),
   };
 }
 

@@ -3,7 +3,7 @@ import type { Readable, Writable } from "node:stream";
 import { defaultSomaHome, isEnoent } from "../core/index";
 import type { SubstrateId } from "../core/types";
 import { serveMcp } from "../mcp/index";
-import { HOME_FLAGS, flagError, flagTable, flagUsage, parseFlags } from "./flags";
+import { HOME_FLAGS, flagError, flagTable, flagUsage, parseFlags, refuseWithUsage } from "./flags";
 import { parseSubstrate } from "./substrate";
 
 export const MCP_SERVE_FLAGS = flagTable({
@@ -31,7 +31,7 @@ export interface ParsedMcpArgs {
 export function parseMcpArgs(args: string[]): ParsedMcpArgs {
   const [command, action, ...rest] = args;
   if (command !== "mcp" || action !== "serve") throw new Error(SERVE_USAGE);
-  const options = parseFlags(MCP_SERVE_FLAGS, rest, flagError, (argument) => { throw new Error(`Unknown option: ${argument}\n${SERVE_USAGE}`); });
+  const options = parseFlags(MCP_SERVE_FLAGS, rest, flagError, refuseWithUsage(SERVE_USAGE));
   return { command, action, substrate: "custom", ...options };
 }
 

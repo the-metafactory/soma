@@ -25,7 +25,7 @@ import {
   routerEmbeddingCachePath,
   writeEmbeddingCache,
 } from "../router/index";
-import { FlagFault, HOME_FLAGS, flagError, flagTable, flagUsage, parseFlags, type FlagTable } from "./flags";
+import { FlagFault, HOME_FLAGS, flagError, flagTable, flagUsage, parseFlags, refuseWithUsage, type FlagTable } from "./flags";
 
 const ROUTER_ACTIONS = ["corpus", "embed", "train"] as const;
 type RouterCliAction = (typeof ROUTER_ACTIONS)[number];
@@ -118,7 +118,7 @@ export function parseRouterArgs(args: string[]): ParsedRouterArgs {
     ROUTER_FLAGS[action],
     rest,
     (fault) => fault.kind === "required" ? new Error(`${fault.message}.\n${usage}`) : flagError(fault),
-    (argument) => { throw new Error(`Unknown option: ${argument}\n${usage}`); },
+    refuseWithUsage(usage),
   );
   return { command, action, options: { ...values, ...(dryRun && { dryRun }), ...(json && { json }) } };
 }

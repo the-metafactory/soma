@@ -24,7 +24,7 @@ import type { SomaInstallPlan } from "../flows/onboarding/types";
 import { type ProjectionInput } from "../home/types";
 import { type InstallSubstrate } from "../policy/types";
 import { SomaCliError } from "./errors";
-import { HOME_FLAGS, flagError, flagTable, flagUsage, lastSwitch, parseFlags, refuseUnknown, type FlagOptions } from "./flags";
+import { HOME_FLAGS, flagError, flagTable, flagUsage, lastSwitch, parseFlags, refuseUnknown, whenSet, type FlagOptions } from "./flags";
 
 type InstallCliOptions = SomaInstallOptions &
   Partial<Pick<ClaudeCodeInstallOptions, "modeClassifier" | "policyGuard" | "claudeMd" | "feedbackCapture">>;
@@ -214,9 +214,7 @@ function lifecycleOptions(
 ): SomaInstallOptions {
   const target = substrateHome ?? (workspace ? workspaceSubstrateHome(substrate) : undefined);
   return {
-    ...(homeDir !== undefined && { homeDir }),
-    ...(somaHome !== undefined && { somaHome }),
-    ...(target !== undefined && { substrateHome: target }),
+    ...whenSet({ homeDir, somaHome, substrateHome: target }),
     ...(codeOnly && { codeOnly }),
     ...(workspace && installSpecWithHooksFor(substrate).workspaceProjection !== undefined && { workspace }),
   };

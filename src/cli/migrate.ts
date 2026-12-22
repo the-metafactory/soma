@@ -11,7 +11,7 @@ import {
 import { createSomaSnapshot } from "../home/index";
 import type { ClaudeSkillOutcome, ClaudeSkillsMigrationManifest, ClaudeSkillsMigrationOptions, ClaudeSkillsMigrationPlan, ClaudeSkillsMigrationResult, ClaudeSkillsSmokeSubstrate, RewriteDescriptionsAgent } from "../migrate/types";
 import { SomaCliError } from "./errors";
-import { HOME_FLAGS, flagError, flagTable, flagUsage, lastSwitch, parseFlags, refuseUnknown } from "./flags";
+import { HOME_FLAGS, flagError, flagTable, flagUsage, lastSwitch, parseFlags, refuseUnknown, whenSet } from "./flags";
 
 const VALID_SMOKE_VALUES: readonly (ClaudeSkillsSmokeSubstrate | "all")[] = [
   "codex",
@@ -93,13 +93,10 @@ function parseMigrateClaudeSkillsArgs(args: string[]): ParsedMigrateClaudeSkills
   if (from === undefined && mode !== "status") throw new Error(MIGRATE_CLAUDE_SKILLS_USAGE);
 
   const options: ClaudeSkillsMigrationOptions = {
-    ...(from !== undefined && { from }),
-    ...(homeDir !== undefined && { homeDir }),
-    ...(somaHome !== undefined && { somaHome }),
+    ...whenSet({ from, homeDir, somaHome, rewriteDescriptionsAgent: rewriteDescriptions }),
     ...(includeClaudeSpecific && { includeClaudeSpecific }),
     // Duplicates are kept in the order given; the migrator drops them.
     ...(smoke.length > 0 && { smokeSubstrates: smoke.flat() }),
-    ...(rewriteDescriptions !== undefined && { rewriteDescriptionsAgent: rewriteDescriptions }),
   };
   return { command: "migrate", source: "claude-skills", mode, options, quiet, verbose };
 }

@@ -1,7 +1,7 @@
 import { planProjectSkill, planUnprojectSkill, projectSkill, unprojectSkill, type ProjectSkillOptions, type SkillProjectionPlan, type SkillProjectionResult, type UnprojectSkillOptions } from "../substrates/index";
 import { INSTALL_SUBSTRATES, MODE_FLAGS, TARGET_HOME_FLAGS, isInstallSubstrate } from "./substrate-lifecycle";
 import { type InstallSubstrate } from "../policy/types";
-import { flagError, flagTable, flagUsage, lastSwitch, parseFlags, refuseUnknown } from "./flags";
+import { flagError, flagTable, flagUsage, lastSwitch, parseFlags, refuseUnknown, whenSet } from "./flags";
 
 export interface ParsedProjectSkillArgs {
   command: "project-skill";
@@ -66,9 +66,7 @@ function parseSkillArgs(verb: string, usage: string, args: string[]): SkillCommo
     substrates,
     apply: lastSwitch(MODE_FLAGS, rest) === "--apply",
     options: {
-      ...(homeDir !== undefined && { homeDir }),
-      ...(somaHome !== undefined && { somaHome }),
-      ...(substrateHome !== undefined && { substrateHome }),
+      ...whenSet({ homeDir, somaHome, substrateHome }),
       ...(force && { force }),
     },
   };

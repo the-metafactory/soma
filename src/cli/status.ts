@@ -5,7 +5,7 @@ import { detectProjectedSubstrates, listFilesUnder, newestModification, type Pro
 import { listSomaWorkRegistryEntries } from "../home/index";
 import { SHIPPED_SUBSTRATES } from "../policy/types";
 import { getActiveVsa, readVsa } from "../vsa/index";
-import { HOME_FLAGS, flagError, flagUsage, parseFlags } from "./flags";
+import { HOME_FLAGS, flagError, flagUsage, parseFlags, refuseWithUsage } from "./flags";
 
 export const STATUS_COMMAND_HELP = {
   usage: `Usage: soma status ${flagUsage(HOME_FLAGS)}`,
@@ -24,7 +24,7 @@ export interface ParsedStatusArgs {
 export function parseStatusArgs(args: string[]): ParsedStatusArgs {
   const [command, ...rest] = args;
   if (command !== "status") throw new Error(STATUS_COMMAND_HELP.usage);
-  const options = parseFlags(HOME_FLAGS, rest, flagError, (argument) => { throw new Error(`Unknown option: ${argument}\n${STATUS_COMMAND_HELP.usage}`); });
+  const options = parseFlags(HOME_FLAGS, rest, flagError, refuseWithUsage(STATUS_COMMAND_HELP.usage));
   return { command: "status", options };
 }
 
