@@ -12,120 +12,96 @@ import {
   replicaStatus,
   type RefusedPath,
   type ReplicaConflict,
+  type ReplicaInitOptions,
   type ReplicaOptions,
   type ReplicaPullResult,
   type ReplicaPushResult,
+  type ReplicaResolveOptions,
   type ReplicaStatus,
   type ReplicationScope,
 } from "../replicate/index";
 import { SomaCliError } from "./errors";
-import { readOption } from "./parse-utils";
+import { HOME_FLAGS, flagError, flagTable, flagUsage, parseFlags, type FlagFault } from "./flags";
 
 export const REPLICATE_ACTIONS = ["init", "status", "plan", "pull", "push", "exchange", "resolve"] as const;
 export type ReplicateAction = (typeof REPLICATE_ACTIONS)[number];
 
-const HOME_FLAGS = "[--home-dir <dir>] [--soma-home <dir>] [--json]";
+const COMMON_FLAGS = flagTable({ ...HOME_FLAGS, "--json": {} });
+const INIT_FLAGS = flagTable({
+  "--remote": { value: "<git-url>", required: true },
+  "--branch": { value: "<name>" },
+  "--enable": { value: "<scope>", repeat: true, parse: scopeOf("--enable") },
+  "--allow-private": { value: "<scope>", repeat: true, parse: scopeOf("--allow-private") },
+});
+const ALL_FLAGS = flagTable({ "--all": { required: "by-caller" } });
+const KEEP_FLAGS = flagTable({ "--keep": { value: "<local|remote>", required: true, parse: parseKeep } });
+const RESOLVE_FLAGS = flagTable({ ...ALL_FLAGS, ...KEEP_FLAGS });
+
+const COMMON_USAGE = flagUsage(COMMON_FLAGS);
 
 export const REPLICATE_COMMAND_HELP = {
-  usage: `Usage: soma replicate <${REPLICATE_ACTIONS.join("|")}> ${HOME_FLAGS}`,
+  usage: `Usage: soma replicate <${REPLICATE_ACTIONS.join("|")}> ${COMMON_USAGE}`,
   subcommands: {
-    init: `Usage: soma replicate init --remote <git-url> [--branch <name>] [--enable <scope>]... [--allow-private <scope>]... ${HOME_FLAGS}`,
-    status: `Usage: soma replicate status ${HOME_FLAGS}`,
-    plan: `Usage: soma replicate plan ${HOME_FLAGS}`,
-    pull: `Usage: soma replicate pull ${HOME_FLAGS}`,
-    push: `Usage: soma replicate push ${HOME_FLAGS}`,
-    exchange: `Usage: soma replicate exchange ${HOME_FLAGS}`,
-    resolve: `Usage: soma replicate resolve (<path>... | --all) --keep <local|remote> ${HOME_FLAGS}`,
+    init: `Usage: soma replicate init ${flagUsage(INIT_FLAGS)} ${COMMON_USAGE}`,
+    status: `Usage: soma replicate status ${COMMON_USAGE}`,
+    plan: `Usage: soma replicate plan ${COMMON_USAGE}`,
+    pull: `Usage: soma replicate pull ${COMMON_USAGE}`,
+    push: `Usage: soma replicate push ${COMMON_USAGE}`,
+    exchange: `Usage: soma replicate exchange ${COMMON_USAGE}`,
+    resolve: `Usage: soma replicate resolve (<path>... | ${flagUsage(ALL_FLAGS)}) ${flagUsage(KEEP_FLAGS)} ${COMMON_USAGE}`,
   } satisfies Record<ReplicateAction, string>,
 };
 
-export interface ParsedReplicateArgs {
-  command: "replicate";
-  action: ReplicateAction;
-  options: ReplicaOptions;
-  json: boolean;
-  remote?: string;
-  branch?: string;
-  enable: ReplicationScope[];
-  allowPrivate: ReplicationScope[];
-  paths: string[];
-  all: boolean;
-  keep?: "local" | "remote";
-}
+export type ParsedReplicateArgs = { command: "replicate"; json: boolean } & (
+  | { action: "init"; options: ReplicaInitOptions }
+  | { action: "resolve"; options: ReplicaResolveOptions }
+  | { action: Exclude<ReplicateAction, "init" | "resolve">; options: ReplicaOptions }
+);
 
 function isAction(value: string | undefined): value is ReplicateAction {
   return value !== undefined && (REPLICATE_ACTIONS as readonly string[]).includes(value);
 }
 
-function readScope(args: string[], index: number, flag: string): ReplicationScope {
-  const value = readOption(args, index, flag);
-  if (!isReplicationScope(value)) throw new Error(`${flag}: unknown replication scope ${value}.`);
+function scopeOf(flag: string): (value: string) => ReplicationScope {
+  return (value) => {
+    if (!isReplicationScope(value)) throw new Error(`${flag}: unknown replication scope ${value}.`);
+    return value;
+  };
+}
+
+function parseKeep(value: string): "local" | "remote" {
+  if (value !== "local" && value !== "remote") throw new Error("--keep takes local or remote.");
   return value;
+}
+
+function refuseArgument(action: ReplicateAction, argument: string): never {
+  if (Object.hasOwn(INIT_FLAGS, argument)) throw new Error(`${argument} belongs to 'soma replicate init'.`);
+  if (Object.hasOwn(RESOLVE_FLAGS, argument)) throw new Error(`${argument} belongs to 'soma replicate resolve'.`);
+  throw new Error(`Unknown option: ${argument}\n${REPLICATE_COMMAND_HELP.subcommands[action]}`);
 }
 
 export function parseReplicateArgs(args: string[]): ParsedReplicateArgs {
   const [command, action, ...rest] = args;
   if (command !== "replicate" || !isAction(action)) throw new Error(REPLICATE_COMMAND_HELP.usage);
-  const parsed: ParsedReplicateArgs = { command, action, options: {}, json: false, enable: [], allowPrivate: [], paths: [], all: false };
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index] ?? "";
-    switch (arg) {
-      case "--home-dir":
-        parsed.options.homeDir = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        parsed.options.somaHome = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--json":
-        parsed.json = true;
-        break;
-      case "--remote":
-        if (action !== "init") throw new Error(`--remote belongs to 'soma replicate init'.`);
-        parsed.remote = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--branch":
-        if (action !== "init") throw new Error(`--branch belongs to 'soma replicate init'.`);
-        parsed.branch = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--enable":
-        if (action !== "init") throw new Error(`--enable belongs to 'soma replicate init'.`);
-        parsed.enable.push(readScope(rest, index, arg));
-        index += 1;
-        break;
-      case "--allow-private":
-        if (action !== "init") throw new Error(`--allow-private belongs to 'soma replicate init'.`);
-        parsed.allowPrivate.push(readScope(rest, index, arg));
-        index += 1;
-        break;
-      case "--all":
-        if (action !== "resolve") throw new Error(`--all belongs to 'soma replicate resolve'.`);
-        parsed.all = true;
-        break;
-      case "--keep": {
-        if (action !== "resolve") throw new Error(`--keep belongs to 'soma replicate resolve'.`);
-        const keep = readOption(rest, index, arg);
-        if (keep !== "local" && keep !== "remote") throw new Error("--keep takes local or remote.");
-        parsed.keep = keep;
-        index += 1;
-        break;
-      }
-      default:
-        if (action === "resolve" && !arg.startsWith("-")) {
-          parsed.paths.push(arg);
-          break;
-        }
-        throw new Error(`Unknown option: ${arg}\n${REPLICATE_COMMAND_HELP.subcommands[action]}`);
-    }
+  const usage = REPLICATE_COMMAND_HELP.subcommands[action];
+  const report = (fault: FlagFault): Error => fault.kind === "required" ? new Error(usage) : flagError(fault);
+  const refuse = (argument: string): never => refuseArgument(action, argument);
+
+  if (action === "init") {
+    const { json, ...options } = parseFlags({ ...INIT_FLAGS, ...COMMON_FLAGS }, rest, report, refuse);
+    return { command, action, json, options };
   }
-  if (action === "init" && parsed.remote === undefined) throw new Error(REPLICATE_COMMAND_HELP.subcommands.init);
-  if (action === "resolve" && (parsed.keep === undefined || (parsed.paths.length === 0) === !parsed.all)) {
-    throw new Error(REPLICATE_COMMAND_HELP.subcommands.resolve);
+  if (action === "resolve") {
+    const paths: string[] = [];
+    const { json, ...options } = parseFlags({ ...RESOLVE_FLAGS, ...COMMON_FLAGS }, rest, report, (argument) => {
+      if (argument.startsWith("-")) refuse(argument);
+      paths.push(argument);
+    });
+    if ((paths.length === 0) === !options.all) throw new Error(usage);
+    return { command, action, json, options: { ...options, paths } };
   }
-  return parsed;
+  const { json, ...options } = parseFlags(COMMON_FLAGS, rest, report, refuse);
+  return { command, action, json, options };
 }
 
 function short(commit: string | null): string {
@@ -204,7 +180,7 @@ async function run(parsed: ParsedReplicateArgs): Promise<string> {
   const json = (value: unknown): string => JSON.stringify(value, null, 2);
   switch (parsed.action) {
     case "init": {
-      const config = await initReplica({ ...parsed.options, remote: parsed.remote ?? "", branch: parsed.branch, enable: parsed.enable, allowPrivate: parsed.allowPrivate });
+      const config = await initReplica(parsed.options);
       if (parsed.json) return json(config);
       return [
         "soma replicate init — configured",
@@ -242,10 +218,10 @@ async function run(parsed: ParsedReplicateArgs): Promise<string> {
       return conflictExit(text, result.pull.conflicts);
     }
     case "resolve": {
-      const result = await replicaResolve({ ...parsed.options, paths: parsed.paths, all: parsed.all, keep: parsed.keep ?? "local" });
+      const result = await replicaResolve(parsed.options);
       if (parsed.json) return json(result);
       return [
-        `soma replicate resolve — kept ${parsed.keep} for ${result.resolved.length} path(s)`,
+        `soma replicate resolve — kept ${parsed.options.keep} for ${result.resolved.length} path(s)`,
         ...result.resolved.map((path) => `  ${path}`),
         ...conflictLines(result.remaining),
         "Run 'soma replicate pull' to finish the exchange.",
