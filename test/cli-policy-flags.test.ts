@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { POLICY_COMMAND_HELP, parsePolicyArgs } from "../src/cli/policy";
+import { POLICY_COMMAND_HELP, POLICY_FLAGS, parsePolicyArgs } from "../src/cli/policy";
 
 const ENV: Record<string, string> = {
   SOMA_TEST_EMPTY: "",
@@ -80,6 +80,22 @@ test("usage", () => {
   expect(refusal("bogus --json")).toBe(POLICY_COMMAND_HELP.usage);
   expect(() => parsePolicyArgs(["policy"])).toThrow(POLICY_COMMAND_HELP.usage);
   expect(() => parsePolicyArgs(["other", "guard"])).toThrow(USAGE.check);
+});
+
+test("the usage of each verb names every flag in its table", () => {
+  expect(Object.keys(POLICY_FLAGS).sort()).toEqual(Object.keys(USAGE).sort());
+  for (const [verb, table] of Object.entries(POLICY_FLAGS)) {
+    const named = new Set(POLICY_COMMAND_HELP.subcommands[verb as keyof typeof POLICY_FLAGS].match(/--[a-z-]+/gu));
+    expect([verb, [...named].sort()]).toEqual([verb, Object.keys(table).sort()]);
+  }
+});
+
+test("the tables hold the listed flags and no others", () => {
+  for (const [line, valueFlags] of Object.entries(VALUE_FLAGS)) {
+    const verb = line.split(" ")[0] as keyof typeof POLICY_FLAGS;
+    const switches = verb === "revoke" ? ["--expired", "--json"] : ["--json"];
+    expect([verb, Object.keys(POLICY_FLAGS[verb]).sort()]).toEqual([verb, [...valueFlags, ...switches].sort()]);
+  }
 });
 
 test("a value that is absent, empty or itself a flag is refused on every verb", () => {
