@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bootstrapSomaHome } from "../../src/flows/onboarding/home-bootstrap";
+import { bootstrapSomaHome } from "../../src/flows/onboarding/index";
 import { evaluateToolCallPolicyGuard } from "../../src/policy/tool-policy-guard";
 
 let homeDir: string;
