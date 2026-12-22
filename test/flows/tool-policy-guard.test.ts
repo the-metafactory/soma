@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { bootstrapSomaHome } from "../../src/flows/onboarding/home-bootstrap";
 import { evaluateToolCallPolicyGuard } from "../../src/policy/index";
+import { normalizeAntigravityToolCall } from "../../src/substrates/adapters/antigravity/hooks/soma-policy-normalize.mjs";
 
 async function withHome<T>(fn: (ctx: { homeDir: string; somaHome: string }) => Promise<T>): Promise<T> {
   const homeDir = await mkdtemp(join(tmpdir(), "soma-tool-guard-"));
@@ -45,6 +46,47 @@ test("stage 2 (write-target): denies leaking a private marker into a public file
     });
     expect(result.decision).toBe("deny");
     expect(result.stage).toBe("write-target");
+  });
+});
+
+interface EditText {
+  oldText: string;
+  newText: string;
+}
+
+/** The same edit as each substrate's edit and multi-edit tool sends it to the guard. */
+function editCalls(filePath: string, { oldText, newText }: EditText) {
+  const edit = { old_string: oldText, new_string: newText };
+  const chunk = { TargetContent: oldText, ReplacementContent: newText };
+  return [
+    { substrate: "claude-code" as const, toolName: "Edit", toolInput: { file_path: filePath, ...edit } },
+    { substrate: "claude-code" as const, toolName: "MultiEdit", toolInput: { file_path: filePath, edits: [{ old_string: "a", new_string: "b" }, edit] } },
+    { substrate: "antigravity" as const, ...normalizeAntigravityToolCall({ name: "replace_file_content", arguments: { TargetFile: filePath, ...chunk } }) },
+    { substrate: "antigravity" as const, ...normalizeAntigravityToolCall({ name: "multi_replace_file_content", arguments: { TargetFile: filePath, ReplacementChunks: [chunk] } }) },
+  ];
+}
+
+test("stage 2 (write-target): an edit that adds a private marker to a public file is denied like a write (#1460)", async () => {
+  await withHome(async ({ homeDir, somaHome }) => {
+    const calls = editCalls(join(homeDir, "public-leak.md"), { oldText: "x", newText: `see ${somaHome}/profile/identity.md` });
+    for (const call of calls) {
+      const result = await evaluateToolCallPolicyGuard({ ...call, somaHome, homeDir, cwd: homeDir, record: "none" });
+      expect(result, `${call.substrate} ${call.toolName}`).toMatchObject({ decision: "deny", stage: "write-target" });
+    }
+  });
+});
+
+test("stage 2 (write-target): an edit that removes a private marker, or adds one inside the soma home, is allowed", async () => {
+  await withHome(async ({ homeDir, somaHome }) => {
+    const marker = `see ${somaHome}/profile/identity.md`;
+    const calls = [
+      ...editCalls(join(homeDir, "public.md"), { oldText: marker, newText: "x" }),
+      ...editCalls(join(somaHome, "memory", "note.md"), { oldText: "x", newText: marker }),
+    ];
+    for (const call of calls) {
+      const result = await evaluateToolCallPolicyGuard({ ...call, somaHome, homeDir, cwd: homeDir, record: "none" });
+      expect(result, `${call.substrate} ${call.toolName} ${String(call.toolInput.file_path)}`).toMatchObject({ decision: "allow", stage: "none" });
+    }
   });
 });
 
