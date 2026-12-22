@@ -724,6 +724,13 @@ const NESTED_FORMS: readonly ((command: string) => string)[] = [
   (command) => `python3 <<'EOF'\n# it's\nEOF\n${command}\necho 'x'`,
   (command) => `python3 <<EOF\n# it's $(${command})\nEOF`,
   (command) => `bash <<EOF\n${command}\nEOF`,
+  // A heredoc that is plain text to the command that reads it, but reaches a shell.
+  (command) => `bash <(cat <<'EOF'\n${command}\nEOF\n)`,
+  (command) => `. <(cat <<'EOF'\n${command}\nEOF\n)`,
+  (command) => `(cat <<'EOF'\n${command}\nEOF\n) | bash`,
+  (command) => `bash -c "$(cat <<'EOF'\n${command}\nEOF\n)"`,
+  (command) => `x=$(cat <<'EOF'\n${command}\nEOF\n); eval "$x"`,
+  (command) => `echo "$(eval "$(cat <<'EOF'\n${command}\nEOF\n)")"`,
   (command) => `bash <<'EOF'\necho "it's"\n(${command})\nEOF`,
   (command) => `f() { ${command}; }; f`,
   (command) => `f () { true; ${command}; }; f`,
