@@ -665,6 +665,93 @@ function editsTable(command: string): boolean {
   return classifyPermissionActions({ somaHome: "/h/.soma", homeDir: "/h", cwd: "/work", ...bash(command) }).some((match) => match.action === "permissions-table-edit");
 }
 
+/** Each way the shell runs a command that is not the first word of a segment. */
+const NESTED_FORMS: readonly ((command: string) => string)[] = [
+  (command) => `echo $(${command})`,
+  (command) => `echo "$(${command})"`,
+  (command) => `echo "a $(echo "b $(${command})") c"`,
+  (command) => `x="$(${command})"`,
+  (command) => `echo \`${command}\``,
+  (command) => `echo "\`${command}\`"`,
+  (command) => `cat <(${command})`,
+  (command) => `(${command})`,
+  (command) => `(true; (${command}))`,
+  (command) => `{ ${command}; }`,
+  (command) => `if true; then ${command}; fi`,
+  (command) => `for i in 1; do ${command}; done`,
+  (command) => `bash -c '${command}'`,
+  (command) => `eval '${command}'`,
+  (command) => `true&${command}`,
+  (command) => `true &${command}`,
+  (command) => `true & ${command}`,
+  (command) => `${command}&`,
+  (command) => `# don't\necho "$(${command})"`,
+  (command) => `cat <<EOF\nit's $(${command})\nEOF`,
+  (command) => `echo "$(cat <<'EOF'\n1) it's\nEOF\n)" "$(${command})"`,
+];
+
+test("a gated command is matched wherever the shell runs it", () => {
+  const gated = {
+    "permissions-table-edit": ["soma policy grant push", "rm -r /h/.soma/policy/permissions.json", "rm -r $HOME/.soma/policy", "echo x | tee /h/.soma/policy/permissions.json"],
+    push: ["git push origin feat/x"],
+    delete: ["rm -r build"],
+  };
+  for (const [action, commands] of Object.entries(gated)) {
+    for (const command of commands.flatMap((gatedCommand) => NESTED_FORMS.map((form) => form(gatedCommand)))) {
+      const actions = classifyPermissionActions({ somaHome: "/h/.soma", homeDir: "/h", cwd: "/work", ...bash(command) }).map((match) => match.action);
+      expect([command, actions.includes(action as (typeof actions)[number])]).toEqual([command, true]);
+    }
+  }
+});
+
+test("text the shell does not run is not a gated command", () => {
+  for (const command of [
+    "echo '$(git push origin feat/x)'",
+    "echo '`rm -r build`'",
+    'echo "\\$(git push origin feat/x)"',
+    'git commit -m "docs: \\`git push origin feat/x\\`"',
+    "echo \"$(cat <<'EOF'\n1) `git push origin feat/x` isn't run\n$(rm -r build)\nEOF\n)\"",
+    "gh pr create --body \"$(cat <<'EOF'\nrun soma policy grant push & (rm -r build)\nEOF\n)\"",
+    "ls 2>&1 &>/dev/null",
+    "echo 'a & rm -r build'",
+    'echo "a & rm -r build"',
+    "ls # $(git push origin feat/x)",
+    "args=(rm -r build)",
+  ]) {
+    const matches = classifyPermissionActions({ somaHome: "/h/.soma", homeDir: "/h", cwd: "/work", ...bash(command) });
+    expect([command, matches.map((match) => match.action)]).toEqual([command, []]);
+  }
+});
+
+test("a nested push is checked against the directory it runs in", async () => {
+  const ctx = await home({ actions: ALL_ASK, grants: [{ action: "push", cwd: "/work/repo" }] });
+  const push = "git push origin feat/x";
+  for (const [cwd, command, decision] of [
+    ["/work/repo", `echo "$(${push})"`, "allow"],
+    ["/work/other", `echo "$(${push})"`, "ask"],
+    ["/work/other", `cd /work/repo && echo "$(${push})"`, "allow"],
+    ["/work/repo", `cd /work/other && echo "$(${push})"`, "ask"],
+    ["/work/repo", `echo "$(cd /work/other && ${push})"`, "ask"],
+    ["/work/other", `echo "$(cd /work/repo)"; ${push}`, "ask"],
+    // A background list and a conditional cd do not move the shell for certain.
+    ["/work/other", `cd /work/repo & ${push}`, "ask"],
+    ["/work/other", `cd /work/repo && ls & ${push}`, "ask"],
+    ["/work/other", `cd /work/repo & echo "$(${push})"`, "ask"],
+    ["/work/other", `if false; then cd /work/repo; fi; ${push}`, "ask"],
+    ["/work/repo", `sleep 1 & ${push}`, "allow"],
+  ] as const) {
+    expect([cwd, command, (await evaluatePermissionGate({ ...ctx, ...bash(command), cwd })).decision]).toEqual([cwd, command, decision]);
+  }
+});
+
+test("reading nested commands stays fast on a long command", () => {
+  const start = performance.now();
+  editsTable("echo " + '"$(echo '.repeat(200) + "x" + ')"'.repeat(200));
+  editsTable('echo "$(date)" & '.repeat(500));
+  editsTable('echo "' + "$(".repeat(300));
+  expect(performance.now() - start).toBeLessThan(3_000);
+});
+
 test("#1473: the repository a gh call names is not the soma command", () => {
   for (const command of [
     "gh pr edit 123 -R acme/soma --body-file $S/pr.md",
