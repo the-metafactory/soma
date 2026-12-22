@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 import { isEnoent } from "../core/index";
 import { applySomaMemoryEventWritebacks, applySomaWriteback, type SomaWritebackResult } from "../flows/lifecycle/index";
 import type { SomaMemoryEventInput } from "../events/index";
-import { readOption } from "./parse-utils";
+import { HOME_FLAGS, flagError, flagTable, flagUsage, parseFlags, refuseUnknown } from "./flags";
 import { parseSubstrate } from "./substrate";
 
 const WRITEBACK_QUEUE_BATCH_SIZE = 500;
@@ -36,49 +36,31 @@ interface ParsedWritebackEventsArgs {
 
 export type ParsedWritebackArgs = ParsedWritebackEventArgs | ParsedWritebackEventsArgs;
 
+const SOMA_HOME_FLAGS = flagTable({ "--soma-home": { ...HOME_FLAGS["--soma-home"], required: "by-caller" } });
+const SUBSTRATE_FLAGS = flagTable({ "--substrate": { value: "<id>", parse: parseSubstrate } });
+const EVENT_FLAGS = flagTable({
+  ...SOMA_HOME_FLAGS,
+  "--kind": { value: "<kind>", required: "by-caller" },
+  "--summary": { value: "<text>", required: "by-caller" },
+  ...SUBSTRATE_FLAGS,
+  "--timestamp": { value: "<iso>" },
+  "--metadata-env": { value: "<env>", parse: parseMetadataEnv },
+  "--artifact-path": { value: "<path>", repeat: true },
+});
+const EVENTS_FLAGS = flagTable({
+  ...SOMA_HOME_FLAGS,
+  "--queue-file": { value: "<path>", required: "by-caller" },
+  "--checkpoint-file": { value: "<path>" },
+  ...SUBSTRATE_FLAGS,
+});
+
 export const WRITEBACK_COMMAND_HELP: { usage: string; subcommands: Record<ParsedWritebackArgs["action"], string> } = {
-  usage:
-    "Usage: soma writeback <event|events> --soma-home <dir> ...",
+  usage: `Usage: soma writeback <event|events> ${flagUsage(SOMA_HOME_FLAGS)} ...`,
   subcommands: {
-    event:
-      "Usage: soma writeback event --soma-home <dir> --kind <kind> --summary <text> [--substrate <id>] [--timestamp <iso>] [--metadata-env <env>] [--artifact-path <path>...]",
-    events:
-      "Usage: soma writeback events --soma-home <dir> --queue-file <path> [--checkpoint-file <path>] [--substrate <id>]",
+    event: `Usage: soma writeback event ${flagUsage(EVENT_FLAGS)}`,
+    events: `Usage: soma writeback events ${flagUsage(EVENTS_FLAGS)}`,
   },
 };
-
-interface CommonWritebackOptions {
-  somaHome?: string;
-  substrate?: SomaMemoryEventInput["substrate"];
-}
-
-function readCommonWritebackOption(rest: string[], index: number, options: CommonWritebackOptions): number | undefined {
-  const arg = rest[index];
-  switch (arg) {
-    case "--soma-home":
-      options.somaHome = readOption(rest, index, arg);
-      return index + 1;
-    case "--substrate":
-      options.substrate = parseSubstrate(readOption(rest, index, arg));
-      return index + 1;
-    default:
-      return undefined;
-  }
-}
-
-function parseWritebackOptions(
-  rest: string[],
-  readSpecificOption: (arg: string, index: number) => number | undefined,
-): CommonWritebackOptions {
-  const common: CommonWritebackOptions = {};
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-    const nextIndex = readCommonWritebackOption(rest, index, common) ?? readSpecificOption(arg, index);
-    if (nextIndex === undefined) throw new Error(`Unknown option: ${arg}`);
-    index = nextIndex;
-  }
-  return common;
-}
 
 export function parseWritebackArgs(args: string[]): ParsedWritebackArgs {
   const [command, action, ...rest] = args;
@@ -95,77 +77,24 @@ export function parseWritebackArgs(args: string[]): ParsedWritebackArgs {
 }
 
 function parseWritebackEventArgs(command: "writeback", action: "event", rest: string[]): ParsedWritebackEventArgs {
-  let timestamp: string | undefined;
-  let kind: string | undefined;
-  let summary: string | undefined;
-  let metadata: Record<string, unknown> | undefined;
-  const artifactPaths: string[] = [];
+  const { somaHome, substrate, timestamp, kind, summary, metadataEnv: metadata, artifactPath } = parseFlags(EVENT_FLAGS, rest, flagError, refuseUnknown);
+  if (somaHome === undefined) throw missingOption(action, "--soma-home");
+  if (kind === undefined) throw missingOption(action, "--kind");
+  if (summary === undefined) throw missingOption(action, "--summary");
 
-  const common = parseWritebackOptions(rest, (arg, index) => {
-    switch (arg) {
-      case "--timestamp":
-        timestamp = readOption(rest, index, arg);
-        return index + 1;
-      case "--kind":
-        kind = readOption(rest, index, arg);
-        return index + 1;
-      case "--summary":
-        summary = readOption(rest, index, arg);
-        return index + 1;
-      case "--metadata-env": {
-        const envName = readOption(rest, index, arg);
-        metadata = parseMetadataEnv(envName);
-        return index + 1;
-      }
-      case "--artifact-path":
-        artifactPaths.push(readOption(rest, index, arg));
-        return index + 1;
-      default:
-        return undefined;
-    }
-  });
-
-  if (!common.somaHome) throw new Error("soma writeback event is missing required option: --soma-home.");
-  if (!kind) throw new Error("soma writeback event is missing required option: --kind.");
-  if (!summary) throw new Error("soma writeback event is missing required option: --summary.");
-
-  return {
-    command,
-    action,
-    options: {
-      somaHome: common.somaHome,
-      substrate: common.substrate,
-      timestamp,
-      event: {
-        kind,
-        summary,
-        metadata,
-        artifactPaths: artifactPaths.length > 0 ? artifactPaths : undefined,
-      },
-    },
-  };
+  const event = { kind, summary, metadata, artifactPaths: artifactPath.length > 0 ? artifactPath : undefined };
+  return { command, action, options: { somaHome, substrate, timestamp, event } };
 }
 
 function parseWritebackEventsArgs(command: "writeback", action: "events", rest: string[]): ParsedWritebackEventsArgs {
-  let queueFile: string | undefined;
-  let checkpointFile: string | undefined;
+  const { somaHome, queueFile, ...options } = parseFlags(EVENTS_FLAGS, rest, flagError, refuseUnknown);
+  if (somaHome === undefined) throw missingOption(action, "--soma-home");
+  if (queueFile === undefined) throw missingOption(action, "--queue-file");
+  return { command, action, options: { ...options, somaHome, queueFile } };
+}
 
-  const common = parseWritebackOptions(rest, (arg, index) => {
-    switch (arg) {
-      case "--queue-file":
-        queueFile = readOption(rest, index, arg);
-        return index + 1;
-      case "--checkpoint-file":
-        checkpointFile = readOption(rest, index, arg);
-        return index + 1;
-      default:
-        return undefined;
-    }
-  });
-
-  if (!common.somaHome) throw new Error("soma writeback events is missing required option: --soma-home.");
-  if (!queueFile) throw new Error("soma writeback events is missing required option: --queue-file.");
-  return { command, action, options: { somaHome: common.somaHome, queueFile, checkpointFile, substrate: common.substrate } };
+function missingOption(action: ParsedWritebackArgs["action"], flag: string): Error {
+  return new Error(`soma writeback ${action} is missing required option: ${flag}.`);
 }
 
 function parseMetadataEnv(envName: string): Record<string, unknown> {

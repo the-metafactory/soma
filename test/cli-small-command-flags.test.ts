@@ -327,7 +327,7 @@ describe("writeback", () => {
     expect(WRITEBACK_COMMAND_HELP).toEqual({
       usage: "Usage: soma writeback <event|events> --soma-home <dir> ...",
       subcommands: {
-        event: "Usage: soma writeback event --soma-home <dir> --kind <kind> --summary <text> [--substrate <id>] [--timestamp <iso>] [--metadata-env <env>] [--artifact-path <path>...]",
+        event: "Usage: soma writeback event --soma-home <dir> --kind <kind> --summary <text> [--substrate <id>] [--timestamp <iso>] [--metadata-env <env>] [--artifact-path <path>]...",
         events: "Usage: soma writeback events --soma-home <dir> --queue-file <path> [--checkpoint-file <path>] [--substrate <id>]",
       },
     });
