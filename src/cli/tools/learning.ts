@@ -29,6 +29,18 @@ function stripCommon(args: string[]): string[] {
   return stripped;
 }
 
+/** Every occurrence must have a value, also one that is not used. */
+function valueFlags<Flag extends string>(args: string[], ...flags: Flag[]): Partial<Record<Flag, string>> {
+  const values: Partial<Record<Flag, string>> = {};
+  args.forEach((arg, index) => {
+    const flag = flags.find((name) => name === arg);
+    if (flag === undefined) return;
+    const value = readOption(args, index, flag);
+    values[flag] ??= value;
+  });
+  return values;
+}
+
 export async function runLearningCli(args: string[]): Promise<string> {
   const options = commonOptions(args);
   const local = stripCommon(args);
@@ -67,10 +79,8 @@ export async function runLearningCli(args: string[]): Promise<string> {
     return result.path ? `${result.path}\n` : "failure capture skipped\n";
   }
   if (action === "harvest") {
-    const recentIndex = local.indexOf("--recent");
-    const sessionIndex = local.indexOf("--session");
-    const sessionDirIndex = local.indexOf("--session-dir");
-    const recent = recentIndex === -1 ? undefined : Number(readOption(local, recentIndex, "--recent"));
+    const values = valueFlags(args, "--recent", "--session", "--session-dir");
+    const recent = values["--recent"] === undefined ? undefined : Number(values["--recent"]);
     if (recent !== undefined && (!Number.isFinite(recent) || recent < 0)) {
       throw new Error("--recent must be a non-negative finite number.");
     }
@@ -79,8 +89,8 @@ export async function runLearningCli(args: string[]): Promise<string> {
       recent,
       all: local.includes("--all"),
       dryRun: local.includes("--dry-run"),
-      sessionId: sessionIndex === -1 ? undefined : readOption(local, sessionIndex, "--session"),
-      sessionDir: sessionDirIndex === -1 ? undefined : readOption(local, sessionDirIndex, "--session-dir"),
+      sessionId: values["--session"],
+      sessionDir: values["--session-dir"],
     });
     return `soma learning harvest - ${learnings.length} learning(s)\n${learnings.map((learning) => learning.path ?? `${learning.category}/${learning.type}/${learning.sessionId}`).join("\n")}${learnings.length ? "\n" : ""}`;
   }
@@ -93,18 +103,19 @@ export async function runOpinionCli(args: string[]): Promise<string> {
   const action = local[0];
   if (action === "add") {
     const statement = local[1];
-    const categoryIndex = local.indexOf("--category");
     if (!statement) throw new Error("Usage: soma opinion add <statement> [--category <category>]");
-    const opinion = await addOpinion(statement, (categoryIndex === -1 ? "relationship" : readOption(local, categoryIndex, "--category")) as OpinionCategory, options);
+    const opinion = await addOpinion(statement, (valueFlags(args, "--category")["--category"] ?? "relationship") as OpinionCategory, options);
     return `added opinion: ${opinion.statement} (${opinion.category}, ${opinion.confidence.toFixed(2)})\n`;
   }
   if (action === "evidence") {
     const statement = local[1];
     if (!statement) throw new Error("Usage: soma opinion evidence <statement> --supporting|--counter|--confirmation|--contradiction <description>");
-    const flags: [string, EvidenceType][] = [["--supporting", "supporting"], ["--counter", "counter"], ["--confirmation", "confirmation"], ["--contradiction", "contradiction"]];
-    const found = flags.map(([flag, type]) => ({ flag, type, index: local.indexOf(flag) })).find((item) => item.index !== -1);
-    if (!found) throw new Error("Opinion evidence requires --supporting, --counter, --confirmation, or --contradiction.");
-    const result = await addOpinionEvidence(statement, found.type, readOption(local, found.index, found.flag), options);
+    const types: EvidenceType[] = ["supporting", "counter", "confirmation", "contradiction"];
+    const values = valueFlags(args, ...types.map((type) => `--${type}` as const));
+    const type = types.find((candidate) => values[`--${candidate}`] !== undefined);
+    const description = type && values[`--${type}`];
+    if (!type || !description) throw new Error("Opinion evidence requires --supporting, --counter, --confirmation, or --contradiction.");
+    const result = await addOpinionEvidence(statement, type, description, options);
     return `updated opinion: ${result.opinion.statement}\nconfidence: ${result.oldConfidence.toFixed(2)} -> ${result.opinion.confidence.toFixed(2)}\n`;
   }
   if (action === "list") {
@@ -124,10 +135,10 @@ export async function runOpinionCli(args: string[]): Promise<string> {
 export async function runMetricsCli(args: string[]): Promise<string> {
   const options = commonOptions(args);
   const local = stripCommon(args);
+  const single = valueFlags(args, "--single")["--single"];
   const counts = await getSomaCounts(options);
-  const singleIndex = local.indexOf("--single");
-  if (singleIndex !== -1) {
-    const key = readOption(local, singleIndex, "--single") as keyof typeof counts;
+  if (single !== undefined) {
+    const key = single as keyof typeof counts;
     if (!(key in counts)) throw new Error(`Unknown metric: ${key}`);
     return `${counts[key]}\n`;
   }

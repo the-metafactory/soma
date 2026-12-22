@@ -14,7 +14,7 @@ function readOptionText(args: string[], index: number, name: string): string {
     if (value.startsWith("--")) break;
     values.push(value);
   }
-  if (values.length === 0) throw new Error(`${name} requires a value.`);
+  if (!values[0]) throw new Error(`${name} requires a value.`);
   return values.join(" ");
 }
 
@@ -27,11 +27,12 @@ function commonOptions(args: string[]): WisdomToolOptions {
   return options;
 }
 
-function stripCommon(args: string[]): string[] {
+/** A home flag right after one of `valueFlags` stays, so that flag is refused for its missing value. */
+function stripCommon(args: string[], valueFlags: readonly string[]): string[] {
   const stripped: string[] = [];
   for (let index = 0; index < args.length; index += 1) {
     if (args[index] === "--home-dir" || args[index] === "--soma-home") {
-      if (index > 0 && ["--domain", "--type", "--observation"].includes(args[index - 1])) {
+      if (index > 0 && valueFlags.includes(args[index - 1])) {
         stripped.push(args[index]);
         continue;
       }
@@ -44,11 +45,8 @@ function stripCommon(args: string[]): string[] {
 }
 
 function parseThreshold(args: string[]): number | undefined {
-  const index = args.indexOf("--threshold");
-  if (index === -1) return undefined;
-  const value = readOption(args, index, "--threshold");
-  const parsed = Number(value);
-  return normalizeSimilarityThreshold(parsed, "--threshold");
+  const values = args.flatMap((arg, index) => arg === "--threshold" ? [readOption(args, index, arg)] : []);
+  return values.length === 0 ? undefined : normalizeSimilarityThreshold(Number(values[0]), "--threshold");
 }
 
 function parseUpdateArgs(args: string[]): { domain: string; type: WisdomObservationType; observation: string } {
@@ -80,8 +78,8 @@ function parseUpdateArgs(args: string[]): { domain: string; type: WisdomObservat
 
 export async function runWisdomCli(args: string[]): Promise<string> {
   const options = commonOptions(args);
-  const local = stripCommon(args);
-  const action = local[0];
+  const action = stripCommon(args, [])[0];
+  const local = stripCommon(args, action === "update" ? ["--domain", "--type", "--observation"] : []);
 
   if (action === "classify") {
     const text = local.slice(1).join(" ");
@@ -108,7 +106,7 @@ export async function runWisdomCli(args: string[]): Promise<string> {
       ...options,
       dryRun: local.includes("--dry-run"),
       healthOnly: action === "health",
-      similarityThreshold: parseThreshold(local),
+      similarityThreshold: parseThreshold(args),
     });
     return [
       `wisdom ${action}: ${result.principles.length} cross-frame principle(s), ${result.health.length} frame(s)`,

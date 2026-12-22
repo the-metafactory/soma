@@ -100,6 +100,28 @@ test("a value flag whose value is absent, empty or itself a flag is refused", as
   }
 });
 
+test("a value flag is checked wherever it stands", async () => {
+  const homes = ["--home-dir", "/nonexistent"];
+  const missing: [string[], string][] = [
+    // A home flag is not the value, and the word after it is not either.
+    [["learning", "harvest", "--recent", ...homes, "5"], "--recent"],
+    [["learning", "harvest", "--session", ...homes, "id"], "--session"],
+    [["learning", "harvest", "--session-dir", ...homes, "dir"], "--session-dir"],
+    [["opinion", "add", "S", "--category", ...homes, "technical"], "--category"],
+    [["opinion", "evidence", "S", "--counter", ...homes, "private text"], "--counter"],
+    [["metrics", "--single", ...homes, "events"], "--single"],
+    [["wisdom", "health", "--threshold", ...homes, "0.5"], "--threshold"],
+    // Also when another occurrence or another flag already has a value.
+    [["learning", "harvest", "--recent", "nope", "--session", ...homes], "--session"],
+    [["opinion", "add", "S", "--category", "technical", "--category", ...homes], "--category"],
+    [["opinion", "evidence", "S", "--supporting", "d", "--counter", ...homes], "--counter"],
+    [["wisdom", "synthesize", "--threshold", "0.5", "--threshold", ...homes], "--threshold"],
+    [["wisdom", "update", ...homes, "--domain", "d", "--type", "principle", "--observation", ""], "--observation"],
+    [["wisdom", "update", ...homes, "--domain", "d", "--type", "principle", "--observation", "", "private text"], "--observation"],
+  ];
+  for (const [args, flag] of missing) expect(await refusal(args)).toBe(`${flag} requires a value.`);
+});
+
 test("missing or unknown actions and arguments answer with their usage", async () => {
   const usages: [string[], string][] = [
     [["learning"], "Usage: soma learning <synthesize|capture-failure|harvest> ..."],
@@ -122,6 +144,7 @@ test("other refusals keep their own message, and the first fault wins", async ()
   expect(await refusal(["learning", "harvest", "--recent", "-1"])).toBe("--recent must be a non-negative finite number.");
   expect(await refusal(["wisdom", "health", "--threshold", "2"])).toBe("--threshold must be a number between 0 and 1.");
   expect(await refusal(["wisdom", "update", "--domain", "d", "stray", "--type"])).toBe("Unknown wisdom update argument: stray");
+  expect(await refusal(["wisdom", "update", "--domain", "d", "--type", "principle", "--observation", "one", "", "private text"])).toBe("Unknown wisdom update argument: ");
   expect(await refusal(["relationship", "reflect", "--opinions-only", "--milestones-only", "--home-dir"])).toBe("--opinions-only and --milestones-only cannot be combined.");
 });
 
