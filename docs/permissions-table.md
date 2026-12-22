@@ -29,7 +29,8 @@ policy grant`), the verb inside `( )`, `$( )` or backticks, text a shell runs
 (`bash -c '…'`, `eval '…'`, `printf '…' | sh`, a heredoc fed to `bash`,
 `… | xargs soma`), a shell function or alias defined in the same command
 (`f() { soma "$@"; }; f policy grant push`), and a variable standing in for
-`soma` or for its subcommand or verb.
+`soma` or for its subcommand or verb. In a plain `gh` call, the `OWNER/REPO`
+after `-R` or `--repo` is not read as the `soma` command.
 
 This protection is a pattern check like the rest of the gate, not a sandbox.
 It does not catch a write through an interpreter (`python -c`, `node -e`), a

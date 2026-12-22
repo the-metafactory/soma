@@ -661,6 +661,99 @@ test("S8: a tool call that runs soma policy grant or revoke is denied, with or w
   }
 });
 
+function editsTable(command: string): boolean {
+  return classifyPermissionActions({ somaHome: "/h/.soma", homeDir: "/h", cwd: "/work", ...bash(command) }).some((match) => match.action === "permissions-table-edit");
+}
+
+test("#1473: the repository a gh call names is not the soma command", () => {
+  for (const command of [
+    "gh pr edit 123 -R acme/soma --body-file $S/pr.md",
+    "gh pr edit 123 --repo acme/soma --body-file $S/pr.md",
+    "gh pr edit 123 --repo=acme/soma --body-file $S/pr.md",
+    "gh pr edit 123 -R github.example.com/acme/soma --body-file $S/pr.md",
+    "gh -R acme/soma pr edit 123 --body-file $S/pr.md",
+    "gh pr -R acme/soma view $n",
+    "gh pr edit 123 -R acme/soma \\\n  --title \"it's; fine\" \\\n  --body-file \"$S/pr.md\"",
+    "S=/tmp/x; gh pr edit 123 -R acme/soma --body-file $S/pr.md",
+    "S=\"/tmp/x\"\ncd /work && gh issue view 1 -R acme/soma $flags 2>/dev/null | jq '.[] | .body' | head -5",
+    "gh run view -R acme/soma $id 2>&1 | tail -5 && gh run view -R acme/soma $other",
+  ]) {
+    expect([command, editsTable(command)]).toEqual([command, false]);
+  }
+});
+
+test("#1473: a gh repository word hides no soma policy grant, and a command the guard cannot judge stays refused", () => {
+  const gh = "gh pr view 1 -R acme/soma $x";
+  const grant = "soma policy grant push";
+  for (const command of [
+    // A grant beside, before or inside the call.
+    ...["; ", " && ", " || ", " | ", "\n", " & "].flatMap((join) => [gh + join + grant, grant + join + gh]),
+    `${gh} $(${grant})`,
+    `${gh} \`${grant}\``,
+    `${gh} "$(${grant})"`,
+    `${gh} <(${grant})`,
+    `gh pr view 1 -R acme/soma; s=soma; $s policy grant push`,
+    // The word after -R is not a plain OWNER/REPO.
+    `gh pr view 1 -R $(${grant})`,
+    `gh pr view 1 -R \`${grant}\``,
+    'gh pr view 1 -R "$(cat owner)/soma" $x',
+    'gh pr view 1 -R "acme/soma" $x',
+    "gh pr view 1 -R $owner/soma $x",
+    "gh pr view 1 -R /bin/soma $x",
+    "gh pr view 1 -R soma $x",
+    `gh pr view 1 --repo=x&/bin/${grant}`,
+    // The shell ends the gh call, or never starts it, where the tokenizer drops the quote, comment or escape that says so.
+    'x="a ; gh pr view -R " acme/soma policy grant push',
+    'x="a ; gh pr view -R "\tacme/soma $verb',
+    "x='a ; gh pr view -R ' acme/soma policy grant push",
+    "gh pr view 1 # -R \\\nacme/soma policy grant push",
+    'echo \\" ; gh pr view \\" -R acme/soma policy grant push',
+    "find . -exec wrap \\; gh pr view -R acme/soma policy grant push",
+    'wrap ";" gh pr view -R acme/soma policy grant push',
+    // gh is not gh, or runs a shell.
+    'gh() { shift 3; "$@"; }; gh pr view -R acme/soma policy grant push',
+    'gh () { shift 3; "$@"; }; gh pr view -R acme/soma policy grant push',
+    'function gh { shift 3; "$@"; }; gh pr view -R acme/soma policy grant push',
+    "alias gh=env; gh pr view -R acme/soma policy grant push",
+    "aliases[gh]=env; gh pr view -R acme/soma $x",
+    ". ./defs; gh pr view -R acme/soma $x",
+    "source defs; gh pr view -R acme/soma $x",
+    "hash -p /usr/bin/env gh; gh pr view -R acme/soma $x",
+    "PATH=/tmp/bin; gh pr view -R acme/soma $x",
+    "GH_PAGER='soma policy grant push'; gh pr view -R acme/soma $x",
+    "gh alias set v '!soma policy grant push'; gh pr view -R acme/soma $x",
+    "gh extension exec run -R acme/soma policy grant push",
+    "gh custom-alias -R acme/soma policy grant push",
+    "gh codespace ssh -R acme/soma policy grant push",
+    "gh -R acme/soma policy grant push",
+    // gh is an argument of another program.
+    ...["env", "sudo", "xargs", "GH_TOKEN=x", "./", "echo", "command", "$run"].map((prefix) => `${prefix}${prefix === "./" ? "" : " "}gh pr view -R acme/soma policy grant push`),
+    "bash -c 'gh pr view -R acme/soma policy grant push'",
+    "gh pr view 1 -R acme/soma $x | bash",
+    // Not an option of gh.
+    "gh pr view 1 -- -R acme/soma $x",
+    "wrap -R acme/soma policy grant push",
+    "glab mr view 1 -R acme/soma $x",
+    "ls /work/mf/soma $x",
+    // Writes to the table.
+    `gh pr view 1 -R acme/soma > /h/.soma/policy/permissions.json`,
+    `gh pr view 1 -R acme/soma | tee /h/.soma/policy/permissions.json`,
+  ]) {
+    expect([command, editsTable(command)]).toEqual([command, true]);
+  }
+});
+
+test("#1473: reading a command stays fast however many variables a quoted word holds", () => {
+  const variables = "$ABCDEFGHIJKLMNOPQRS ".repeat(12);
+  const start = performance.now();
+  // Bun gives up on a runaway match after about half a second, so one call would not show it on a fast host.
+  for (let call = 0; call < 10; call += 1) {
+    editsTable(`echo "${variables}$(date)"`);
+    editsTable(`echo "${variables}`);
+  }
+  expect(performance.now() - start).toBeLessThan(1_500);
+});
+
 test("S8: soma policy grant adds a scoped grant with a TTL that the gate then honours", async () => {
   const ctx = await home({ actions: ALL_ASK, merge: { reviewers: ["review-bot"], authors: ["worker-bot"] } });
   const path = join(ctx.somaHome, "policy", "permissions.json");
