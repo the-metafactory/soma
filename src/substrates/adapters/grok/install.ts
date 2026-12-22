@@ -12,7 +12,7 @@ import {
 } from "./config-patch";
 import { smokeTestInstalledGrokHookCommand } from "./hook-smoke";
 import { removeGrokPortableSkillProjection } from "./install-manifest";
-import { validateGrokInstallRuntime } from "./version";
+import { grokReadsFailClosed, validateGrokInstallRuntime } from "./version";
 import { isGrokSkillProjectionPath, projectGrokHome } from "./adapter";
 import { reconcileGrokPortableSkillProjection, writeGrokInstallManifest } from "./install-manifest";
 import { writeProjection } from "../../projection";
@@ -122,6 +122,7 @@ export const grokInstallSpec: SubstrateInstallSpec<"grok"> = {
       somaRepoPath: context.somaRepoPath,
       grokHome: context.substrateHome,
       bunPath: context.bunPath,
+      readsFailClosed: grokReadsFailClosed(context.substrateHome),
     }),
     isSkillProjectionPath: isGrokSkillProjectionPath,
     write: async (projection, options) => {

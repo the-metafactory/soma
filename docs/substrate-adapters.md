@@ -453,14 +453,17 @@ limited to fields observed in `~/.grok/bundled/`; the unconfirmed agent
 
 Hooks live in `~/.grok/hooks/*.json`. Grok's hook platform is fail-open — a tool
 runs if its hook errors — so the `PreToolUse` hook, once loaded, turns every
-failure into a printed deny. A hook file that is missing or that Grok kills at
-its timeout leaves calls unguarded; `soma doctor` reports a missing file. It makes one `soma policy guard --substrate grok` call per tool
+failure into a printed deny. When `~/.grok/version.json` names Grok 1.0.116 or
+later, the entry also sets `failClosed`, with which Grok denies the call when the
+hook crashes or runs into its timeout. On an older or unknown version, which might
+reject the field, such a call still runs; reproject after updating Grok. A hook
+file that is missing leaves calls unguarded; `soma doctor` reports it. It makes one `soma policy guard --substrate grok` call per tool
 call and only translates: the payload in, the decision out. An `ask` becomes a
 deny, and a payload without a tool name or with a tool input that is not an
 object is denied unasked. An edit in a project with a `VSA.md` whose payload has
 no session id goes through with a note to the model (`additionalContext`) that
 the gate is off. The hook has no check of its own, so `soma runtime rollback`
-refuses a retained Grok runtime whose guard does not check `StrReplace`; to go
+refuses a retained Grok runtime whose guard does not check `search_replace`; to go
 back further, run `soma install grok --apply` from the older Soma version. A `PreToolUse` hook's stdout-deny IS honored (the deny gate
 proved fail-closed denial of a shell command), but passive lifecycle hooks'
 stdout is ignored, so `SessionStart`/`SessionEnd` only run side effects. Those
@@ -473,8 +476,12 @@ decoding would otherwise corrupt non-ASCII bytes.
 `installSomaForGrok` refuses runtimes below `0.2.38`, read from
 `~/.grok/version.json` with no live `grok` exec; a missing manifest is
 treated as an unversioned dev runtime and does not block. The adapter's
-empirical tool-name matchers (`Shell`, `Read`, `Write`, `StrReplace`, `Grep`,
-`Glob`) were re-probed byte-identical on `0.2.39`.
+first tool names (`Shell`, `Read`, `Write`, `StrReplace`, `Grep`, `Glob`) were
+probed live on `0.2.38` and `0.2.39`. Grok 1.0.116 reports `run_terminal_command`,
+`read_file`, `search_replace` and others instead; those names and their input keys
+are read from the hook guide and schemas in its binary, not from a live session.
+`src/policy/grok-tool-dialect.ts` lists them all, and the hook matchers are built
+from that list.
 
 Algorithm rendering is honestly scoped to what Grok offers: text banners plus
 the native todo list. There is no Pi-style widget API, so the Algorithm skill

@@ -206,6 +206,15 @@ export function nativeWritePaths(
   return [...new Set([...dialectPaths, ...vsaGateCallFromToolInput(options.toolInput).targetPaths])];
 }
 
+/** The name the checks know a tool by: they recognise a shell, a read and an edit by Claude Code's names. */
+function checkedToolName({ substrate, toolName }: ToolCallPolicyGuardOptions): string {
+  const dialect = TOOL_DIALECTS[substrate];
+  if (dialect === undefined) return toolName;
+  const kind = Object.hasOwn(dialect.targetExtractors, toolName) ? dialect.targetExtractors[toolName] : undefined;
+  if (kind !== undefined) return kind === "shell" ? "Bash" : "Edit";
+  return dialect.inboundTargetExtractors.includes(toolName) ? "Read" : toolName;
+}
+
 /**
  * The facts of a call in its substrate's own dialect, or undefined when the
  * dialect does not name the tool.
@@ -271,6 +280,7 @@ function withOpenedPaths({ substrate, toolInput, homeDir }: ToolCallPolicyGuardO
 
 async function evaluateResolvedToolCall(options: ToolCallPolicyGuardOptions): Promise<ToolCallPolicyGuardResult> {
   const record = options.record ?? "deny";
+  const toolName = checkedToolName(options);
 
   // 0. The tool call's working directory. Relative paths, `cd` segments and
   // grants all resolve against it, and soma's own cwd or ARC_INVOCATION_CWD is
@@ -290,7 +300,7 @@ async function evaluateResolvedToolCall(options: ToolCallPolicyGuardOptions): Pr
     surface: "tool_call",
     somaHome: options.somaHome,
     homeDir: options.homeDir,
-    toolCall: { toolName: options.toolName, input: options.toolInput },
+    toolCall: { toolName, input: options.toolInput },
     record,
     timestamp: options.timestamp,
   });
@@ -308,7 +318,7 @@ async function evaluateResolvedToolCall(options: ToolCallPolicyGuardOptions): Pr
   const permissions = await evaluatePermissionGate({
     somaHome: runtime.somaHome,
     homeDir: options.homeDir,
-    toolName: options.toolName,
+    toolName,
     toolInput: options.toolInput,
     writePaths: call.writePaths,
     cwd,
@@ -367,7 +377,7 @@ async function evaluateResolvedToolCall(options: ToolCallPolicyGuardOptions): Pr
     sessionId: env[SOMA_SESSION_ENV],
     actor: vsaGateActorFromEnv(env),
     cwd,
-    toolName: options.toolName,
+    toolName,
     ...call.vsa,
     record: permissionsAsk === undefined,
   });

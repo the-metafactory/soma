@@ -34,7 +34,7 @@ const SHELL_READERS = ["cat", "head", "tail", "sed", "less", "more", "bat", "nl"
 /** Readers whose first operand is a script, not a file. */
 const SCRIPT_READERS: readonly string[] = ["sed", "awk"];
 /** Tool-input keys that hold the target file path, in order of preference. */
-const PATH_KEYS = ["file_path", "filePath", "notebook_path", "path"] as const;
+const PATH_KEYS = ["file_path", "filePath", "notebook_path", "path", "target_file", "target_notebook"] as const;
 /** Tool-input keys that hold a shell command or a patch body. */
 const COMMAND_KEYS = ["command", "cmd", "input", "patch"] as const;
 
