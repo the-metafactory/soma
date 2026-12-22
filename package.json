@@ -28,7 +28,6 @@
     "check-release-privacy": "bun scripts/check-release-privacy.ts",
     "measure-graph-read-path": "bun scripts/measure-graph-read-path.ts",
     "generate-bundled-skill-files": "bun scripts/generate-bundled-skill-files.ts",
-    "generate-hook-bundles": "bun scripts/generate-hook-bundles.ts",
     "generate-run-algorithm-workflow": "bun scripts/generate-run-algorithm-workflow.ts"
   },
   "devDependencies": {

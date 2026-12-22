@@ -627,18 +627,9 @@ export function projectGrokHome(input: ProjectionInput, somaHome: string, option
         content: `${JSON.stringify(grokLifecycleConfig(somaHome, grokHome, options.homeDir, somaRepoPath, bunPath), null, 2)}\n`,
       },
       { path: "hooks/grok-hook-entry.mjs", content: renderGrokHookEntry() },
-      // The descriptor-parameterized shell-extraction core, projected
-      // BEFORE its importer below so a reproject never lands
-      // grok-policy-targets.mjs on disk without its import target.
-      { path: "hooks/shell-policy-core.mjs", content: readGrokHookAsset("shell-policy-core.mjs") },
-      // The policy-target extractor and its marker matcher ship verbatim
-      // beside the dispatcher (same colocated-module model as codex's
-      // policy assets).
-      { path: "hooks/grok-policy-targets.mjs", content: readGrokHookAsset("grok-policy-targets.mjs") },
       // The shared verb constant imported by the dispatcher and the
       // lifecycle bootstrap so a PreToolUse rename stays atomic.
       { path: "hooks/grok-hook-verbs.mjs", content: readGrokHookAsset("grok-hook-verbs.mjs") },
-      { path: "hooks/policy-marker.mjs", content: readGrokHookAsset("policy-marker.mjs") },
       { path: "hooks/soma-feedback-capture.mjs", content: renderGrokFeedbackHook() },
       // Native Grok subagent surfaces — a Soma persona, an Algorithm
       // role, and a Soma-aware read-only exploration agent. Static (no

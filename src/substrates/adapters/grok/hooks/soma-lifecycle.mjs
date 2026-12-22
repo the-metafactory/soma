@@ -28,10 +28,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 // (deny payload + exit 2; deny is honored regardless of exit code).
 // Non-enforcing verbs keep today's behavior — a config problem there is not
 // a security boundary.
-// A config that PARSES but is missing its enforcement inputs is as fail-OPEN
-// as a missing one: empty policyMarkers/privateRoots or no somaHome yield
-// zero policy targets, so the extractor finds nothing and shell egress is
-// ALLOWED. It is equally self-inducible — the config lives in unprotected
+// A config that PARSES but is missing its enforcement inputs was truncated
+// or damaged, and without its private roots the guard protects fewer
+// folders. It is equally self-inducible — the config lives in unprotected
 // ~/.grok/hooks/, so a misaligned model could truncate the arrays instead of
 // deleting the file. On the enforcing verb the security inputs must be
 // present and non-empty.

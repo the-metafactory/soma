@@ -3,10 +3,8 @@
  * Claude Code's: which tool is a write, an edit, a patch, a shell or a read, and
  * the keys its input uses.
  *
- * One owner, two readers. The policy guard looks a call's substrate up in
- * `TOOL_DIALECTS`. The Grok hook bundle imports its descriptor from
- * `grok-tool-dialect.ts`, so run `bun run generate-hook-bundles` after a change
- * there. Each has its own module so that a bundle carries no other substrate's.
+ * The policy guard looks a call's substrate up in `TOOL_DIALECTS`. A hook keeps
+ * no copy: it passes on the substrate's own tool name and input.
  */
 import type { SubstrateId } from "../core/types";
 import { CODEX_SHELL_POLICY_DESCRIPTOR } from "./codex-tool-dialect";

@@ -103,10 +103,10 @@ test("grok doctor flags a missing hook sibling as fail-open integrity drift", as
   await withTempHome(async (homeDir) => {
     await writePatchedAgentsFile(homeDir);
     await writeSomaHookFiles(homeDir);
-    // The extraction's new sibling: a partial reproject or stray delete
+    // The dispatcher's import: a partial reproject or stray delete
     // leaves the importer in place but the import target gone — grok
     // would crash the hook at module load and fail open.
-    await rm(join(homeDir, ".grok/hooks/shell-policy-core.mjs"));
+    await rm(join(homeDir, ".grok/hooks/grok-hook-verbs.mjs"));
 
     const findings = await diagnoseGrokProjectionDrift({
       homeDir,
@@ -115,7 +115,7 @@ test("grok doctor flags a missing hook sibling as fail-open integrity drift", as
 
     expect(findings.map((finding) => finding.id)).toEqual(["grok-hook-files-incomplete"]);
     expect(findings[0]?.severity).toBe("warning");
-    expect(findings[0]?.message).toContain("shell-policy-core.mjs is missing");
+    expect(findings[0]?.message).toContain("grok-hook-verbs.mjs is missing");
     expect(findings[0]?.action).toBe("soma reproject grok");
   });
 });
@@ -124,7 +124,7 @@ test("grok doctor flags a hook file that lost its Soma ownership marker", async 
   await withTempHome(async (homeDir) => {
     await writePatchedAgentsFile(homeDir);
     await writeSomaHookFiles(homeDir);
-    await writeFile(join(homeDir, ".grok/hooks/grok-policy-targets.mjs"), "// foreign content\n", "utf8");
+    await writeFile(join(homeDir, ".grok/hooks/grok-hook-entry.mjs"), "// foreign content\n", "utf8");
 
     const findings = await diagnoseGrokProjectionDrift({
       homeDir,
@@ -132,7 +132,7 @@ test("grok doctor flags a hook file that lost its Soma ownership marker", async 
     });
 
     expect(findings.map((finding) => finding.id)).toEqual(["grok-hook-files-incomplete"]);
-    expect(findings[0]?.message).toContain("grok-policy-targets.mjs lacks its Soma ownership marker");
+    expect(findings[0]?.message).toContain("grok-hook-entry.mjs lacks its Soma ownership marker");
   });
 });
 
@@ -391,7 +391,7 @@ test("every grok doctor finding action is an executable soma command", async () 
 
     // Hook-file integrity finding: partial Soma hook set on disk.
     await writeSomaHookFiles(homeDir);
-    await rm(join(homeDir, ".grok/hooks/shell-policy-core.mjs"));
+    await rm(join(homeDir, ".grok/hooks/grok-hook-verbs.mjs"));
     scenarios.push(diagnoseGrokProjectionDrift({ homeDir, runInspect: async () => inspectFixture(homeDir) }));
 
     const actions = (await Promise.all(scenarios))

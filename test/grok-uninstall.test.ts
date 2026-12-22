@@ -6,6 +6,7 @@ import { bootstrapSomaHome, uninstallSomaForGrok } from "../src/flows/onboarding
 import { projectGrok } from "../src/substrates/index";
 import { GROK_INSTALL_MANIFEST_SCHEMA, grokInstallManifestPath } from "../src/substrates/adapters/grok/install-manifest";
 import { GROK_AGENTS_BLOCK_BEGIN, GROK_AGENTS_BLOCK_END, GROK_CONFIG_BLOCK_BEGIN, GROK_CONFIG_BLOCK_END, configureGrokConfigPatch, removeConfigPatchBlock } from "../src/substrates/adapters/grok/config-patch";
+import { GROK_RETIRED_HOOK_FILE_MARKERS } from "../src/substrates/adapters/grok/spec";
 import { writeProjection } from "../src/substrates/projection";
 import { runSomaCli } from "../src/cli";
 import { portableProjectionInput } from "./fixtures";
@@ -49,7 +50,7 @@ test("grok uninstall round-trips a real install", async () => {
       "hooks/soma-lifecycle.mjs",
       "hooks/soma-lifecycle.config.json",
       "hooks/grok-hook-entry.mjs",
-      "hooks/shell-policy-core.mjs",
+      "hooks/grok-hook-verbs.mjs",
       "hooks/soma-feedback-capture.mjs",
       // native subagent surfaces (shared dirs, marker-guarded files).
       "personas/soma.toml",
@@ -64,7 +65,7 @@ test("grok uninstall round-trips a real install", async () => {
       "skills/VSA",
       "hooks/soma-lifecycle.json",
       "hooks/soma-lifecycle.mjs",
-      "hooks/shell-policy-core.mjs",
+      "hooks/grok-hook-verbs.mjs",
       "personas/soma.toml",
       "roles/soma-algorithm.toml",
       "agents/soma-explore.md",
@@ -75,6 +76,21 @@ test("grok uninstall round-trips a real install", async () => {
     // unpatching leaves nothing to preserve and removes the files.
     expect(await pathGone(join(grokHome, "AGENTS.md"))).toBe(true);
     expect(await pathGone(join(grokHome, "config.toml"))).toBe(true);
+  });
+});
+
+test("grok uninstall removes hook files an earlier version projected, but not a user's file of that name", async () => {
+  await withTempDir("soma-grok-uninstall-retired-", async (homeDir) => {
+    await installSomaForGrok({ homeDir });
+    const hooksDir = join(homeDir, ".grok", "hooks");
+    const [[foreign], ...retired] = Object.entries(GROK_RETIRED_HOOK_FILE_MARKERS);
+    for (const [file, marker] of retired) await writeFile(join(hooksDir, file), `// ${marker}\n`, "utf8");
+    await writeFile(join(hooksDir, foreign), "// hand-written\n", "utf8");
+
+    await uninstallSomaForGrok({ homeDir });
+
+    for (const [file] of retired) expect(await pathGone(join(hooksDir, file))).toBe(true);
+    expect(await readFile(join(hooksDir, foreign), "utf8")).toContain("hand-written");
   });
 });
 

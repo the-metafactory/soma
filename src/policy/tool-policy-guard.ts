@@ -208,8 +208,7 @@ export function nativeWritePaths(
 
 /**
  * The facts of a call in its substrate's own dialect, or undefined when the
- * dialect does not name the tool. The write targets and inbound paths come from
- * the extractor set the substrate's own hook ships, so the two cannot disagree.
+ * dialect does not name the tool.
  */
 function readNativeToolCall(options: ToolCallPolicyGuardOptions, cwd: string): ToolCallFacts | undefined {
   const dialect = TOOL_DIALECTS[options.substrate];

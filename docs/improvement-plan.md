@@ -200,9 +200,7 @@ flowchart TD
 - **Read first:**
   - [src/policy/policy-targets.ts](../src/policy/policy-targets.ts)
   - [src/policy/policy-path-guard.ts](../src/policy/policy-path-guard.ts)
-  - [src/substrates/adapters/grok/hooks/shell-policy-core.mjs](../src/substrates/adapters/grok/hooks/shell-policy-core.mjs)
-  - [src/substrates/adapters/grok/hooks/grok-policy-targets.mjs](../src/substrates/adapters/grok/hooks/grok-policy-targets.mjs)
-  - `src/substrates/adapters/codex/hooks/codex-policy-targets.mjs` (removed in #1460: the Codex hook calls `soma policy guard`)
+  - `src/substrates/adapters/grok/hooks/shell-policy-core.mjs`, `src/substrates/adapters/grok/hooks/grok-policy-targets.mjs` and `src/substrates/adapters/codex/hooks/codex-policy-targets.mjs` (removed in #1460, with `scripts/generate-hook-bundles.ts` and its freshness test: the Codex and Grok hooks call `soma policy guard`)
   - [scripts/generate-bundled-skill-files.ts](../scripts/generate-bundled-skill-files.ts)
 - **Allowed paths:** `src/policy/shell-policy-core.ts`, `src/policy/index.ts`, `src/components.ts`, `src/substrates/adapters/codex/hooks/**`, `src/substrates/adapters/grok/hooks/**`, `scripts/generate-hook-bundles.ts`, `package.json`, `eslint-suppressions.json` (shrink only!), `test/substrates/grok-hook*.test.ts`, `test/substrates/codex-*.test.ts`, `test/policy/**`
 - **Do NOT touch:** `src/memory/**`, `src/graph/**`, `src/vsa/**`

@@ -316,7 +316,7 @@
   },
   "src/substrates/adapters/grok/hooks/grok-hook-entry.mjs": {
     "soma/no-discarded-error": {
-      "count": 8
+      "count": 6
     }
   },
   "src/substrates/adapters/grok/version.ts": {

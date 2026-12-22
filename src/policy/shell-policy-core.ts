@@ -1,13 +1,7 @@
 /**
- * The typed shell-and-target policy core: one producer for every substrate
- * hook's policy-target extraction.
- *
- * The shipped `src/substrates/adapters/<adapter>/hooks/<adapter>-policy-targets.mjs`
- * artifacts are generated from this module plus one descriptor per adapter by
- * `scripts/generate-hook-bundles.ts`. Before it, the codex and grok hooks each
- * carried their own hand-maintained JavaScript copy of the tokenizer, the path
- * matchers and the POSIX passes, and the grok one had already grown a
- * PowerShell pass the codex copy never learned — three guards drifting apart.
+ * The typed shell-and-target policy core: one producer of policy targets for
+ * every substrate. The tool-call guard runs it with the descriptor
+ * `tool-dialects.ts` names for the call's substrate.
  *
  * The descriptor carries ONLY the adapter's relative path-prefix lists and its
  * tool-name / input-key mappings. Everything else is unconditional core
@@ -29,6 +23,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { hasSomaPolicyPrivateMarker } from "./policy-marker";
+import { DESTRUCTIVE_COMMANDS } from "./policy-path-guard";
 import type { SomaPolicyTargetConfig } from "./policy-targets";
 import type { SomaPolicyBatchTarget } from "./types";
 
@@ -689,9 +684,8 @@ const DIALECT_READ_ONLY_COMMANDS = [
 
 const READ_ONLY_VERBS: ReadonlySet<string> = new Set(DIALECT_READ_ONLY_COMMANDS);
 
-// literal-set-allow: importing the path guard's list would pull src/core into the standalone hook bundles
 /** POSIX verbs that delete their path arguments. */
-const DELETE_VERBS: ReadonlySet<string> = new Set(["rm", "rmdir", "trash", "trash-put", "gtrash", "unlink"]);
+const DELETE_VERBS: ReadonlySet<string> = new Set([...DESTRUCTIVE_COMMANDS, "unlink"]);
 
 /** Verbs the POSIX passes already own, so the fail-closed-unknown branch skips them. */
 const POSIX_HANDLED_VERBS: ReadonlySet<string> = new Set([

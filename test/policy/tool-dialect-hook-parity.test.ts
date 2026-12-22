@@ -1,8 +1,8 @@
 /**
  * Tool-dialect parity (#1460): each substrate's native tool calls run through
  * its own installed chain and through `evaluateToolCallPolicyGuard`, and the
- * guard is never looser. The Codex and Grok chains are the installed hooks;
- * Codex's calls `soma policy guard`, so its rows check what the hook passes on
+ * guard is never looser. The Codex and Grok chains are the installed hooks,
+ * which call `soma policy guard`, so their rows check what the hook passes on
  * and how it reports the answer. Pi.dev's chain is both of its extensions, with
  * the run in its execute phase, the only one its write check covers.
  *

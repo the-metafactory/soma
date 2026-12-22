@@ -22,12 +22,7 @@ export const GROK_STATIC_PROJECTION_FILES = [
   "hooks/soma-lifecycle.mjs",
   GROK_LIFECYCLE_CONFIG_PATH,
   "hooks/grok-hook-entry.mjs",
-  // The shell-extraction core precedes its importer so a reproject never
-  // has a window where grok-policy-targets.mjs is on disk without it.
-  "hooks/shell-policy-core.mjs",
-  "hooks/grok-policy-targets.mjs",
   "hooks/grok-hook-verbs.mjs",
-  "hooks/policy-marker.mjs",
   "hooks/soma-feedback-capture.mjs",
   "skills/the-algorithm/SKILL.md",
   // native Grok subagent surfaces (shared dirs, like hooks/).
@@ -35,6 +30,19 @@ export const GROK_STATIC_PROJECTION_FILES = [
   "roles/soma-algorithm.toml",
   "agents/soma-explore.md",
 ] as const;
+
+/**
+ * Hook files earlier versions projected, before `soma policy guard` took over
+ * their checks, each with the string that marks it as Soma's. An install
+ * removes them after it writes the current files; an uninstall removes them too.
+ */
+export const GROK_RETIRED_HOOK_FILE_MARKERS: Record<string, string> = {
+  "grok-policy-targets.mjs": "extractWriteTargets",
+  "shell-policy-core.mjs": "soma:grok:shell-policy-core",
+  "policy-marker.mjs": "hasSomaPolicyPrivateMarker",
+};
+
+export const GROK_RETIRED_HOOK_FILES: readonly string[] = Object.keys(GROK_RETIRED_HOOK_FILE_MARKERS).map((file) => `hooks/${file}`);
 
 /** Written by the shared lifecycle-projection step, not the bundle. */
 export const GROK_LIFECYCLE_FILES = [GROK_STARTUP_CONTEXT_PATH, GROK_SOMA_REPO_POINTER_PATH] as const;
@@ -62,6 +70,7 @@ export const grokInstallFacts: InstallSpecFacts<"grok"> = {
   substrate: "grok",
   defaultHome: GROK_DEFAULT_HOME,
   homeFiles: GROK_HOME_FILES,
+  obsoleteHomeFiles: GROK_RETIRED_HOOK_FILES,
   skillsLoaderDir: skillsLoaderUnder(),
   skillsLoading: "on-demand",
   skillsDiscovery: "catalog",

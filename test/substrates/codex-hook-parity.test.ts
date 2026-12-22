@@ -9,24 +9,23 @@ import { CODEX_SHELL_POLICY_DESCRIPTOR } from "../../src/policy/codex-tool-diale
 import { createAdapterPolicyTargets } from "../../src/policy/shell-policy-core";
 import { evaluateToolCallPolicyGuard } from "../../src/policy/tool-policy-guard";
 import type { SomaPolicyBatchTarget } from "../../src/policy/types";
-import {
-  extractWriteTargets as grokExtractWriteTargets,
-  shouldCheckPolicyTarget as grokShouldCheckTarget,
-} from "../../src/substrates/adapters/grok/hooks/grok-policy-targets.mjs";
+import { GROK_SHELL_POLICY_DESCRIPTOR } from "../../src/policy/grok-tool-dialect";
 
 /**
  * Cross-substrate parity for the shell-policy engine.
  *
- * Grok ships a generated `.mjs` bundle of one TypeScript engine
- * (`src/policy/shell-policy-core.ts`); Claude Code and Codex reach the same
- * engine through the tool-call guard. This suite drives the same shell commands
- * through Grok's bundle, the engine under Codex's descriptor and the real
- * guard, so a descriptor, bundle or guard change on one adapter cannot silently
- * drift from the others.
+ * Claude Code, Codex and Grok reach one TypeScript engine
+ * (`src/policy/shell-policy-core.ts`) through the tool-call guard, Codex and
+ * Grok with a descriptor of their own. This suite drives the same shell commands
+ * through the engine under both descriptors and through the real guard, so a
+ * descriptor or guard change on one adapter cannot silently drift from the
+ * others.
  */
 
 const { extractWriteTargets: codexExtractWriteTargets, shouldCheckPolicyTarget: codexShouldCheckTarget } =
   createAdapterPolicyTargets(CODEX_SHELL_POLICY_DESCRIPTOR);
+const { extractWriteTargets: grokExtractWriteTargets, shouldCheckPolicyTarget: grokShouldCheckTarget } =
+  createAdapterPolicyTargets(GROK_SHELL_POLICY_DESCRIPTOR);
 
 type Engine = "claude-code" | "codex" | "grok";
 type Decision = "allow" | "deny";
@@ -62,27 +61,29 @@ function targetsFor(engine: "codex" | "grok", command: string, cwd = homeDir): S
   const shouldCheck = engine === "codex" ? codexShouldCheckTarget : grokShouldCheckTarget;
   // Both hooks receive the same tool payload shape here: the descriptors name
   // their own tool kinds and input keys, so the engine is what is compared.
-  return (extract(hookConfig, { cwd, tool_name: "Shell", tool_input: { command } }) as SomaPolicyBatchTarget[]).filter(
+  return (extract(hookConfig, { cwd, tool_name: "Shell", tool_input: { command } })).filter(
     (target) => shouldCheck(hookConfig, target),
   );
 }
 
-/** The decision the substrate reaches: the guard's own, or for Grok the batch check on its bundle's targets. */
+/** The decision the substrate reaches: the guard's own, asked as its hook asks. */
 async function decide(engine: Engine, command: string, cwd = homeDir): Promise<Decision> {
-  if (engine !== "grok") {
-    const guard = await evaluateToolCallPolicyGuard({
-      substrate: engine,
-      somaHome,
-      homeDir,
-      privateRoots: engine === "codex" ? privateRootsByEngine.codex : undefined,
-      cwd,
-      toolName: "Bash",
-      toolInput: { command },
-      record: "none",
-    });
-    return guard.decision === "deny" || guard.decision === "ask" ? "deny" : "allow";
-  }
-  const targets = targetsFor(engine, command, cwd);
+  const guard = await evaluateToolCallPolicyGuard({
+    substrate: engine,
+    somaHome,
+    homeDir,
+    privateRoots: engine === "claude-code" ? undefined : privateRootsByEngine[engine],
+    cwd,
+    toolName: engine === "grok" ? "Shell" : "Bash",
+    toolInput: { command },
+    record: "none",
+  });
+  return guard.decision === "deny" || guard.decision === "ask" ? "deny" : "allow";
+}
+
+/** The shell engine's own answer: the batch check on the targets it extracts, without the guard's other stages. */
+async function engineDecision(engine: "codex" | "grok", command: string): Promise<Decision> {
+  const targets = targetsFor(engine, command);
   if (targets.length === 0) return "allow";
   const batch = await checkSomaPolicyBatch({
     homeDir,
@@ -93,7 +94,7 @@ async function decide(engine: Engine, command: string, cwd = homeDir): Promise<D
     privateRoots: privateRootsByEngine[engine],
     targets,
   });
-  return batch.decision === "deny" ? "deny" : "allow";
+  return batch.decision;
 }
 
 /** Assert that every engine reaches one decision on every command. */
@@ -259,7 +260,8 @@ test("a target directory glued to its flag is the destination, even from inside 
 test("the shell engine allows rsync into a private root, and the guard's runtime policy refuses it", async () => {
   const command = "rsync -avt /tmp/note ~/.soma/memory/note";
   expect(targetsFor("codex", command)).toEqual(targetsFor("grok", command));
-  expect([await decide("claude-code", command), await decide("codex", command), await decide("grok", command)]).toEqual(["deny", "deny", "allow"]);
+  expect([await engineDecision("codex", command), await engineDecision("grok", command)]).toEqual(["allow", "allow"]);
+  await expectEverywhere([command], "deny");
 }, 60_000);
 
 test("every engine allows POSIX writes into a private root", async () => {
