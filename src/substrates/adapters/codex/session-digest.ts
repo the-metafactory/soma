@@ -15,6 +15,9 @@ const FALLBACK_TAIL_PROMPTS = FALLBACK_MAX_PROMPT_LINES - FALLBACK_HEAD_PROMPTS;
 const FALLBACK_TAIL_WITH_ELISION = FALLBACK_MAX_PROMPT_LINES - 1 - FALLBACK_HEAD_PROMPTS;
 const PROMPT_LINE_MAX_CHARS = 120;
 
+/** Codex files a transcript under `sessions/YYYY/MM/DD/`. */
+const DATED_FOLDERS = /^\d{4}\/\d{2}\/\d{2}$/;
+
 const PROMPT_NOISE_PREFIXES = [
   "<command-name>",
   "<command-message>",
@@ -230,7 +233,9 @@ async function isContainedRegularJsonl(options: CodexSessionDigestOptions): Prom
   const root = resolve(options.transcriptRoot ?? join(options.homeDir ?? homedir(), ".codex", "sessions"));
   const target = resolve(options.transcriptPath);
   const rel = relative(root, target);
-  if (rel === "" || rel.includes("/") || rel.includes("\\") || rel.startsWith("..") || isAbsolute(rel)) return false;
+  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return false;
+  const folders = rel.split(/[\\/]/).slice(0, -1).join("/");
+  if (folders !== "" && !DATED_FOLDERS.test(folders)) return false;
 
   const [rootReal, parentReal, targetStat] = await Promise.all([
     realpath(root).catch(() => undefined),

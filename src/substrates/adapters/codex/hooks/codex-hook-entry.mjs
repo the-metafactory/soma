@@ -1,10 +1,12 @@
 import { pathToFileURL } from "node:url";
 import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
-import { lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { extractInboundContentTargets, extractWriteTargets, shouldCheckPolicyTarget } from "./codex-policy-hook.mjs";
 // __SOMA_HOOK_MODULE_IMPORTS__
+
+const ROLLOUT_NAME = /^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(.+)\.jsonl$/;
 
 // __SOMA_PROMPT_SUBMIT_EXTENSION_START__
 function runSomaFeedbackCapture(config, prompt) {
@@ -34,47 +36,45 @@ function runSomaCommand(config, args, env = {}) {
   });
 }
 
-function codexHome(config) {
-  return resolve(dirname(resolve(config.somaHome)), ".codex");
-}
-
-function codexTranscriptRoot(config) {
-  return resolve(join(codexHome(config), "sessions"));
-}
-
-function isSafeTranscriptPath(candidate, root) {
-  if (typeof candidate !== "string" || candidate.trim().length === 0) return false;
-  const target = resolve(candidate);
-  if (!isAbsolute(candidate) || !target.endsWith(".jsonl")) return false;
-  const rel = relative(root, target);
-  if (rel === "" || rel.includes("/") || rel.includes("\\") || rel.startsWith("..") || isAbsolute(rel)) return false;
-  try {
-    const rootReal = realpathSync(root);
-    const parentReal = realpathSync(dirname(target));
-    const realRel = relative(rootReal, parentReal);
-    if (realRel !== "" && (realRel.startsWith("..") || isAbsolute(realRel))) return false;
-    const stat = lstatSync(target);
-    return stat.isFile() && !stat.isSymbolicLink();
-  } catch {
-    return false;
-  }
+function subdirectories(folder, name) {
+  return readdirSync(folder, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && name.test(entry.name))
+    .map((entry) => join(folder, entry.name))
+    .sort()
+    .reverse();
 }
 
 function findSessionTranscript(root, sessionId) {
-  if (typeof sessionId !== "string" || sessionId.trim().length === 0) return undefined;
-  const candidate = join(root, `${sessionId}.jsonl`);
-  return isSafeTranscriptPath(candidate, root) ? candidate : undefined;
+  if (!existsSync(root)) return undefined;
+  const direct = readdirSync(root, { withFileTypes: true }).find((entry) => entry.isFile() && entry.name === `${sessionId}.jsonl`);
+  if (direct) return join(root, direct.name);
+  for (const year of subdirectories(root, /^\d{4}$/)) {
+    for (const month of subdirectories(year, /^\d{2}$/)) {
+      for (const day of subdirectories(month, /^\d{2}$/)) {
+        const match = readdirSync(day, { withFileTypes: true })
+          .filter((entry) => entry.isFile() && ROLLOUT_NAME.exec(entry.name)?.[1] === sessionId)
+          .map((entry) => entry.name)
+          .sort()
+          .at(-1);
+        if (match) return join(day, match);
+      }
+    }
+  }
+  return undefined;
 }
 
+// The hook only locates a transcript. `soma lifecycle session-end` decides
+// whether the path may be read (codex/session-digest.ts), so the rule has one
+// owner. The home here must stay the one passed as `--home-dir`.
 function resolveSessionTranscript(config, input, sessionId) {
-  const root = codexTranscriptRoot(config);
-  const explicit =
-    typeof input.transcript_path === "string" ? input.transcript_path :
-    typeof input.transcriptPath === "string" ? input.transcriptPath :
-    undefined;
-  if (explicit && isSafeTranscriptPath(explicit, root)) return explicit;
-  if (explicit) return undefined;
-  return findSessionTranscript(root, sessionId);
+  const explicit = input.transcript_path ?? input.transcriptPath;
+  if (typeof explicit === "string" && explicit.trim().length > 0) return isAbsolute(explicit) ? explicit : undefined;
+  try {
+    return findSessionTranscript(join(config.homeDir ?? homedir(), ".codex", "sessions"), sessionId);
+  } catch (error) {
+    process.stderr.write(`Soma could not search the Codex sessions: ${error instanceof Error ? error.message : String(error)}\n`);
+    return undefined;
+  }
 }
 
 function runSomaLifecycle(config, event, input) {

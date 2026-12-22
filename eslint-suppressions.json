@@ -286,7 +286,7 @@
   },
   "src/substrates/adapters/codex/hooks/codex-hook-entry.mjs": {
     "soma/no-discarded-error": {
-      "count": 6
+      "count": 5
     }
   },
   "src/substrates/adapters/codex/install.ts": {
