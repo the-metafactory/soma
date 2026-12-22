@@ -25,7 +25,7 @@ import {
   routerEmbeddingCachePath,
   writeEmbeddingCache,
 } from "../router/index";
-import { readOption } from "./parse-utils";
+import { FlagFault, HOME_FLAGS, flagError, flagTable, flagUsage, parseFlags, type FlagTable } from "./flags";
 
 const ROUTER_ACTIONS = ["corpus", "embed", "train"] as const;
 type RouterCliAction = (typeof ROUTER_ACTIONS)[number];
@@ -58,16 +58,53 @@ export interface ParsedRouterArgs {
   };
 }
 
+const SOMA_HOME_FLAGS = flagTable({ "--soma-home": HOME_FLAGS["--soma-home"] });
+const JSON_FLAGS = flagTable({ "--json": {} });
+const WRITE_FLAGS = flagTable({ "--out": { value: "<path>" }, "--dry-run": {}, ...JSON_FLAGS });
+const MODEL_FLAGS = flagTable({ "--corpus": { value: "<path>" }, "--host": { value: "<url>" }, "--model": { value: "<name>" } });
+
+export const ROUTER_FLAGS = {
+  corpus: flagTable({
+    "--projects-dir": { value: "<dir>" },
+    "--sample": { value: "<n>", parse: wholeNumberFrom(0, "--sample must be a non-negative integer") },
+    "--seed": { value: "<text>" },
+    ...WRITE_FLAGS,
+    ...HOME_FLAGS,
+  }),
+  embed: flagTable({ ...MODEL_FLAGS, ...JSON_FLAGS, ...SOMA_HOME_FLAGS }),
+  train: flagTable({
+    "--labels": { value: "<path>", required: true },
+    "--axis": { value: ROUTER_AXES.join("|"), parse: parseAxis },
+    "--folds": { value: "<n>", parse: wholeNumberFrom(2, "--folds must be an integer of at least 2") },
+    ...MODEL_FLAGS,
+    ...WRITE_FLAGS,
+    ...SOMA_HOME_FLAGS,
+  }),
+} satisfies Record<RouterCliAction, FlagTable>;
+
 export const ROUTER_COMMAND_HELP: { usage: string; subcommands: Record<RouterCliAction, string> } = {
   usage: "Usage: soma router <corpus|embed|train> ...",
   subcommands: {
-    corpus: `Usage: soma router corpus [--projects-dir <dir>] [--sample <n>] [--seed <text>] [--out <path>] [--dry-run] [--json] [--home-dir <dir>] [--soma-home <dir>]\nExtracts the principal's typed Claude Code prompts, each with the tail of the reply before it, into a private sample (default ${ROUTER_CORPUS_DEFAULT_SAMPLE}, seed "${ROUTER_CORPUS_DEFAULT_SEED}"). Prints counts only, never prompts.`,
-    embed: `Usage: soma router embed [--corpus <path>] [--host <url>] [--model <name>] [--json] [--soma-home <dir>]\nEmbeds each corpus prompt and reply tail with a local Ollama model (default ${ROUTER_EMBED_DEFAULT_MODEL} at ${ROUTER_EMBED_DEFAULT_HOST}) into a private cache, for the router's arm C. The host must be loopback. Prints counts only.`,
-    train: `Usage: soma router train --labels <path> [--axis mode|effort] [--folds <n>] [--corpus <path>] [--host <url>] [--model <name>] [--out <path>] [--dry-run] [--json] [--soma-home <dir>]\nTrains arm C (embeddings + combiner) on labelled corpus rows. --labels is JSONL of {"id", "mode"?, "effort"?}. Scores by session-split folds against the majority baseline, then writes the model trained on every labelled row to the private state directory. Prints scores only, never prompts.`,
+    corpus: `Usage: soma router corpus ${flagUsage(ROUTER_FLAGS.corpus)}\nExtracts the principal's typed Claude Code prompts, each with the tail of the reply before it, into a private sample (default ${ROUTER_CORPUS_DEFAULT_SAMPLE}, seed "${ROUTER_CORPUS_DEFAULT_SEED}"). Prints counts only, never prompts.`,
+    embed: `Usage: soma router embed ${flagUsage(ROUTER_FLAGS.embed)}\nEmbeds each corpus prompt and reply tail with a local Ollama model (default ${ROUTER_EMBED_DEFAULT_MODEL} at ${ROUTER_EMBED_DEFAULT_HOST}) into a private cache, for the router's arm C. The host must be loopback. Prints counts only.`,
+    train: `Usage: soma router train ${flagUsage(ROUTER_FLAGS.train)}\nTrains arm C (embeddings + combiner) on labelled corpus rows. --labels is JSONL of {"id", "mode"?, "effort"?}. Scores by session-split folds against the majority baseline, then writes the model trained on every labelled row to the private state directory. Prints scores only, never prompts.`,
   },
 };
 
 const isAction = (value: string | undefined): value is RouterCliAction => ROUTER_ACTIONS.includes(value as RouterCliAction);
+
+function wholeNumberFrom(minimum: number, refusal: string): (value: string) => number {
+  return (value) => {
+    const parsed = Number(value);
+    if (!Number.isInteger(parsed) || parsed < minimum) throw new FlagFault("invalid", refusal);
+    return parsed;
+  };
+}
+
+function parseAxis(value: string): RouterAxis {
+  if (!ROUTER_AXES.includes(value as RouterAxis)) throw new FlagFault("invalid", "--axis must be mode or effort");
+  return value as RouterAxis;
+}
 
 export function parseRouterArgs(args: string[]): ParsedRouterArgs {
   const [command, action, ...rest] = args;
@@ -76,86 +113,14 @@ export function parseRouterArgs(args: string[]): ParsedRouterArgs {
     throw new Error(ROUTER_COMMAND_HELP.usage);
   }
 
-  const options: ParsedRouterArgs["options"] = {};
-  const allowed: Record<RouterCliAction, readonly string[]> = {
-    corpus: ["--home-dir", "--soma-home", "--projects-dir", "--out", "--sample", "--seed", "--dry-run", "--json"],
-    embed: ["--soma-home", "--corpus", "--host", "--model", "--json"],
-    train: ["--soma-home", "--corpus", "--host", "--model", "--labels", "--axis", "--folds", "--out", "--dry-run", "--json"],
-  };
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-    if (!allowed[action].includes(arg)) throw new Error(`Unknown option: ${arg}\n${ROUTER_COMMAND_HELP.subcommands[action]}`);
-
-    switch (arg) {
-      case "--home-dir":
-        options.homeDir = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--soma-home":
-        options.somaHome = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--projects-dir":
-        options.projectsDir = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--corpus":
-        options.corpus = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--out":
-        options.out = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--sample": {
-        const value = Number(readOption(rest, index, arg));
-        if (!Number.isInteger(value) || value < 0) throw new Error("--sample must be a non-negative integer.");
-        options.sample = value;
-        index += 1;
-        break;
-      }
-      case "--seed":
-        options.seed = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--host":
-        options.host = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--model":
-        options.model = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--labels":
-        options.labels = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--axis": {
-        const value = readOption(rest, index, arg);
-        if (!ROUTER_AXES.includes(value as RouterAxis)) throw new Error("--axis must be mode or effort.");
-        options.axis = value as RouterAxis;
-        index += 1;
-        break;
-      }
-      case "--folds": {
-        const value = Number(readOption(rest, index, arg));
-        if (!Number.isInteger(value) || value < 2) throw new Error("--folds must be an integer of at least 2.");
-        options.folds = value;
-        index += 1;
-        break;
-      }
-      case "--dry-run":
-        options.dryRun = true;
-        break;
-      case "--json":
-        options.json = true;
-        break;
-    }
-  }
-
-  if (action === "train" && !options.labels) throw new Error(`--labels is required.\n${ROUTER_COMMAND_HELP.subcommands.train}`);
-
-  return { command, action, options };
+  const usage = ROUTER_COMMAND_HELP.subcommands[action];
+  const { dryRun, json, ...values }: ParsedRouterArgs["options"] = parseFlags(
+    ROUTER_FLAGS[action],
+    rest,
+    (fault) => fault.kind === "required" ? new Error(`${fault.message}.\n${usage}`) : flagError(fault),
+    (argument) => { throw new Error(`Unknown option: ${argument}\n${usage}`); },
+  );
+  return { command, action, options: { ...values, ...(dryRun && { dryRun }), ...(json && { json }) } };
 }
 
 export async function runRouterCli(parsed: ParsedRouterArgs): Promise<string> {
