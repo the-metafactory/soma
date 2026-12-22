@@ -134,10 +134,10 @@ test("a SQLite error reports its code, not the query's table or column names", a
 `);
   await tickets(join(h.data, "tickets.sqlite"));
   for (const run of [
-    runGoalCli(queue(h.root, "--source", "tickets"), { queueSensor: h.deps }),
-    runGoalCli(rate(h.root, "--source", "tickets"), { rateSensor: h.deps }),
+    () => runGoalCli(queue(h.root, "--source", "tickets"), { queueSensor: h.deps }),
+    () => runGoalCli(rate(h.root, "--source", "tickets"), { rateSensor: h.deps }),
   ]) {
-    const error = await refusal(run);
+    const error = await refusal(run());
     expect(error.exitCode).toBe(1);
     expect(error.message).toEndWith("source read failed: query failed (SQLITE_ERROR)");
     expect(error.message).not.toContain("private_payroll_cases");
@@ -240,11 +240,11 @@ test("unknown sources, a sensor query the source lacks, and --route on a routele
       open_count: "SELECT 1 AS count"
 `);
   for (const [run, message] of [
-    [runGoalCli(queue(h.root, "--source", "private-name"), { queueSensor: h.deps }), "unknown --source"],
-    [runGoalCli(queue(h.root, "--source", "inbox", "--route", "provisioning"), { queueSensor: h.deps }), "--route applies only"],
-    [runGoalCli(rate(h.root, "--source", "counts"), { rateSensor: h.deps }), "declares no closed_at query"],
+    [() => runGoalCli(queue(h.root, "--source", "private-name"), { queueSensor: h.deps }), "unknown --source"],
+    [() => runGoalCli(queue(h.root, "--source", "inbox", "--route", "provisioning"), { queueSensor: h.deps }), "--route applies only"],
+    [() => runGoalCli(rate(h.root, "--source", "counts"), { rateSensor: h.deps }), "declares no closed_at query"],
   ] as const) {
-    const error = await refusal(run);
+    const error = await refusal(run());
     expect(error.exitCode).toBe(2);
     expect(error.message).toContain(message);
     expect(error.message).not.toContain("private-name");
