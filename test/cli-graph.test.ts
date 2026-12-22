@@ -3259,3 +3259,516 @@ test("close --json wraps its receipt preview with transport counts", async () =>
   const preview = await run(args, store);
   expect(JSON.parse(await run([...args, "--json"], store))).toEqual({ output: preview, githubCalls: { rest: 0, graphql: 0 } });
 });
+
+// --- close, pinned whole before its rules moved behind WorkGraph (#1462) ----
+
+/** The effects a refusal "before the probes" must not have reached. */
+const PROBE_PHASE = ["registry", "describe", "probes"];
+
+/** Wraps every store call and CLI effect a close makes, so a test can assert what ran and in which order. */
+function recorded(store: FakeStore, overrides: Partial<GraphCliDeps> = {}): { log: string[]; overrides: Partial<GraphCliDeps> } {
+  const log: string[] = [];
+  for (const method of ["readNode", "readComment", "readCommentReactions", "postComment", "close", "actingIdentity", "checkConfinement"] as const) {
+    const original = (store[method] as (...args: unknown[]) => Promise<unknown>).bind(store);
+    Object.defineProperty(store, method, {
+      value: async (...args: unknown[]) => {
+        log.push(method === "readNode" ? `readNode ${(args[0] as NodeRef).id}` : method);
+        return await original(...args);
+      },
+    });
+  }
+  const base = { ...deps(store), ...overrides } as GraphCliDeps;
+  return {
+    log,
+    overrides: {
+      assertInstalledRuntime: async () => { log.push("runtime"); return await base.assertInstalledRuntime(); },
+      readTextFile: async (path) => { log.push("readTextFile"); return await base.readTextFile(path); },
+      loadProbeRegistry: async (repo) => { log.push("registry"); return await base.loadProbeRegistry(repo); },
+      describeProbeTree: async (dir) => { log.push("describe"); return await base.describeProbeTree(dir); },
+      runProbes: async (...args) => { log.push("probes"); return await base.runProbes(...args); },
+      describeTool: async (...args) => { log.push("describeTool"); return await base.describeTool(...args); },
+      now: () => { log.push("now"); return base.now(); },
+    },
+  };
+}
+
+interface CloseFailure { message: string; exitCode: number | undefined; code: string | undefined; log: string[] }
+
+/** Runs a close that must fail. `exitCode` is set only for a SomaCliError and `code` only for a WorkGraphError. */
+async function closeFailure(args: string[], store: FakeStore, overrides: Partial<GraphCliDeps> = {}): Promise<CloseFailure> {
+  const recording = recorded(store, overrides);
+  try {
+    await run(["graph", "close", ...args, "--repo", REPO], store, recording.overrides);
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    return {
+      message: error.message,
+      exitCode: error instanceof SomaCliError ? error.exitCode : undefined,
+      code: error instanceof WorkGraphError ? error.code : undefined,
+      log: recording.log,
+    };
+  }
+  throw new Error("the close was expected to fail");
+}
+
+function hitlGraph(overrides: Partial<SeedNode> = {}): FakeStore {
+  return new FakeStore()
+    .seed("495", { node: autoNode("495"), author: "jcfischer" })
+    .seed("530", { node: { id: "530", title: "hitl", autonomy: "approve", checkpointId: "cp-530" }, parent: "495", ...overrides });
+}
+
+function withProposal(store: FakeStore, nodeId: string, reactions: Reaction[]): FakeStore {
+  store.comments.set("c1", { author: "ivy-agent", body: "the resolution", nodeId });
+  store.reactions.set("c1", reactions);
+  return store;
+}
+
+const EVIDENCE = (kind: string): string[] => ["--evidence", JSON.stringify({ kind, summary: `${kind} by hand`, pointer: "p" })];
+const OVERSIZED: Partial<GraphCliDeps> = { readTextFile: async () => "p".repeat(70_000) };
+const UNREADABLE: Partial<GraphCliDeps> = { readTextFile: async () => { throw new Error("ENOENT: no such file"); } };
+const BLANK: Partial<GraphCliDeps> = { readTextFile: async () => " \n " };
+
+test("close output is pinned: an unverified close names its reasons, a verified one does not", async () => {
+  expect(await run(["graph", "close", "520", "--repo", REPO, ...RESOLUTION], autoGraph())).toMatchInlineSnapshot(`
+    "Closed node 520 (the-metafactory/soma) — attestation: unverified.
+
+    Unverified because:
+    - no ratification found — nothing was attested by a second credential
+    - no proposal comment recorded — there is nothing for a ratification to bind to
+
+    Receipt posted to the tracker."
+  `);
+  const ratified = withProposal(hitlGraph(), "530", [{ id: "r1", content: "+1", author: "jcfischer" }]);
+  expect(await run(["graph", "close", "530", "--proposal-comment", "c1", "--repo", REPO], ratified)).toMatchInlineSnapshot(`
+    "Closed node 530 (the-metafactory/soma) — attestation: verified.
+
+    Receipt posted to the tracker."
+  `);
+});
+
+test("close dry-run output is pinned for an accepted, a pending and a refused verdict", async () => {
+  const dryRun = ["graph", "close", "520", "--dry-run", "--repo", REPO];
+  expect(await run([...dryRun, "--run-probes", ...RESOLUTION], autoGraph(), realRunner(DECLARED))).toMatchInlineSnapshot(`
+    "Dry run for node 520 (the-metafactory/soma) — nothing written.
+    close would be ACCEPTED
+
+    ## Resolution
+
+    proposal body
+
+    ## Close receipt
+
+    - **checkpoint:** \`cp-520\`
+    - **closed by:** ivy-agent
+    - **autonomy:** \`approve\`
+    - **closed with:** soma 0.0.0-test (dev tree)
+    - **at:** 2026-08-04T09:00:00.000Z
+    - **ci:** \`98765@deadbeef\`
+    - **attestation:** \`unverified\`
+
+    ### Evidence
+
+    - \`probed\` — 1/1 declared probes ran and passed (HEAD abc1234 in /repo (clean))
+
+    ### Probes
+
+    Ran in HEAD abc1234 in /repo (clean).
+
+    - \`command:bun test||600|0\` — **pass** at 2026-08-04T09:00:00.000Z: exit 0: 640 pass
+
+    ### Attestation facts
+
+    \`\`\`json
+    {
+      "backendCapability": "verifiable",
+      "confinement": {
+        "checked": true,
+        "reachableIdentities": [
+          "ivy-agent"
+        ],
+        "at": "2026-08-04T09:00:00.000Z",
+        "probes": []
+      },
+      "root": {
+        "nodeId": "495",
+        "author": "jcfischer"
+      },
+      "reasons": [
+        "no ratification found — nothing was attested by a second credential",
+        "no proposal comment recorded — there is nothing for a ratification to bind to"
+      ]
+    }
+    \`\`\`"
+  `);
+  expect(await run([...dryRun, ...RESOLUTION], autoGraph(), realRunner(DECLARED))).toMatchInlineSnapshot(`
+    "Dry run for node 520 (the-metafactory/soma) — nothing written.
+    close would be ACCEPTED pending 1 command probe(s)
+
+    Not run (1 command probe(s); --run-probes runs them):
+    - would run: \`bun test\` in /repo, bound 600s
+
+    ## Resolution
+
+    proposal body
+
+    ## Close receipt
+
+    - **checkpoint:** \`cp-520\`
+    - **closed by:** ivy-agent
+    - **autonomy:** \`approve\`
+    - **closed with:** soma 0.0.0-test (dev tree)
+    - **at:** 2026-08-04T09:00:00.000Z
+    - **ci:** \`98765@deadbeef\`
+    - **attestation:** \`unverified\`
+
+    ### Evidence
+
+
+    ### Probes
+
+    Ran in HEAD abc1234 in /repo (clean).
+
+    - \`command:bun test||600|0\` — specified, not run
+
+    ### Attestation facts
+
+    \`\`\`json
+    {
+      "backendCapability": "verifiable",
+      "confinement": {
+        "checked": true,
+        "reachableIdentities": [
+          "ivy-agent"
+        ],
+        "at": "2026-08-04T09:00:00.000Z",
+        "probes": []
+      },
+      "root": {
+        "nodeId": "495",
+        "author": "jcfischer"
+      },
+      "reasons": [
+        "no ratification found — nothing was attested by a second credential",
+        "no proposal comment recorded — there is nothing for a ratification to bind to"
+      ]
+    }
+    \`\`\`"
+  `);
+  expect(await run(dryRun, autoGraph(), realRunner({ status: "absent", repo: REPO, path: REGISTRY_PATH }))).toMatchInlineSnapshot(`
+    "Dry run for node 520 (the-metafactory/soma) — nothing written.
+    close would be REFUSED — probe command:bun test||600|0 on node 520 ran and failed: probe refused by the probe registry (DD-16 Amendment A): \`command\` probes are gated and no registry exists at /home/.soma/policy/probe-registry.json.
+    A machine with no declaration refuses these closes. Create the file for the-metafactory/soma:
+    {
+      "version": 2,
+      "repos": {
+        "the-metafactory/soma": {
+          "commands": [
+            {"run": "bun test", "cwd": "/repo"}
+          ],
+          "urlHosts": []
+        }
+      }
+    }
+
+    Probe registry: 1 of 1 probe(s) refused (/home/.soma/policy/probe-registry.json).
+
+    ## Close receipt
+
+    - **checkpoint:** \`cp-520\`
+    - **closed by:** ivy-agent
+    - **autonomy:** \`approve\`
+    - **closed with:** soma 0.0.0-test (dev tree)
+    - **at:** 2026-08-04T09:00:00.000Z
+    - **ci:** \`98765@deadbeef\`
+    - **attestation:** \`unverified\`
+
+    ### Evidence
+
+
+    ### Probes
+
+    Ran in HEAD abc1234 in /repo (clean).
+
+    - \`command:bun test||600|0\` — **fail** at 2026-08-04T09:00:00.000Z: probe refused by the probe registry (DD-16 Amendment A): \`command\` probes are gated and no registry exists at /home/.soma/policy/probe-registry.json.
+    A machine with no declaration refuses these closes. Create the file for the-metafactory/soma:
+    {
+      "version": 2,
+      "repos": {
+        "the-metafactory/soma": {
+          "commands": [
+            {"run": "bun test", "cwd": "/repo"}
+          ],
+          "urlHosts": []
+        }
+      }
+    }
+
+    ### Attestation facts
+
+    \`\`\`json
+    {
+      "backendCapability": "verifiable",
+      "confinement": {
+        "checked": true,
+        "reachableIdentities": [
+          "ivy-agent"
+        ],
+        "at": "2026-08-04T09:00:00.000Z",
+        "probes": []
+      },
+      "root": {
+        "nodeId": "495",
+        "author": "jcfischer"
+      },
+      "reasons": [
+        "no ratification found — nothing was attested by a second credential",
+        "no proposal comment recorded — there is nothing for a ratification to bind to"
+      ]
+    }
+    \`\`\`"
+  `);
+});
+
+test("each refusal before the probes is pinned: text, exit code, and no probe effect reached", async () => {
+  const refusals = {
+    closed: await closeFailure(["520", ...RESOLUTION], closedNodeStore()),
+    reservedAuto: await closeFailure(["520", ...RESOLUTION, ...EVIDENCE("tested"), ...EVIDENCE("judged")], autoGraph()),
+    reservedHitl: await closeFailure(["530", ...RESOLUTION, ...EVIDENCE("approved")], hitlGraph()),
+    unreadable: await closeFailure(["520", ...RESOLUTION], autoGraph(), UNREADABLE),
+    blank: await closeFailure(["520", ...RESOLUTION], autoGraph(), BLANK),
+    oversized: await closeFailure(["520", ...RESOLUTION], autoGraph(), OVERSIZED),
+    missing: await closeFailure(["520"], autoGraph()),
+  };
+
+  for (const refusal of Object.values(refusals)) {
+    expect(refusal.exitCode).toBe(1);
+    expect(refusal.log.filter((entry) => PROBE_PHASE.includes(entry))).toEqual([]);
+    expect(refusal.log).not.toContain("close");
+  }
+  expect(Object.fromEntries(Object.entries(refusals).map(([name, refusal]) => [name, refusal.message]))).toMatchInlineSnapshot(`
+    {
+      "blank": "soma graph close --resolution-file resolution.md is empty — a resolution is prose, and a blank one satisfies nothing.",
+      "closed": 
+    "Close refused: node 520 is already closed.
+
+    If the tracker closed it itself — a merged PR with a closing keyword before its number — it carries no receipt; \`soma graph audit\` names those.
+
+    Nothing was written, and no probe ran."
+    ,
+      "missing": 
+    "Close refused: node 520 has no resolution.
+
+    Every close carries prose — the human-readable half, above the receipt in one comment (#556).
+      soma graph close 520 --resolution-file <path>
+
+    Exempt only when a proposal already carries it: a close naming --proposal-comment reuses that body.
+
+    Nothing was written, and no probe ran."
+    ,
+      "oversized": 
+    "Close refused: node 520 would produce a receipt too large for the tracker.
+
+    Worst case ~74,500 characters against a budget of 60,000 (the tracker's hard cap is 65,536).
+    That is 1 declared probe(s) at their failing-case size, plus 70,000 characters of resolution prose.
+
+    Split the node, or shorten the resolution. Nothing was written, and no probe ran."
+    ,
+      "reservedAuto": 
+    "--evidence cannot carry \`probed\` or \`tested\` on a auto-class node.
+    Those kinds are what closes it, so the runtime derives them — from probes that ran and passed (§3.1) — and a hand-written one would be exactly the self-declared verification the gate exists to refuse.
+    Refused: tested — tested by hand
+    Use --evidence for informational kinds (specified, judged, approved)."
+    ,
+      "reservedHitl": 
+    "--evidence cannot carry \`approved\` on a approve-class node.
+    Those kinds are what closes it, so the runtime derives them — from a ratified proposal comment (§3.2) — and a hand-written one would be exactly the self-declared verification the gate exists to refuse.
+    Refused: approved — approved by hand
+    Use --evidence for informational kinds (specified, probed, tested, judged)."
+    ,
+      "unreadable": "soma graph close --resolution-file resolution.md could not be read: ENOENT: no such file",
+    }
+  `);
+});
+
+test("the order of the refusals before the probes is fixed: the earlier rule wins when two fail", async () => {
+  // Closed beats reserved evidence, and neither reads the file.
+  const closed = await closeFailure(["520", ...RESOLUTION, ...EVIDENCE("tested")], closedNodeStore(), UNREADABLE);
+  expect(closed.message).toContain("already closed");
+  expect(closed.log).toEqual(["runtime", "readNode 520"]);
+
+  // Reserved evidence beats every resolution failure: the file is read after it.
+  for (const file of [UNREADABLE, BLANK, OVERSIZED]) {
+    const reserved = await closeFailure(["520", ...RESOLUTION, ...EVIDENCE("tested")], autoGraph(), file);
+    expect(reserved.message).toContain("--evidence cannot carry");
+    expect(reserved.log).toEqual(["runtime", "readNode 520"]);
+  }
+  expect((await closeFailure(["520", ...EVIDENCE("tested")], autoGraph())).message).toContain("--evidence cannot carry");
+
+  // An unreadable or blank file beats the size budget, which beats a missing resolution.
+  const many = Array.from({ length: 60 }, (_, index) => ({ ...PROBE, run: `check-${index}` })) as [Probe, ...Probe[]];
+  const crowded = (): FakeStore => autoGraph().seed("520", { node: autoNode("520", { probes: many }), parent: "495" });
+  expect((await closeFailure(["520", ...RESOLUTION], crowded(), UNREADABLE)).message).toContain("could not be read");
+  expect((await closeFailure(["520", ...RESOLUTION], crowded(), BLANK)).message).toContain("is empty");
+  expect((await closeFailure(["520"], crowded())).message).toContain("too large for the tracker");
+});
+
+test("a dry run throws the same refusals before the probes, except a missing resolution, which it previews", async () => {
+  const cases: [string[], FakeStore, Partial<GraphCliDeps>, string][] = [
+    [["520", ...RESOLUTION, ...EVIDENCE("probed")], autoGraph(), {}, "--evidence cannot carry"],
+    [["520", ...RESOLUTION], autoGraph(), UNREADABLE, "could not be read"],
+    [["520", ...RESOLUTION], autoGraph(), BLANK, "is empty"],
+    [["520", ...RESOLUTION], autoGraph(), OVERSIZED, "too large for the tracker"],
+  ];
+  for (const [args, store, overrides, expected] of cases) {
+    const refusal = await closeFailure([...args, "--dry-run"], store, overrides);
+    expect(refusal.message).toContain(expected);
+    expect(refusal.exitCode).toBe(1);
+    expect(refusal.log.filter((entry) => PROBE_PHASE.includes(entry))).toEqual([]);
+  }
+  expect(await run(["graph", "close", "520", "--dry-run", "--repo", REPO], autoGraph())).toContain("would be REFUSED — node 520 closes without a resolution");
+});
+
+test("unauthorised and escaping probes are reported in separate sections, and a dry run previews past both", async () => {
+  const store = (): FakeStore => autoGraph().seed("520", {
+    node: autoNode("520", { probes: [PROBE, { type: "git-ref-exists", ref: "HEAD", repo: "/elsewhere" }] }),
+    parent: "495",
+  });
+  const gated = realRunner({ status: "loaded", repo: REPO, path: REGISTRY_PATH, commands: [], urlHosts: [] });
+  const refusal = await closeFailure(["520", ...RESOLUTION], store(), gated);
+  expect(refusal.exitCode).toBe(1);
+  expect(refusal.log).not.toContain("readNode 495");
+  expect(refusal.message).toMatchInlineSnapshot(`
+    "Close refused.
+
+    1 of 2 declared probe(s) are not authorised on this machine.
+
+    probe refused by the probe registry (DD-16 Amendment A): \`bun test\` in /repo is not declared for the-metafactory/soma
+    (0 command(s) declared in /home/.soma/policy/probe-registry.json).
+    The match requires the declared \`cwd\` and either exact \`run\` bytes or a declared prefix with one plain relative test-file argument. To allow it, add under repos["the-metafactory/soma"].commands:
+    {"run": "bun test", "cwd": "/repo"}
+
+    The registry is yours to edit — soma has no verb that widens it (§4: loosening is identity-bound).
+
+    1 of 2 declared probe(s) name a path outside the probe tree.
+
+    probe refused — outside the probe tree (DD-16 Amendment A): \`repo: "/elsewhere"\`
+    resolves to /elsewhere, which is not /repo or a descendant of it.
+    An ungated probe reads the stated probe tree and nothing else: its result is published to the tracker,
+    so any directory it can reach is a directory it can disclose.
+
+    Make the path tree-relative on the node. There is no declaration that widens this one: an ungated probe reads the tree being closed, and nothing else.
+
+    Nothing was written."
+  `);
+
+  const preview = await run(["graph", "close", "520", "--dry-run", "--repo", REPO, ...RESOLUTION], store(), gated);
+  expect(preview).toContain("would be REFUSED");
+  expect(preview).toContain(`Probe registry: 1 of 2 probe(s) refused (${REGISTRY_PATH}).`);
+});
+
+test("the veto is read after the probes, with fixed text, on a close and on a dry run", async () => {
+  const vetoed = (): FakeStore => withProposal(autoGraph(), "520", [{ id: "r1", content: "-1", author: "jcfischer" }]);
+  for (const flags of [[], ["--dry-run"]]) {
+    const refusal = await closeFailure(["520", "--proposal-comment", "c1", ...flags], vetoed());
+    expect(refusal.exitCode).toBe(1);
+    expect(refusal.message).toBe(
+      "Node 520 was refused: jcfischer left a 👎 on proposal comment c1.\n" +
+        "Nothing here can stop you closing anyway — this is a reminder, not a gate.",
+    );
+    expect(refusal.log).toEqual([
+      "runtime", "readNode 520", "actingIdentity", "registry", "describe", "probes", "readNode 520", "readNode 495", "readComment", "readCommentReactions",
+    ]);
+  }
+
+  // Only the root author's 👎 refuses, and an unreachable root refuses nothing.
+  const stranger = withProposal(autoGraph(), "520", [{ id: "r1", content: "-1", author: "mellanon" }]);
+  expect(await run(["graph", "close", "520", "--proposal-comment", "c1", "--repo", REPO], stranger)).toContain("Closed node 520");
+  const rootless = vetoed();
+  rootless.nodes.delete("495");
+  expect(await run(["graph", "close", "520", "--proposal-comment", "c1", "--repo", REPO], rootless)).toContain("graph root unreachable");
+});
+
+test("a close makes its reads and effects in a fixed order, and gates on a fresh read", async () => {
+  const store = withProposal(autoGraph(), "520", [{ id: "r1", content: "+1", author: "jcfischer" }]);
+  const { log, overrides } = recorded(store);
+  await run(["graph", "close", "520", "--proposal-comment", "c1", "--repo", REPO, ...RESOLUTION, ...EVIDENCE("judged")], store, overrides);
+
+  expect(log).toEqual([
+    "runtime", "readNode 520", "readTextFile", "actingIdentity", "registry", "describe", "probes",
+    "readNode 520", "readNode 495", "readComment", "readCommentReactions", "checkConfinement", "describeTool", "now",
+    "readNode 520", "close",
+  ]);
+  expect(store.closed[0].receipt.evidence.map((entry) => entry.kind)).toEqual(["judged", "probed", "approved"]);
+});
+
+test("the graph root is read after the probes, so a node moved meanwhile is attested against its new root", async () => {
+  const store = autoGraph().seed("600", { node: autoNode("600"), author: "new-owner" });
+  await run(["graph", "close", "520", "--repo", REPO, ...RESOLUTION], store, {
+    runProbes: async (probes) => {
+      const seed = store.nodes.get("520");
+      if (seed !== undefined) seed.parent = "600";
+      return probes.map<ProbeResult>((probe) => ({ probe, state: "probed", outcome: "pass", observed: "exit 0", at: AT.toISOString() }));
+    },
+  });
+  expect(store.closed[0].receipt.attestationFacts?.root).toEqual({ nodeId: "600", author: "new-owner" });
+});
+
+test("a refusal by the final gate surfaces the contract's own error, unwrapped", async () => {
+  const failing: Partial<GraphCliDeps> = {
+    runProbes: async (probes) => probes.map<ProbeResult>((probe) => ({ probe, state: "probed", outcome: "fail", observed: "exit 1", at: AT.toISOString() })),
+  };
+  const failed = await closeFailure(["520", ...RESOLUTION], autoGraph(), failing);
+  expect(failed).toMatchObject({ code: "close-refused", exitCode: undefined });
+  expect(failed.message).toBe("probe command:bun test||600|0 on node 520 ran and failed: exit 1");
+  expect(failed.log).not.toContain("close");
+
+  const mismatch = await closeFailure(["520", ...RESOLUTION, "--checkpoint", "cp-other"], autoGraph());
+  expect(mismatch).toMatchObject({ code: "close-refused", exitCode: undefined });
+  expect(mismatch.message).toBe("receipt names checkpoint cp-other, node 520 is gated by cp-520");
+
+  // Closed by someone else while the probes ran: the fresh read refuses, without the CLI's pre-probe hint.
+  const raced = autoGraph();
+  const late = await closeFailure(["520", ...RESOLUTION], raced, {
+    runProbes: async (probes) => {
+      const seed = raced.nodes.get("520");
+      if (seed !== undefined) seed.status = "closed";
+      return probes.map<ProbeResult>((probe) => ({ probe, state: "probed", outcome: "pass", observed: "exit 0", at: AT.toISOString() }));
+    },
+  });
+  expect(late).toMatchObject({ code: "node-closed", exitCode: undefined, message: "node 520 is already closed" });
+  expect(raced.closed).toHaveLength(0);
+});
+
+test("close flags reach the receipt, and the installed runtime's hash reaches the tool stamp", async () => {
+  const store = autoGraph();
+  await run(
+    ["graph", "close", "520", "--repo", REPO, ...RESOLUTION, "--gist", "the gist", "--identity", "someone", "--checkpoint", "cp-520"],
+    store,
+    { assertInstalledRuntime: async () => "hash123", describeTool: async (fromDevTree, hash) => `tool ${String(fromDevTree)} ${hash ?? "none"}` },
+  );
+  expect(store.closed[0].receipt).toMatchObject({
+    gist: "the gist",
+    closedBy: "someone",
+    closedWith: "tool false hash123",
+    resolution: "proposal body",
+    ci: { checkRunId: "98765", headSha: "deadbeef" },
+    at: AT.toISOString(),
+  });
+});
+
+test("--propose checks the runtime and the node first, reads the body next, and runs no probe", async () => {
+  const blank = await closeFailure(["530", "--propose", "--body-file", "b.md"], hitlGraph(), BLANK);
+  expect(blank).toMatchObject({ exitCode: 1, message: "soma graph close --propose needs a non-empty --body or --body-file." });
+  expect(blank.log).toEqual(["runtime", "readNode 530", "readTextFile"]);
+
+  const store = hitlGraph();
+  const { log, overrides } = recorded(store);
+  expect(await run(["graph", "close", "530", "--propose", "--body", "x", "--repo", REPO], store, overrides)).toMatchInlineSnapshot(`
+    "Posted proposal comment c1 on node 530 (the-metafactory/soma).
+    url: https://github.test/c/c1
+
+    The receipt is a 👍 on THIS comment from the graph root's author (§3.2). Once it is there:
+      soma graph close 530 --proposal-comment c1"
+  `);
+  expect(log).toEqual(["runtime", "readNode 530", "postComment"]);
+});
