@@ -163,8 +163,8 @@ Every substrate with a tool-call guard runs the same gate:
 
 | Substrate | Path to the gate |
 | --- | --- |
-| Claude Code | the PreToolUse hook runs `soma policy guard` |
-| Codex, Grok | the PreToolUse hook runs `soma policy inspect --surface tool_call --permissions-cwd <dir>`, which folds the gate into the runtime inspection it already runs, so no extra process starts |
+| Claude Code, Codex | the PreToolUse hook runs `soma policy guard` |
+| Grok | the PreToolUse hook runs `soma policy inspect --surface tool_call --permissions-cwd <dir>`, which folds the gate into the runtime inspection it already runs, so no extra process starts |
 | Pi.dev | the projected `soma-path-guard.ts` extension calls `evaluatePermissionGate` after the runtime inspection |
 
 Called with `--substrate codex`, `grok` or `pi-dev`, `soma policy guard` and

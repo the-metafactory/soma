@@ -97,7 +97,6 @@ or GitHub-pinning the package. When the package is released, it should implement
 ## Codex Projection
 
 Codex gets the first enforceable projection because Soma already has a
-`PreToolUse` hook path. The Codex home projection now includes inbound security
-config in `hooks/soma-lifecycle.config.json`; `Read` calls under
-`<soma-home>/memory/RAW/untrusted/` invoke `soma policy scan`. `BLOCKED` and
-`HUMAN_REVIEW` deny the read.
+`PreToolUse` hook path. The hook calls `soma policy guard`, which scans `Read`
+calls under `<soma-home>/memory/RAW/untrusted/`. `BLOCKED` and `HUMAN_REVIEW`
+deny the read.

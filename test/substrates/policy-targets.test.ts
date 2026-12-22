@@ -1,13 +1,12 @@
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { somaPolicyActionForToolAction } from "../../src/policy/policy-targets";
-import {
-  extractInboundContentTargets as extractCodexInboundContentTargets,
-  extractWriteTargets as extractCodexPolicyTargets,
-  shouldCheckPolicyTarget,
-} from "../../src/substrates/adapters/codex/hooks/codex-policy-targets";
+import { createAdapterPolicyTargets, shouldCheckPolicyTarget } from "../../src/policy/shell-policy-core";
+import { CODEX_SHELL_POLICY_DESCRIPTOR } from "../../src/policy/codex-tool-dialect";
 import { extractToolCallPolicyTargets } from "../../src/substrates/adapters/pi-dev/extensions/policy-targets";
 
+const { extractInboundContentTargets: extractCodexInboundContentTargets, extractWriteTargets: extractCodexPolicyTargets } =
+  createAdapterPolicyTargets(CODEX_SHELL_POLICY_DESCRIPTOR);
 const privateHome = "/home/me/." + "soma";
 const privateTilde = "~/" + ".soma";
 

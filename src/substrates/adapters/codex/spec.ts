@@ -10,9 +10,6 @@ export const CODEX_HOME_FILES = [
   CODEX_LIFECYCLE_CONFIG_PATH,
   "hooks/codex-hook-entry.mjs",
   "hooks/soma-feedback-capture.mjs",
-  "hooks/codex-policy-hook.mjs",
-  "hooks/codex-policy-targets.mjs",
-  "hooks/policy-marker.mjs",
   "skills/soma/SKILL.md",
   "skills/the-algorithm/SKILL.md",
   "memories/soma/context.md",
@@ -36,6 +33,8 @@ export const codexInstallFacts: InstallSpecFacts<"codex"> = {
   substrate: "codex",
   defaultHome: CODEX_DEFAULT_HOME,
   homeFiles: CODEX_HOME_FILES,
+  // The checks these files carried run in `soma policy guard` (soma#1460).
+  obsoleteHomeFiles: ["hooks/codex-policy-hook.mjs", "hooks/codex-policy-targets.mjs", "hooks/policy-marker.mjs"],
   // Owned (Soma-exclusive) dir — see ownedSubtrees JSDoc. (hooks/ + skills/ are shared.)
   ownedSubtrees: ["memories/soma"],
   skillsLoaderDir: skillsLoaderUnder(),

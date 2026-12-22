@@ -6,10 +6,10 @@ import { HOOK_BUNDLES, REPO_ROOT, renderHookBundles } from "../../scripts/genera
 /**
  * Freshness gate for the generated hook policy-target bundles (S4).
  *
- * The codex and grok hooks ship as standalone `.mjs` files that must run under
+ * The grok hooks ship as standalone `.mjs` files that must run under
  * Bun and Node without a checkout, so they cannot import `src/` at runtime.
  * `scripts/generate-hook-bundles.ts` derives them from
- * `src/policy/shell-policy-core.ts` and the adapters' descriptors. Editing that
+ * `src/policy/shell-policy-core.ts` and the adapter's descriptor. Editing that
  * TypeScript without regenerating leaves a shipped hook enforcing stale
  * security logic — exactly the drift this slice removes — so it fails here.
  *
