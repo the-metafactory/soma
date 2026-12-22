@@ -24,7 +24,7 @@
   "mcp": 17500,
   "cli:src/cli": 1000,
   "cli:src/cli-launcher": 1000,
-  "cli:src/cli/policy-worker": 10500,
+  "cli:src/cli/policy-worker": 11500,
   "cli:src/cli/mode-classifier-worker": 3000,
-  "cli": 13000
+  "cli": 14000
 }

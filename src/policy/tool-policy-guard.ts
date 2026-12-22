@@ -12,9 +12,12 @@
  *   2. Write-target private-context check — writes/edits/destructive shell ops
  *      that touch Soma private markers (deny → block).
  *   3. Inbound content scan — reads pulling content from an untrusted root are
- *      TOFU-scanned (BLOCKED / HUMAN_REVIEW → block).
+ *      TOFU-scanned (anything but ALLOWED → block).
  *   4. Read-the-VSA gate — in a project with a `VSA.md`, a session's first file
  *      edit is denied until the session has read it (`vsa-read-gate.ts`).
+ *
+ * A call arrives with its substrate's own tool name and input. `tool-dialects.ts`
+ * owns those names and keys; checks 1b to 4 read the facts taken from them here.
  *
  * Returns a single substrate-neutral decision; the hook layer maps it to each
  * substrate's deny/block shape.
@@ -31,13 +34,15 @@ import {
   type SomaPolicyToolInvocation,
   type SomaToolPolicyAction,
 } from "./policy-targets";
-import { createShellPolicyExtractor, shouldCheckPolicyTarget } from "./shell-policy-core";
+import { createAdapterPolicyTargets, createShellPolicyExtractor, shouldCheckPolicyTarget } from "./shell-policy-core";
+import { DEFAULT_PATH_PREFIXES, TOOL_DIALECTS } from "./tool-dialects";
 import { defaultInboundContentSecurityConfig, scanInboundContent } from "./inbound-security";
+import { somaMemoryPrivateRoots, somaProjectionPrivateRoots } from "./projection-private-roots";
 import { inspectRuntimePolicy } from "./runtime-policy";
 import { evaluatePermissionGate } from "./permissions";
-import { SOMA_SESSION_ENV, evaluateVsaReadBeforeEditGate, vsaGateActorFromEnv } from "./vsa-read-gate";
+import { SOMA_SESSION_ENV, evaluateVsaReadBeforeEditGate, vsaGateActorFromEnv, vsaGateCallFromToolInput } from "./vsa-read-gate";
 import type { SubstrateId } from "../core/types";
-import type { RuntimePolicyDecision } from "./types";
+import type { RuntimePolicyDecision, SomaPolicyAction, SomaPolicyBatchTarget } from "./types";
 
 export interface ToolCallPolicyGuardOptions {
   substrate: SubstrateId;
@@ -65,18 +70,7 @@ export interface ToolCallPolicyGuardResult {
   stage: "cwd" | "runtime" | "permissions" | "write-target" | "inbound" | "vsa" | "none";
 }
 
-/** The relative paths the guard's callers treat as private or protected. */
-const extractShellTargets = createShellPolicyExtractor({
-  privatePathPrefixes: [
-    { path: ".soma", bare: true },
-    { path: ".codex/memories/soma", bare: false },
-    { path: ".pi/agent/soma", bare: false },
-  ],
-  protectedPathPrefixes: [
-    { path: ".codex/memories", bare: true },
-    { path: ".claude", bare: true },
-  ],
-});
+const extractShellTargets = createShellPolicyExtractor(DEFAULT_PATH_PREFIXES);
 
 function stringInput(toolInput: Record<string, unknown>, ...keys: string[]): string {
   for (const key of keys) {
@@ -151,6 +145,102 @@ function isUnderUntrustedRoot(filePath: string, untrustedRoots: readonly string[
   });
 }
 
+/** One tool call in the terms the checks use, whatever its substrate calls the tool. */
+interface ToolCallFacts {
+  /** The action for a write target that names none of its own. */
+  action: SomaPolicyAction;
+  writeTargets: (config: SomaPolicyTargetConfig) => SomaPolicyBatchTarget[];
+  /** The files the call reads from an untrusted root. */
+  inboundPaths: (config: SomaPolicyTargetConfig) => string[];
+  /** The files an edit names, when the permissions gate cannot tell from the raw input. */
+  writePaths?: string[];
+  vsa: { targetPaths: string[]; command?: string };
+}
+
+/** The facts of a call that uses Claude Code's tool names and input keys. */
+function readCanonicalToolCall(options: ToolCallPolicyGuardOptions, cwd: string): ToolCallFacts {
+  const toolName = options.toolName.toLowerCase();
+  const action = toolActionFor(toolName);
+  const invocation = buildInvocation(options, cwd, action);
+  const { filePath, command } = invocation;
+
+  return {
+    action: somaPolicyActionForToolAction(action),
+    writeTargets: (config) => extractWriteTargets(config, toolName, invocation),
+    inboundPaths: (config) =>
+      action === "read" && isUnderUntrustedRoot(filePath, config.inboundSecurity?.untrustedRoots ?? []) ? [filePath] : [],
+    vsa: { targetPaths: filePath ? [filePath] : [], command },
+  };
+}
+
+/** The patch text itself when the payload was a bare string, which hooks pass on as `{ raw }`. */
+function patchInput({ rawToolInput, toolInput }: Pick<ToolCallPolicyGuardOptions, "rawToolInput" | "toolInput">): string | Record<string, unknown> {
+  if (typeof rawToolInput === "string") return rawToolInput;
+  const isWrappedString = typeof toolInput.raw === "string" && Object.keys(toolInput).length === 1;
+  return isWrappedString ? (toolInput.raw as string) : toolInput;
+}
+
+/** Every file a patch touches, move destinations included, whichever input key carries it. */
+function patchPaths(input: string | Record<string, unknown>): string[] {
+  const texts = typeof input === "string" ? [input] : Object.values(input).filter((value) => typeof value === "string");
+  return vsaGateCallFromToolInput({ patch: texts.join("\n") }).targetPaths;
+}
+
+/**
+ * The files an edit names in its substrate's own dialect, or undefined when the
+ * dialect names no such edit tool. An edit counts for every path it names: which
+ * key the tool obeys is the substrate's choice.
+ */
+export function nativeWritePaths(
+  options: Pick<ToolCallPolicyGuardOptions, "toolName" | "toolInput" | "rawToolInput"> & { substrate?: SubstrateId },
+): string[] | undefined {
+  const dialect = options.substrate === undefined ? undefined : TOOL_DIALECTS[options.substrate];
+  if (dialect === undefined || !Object.hasOwn(dialect.targetExtractors, options.toolName)) return undefined;
+  const kind = dialect.targetExtractors[options.toolName];
+  if (kind === "shell") return undefined;
+  if (kind === "apply-patch") return patchPaths(patchInput(options));
+  const dialectPaths = dialect.keys.filePath.map((key) => options.toolInput[key]).filter((path) => typeof path === "string").filter((path) => path !== "");
+  return [...new Set([...dialectPaths, ...vsaGateCallFromToolInput(options.toolInput).targetPaths])];
+}
+
+/**
+ * The facts of a call in its substrate's own dialect, or undefined when the
+ * dialect does not name the tool. The write targets and inbound paths come from
+ * the extractor set the substrate's own hook ships, so the two cannot disagree.
+ */
+function readNativeToolCall(options: ToolCallPolicyGuardOptions, cwd: string): ToolCallFacts | undefined {
+  const dialect = TOOL_DIALECTS[options.substrate];
+  if (dialect === undefined) return undefined;
+  const kind = Object.hasOwn(dialect.targetExtractors, options.toolName) ? dialect.targetExtractors[options.toolName] : undefined;
+  if (kind === undefined && !dialect.inboundTargetExtractors.includes(options.toolName)) return undefined;
+
+  const { keys } = dialect;
+  const input = kind === "apply-patch" ? patchInput(options) : options.toolInput;
+  const payload = { [keys.toolName[0]]: options.toolName, [keys.toolInput[0]]: input, cwd };
+  const extractors = createAdapterPolicyTargets(dialect);
+  const facts = {
+    action: "write" as const,
+    writeTargets: (config: SomaPolicyTargetConfig) => extractors.extractWriteTargets(config, payload),
+    inboundPaths: (config: SomaPolicyTargetConfig) =>
+      extractors.extractInboundContentTargets(config, payload).map((target) => target.filePath),
+  };
+
+  const writePaths = nativeWritePaths(options);
+  if (writePaths === undefined) return { ...facts, vsa: vsaGateCallFromToolInput(options.toolInput) };
+  return { ...facts, writePaths, vsa: { targetPaths: writePaths } };
+}
+
+/**
+ * The private roots whose paths count as markers. A dialect substrate's own
+ * projection is private too, which the write check already assumes; without it
+ * here, text naming that projection would never reach the check.
+ */
+function markerRoots({ substrate, homeDir, privateRoots = [] }: ToolCallPolicyGuardOptions): string[] {
+  if (TOOL_DIALECTS[substrate] === undefined) return privateRoots;
+  const own = { homeDir, substrate };
+  return [...privateRoots, ...somaProjectionPrivateRoots(own), ...somaMemoryPrivateRoots(own)];
+}
+
 /**
  * Run the full three-check guard. Resolves to the first blocking decision, or
  * `{ decision: "allow" }` when every check passes. Callers (hooks) decide how a
@@ -189,6 +279,8 @@ export async function evaluateToolCallPolicyGuard(options: ToolCallPolicyGuardOp
   // and surface it as the final decision if no later stage hard-blocks.
   const runtimeAlert = runtime.decision === "alert" ? runtime : undefined;
 
+  const call = readNativeToolCall(options, cwd) ?? readCanonicalToolCall(options, cwd);
+
   // 1b. Permissions table. Absent table: only the table file itself is guarded.
   // An `ask` is held like an alert, so a later stage's deny still wins.
   const permissions = await evaluatePermissionGate({
@@ -196,6 +288,7 @@ export async function evaluateToolCallPolicyGuard(options: ToolCallPolicyGuardOp
     homeDir: options.homeDir,
     toolName: options.toolName,
     toolInput: options.toolInput,
+    writePaths: call.writePaths,
     cwd,
   });
   if (permissions.decision === "deny") {
@@ -203,9 +296,7 @@ export async function evaluateToolCallPolicyGuard(options: ToolCallPolicyGuardOp
   }
   const permissionsAsk = permissions.decision === "ask" ? permissions : undefined;
 
-  const normalizedToolName = options.toolName.toLowerCase();
-  const action = toolActionFor(normalizedToolName);
-  const markers = somaPolicyPrivateMarkers(runtime.somaHome, options.homeDir, options.privateRoots ?? []);
+  const markers = somaPolicyPrivateMarkers(runtime.somaHome, options.homeDir, markerRoots(options));
   const inbound = defaultInboundContentSecurityConfig({ somaHome: runtime.somaHome, homeDir: options.homeDir });
   const targetConfig: SomaPolicyTargetConfig = {
     somaHome: runtime.somaHome,
@@ -214,17 +305,14 @@ export async function evaluateToolCallPolicyGuard(options: ToolCallPolicyGuardOp
   };
 
   // 2. Write-target private-context check.
-  const invocation = buildInvocation(options, cwd, action);
-  const writeTargets = extractWriteTargets(targetConfig, normalizedToolName, invocation).filter((target) =>
-    shouldCheckPolicyTarget(targetConfig, target),
-  );
+  const writeTargets = call.writeTargets(targetConfig).filter((target) => shouldCheckPolicyTarget(targetConfig, target));
   if (writeTargets.length > 0) {
     const batch = await checkSomaPolicyBatch({
       homeDir: options.homeDir,
       somaHome: options.somaHome,
       substrate: options.substrate,
-      cwd: invocation.cwd,
-      action: somaPolicyActionForToolAction(action),
+      cwd,
+      action: call.action,
       record,
       privateRoots: options.privateRoots,
       timestamp: options.timestamp,
@@ -236,16 +324,16 @@ export async function evaluateToolCallPolicyGuard(options: ToolCallPolicyGuardOp
   }
 
   // 3. Inbound content scan — reads that pull content from an untrusted root.
-  if (action === "read" && isUnderUntrustedRoot(invocation.filePath, inbound.untrustedRoots)) {
+  for (const sourcePath of call.inboundPaths(targetConfig)) {
     const scan = await scanInboundContent({
       homeDir: options.homeDir,
       somaHome: options.somaHome,
       substrate: options.substrate,
-      sourcePath: invocation.filePath,
+      sourcePath,
       record,
       timestamp: options.timestamp,
     });
-    if (scan.decision === "BLOCKED" || scan.decision === "HUMAN_REVIEW") {
+    if (scan.decision !== "ALLOWED") {
       return { decision: "deny", reason: `Soma inbound content ${scan.decision}: ${scan.reason}`, stage: "inbound" };
     }
   }
@@ -258,8 +346,7 @@ export async function evaluateToolCallPolicyGuard(options: ToolCallPolicyGuardOp
     actor: vsaGateActorFromEnv(env),
     cwd,
     toolName: options.toolName,
-    targetPaths: invocation.filePath ? [invocation.filePath] : [],
-    command: invocation.command,
+    ...call.vsa,
     record: permissionsAsk === undefined,
   });
   if (vsa.decision === "deny") return { decision: "deny", reason: vsa.reason, stage: "vsa" };

@@ -7,6 +7,7 @@
 import {
   createAdapterPolicyTargets
 } from "./shell-policy-core.mjs";
+
 var GROK_SHELL_POLICY_DESCRIPTOR = Object.freeze({
   privatePathPrefixes: [
     { path: ".soma", bare: true },
@@ -35,6 +36,7 @@ var GROK_SHELL_POLICY_DESCRIPTOR = Object.freeze({
     command: ["command", "cmd"]
   }
 });
+
 var grokPolicyTargets = createAdapterPolicyTargets(GROK_SHELL_POLICY_DESCRIPTOR);
 var extractWriteTargets = grokPolicyTargets.extractWriteTargets;
 var extractInboundContentTargets = grokPolicyTargets.extractInboundContentTargets;

@@ -179,3 +179,46 @@ test("stage 0 (cwd): refuses a tool call that states no absolute working directo
     expect((await evaluateToolCallPolicyGuard({ ...benign, cwd: homeDir })).decision).toBe("allow");
   });
 });
+
+test("a substrate's own projection is private without the caller naming it (#1460)", async () => {
+  await withHome(async ({ homeDir, somaHome }) => {
+    const publicFile = join(homeDir, "public.md");
+    const calls = [
+      { substrate: "codex" as const, toolName: "Write", toolInput: { file_path: publicFile, content: join(homeDir, ".codex", "skills", "soma", "SKILL.md") } },
+      { substrate: "grok" as const, toolName: "StrReplace", toolInput: { path: publicFile, new_string: join(homeDir, ".grok", "skills", "soma", "SKILL.md") } },
+      { substrate: "pi-dev" as const, toolName: "write", toolInput: { path: publicFile, content: join(homeDir, ".pi", "agent", "soma", "context.md") } },
+    ];
+    for (const call of calls) {
+      const result = await evaluateToolCallPolicyGuard({ ...call, somaHome, homeDir, cwd: homeDir, record: "none" });
+      expect(result, call.substrate).toMatchObject({ decision: "deny", stage: "write-target" });
+    }
+  });
+});
+
+test("an edit counts for every path it names, so a decoy key hides no protected file (#1460)", async () => {
+  await withHome(async ({ homeDir, somaHome }) => {
+    const table = join(somaHome, "policy", "permissions.json");
+    const plain = join(homeDir, "plain.md");
+    const calls = [
+      { substrate: "grok" as const, toolName: "StrReplace", toolInput: { path: plain, file_path: table, new_string: "x" } },
+      { substrate: "grok" as const, toolName: "StrReplace", toolInput: { path: table, file_path: plain, new_string: "x" } },
+      { substrate: "codex" as const, toolName: "Edit", toolInput: { file_path: plain, filePath: table, new_string: "x" } },
+      { substrate: "codex" as const, toolName: "apply_patch", toolInput: { command: `*** Add File: ${plain}`, patch: `*** Update File: ${plain}\n*** Move to: ${table}` } },
+    ];
+    for (const call of calls) {
+      const result = await evaluateToolCallPolicyGuard({ ...call, somaHome, homeDir, cwd: homeDir, record: "none" });
+      expect(result, JSON.stringify(call)).toMatchObject({ decision: "deny", stage: "permissions" });
+    }
+  });
+});
+
+test("a dialect applies to its own substrate only (#1460)", async () => {
+  await withHome(async ({ homeDir, somaHome }) => {
+    const leak = `see ${somaHome}/profile/identity.md`;
+    const patch = `*** Add File: ${join(homeDir, "public.md")}\n+${leak}`;
+    for (const substrate of ["claude-code", "antigravity"] as const) {
+      const result = await evaluateToolCallPolicyGuard({ substrate, toolName: "apply_patch", toolInput: { command: patch }, somaHome, homeDir, cwd: homeDir, record: "none" });
+      expect(result, substrate).toMatchObject({ decision: "allow", stage: "none" });
+    }
+  });
+});
