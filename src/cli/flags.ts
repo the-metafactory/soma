@@ -113,6 +113,14 @@ export function refuseUnknown(argument: string): never {
   throw new Error(`Unknown option: ${argument}`);
 }
 
+/**
+ * The switch from `table` that comes last in `args`, for switches that override
+ * each other. A match is never a flag's value: no value starts with `--`.
+ */
+export function lastSwitch<const Table extends Readonly<Record<`--${string}`, SwitchFlag>>>(table: Table, args: readonly string[]): keyof Table | undefined {
+  return [...args].reverse().find((argument): argument is keyof Table & string => Object.hasOwn(table, argument));
+}
+
 function optionName(flag: string): string {
   return flag.slice(2).replace(/-(.)/g, (_match, letter: string) => letter.toUpperCase());
 }
