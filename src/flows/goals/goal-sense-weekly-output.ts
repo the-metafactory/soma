@@ -74,25 +74,29 @@ function assertInsideHome(realPath: string, realHome: string): void {
 
 /**
  * An absent file is a measurement only when the place it would be stays in
- * the soma home: the nearest existing ancestor's real path must be inside it,
- * and no dangling symlink may stand in the file's place.
+ * the soma home: the nearest existing entry on the way up, the file itself
+ * included, must resolve inside it, and no dangling symlink may stand on the
+ * way.
  */
 async function assertAbsenceInsideHome(home: string, target: string, realHome: string): Promise<void> {
-  try {
-    await lstat(target);
-  } catch (error) {
-    if (!isEnoent(error)) throw error;
-    for (let ancestor = dirname(target); isInsidePath(ancestor, home); ancestor = dirname(ancestor)) {
-      try {
-        assertInsideHome(await realpath(ancestor), realHome);
-        return;
-      } catch (failure) {
-        if (!isEnoent(failure)) throw failure;
-      }
+  for (let entry = target; isInsidePath(entry, home); entry = dirname(entry)) {
+    try {
+      await lstat(entry);
+    } catch (error) {
+      if (isEnoent(error)) continue;
+      throw error;
     }
-    throw new WeeklyOutputReadError("output path resolves outside the soma home");
+    let real: string;
+    try {
+      real = await realpath(entry);
+    } catch (error) {
+      if (isEnoent(error)) throw new WeeklyOutputReadError("output path is a dangling symlink");
+      throw error;
+    }
+    assertInsideHome(real, realHome);
+    return;
   }
-  throw new WeeklyOutputReadError("output path is a dangling symlink");
+  throw new WeeklyOutputReadError("output path resolves outside the soma home");
 }
 
 /**

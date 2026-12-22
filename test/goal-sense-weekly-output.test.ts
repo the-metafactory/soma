@@ -128,10 +128,11 @@ test.each([
   { name: "a directory symlink out of the soma home, file absent", link: "outputs", file: false, reason: "resolves outside the soma home" },
   { name: "a nested directory symlink out of the soma home, file absent", link: "outputs", file: false, path: "outputs/deep/G8-{week}.md", reason: "resolves outside the soma home" },
   { name: "a dangling file symlink out of the soma home", link: "outputs/G8-2026-12-07.md", file: false, reason: "is a dangling symlink" },
-])("$name fails without state and without quoting a path", async ({ link, file, path, reason }) => {
+  { name: "a dangling directory symlink to a missing outside directory", link: "outputs", file: false, missingTarget: true, reason: "is a dangling symlink" },
+])("$name fails without state and without quoting a path", async ({ link, file, path, missingTarget, reason }) => {
   const h = await fixture();
   const outside = join(h.root, "outside");
-  await mkdir(outside);
+  if (missingTarget !== true) await mkdir(outside);
   if (file) await writeFile(join(outside, "G8-2026-12-07.md"), "elsewhere\n");
   if (link === "outputs") await symlink(outside, join(h.somaHome, "outputs"));
   else {
