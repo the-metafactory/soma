@@ -10,6 +10,9 @@
 # <pr-metadata> — so GitHub's generated `Merge <sha> into <sha>` blocked every PR
 # whose base SHA happened to contain a 17-20 digit run. A required check failing
 # at random is worse than one that is off: it teaches people to bypass it.
+# Bumped 94f76b1 → 656fcdb (2026-12-22): the old gate pinned a gitleaks without the
+# `git` and `dir` subcommands, so tier 1 never ran and the check stayed green
+# (metafactory-actions#27).
 # `uses:@<sha>` and `engine_sha` move together or the reusable fails closed.
 #
 # DIVERGED FROM THE GENERATOR (1) — this header block only (soma#560, compass#156).
@@ -41,14 +44,14 @@ permissions:
   contents: read
 jobs:
   gate:
-    uses: the-metafactory/metafactory-actions/.github/workflows/confidentiality-gate.yml@c1aaee00df7116e2293e18751225c8ed60594652
+    uses: the-metafactory/metafactory-actions/.github/workflows/confidentiality-gate.yml@656fcdb55db45e161d940b36db8d49c6fcf1046e
     permissions:
       contents: read
     with:
       # engine_sha MUST equal the uses:@<sha> pin above so the engine stays
       # byte-matched to the gate (reusable contract M-8; a REQUIRED input —
       # the reusable fails closed without it).
-      engine_sha: c1aaee00df7116e2293e18751225c8ed60594652
+      engine_sha: 656fcdb55db45e161d940b36db8d49c6fcf1046e
       require_denylist: false
     secrets:
       # Explicit named secrets only — never `secrets: inherit` (that hands every
