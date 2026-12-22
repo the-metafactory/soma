@@ -12,12 +12,14 @@ import {
 import { DOCTOR_SUPPORTED_SUBSTRATES, DOCTOR_UNSUPPORTED_SUBSTRATE_MESSAGE, isDoctorSubstrate, type SomaInstallOptions } from "../substrates/index";
 import type { SomaDoctorDiagnosis, SomaInitPlan, SomaOnboardingOptions } from "../flows/onboarding/types";
 import {
+  MODE_FLAGS,
+  TARGET_HOME_FLAGS,
   formatClaudeUninstallResult,
   formatInstallResult,
   formatPlan,
   parseOnboardingSubstrate,
 } from "./substrate-lifecycle";
-import { readOption } from "./parse-utils";
+import { HOME_FLAGS, flagError, flagTable, flagUsage, lastSwitch, parseFlags, refuseUnknown } from "./flags";
 import { warnDeprecatedYesFlag } from "./deprecated-flags";
 import { SomaCliError } from "./errors";
 
@@ -41,12 +43,20 @@ export interface ParsedAdoptArgs {
 
 export type ParsedOnboardingArgs = ParsedInitArgs | ParsedDoctorArgs | ParsedAdoptArgs;
 
-const ADOPT_CLAUDE_USAGE =
-  "Usage: soma adopt claude [--dry-run] [--apply] [--uninstall] [--home-dir <dir>] [--soma-home <dir>] [--substrate-home <dir>]";
-const INIT_USAGE =
-  `Usage: soma init [--dry-run] [--apply] [--home-dir <dir>] [--soma-home <dir>] [--substrate <${DOCTOR_SUPPORTED_SUBSTRATES.join("|")}>]`;
-const DOCTOR_USAGE =
-  `Usage: soma doctor [--home-dir <dir>] [--soma-home <dir>] [--substrate <${DOCTOR_SUPPORTED_SUBSTRATES.join("|")}>]`;
+const DOCTOR_FLAGS = flagTable({ ...HOME_FLAGS, "--substrate": { value: `<${DOCTOR_SUPPORTED_SUBSTRATES.join("|")}>`, parse: parseSubstrateFlag } });
+/** `--yes` is the deprecated spelling of `--apply`, so the usage leaves it out. */
+const INIT_MODE_FLAGS = flagTable({ ...MODE_FLAGS, "--yes": {} });
+const ADOPT_MODE_FLAGS = flagTable({ ...MODE_FLAGS, "--uninstall": {} });
+
+export const ONBOARDING_FLAGS = {
+  init: flagTable({ ...INIT_MODE_FLAGS, ...DOCTOR_FLAGS }),
+  doctor: DOCTOR_FLAGS,
+  adopt: flagTable({ ...ADOPT_MODE_FLAGS, ...TARGET_HOME_FLAGS }),
+};
+
+const ADOPT_CLAUDE_USAGE = `Usage: soma adopt claude ${flagUsage(ONBOARDING_FLAGS.adopt)}`;
+const INIT_USAGE = `Usage: soma init ${flagUsage({ ...MODE_FLAGS, ...DOCTOR_FLAGS })}`;
+const DOCTOR_USAGE = `Usage: soma doctor ${flagUsage(DOCTOR_FLAGS)}`;
 
 export const ONBOARDING_COMMAND_HELP: Record<ParsedOnboardingArgs["command"], { usage: string; subcommands?: Record<string, string> }> = {
   init: {
@@ -63,27 +73,16 @@ export const ONBOARDING_COMMAND_HELP: Record<ParsedOnboardingArgs["command"], { 
 
 export function parseInitArgs(args: string[]): ParsedInitArgs {
   const [, ...rest] = args;
-  let apply = false;
-  const optionArgs: string[] = [];
-  for (const arg of rest) {
-    if (arg === "--apply") {
-      apply = true;
-    } else if (arg === "--yes") {
-      // Deprecated alias — `--apply` aligns init with install/adopt/migrate.
-      warnDeprecatedYesFlag();
-      apply = true;
-    } else if (arg === "--dry-run") {
-      apply = false;
-    } else {
-      optionArgs.push(arg);
-    }
-  }
-  return { command: "init", apply, options: parseOnboardingOptions(optionArgs) };
+  for (const arg of rest) if (arg === "--yes") warnDeprecatedYesFlag();
+  const mode = lastSwitch(INIT_MODE_FLAGS, rest);
+  // The mode flags are taken out first, so one between a flag and its value does not separate them.
+  const optionArgs = rest.filter((arg) => !Object.hasOwn(INIT_MODE_FLAGS, arg));
+  return { command: "init", apply: mode === "--apply" || mode === "--yes", options: parseFlags(DOCTOR_FLAGS, optionArgs, flagError, refuseUnknown) };
 }
 
 export function parseDoctorArgs(args: string[]): ParsedDoctorArgs {
   const [, ...rest] = args;
-  const options = parseOnboardingOptions(rest);
+  const options = parseFlags(DOCTOR_FLAGS, rest, flagError, refuseUnknown);
   if (options.substrate && !isDoctorSubstrate(options.substrate)) {
     throw new Error(DOCTOR_UNSUPPORTED_SUBSTRATE_MESSAGE);
   }
@@ -95,86 +94,28 @@ export function parseAdoptArgs(args: string[]): ParsedAdoptArgs {
   if (command !== "adopt" || substrate !== "claude") {
     throw new Error(ONBOARDING_COMMAND_HELP.adopt.subcommands?.[substrate] ?? ONBOARDING_COMMAND_HELP.adopt.usage);
   }
-  const options: SomaInstallOptions & UninstallClaudeCodeOptions = {};
-  let mode: "plan" | "apply" | "uninstall" = "plan";
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-    const sharedOptionIndex = readCommonDirOption(options, rest, index, arg);
-    if (sharedOptionIndex !== undefined) {
-      index = sharedOptionIndex;
-      continue;
-    }
-
-    switch (arg) {
-      case "--dry-run":
-        mode = "plan";
-        break;
-      case "--apply":
-        mode = "apply";
-        break;
-      case "--uninstall":
-        mode = "uninstall";
-        break;
-      case "--substrate-home":
-        options.substrateHome = readOption(rest, index, arg);
-        index += 1;
-        break;
-      case "--help":
-        // Defensive: parseArgs intercepts --help at the top, but keep
-        // this branch so the parser surfaces usage if called directly
-        // (sage r1 on #72 — blocker bar).
-        throw new Error(ADOPT_CLAUDE_USAGE);
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-  return { command: "adopt", substrate: "claude", mode, options };
+  const { homeDir, somaHome, substrateHome } = parseFlags(ONBOARDING_FLAGS.adopt, rest, flagError, (argument) => {
+    // `soma adopt claude --help` never gets here; a direct caller does.
+    if (argument === "--help") throw new Error(ADOPT_CLAUDE_USAGE);
+    refuseUnknown(argument);
+  });
+  const last = lastSwitch(ADOPT_MODE_FLAGS, rest);
+  return {
+    command: "adopt",
+    substrate: "claude",
+    mode: last === "--apply" ? "apply" : last === "--uninstall" ? "uninstall" : "plan",
+    options: {
+      ...(homeDir !== undefined && { homeDir }),
+      ...(somaHome !== undefined && { somaHome }),
+      ...(substrateHome !== undefined && { substrateHome }),
+    },
+  };
 }
 
-function parseOnboardingOptions(rest: string[]): SomaOnboardingOptions {
-  const options: SomaOnboardingOptions = {};
-  for (let index = 0; index < rest.length; index += 1) {
-    const arg = rest[index];
-    const sharedOptionIndex = readCommonDirOption(options, rest, index, arg);
-    if (sharedOptionIndex !== undefined) {
-      index = sharedOptionIndex;
-      continue;
-    }
-
-    switch (arg) {
-      case "--substrate":
-        {
-          const substrate = parseOnboardingSubstrate(readOption(rest, index, arg));
-          if (substrate === "anthropic-cowork") {
-            throw new Error(ANTHROPIC_COWORK_INIT_UNSUPPORTED_MESSAGE);
-          }
-          options.substrate = substrate;
-        }
-        index += 1;
-        break;
-      default:
-        throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-  return options;
-}
-
-function readCommonDirOption(
-  options: Pick<Partial<SomaInstallOptions & SomaOnboardingOptions>, "homeDir" | "somaHome">,
-  args: string[],
-  index: number,
-  arg: string,
-): number | undefined {
-  switch (arg) {
-    case "--home-dir":
-      options.homeDir = readOption(args, index, arg);
-      return index + 1;
-    case "--soma-home":
-      options.somaHome = readOption(args, index, arg);
-      return index + 1;
-    default:
-      return undefined;
-  }
+function parseSubstrateFlag(value: string): NonNullable<SomaOnboardingOptions["substrate"]> {
+  const substrate = parseOnboardingSubstrate(value);
+  if (substrate === "anthropic-cowork") throw new Error(ANTHROPIC_COWORK_INIT_UNSUPPORTED_MESSAGE);
+  return substrate;
 }
 
 export async function runOnboardingCli(parsed: ParsedOnboardingArgs): Promise<string> {
