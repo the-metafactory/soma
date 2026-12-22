@@ -60,7 +60,10 @@ fallback is adapter-owned, deterministic, best-effort, and idempotent: it writes
 at most one `hook: session-end` memory digest per qualifying session, accepts a
 transcript directly under the session root or in a `YYYY/MM/DD` folder, refuses
 every other path, skips short sessions without error,
-and leaves lifecycle metadata capture non-blocking.
+and leaves lifecycle metadata capture non-blocking. Its principal prompts are the
+`UserMessage` events on the session's own thread; user-role response items also
+hold injected context and do not count. A rollout whose `session_meta` names a
+sub-agent source has no principal prompts, so it is skipped.
 
 Execution is an optional `SubstrateExecutor`, separate from the projection
 adapter. The E3 Codex executor probes `codex --version` and `codex exec --help`

@@ -18,6 +18,8 @@ const PROMPT_NOISE_PREFIXES = [
   "<system-reminder>",
   "<user-prompt-submit-hook>",
   "caveat:",
+  // The principal's answers, wrapped in JSON that repeats the assistant's questions.
+  "<send_user_message_question_reply",
 ];
 
 function cleanLine(text: string): string {
@@ -53,8 +55,10 @@ function isTextOnlyContent(content: unknown): boolean {
   });
 }
 
-type ClassifiedEntry = { kind: "prompt"; text: string } | { kind: "assistant"; tools: string[] };
+type ClassifiedEntry = { kind: "prompt"; text: string } | { kind: "assistant"; tools: string[] } | { kind: "tools"; tools: string[] };
 interface DigestState {
+  /** From the first `session_meta`: a sub-agent's file can repeat its parent's below its own. */
+  session?: { principalThread?: string };
   promptCount: number;
   promptHead: string[];
   promptTail: string[];
@@ -89,7 +93,48 @@ function collectToolNames(value: unknown, out: string[]): void {
   collectToolNames(object.tool_calls, out);
 }
 
-function parseTranscriptLine(raw: string): ClassifiedEntry | undefined {
+function promptEntry(content: unknown): ClassifiedEntry | undefined {
+  const text = cleanLine(messageText(content));
+  if (text.length === 0) return undefined;
+  const lower = text.toLowerCase();
+  if (PROMPT_NOISE_PREFIXES.some((prefix) => lower.startsWith(prefix))) return undefined;
+  return { kind: "prompt", text };
+}
+
+/** The thread whose user messages are the principal's; none for a sub-agent. */
+function principalThread(meta: Record<string, unknown>): string | undefined {
+  const isSubagent = objectValue(meta.source)?.subagent !== undefined;
+  return !isSubagent && typeof meta.id === "string" ? meta.id : undefined;
+}
+
+/**
+ * A rollout line, `{timestamp, type, payload}`. Codex records a message or a
+ * call both as a `response_item` and as an `item_completed` event, so each is
+ * read from one of the two: prompts from the events, because user-role response
+ * items also carry injected context; the rest from the response items, because
+ * one call can complete several items.
+ */
+function parseRolloutLine(type: unknown, payload: Record<string, unknown>, state: DigestState): ClassifiedEntry | undefined {
+  if (type === "session_meta") {
+    state.session ??= { principalThread: principalThread(payload) };
+    return undefined;
+  }
+  if (type === "event_msg" && payload.type === "item_completed") {
+    const item = objectValue(payload.item);
+    const thread = state.session?.principalThread;
+    // A `/review` prompt is a UserMessage too, on the review's own thread.
+    if (item?.type !== "UserMessage" || thread === undefined || payload.thread_id !== thread) return undefined;
+    return promptEntry(item.content);
+  }
+  if (type !== "response_item") return undefined;
+  if (payload.type === "message" && payload.role === "assistant") return { kind: "assistant", tools: [] };
+  if ((payload.type === "function_call" || payload.type === "custom_tool_call") && typeof payload.name === "string") {
+    return { kind: "tools", tools: [cleanLine(payload.name)] };
+  }
+  return undefined;
+}
+
+function parseTranscriptLine(raw: string, state: DigestState): ClassifiedEntry | undefined {
   const line = raw.trim();
   if (line.length === 0) return undefined;
   let parsed: unknown;
@@ -100,17 +145,15 @@ function parseTranscriptLine(raw: string): ClassifiedEntry | undefined {
   }
   const entry = objectValue(parsed);
   if (entry === undefined || entry.isSidechain === true || entry.isMeta === true) return undefined;
+  const payload = objectValue(entry.payload);
+  if (payload !== undefined) return parseRolloutLine(entry.type, payload, state);
   const message = objectValue(entry.message);
   const role = roleOf(entry, message);
 
   if (role === "user") {
     const content = contentOf(entry, message);
     if (typeof content !== "string" && !isTextOnlyContent(content)) return undefined;
-    const text = cleanLine(messageText(content));
-    if (text.length === 0) return undefined;
-    const lower = text.toLowerCase();
-    if (PROMPT_NOISE_PREFIXES.some((prefix) => lower.startsWith(prefix))) return undefined;
-    return { kind: "prompt", text };
+    return promptEntry(content);
   }
 
   if (role === "assistant") {
@@ -164,7 +207,7 @@ function collectDigestEntry(entry: ClassifiedEntry | undefined, state: DigestSta
     }
     return;
   }
-  state.assistantTurns += 1;
+  if (entry.kind === "assistant") state.assistantTurns += 1;
   for (const name of entry.tools) state.toolCounts.set(name, (state.toolCounts.get(name) ?? 0) + 1);
 }
 
@@ -172,7 +215,7 @@ function newDigest(): DigestBuilder {
   const state = newDigestState();
   return {
     addLine: (raw) => {
-      collectDigestEntry(parseTranscriptLine(raw), state);
+      collectDigestEntry(parseTranscriptLine(raw, state), state);
     },
     render: () => renderDigestBody(state),
   };
