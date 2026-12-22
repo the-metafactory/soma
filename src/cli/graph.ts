@@ -12,13 +12,11 @@
  * soma graph close <node>      runs declared probes; refuses a hollow close
  * ```
  *
- * The rules live in {@link WorkGraph} and {@link assertClosable}; this module
- * only gathers inputs, calls them, and renders. Two things it *does* own,
- * because they are close-time derivations rather than contract logic:
- *
- * - **Probe execution** — declared probes run here (§2.2) and their results go
- *   into the receipt.
- * - **Attestation derivation** — the four conjuncts of §3.2, never a config flag.
+ * The rules live in {@link WorkGraph}; this module only gathers inputs, calls
+ * it, and renders. A close included (#1462): {@link WorkGraph.close} runs the
+ * declared probes and derives the evidence and attestation (DD-16 Amendment B).
+ * What stays here is each flag, each file read, each word printed, and the
+ * default effects a close runs with ({@link GraphCliDeps}).
  *
  * Evidence is derived from the two mechanisms the spec names — passed probes
  * (`probed`, §3.1) and a ratified proposal (`approved`, §3.2) — rather than
@@ -51,12 +49,8 @@ import {
   WorkGraph,
   WorkGraphError,
   UnreadableBlockersError,
-  agentExternalEvidenceKinds,
-  assertCloseTarget,
   assertNodeOpen,
   closeDeadlineSec,
-  describeProbeTree,
-  estimateReceiptChars,
   renderCloseReceipt,
   scanCommentsForReceipt,
   spliceSection,
@@ -67,11 +61,11 @@ import {
   hasMetadataBlock,
   rulingStamp,
   spliceRuling,
-  RECEIPT_COMMENT_BUDGET,
-  RECEIPT_COMMENT_LIMIT,
+  type CloseEffects,
   type CloseEvidence,
-  type CloseReceipt,
-  type CommentRef,
+  type ClosePreview,
+  type CloseRefusal,
+  type CloseRequest,
   type CreatedNode,
   unavailableMembership,
   type GraphReadScope,
@@ -90,12 +84,8 @@ import {
   type Probe,
   type ProbeResult,
   type ProbeTree,
-  type Ratification,
-  type Reaction,
   type ReceiptScan,
   type WorkGraphEvidenceKind,
-  deriveAttestation,
-  findGraphRoot,
   checkSpawnBudget,
   spawnReport,
   type SpawnBudget,
@@ -115,7 +105,6 @@ import {
   readProposalFile,
   type ProposalFile,
   describeDeclaredCommand,
-  isProbeRefusal,
   isBareBunTestProbe,
   loadProbeRegistry as defaultLoadProbeRegistry,
   listProbeRegistryEntries as defaultListProbeRegistryEntries,
@@ -123,10 +112,6 @@ import {
   type ProbeRegistry,
   type ProbeRegistryEntries,
   type StaleRegistryFindings,
-  allProbesPassed,
-  authorizeProbeTree,
-  isProbeEscape,
-  probeDirectory,
   runCommand,
   runProbes as defaultRunProbes,
   createGraphStore,
@@ -1039,48 +1024,9 @@ export function parseProbeTreeStatus(dir: string, stdout: string): ProbeTree {
 }
 
 /**
- * The externally checkable pointer for `probed` evidence.
- *
- * The trees, not just their HEADs — a bare sha re-creates the #579 reading,
- * where a receipt names a commit and stays silent about which checkout it came
- * from. Every tree the probes ran in is named, so the pointer covers the whole
- * run rather than one directory standing in for the rest.
- *
- * Withheld — and on an `auto` node, withholding means the close is refused for
- * want of evidence:
- *
- * - **Any probe tree with no readable HEAD.** A directory with no commit anchors
- *   nothing, and one unanchored tree makes the set unanchored: `2/2 passed` next
- *   to a pointer that can only account for one of them is the overstatement this
- *   whole change is about. Pre-#580 the CLI's own HEAD stood in for whatever the
- *   probes used, which could not fail this way because it never described them.
- * - **No probes at all.** Unchanged.
- *
- * A `url`-only run has no tree, and the closing process's HEAD was never an
- * honest anchor for it — the targets are, since a reader re-runs the request.
- */
-function probeEvidencePointer(probes: readonly Probe[], trees: readonly ProbeTree[]): string | undefined {
-  if (trees.length > 0 && !trees.every((tree) => tree.head !== undefined)) return undefined;
-  const targets = probes.flatMap((probe) => (probe.type === "url" ? [probe.target] : []));
-  // Both halves, always — a mixed close that named only its trees would say
-  // `n/n passed` beside a pointer that silently drops the host checks, which is
-  // the same partial accounting the all-or-nothing rule above refuses.
-  const parts = [
-    ...trees.map((tree) => describeProbeTree(tree)),
-    ...(targets.length === 0 ? [] : [`targets: ${targets.join(", ")}`]),
-  ];
-  return parts.length === 0 ? undefined : parts.join("; ");
-}
-
-/** How many pre-flight tree reads may be in flight at once. Small: they are git spawns, and the list is tracker content. */
-const PROBE_TREE_READ_CONCURRENCY = 4;
-
-/**
  * `Promise.all` with a ceiling, preserving input order.
  *
- * Local rather than a dependency: this is the only fan-out in the close path,
- * and its whole job is to keep a tracker-sized list from becoming a
- * machine-sized process count.
+ * Keeps a tracker-sized list from becoming a machine-sized process count.
  */
 async function mapBounded<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = new Array<R>(items.length);
@@ -1094,57 +1040,10 @@ async function mapBounded<T, R>(items: readonly T[], limit: number, run: (item: 
   return results;
 }
 
-/**
- * Everything the close needs to know about *where* before it runs anything: the
- * one base directory, and a description of every tree the declared probes will
- * actually touch.
- *
- * **Before the probes**, deliberately. The receipt's job is to name the trees
- * that were tested, and a probe is free to write to one — `bun test` leaving a
- * fixture behind would otherwise make the receipt report dirt the probes caused
- * rather than dirt they ran against.
- *
- * **Every directory they resolve to, not the base.** A probe naming its own
- * absolute `cwd`/`repo` ignores the base entirely, so describing the base would
- * describe a tree nothing ran in — the #579 mislabel one indirection along.
- * Usually one directory, so usually one git spawn; none at all for a `url`-only
- * close, which tests a host and no checkout.
- */
 /** One line for a probe a dry run listed instead of running (#1103): what would run, where, and for how long at most. */
-function describeListedProbe(probe: Probe, probeDir: string): string {
+function describeListedProbe(probe: Probe, dir: string): string {
   if (probe.type !== "command") return `would run: ${probe.type}`;
-  return `would run: \`${probe.run}\` in ${probeDirectory(probe, probeDir) ?? probeDir}, bound ${probe.timeoutSec}s`;
-}
-
-async function prepareProbeTrees(
-  probes: readonly Probe[],
-  deps: GraphCliDeps,
-): Promise<{ probeDir: string; probeTrees: ProbeTree[] }> {
-  // Resolved here as well as in the runner: a relative value would authorise and
-  // execute as its absolute form while the receipt recorded the relative one,
-  // and every "did this probe run outside the tree?" comparison downstream is
-  // string equality between the two.
-  const probeDir = resolve(deps.probeCwd());
-  // Uncontained directories are dropped before the read, not after (#582). This
-  // pre-flight spawns `git status` in a directory a **node body** names, and it
-  // runs before any gate has refused anything — so a probe whose `repo` escapes
-  // the stated tree would get that tree read, and its HEAD published in
-  // `probeTrees`, on the way to being refused. The refusal names the path; the
-  // receipt does not need to describe a tree nothing was allowed to touch.
-  const probeDirs = [
-    ...new Set(
-      probes.filter((probe) => authorizeProbeTree(probe, probeDir).allowed).flatMap((probe) => probeDirectory(probe, probeDir) ?? []),
-    ),
-  ];
-  // Concurrent, unlike the probes themselves — these are read-only reads of
-  // distinct directories, so the reason `runProbes` is sequential (probes share
-  // a tree and see each other's side effects) does not apply — but **bounded**,
-  // because the directory list is tracker content: a node body declaring a
-  // hundred probes with a hundred distinct `cwd`s would otherwise fan out a
-  // hundred `git status` processes on the closing machine before the registry
-  // has refused a single one of them.
-  const probeTrees = await mapBounded(probeDirs, PROBE_TREE_READ_CONCURRENCY, deps.describeProbeTree);
-  return { probeDir, probeTrees };
+  return `would run: \`${probe.run}\` in ${dir}, bound ${probe.timeoutSec}s`;
 }
 
 /**
@@ -1857,400 +1756,235 @@ async function runChart(parsed: ParsedGraphChartArgs, graph: WorkGraph, store: G
 }
 
 /**
- * Pick the ratifying reaction (§3.2). A 👎 from the graph root's author is an
- * explicit refusal, so no ratification is taken from that comment at all —
- * otherwise a third party's 👍 could carry a close over the one person whose
- * approval conjunct 4 actually asks for.
+ * `close --propose`: post the proposal comment a human may ratify, and stop.
+ *
+ * Not part of {@link WorkGraph.close}, because it closes nothing. It is an
+ * additive write (§1 clause 2) with no probe, evidence, receipt or verdict, so a
+ * close request carrying it would be a request whose outcome is none of the
+ * three. What it shares with a close is two preconditions, and both are the
+ * core's: the node is open, and it has a checkpoint.
  */
-export function selectRatification(
-  reactions: readonly Reaction[],
-  proposalAuthor: string,
-  rootAuthor: string | undefined,
-): Ratification | undefined {
-  if (
-    rootAuthor !== undefined &&
-    reactions.some((reaction) => reaction.content === "-1" && reaction.author === rootAuthor)
-  ) {
-    return undefined;
-  }
-
-  const approvals = reactions
-    .filter((reaction) => reaction.content === "+1" && reaction.author !== proposalAuthor)
-    .sort((left, right) => (left.author < right.author ? -1 : left.author > right.author ? 1 : 0));
-
-  if (approvals.length === 0) return undefined;
-  const preferred = approvals.find((reaction) => reaction.author === rootAuthor) ?? approvals[0];
-  return { kind: "reaction", id: preferred.id, author: preferred.author };
-}
-
-async function runClose(
-  parsed: ParsedGraphCloseArgs,
-  graph: WorkGraph,
-  store: GraphStore,
-  repoRef: RepoRef,
-  deps: GraphCliDeps,
-): Promise<string> {
-  const runtimeHash = await deps.assertInstalledRuntime();
-  const repo = displayRepo(repoRef);
+async function runPropose(parsed: ParsedGraphCloseArgs, graph: WorkGraph, repo: string, deps: GraphCliDeps): Promise<string> {
+  await deps.assertInstalledRuntime();
   const ref: NodeRef = { id: parsed.target };
   const state = await graph.readNode(ref);
-
-  // The same rule `assertCloseTarget` applies, run before any probe and in every
-  // mode — the dry run, which used to report ACCEPTED on a close the write then
-  // refused, and `--propose`, which would publish a proposal nobody can act on
-  // (#600). The core owns the rule; this only adds the hint a CLI user needs.
+  // A proposal on a closed node is one nobody can act on (#600).
   try {
     assertNodeOpen(state);
   } catch (error) {
     if (!(error instanceof WorkGraphError)) throw error;
+    throw closedNodeRefusal(error);
+  }
+
+  const body = await resolveBody(deps, parsed.options.body, parsed.options.bodyFile);
+  if (body === undefined || body.trim().length === 0) {
+    throw new SomaCliError("soma graph close --propose needs a non-empty --body or --body-file.", 1);
+  }
+  // Posting is a write, and phase one must not publish a proposal that phase
+  // two will refuse: a node with no attached checkpoint cannot close at all,
+  // and no verb attaches one afterwards, so the 👍 it collects would be
+  // permanently unusable. Check what is checkable now — the probes have not
+  // run yet, so this is the checkpoint and nothing more.
+  if (state.node.checkpointId === undefined || state.node.checkpointId.length === 0) {
     throw new SomaCliError(
       [
-        `Close refused: ${error.message}.`,
-        "",
-        "If the tracker closed it itself — a merged PR with a closing keyword before its number — it carries no receipt; `soma graph audit` names those.",
-        "",
-        "Nothing was written, and no probe ran.",
+        `Node ${ref.id} has no attached checkpoint, so it cannot close — proposing would publish a comment nobody can act on.`,
+        `Attach one to the node block first; there is no verb that adds it after creation.`,
       ].join("\n"),
       1,
     );
   }
+  const comment = await graph.postComment(ref, body);
+  return [
+    `Posted proposal comment ${comment.id} on node ${ref.id} (${repo}).`,
+    comment.url === undefined ? undefined : `url: ${comment.url}`,
+    "",
+    "The receipt is a 👍 on THIS comment from the graph root's author (§3.2). Once it is there:",
+    `  soma graph close ${ref.id} --proposal-comment ${comment.id}`,
+  ]
+    .filter((line) => line !== undefined)
+    .join("\n");
+}
 
-  if (parsed.options.propose === true) {
-    const body = await resolveBody(deps, parsed.options.body, parsed.options.bodyFile);
-    if (body === undefined || body.trim().length === 0) {
-      throw new SomaCliError("soma graph close --propose needs a non-empty --body or --body-file.", 1);
-    }
-    // Posting is a write, and phase one must not publish a proposal that phase
-    // two will refuse: a node with no attached checkpoint cannot close at all,
-    // and no verb attaches one afterwards, so the 👍 it collects would be
-    // permanently unusable. Check what is checkable now — the probes have not
-    // run yet, so this is the checkpoint and nothing more.
-    if (state.node.checkpointId === undefined || state.node.checkpointId.length === 0) {
-      throw new SomaCliError(
+/** The core owns the rule; this adds the hint a CLI user needs. */
+function closedNodeRefusal(error: WorkGraphError): SomaCliError {
+  return new SomaCliError(
+    [
+      `Close refused: ${error.message}.`,
+      "",
+      "If the tracker closed it itself — a merged PR with a closing keyword before its number — it carries no receipt; `soma graph audit` names those.",
+      "",
+      "Nothing was written, and no probe ran.",
+    ].join("\n"),
+    1,
+  );
+}
+
+/** The wording of every close refusal. The rules and their order live in `src/graph/work-graph-close.ts`. */
+function closeRefusal(refusal: CloseRefusal, parsed: ParsedGraphCloseArgs): Error {
+  const { target, options } = parsed;
+  const resolutionFile = options.resolutionFile ?? "";
+  switch (refusal.reason) {
+    case "node-closed":
+      return closedNodeRefusal(refusal.error);
+    case "reserved-evidence":
+      return new SomaCliError(
         [
-          `Node ${ref.id} has no attached checkpoint, so it cannot close — proposing would publish a comment nobody can act on.`,
-          `Attach one to the node block first; there is no verb that adds it after creation.`,
+          `--evidence cannot carry ${refusal.reserved.map((kind) => `\`${kind}\``).join(" or ")} on a ${refusal.autonomy}-class node.`,
+          `Those kinds are what closes it, so the runtime derives them — ${
+            refusal.autonomy === "auto"
+              ? "from probes that ran and passed (§3.1)"
+              : "from a ratified proposal comment (§3.2)"
+          } — and a hand-written one would be exactly the self-declared verification the gate exists to refuse.`,
+          `Refused: ${refusal.supplied.map((entry) => `${entry.kind} — ${entry.summary}`).join("; ")}`,
+          `Use --evidence for informational kinds (${EVIDENCE_KINDS.filter((kind) => !refusal.reserved.includes(kind)).join(", ")}).`,
         ].join("\n"),
         1,
       );
-    }
-    const comment = await graph.postComment(ref, body);
-    return [
-      `Posted proposal comment ${comment.id} on node ${ref.id} (${repo}).`,
-      comment.url === undefined ? undefined : `url: ${comment.url}`,
-      "",
-      "The receipt is a 👍 on THIS comment from the graph root's author (§3.2). Once it is there:",
-      `  soma graph close ${ref.id} --proposal-comment ${comment.id}`,
-    ]
-      .filter((line) => line !== undefined)
-      .join("\n");
-  }
-
-  // `assertClosable` counts any admissible-kind entry carrying a pointer, and it
-  // cannot tell one the runtime derived from one the caller typed — a receipt is
-  // just a receipt by the time it gets there. So the distinction has to be
-  // enforced where it still exists: here, at the boundary where caller-supplied
-  // and derived evidence are still separate values. Without this, `--evidence
-  // '{"kind":"approved",…}'` closes an approve-class node with no proposal and no
-  // human, which is §3.2 defeated by a flag.
-  const reserved = agentExternalEvidenceKinds(state.node.autonomy);
-  const usurping = parsed.options.evidence.filter((entry) => reserved.includes(entry.kind));
-  if (usurping.length > 0) {
-    throw new SomaCliError(
-      [
-        `--evidence cannot carry ${reserved.map((kind) => `\`${kind}\``).join(" or ")} on a ${state.node.autonomy}-class node.`,
-        `Those kinds are what closes it, so the runtime derives them — ${
-          state.node.autonomy === "auto"
-            ? "from probes that ran and passed (§3.1)"
-            : "from a ratified proposal comment (§3.2)"
-        } — and a hand-written one would be exactly the self-declared verification the gate exists to refuse.`,
-        `Refused: ${usurping.map((entry) => `${entry.kind} — ${entry.summary}`).join("; ")}`,
-        `Use --evidence for informational kinds (${EVIDENCE_KINDS.filter((kind) => !reserved.includes(kind)).join(", ")}).`,
-      ].join("\n"),
-      1,
-    );
-  }
-
-  // Read before anything runs. The prose is the author's, so a typo'd path must
-  // cost a re-run of nothing rather than a re-run of `bun test`.
-  let resolution: string | undefined;
-  if (parsed.options.resolutionFile !== undefined) {
-    let raw: string;
-    try {
-      raw = await deps.readTextFile(parsed.options.resolutionFile);
-    } catch (error) {
-      // Named rather than raised raw: the flag is required on every close now, so
-      // a mistyped path is the most common way this verb will fail, and `ENOENT`
-      // with a stack is a worse answer than the path that was not there.
-      throw new SomaCliError(
-        `soma graph close --resolution-file ${parsed.options.resolutionFile} could not be read: ${error instanceof Error ? error.message : String(error)}`,
+    // Named rather than raised raw: the flag is required on every close, so a
+    // mistyped path is the most common way this verb will fail, and `ENOENT`
+    // with a stack is a worse answer than the path that was not there.
+    case "resolution-unreadable":
+      return new SomaCliError(
+        `soma graph close --resolution-file ${resolutionFile} could not be read: ${errorMessage(refusal.cause)}`,
         1,
       );
-    }
-    resolution = raw.trim();
-    if (resolution.length === 0) {
-      throw new SomaCliError(
-        `soma graph close --resolution-file ${parsed.options.resolutionFile} is empty — a resolution is prose, and a blank one satisfies nothing.`,
+    case "resolution-empty":
+      return new SomaCliError(
+        `soma graph close --resolution-file ${resolutionFile} is empty — a resolution is prose, and a blank one satisfies nothing.`,
         1,
       );
-    }
-  }
-
-  // Before the probes, because that is the whole point (#527). The receipt POST
-  // happens after every probe has run, so an oversized receipt used to fail at
-  // the most expensive possible moment — a 900-second `bun test` spent to learn
-  // the comment would not fit.
-  //
-  // Deliberately the only place this is checked: a second, exact check on the
-  // rendered receipt would fire *after* the work, which is the outcome this
-  // decision moved away from, and two spellings of one bound is a shape that has
-  // already bitten twice on this map (#582, #588). The residual case — an
-  // estimate that passes and a real receipt that does not — surfaces as the POST
-  // failure it always was.
-  const estimatedChars = estimateReceiptChars({
-    probeCount: (state.node.probes ?? []).length,
-    ...(resolution === undefined ? {} : { resolution }),
-  });
-  if (estimatedChars > RECEIPT_COMMENT_BUDGET) {
-    throw new SomaCliError(
-      [
-        `Close refused: node ${ref.id} would produce a receipt too large for the tracker.`,
-        "",
-        `Worst case ~${estimatedChars.toLocaleString("en-US")} characters against a budget of ${RECEIPT_COMMENT_BUDGET.toLocaleString("en-US")} (the tracker's hard cap is ${RECEIPT_COMMENT_LIMIT.toLocaleString("en-US")}).`,
-        `That is ${(state.node.probes ?? []).length} declared probe(s) at their failing-case size, plus ${(resolution ?? "").length.toLocaleString("en-US")} characters of resolution prose.`,
-        "",
-        "Split the node, or shorten the resolution. Nothing was written, and no probe ran.",
-      ].join("\n"),
-      1,
-    );
-  }
-
-  // Refused here as well as in `assertClosable`, and neither is redundant. The
-  // contract check is on the receipt, so it holds for every consumer of the
-  // primitive; this one runs *before* the probes, so a close missing its prose
-  // costs nothing instead of a 900-second `bun test` — and it can name the flag,
-  // which the core cannot: `assertClosable` knows nothing about a CLI.
-  //
-  // Not on a dry run: showing "would be REFUSED" is what a dry run is for.
-  if (
-    parsed.options.dryRun !== true &&
-    resolution === undefined &&
-    parsed.options.proposalComment === undefined
-  ) {
-    throw new SomaCliError(
-      [
-        `Close refused: node ${ref.id} has no resolution.`,
-        "",
-        "Every close carries prose — the human-readable half, above the receipt in one comment (#556).",
-        `  soma graph close ${ref.id} --resolution-file <path>`,
-        "",
-        "Exempt only when a proposal already carries it: a close naming --proposal-comment reuses that body.",
-        "",
-        "Nothing was written, and no probe ran.",
-      ].join("\n"),
-      1,
-    );
-  }
-
-  const identity = parsed.options.identity ?? (await store.actingIdentity());
-  const probes = state.node.probes ?? [];
-  const registry = await deps.loadProbeRegistry(repoRef);
-  const { probeDir, probeTrees } = await prepareProbeTrees(probes, deps);
-
-  // A dry run lists command probes rather than running them unless asked to
-  // (#1103): a declared full suite took ten minutes of a loaded host to preview
-  // a close nobody was making. The gates still run, so a refused or escaping
-  // command probe is still reported; only the execution is deferred.
-  const listCommands = parsed.options.dryRun === true && parsed.options.runProbes !== true;
-  const probeResults = await deps.runProbes(probes, registry, probeDir, { listCommands });
-  const refusals = probeResults.filter((result) => isProbeRefusal(result));
-  const escapes = probeResults.filter((result) => isProbeEscape(result));
-
-  // A refused or escaping probe reaches `assertClosable` as "ran and failed",
-  // which is true but useless to act on. Surface both here instead, where the
-  // reason is still in hand. A dry run keeps going: showing the whole receipt is
-  // the point of asking for one.
-  //
-  // Two sections, not one list: they have different fixes, and the trailer is the
-  // fix. Telling an adopter to edit their registry over a path that escaped the
-  // tree would send them to widen a gate that was never the one refusing (#582).
-  if (refusals.length + escapes.length > 0 && parsed.options.dryRun !== true) {
-    const observed = (result: ProbeResult): string => (result.state === "probed" ? result.observed : "");
-    const sections: string[] = [];
-    if (refusals.length > 0) {
-      sections.push(
-        `${refusals.length} of ${probeResults.length} declared probe(s) are not authorised on this machine.`,
-        "",
-        ...refusals.map(observed),
-        "",
-        "The registry is yours to edit — soma has no verb that widens it (§4: loosening is identity-bound).",
-      );
-    }
-    if (escapes.length > 0) {
-      if (sections.length > 0) sections.push("");
-      sections.push(
-        `${escapes.length} of ${probeResults.length} declared probe(s) name a path outside the probe tree.`,
-        "",
-        ...escapes.map(observed),
-        "",
-        "Make the path tree-relative on the node. There is no declaration that widens this one: an ungated probe reads the tree being closed, and nothing else.",
-      );
-    }
-    throw new SomaCliError(["Close refused.", "", ...sections, "", "Nothing was written."].join("\n"), 1);
-  }
-
-  const evidence: CloseEvidence[] = [...parsed.options.evidence];
-  const anchor = probeEvidencePointer(probes, probeTrees);
-  const probedEvidence: CloseEvidence | undefined =
-    anchor === undefined
-      ? undefined
-      : {
-          kind: "probed",
-          summary:
-            `${probeResults.length}/${probeResults.length} declared probes ran and passed` +
-            (probeTrees.length > 1 ? ` across ${probeTrees.length} trees` : ""),
-          pointer: anchor,
-        };
-  if (probedEvidence !== undefined && allProbesPassed(probeResults)) {
-    evidence.push(probedEvidence);
-  }
-
-  // Deliberately NOT seeded with the `state` read at the top of this function
-  // (#530 finding 3, reverted on review of #578). Probes run in between and may
-  // take minutes — the close deadline grows with the declared probe timeouts (#1064) — so
-  // a re-parent during the close would derive the root, its author, and the
-  // whole attestation from a graph that no longer exists. The saved spawn is
-  // ~600ms; what it buys is a read taken *after* the work, which is the only
-  // reading that describes what is being closed.
-  const root = await findGraphRoot(ref, async (nodeRef) => await graph.readNode(nodeRef));
-
-  let proposal: { commentId: string; author: string } | undefined;
-  let ratification: Ratification | undefined;
-
-  // A proposal comment is optional now: a HITL node closes on the session's
-  // say-so (§3.2). When one IS supplied, its reactions still carry weight —
-  // a ratification as admissible evidence, and a root-author 👎 as a refusal.
-  //
-  // Keyed on the comment id alone, deliberately. `assertClosable` no longer
-  // distinguishes `propose` from `approve` from anything else non-`auto`, so a
-  // CLI-side autonomy test would be the only place in the system still drawing a
-  // line the core does not — a distinction living in one consumer is worse than
-  // no distinction at all. Supplying a proposal on an `auto` node is unusual
-  // rather than wrong: its reactions are read on the same terms.
-  const commentId = parsed.options.proposalComment;
-  if (commentId !== undefined) {
-    const proposalRef: CommentRef = await graph.readComment({ id: commentId, nodeId: ref.id });
-    proposal = { commentId: proposalRef.id, author: proposalRef.author ?? "" };
-    const reactions = await graph.readCommentReactions(proposalRef);
-
-    // Ratification is no longer required; an explicit refusal is still surfaced.
-    //
-    // Deliberately a speed bump, not a control, and it lives here in the CLI
-    // rather than in `assertClosable` because it is not a contract rule. It
-    // catches the honest case — you were told no and closed anyway by reflex —
-    // and it stops nobody who means to proceed: a fresh `--propose` mints a new
-    // comment with no reactions, and passing that id closes cleanly. Binding
-    // proposals to superseded ones, or threading reactions through the receipt
-    // so the core could enforce it, is machinery this primitive does not want.
-    const vetoed = reactions.some(
-      (reaction) => reaction.content === "-1" && root?.author !== undefined && reaction.author === root.author,
-    );
-    if (vetoed) {
-      throw new SomaCliError(
+    case "receipt-too-large":
+      return new SomaCliError(
         [
-          `Node ${ref.id} was refused: ${root?.author ?? "the graph root's author"} left a 👎 on proposal comment ${proposal.commentId}.`,
+          `Close refused: node ${target} would produce a receipt too large for the tracker.`,
+          "",
+          `Worst case ~${refusal.estimatedChars.toLocaleString("en-US")} characters against a budget of ${refusal.budget.toLocaleString("en-US")} (the tracker's hard cap is ${refusal.limit.toLocaleString("en-US")}).`,
+          `That is ${refusal.probeCount} declared probe(s) at their failing-case size, plus ${refusal.resolutionChars.toLocaleString("en-US")} characters of resolution prose.`,
+          "",
+          "Split the node, or shorten the resolution. Nothing was written, and no probe ran.",
+        ].join("\n"),
+        1,
+      );
+    case "resolution-missing":
+      return new SomaCliError(
+        [
+          `Close refused: node ${target} has no resolution.`,
+          "",
+          "Every close carries prose — the human-readable half, above the receipt in one comment (#556).",
+          `  soma graph close ${target} --resolution-file <path>`,
+          "",
+          "Exempt only when a proposal already carries it: a close naming --proposal-comment reuses that body.",
+          "",
+          "Nothing was written, and no probe ran.",
+        ].join("\n"),
+        1,
+      );
+    case "probes-blocked":
+      return blockedProbesRefusal(refusal);
+    case "vetoed":
+      return new SomaCliError(
+        [
+          `Node ${target} was refused: ${refusal.by} left a 👎 on proposal comment ${refusal.proposalCommentId}.`,
           `Nothing here can stop you closing anyway — this is a reminder, not a gate.`,
         ].join("\n"),
         1,
       );
-    }
-
-    ratification = selectRatification(reactions, proposal.author, root?.author);
-    if (ratification !== undefined) {
-      evidence.push({
-        kind: "approved",
-        summary: `ratified by ${ratification.author} via ${ratification.kind} on proposal comment ${proposal.commentId}`,
-        pointer: proposalRef.url ?? `comment:${proposal.commentId}`,
-      });
-    }
+    case "not-closable":
+      return refusal.error;
   }
+}
 
-  const confinement = await store.checkConfinement();
-  const { attestation, facts } = deriveAttestation({
-    backendCapability: store.attestation,
-    actingIdentity: identity,
-    confinement,
-    ...(proposal === undefined ? {} : { proposal }),
-    ...(ratification === undefined ? {} : { ratification }),
-    ...(root === undefined ? {} : { root }),
-  });
-
-  const receipt: CloseReceipt = {
-    checkpointId: parsed.options.checkpointId ?? state.node.checkpointId ?? "",
-    closedBy: identity,
-    closedWith: await deps.describeTool(deps.fromDevTree, runtimeHash),
-    at: deps.now().toISOString(),
-    ...(resolution === undefined ? {} : { resolution }),
-    ...(parsed.options.gist === undefined ? {} : { gist: parsed.options.gist }),
-    ...(parsed.options.ci === undefined ? {} : { ci: parsed.options.ci }),
-    evidence,
-    probeResults,
-    ...(probeTrees.length === 0 ? {} : { probeTrees }),
-    attestation,
-    attestationFacts: facts,
-  };
-
-  if (parsed.options.dryRun === true) {
-    // The listed probes are judged on the one assumption a dry run can make about
-    // them, that they will pass, so the gate still refuses everything it can
-    // refuse without running them. That assumption lives only in this verdict
-    // receipt, which is never rendered: the receipt shown lists them as not run,
-    // and the verdict says "pending", so nothing here reads as a probe that
-    // passed (#1103).
-    const listed = probeResults.filter((result) => result.state === "specified");
-    const assumed = probeResults.map<ProbeResult>((result) =>
-      result.state === "specified"
-        ? { probe: result.probe, state: "probed", outcome: "pass", observed: "not run (dry run): assumed to pass for the verdict", at: receipt.at }
-        : result,
-    );
-    const judged: CloseReceipt =
-      listed.length === 0
-        ? receipt
-        : {
-            ...receipt,
-            probeResults: assumed,
-            evidence: probedEvidence !== undefined && allProbesPassed(assumed) ? [...evidence, probedEvidence] : evidence,
-          };
-    let verdict = listed.length === 0 ? "would be ACCEPTED" : `would be ACCEPTED pending ${listed.length} command probe(s)`;
-    try {
-      assertCloseTarget(state, judged);
-    } catch (error) {
-      verdict = `would be REFUSED — ${error instanceof WorkGraphError ? error.message : String(error)}`;
-    }
-    return [
-      `Dry run for node ${ref.id} (${repo}) — nothing written.`,
-      `close ${verdict}`,
-      ...(refusals.length > 0
-        ? ["", `Probe registry: ${refusals.length} of ${probeResults.length} probe(s) refused (${registry.path}).`]
-        : []),
-      ...(listed.length > 0
-        ? [
-            "",
-            `Not run (${listed.length} command probe(s); --run-probes runs them):`,
-            ...listed.map((result) => `- ${describeListedProbe(result.probe, probeDir)}`),
-          ]
-        : []),
+/**
+ * Two sections, not one list: they have different fixes, and the trailer is the
+ * fix. Telling an adopter to edit their registry over a path that escaped the
+ * tree would send them to widen a gate that was never the one refusing (#582).
+ */
+function blockedProbesRefusal({ probeCount, unauthorised, escaped }: Extract<CloseRefusal, { reason: "probes-blocked" }>): SomaCliError {
+  const sections: string[] = [];
+  if (unauthorised.length > 0) {
+    sections.push(
+      `${unauthorised.length} of ${probeCount} declared probe(s) are not authorised on this machine.`,
       "",
-      renderCloseReceipt(receipt),
-    ].join("\n");
+      ...unauthorised,
+      "",
+      "The registry is yours to edit — soma has no verb that widens it (§4: loosening is identity-bound).",
+    );
   }
+  if (escaped.length > 0) {
+    if (sections.length > 0) sections.push("");
+    sections.push(
+      `${escaped.length} of ${probeCount} declared probe(s) name a path outside the probe tree.`,
+      "",
+      ...escaped,
+      "",
+      "Make the path tree-relative on the node. There is no declaration that widens this one: an ungated probe reads the tree being closed, and nothing else.",
+    );
+  }
+  return new SomaCliError(["Close refused.", "", ...sections, "", "Nothing was written."].join("\n"), 1);
+}
 
-  await graph.close(ref, receipt);
-
+function renderClosePreview(preview: ClosePreview, target: string, repo: string): string {
+  const { verdict, listed, unauthorised, receipt } = preview;
+  const accepted = listed.length === 0 ? "would be ACCEPTED" : `would be ACCEPTED pending ${listed.length} command probe(s)`;
   return [
-    `Closed node ${ref.id} (${repo}) — attestation: ${attestation}.`,
-    ...(attestation === "unverified" && facts.reasons !== undefined
-      ? ["", "Unverified because:", ...facts.reasons.map((reason) => `- ${reason}`)]
+    `Dry run for node ${target} (${repo}) — nothing written.`,
+    `close ${verdict.accepted ? accepted : `would be REFUSED — ${verdict.message}`}`,
+    ...(unauthorised > 0
+      ? ["", `Probe registry: ${unauthorised} of ${receipt.probeResults.length} probe(s) refused (${preview.registryPath}).`]
+      : []),
+    ...(listed.length > 0
+      ? [
+          "",
+          `Not run (${listed.length} command probe(s); --run-probes runs them):`,
+          ...listed.map(({ probe, dir }) => `- ${describeListedProbe(probe, dir)}`),
+        ]
+      : []),
+    "",
+    renderCloseReceipt(receipt),
+  ].join("\n");
+}
+
+function closeRequest({ options }: ParsedGraphCloseArgs, deps: GraphCliDeps): CloseRequest {
+  const { resolutionFile } = options;
+  return {
+    evidence: options.evidence,
+    ...(resolutionFile === undefined ? {} : { readResolution: async () => await deps.readTextFile(resolutionFile) }),
+    ...(options.proposalComment === undefined ? {} : { proposalCommentId: options.proposalComment }),
+    ...(options.checkpointId === undefined ? {} : { checkpointId: options.checkpointId }),
+    ...(options.identity === undefined ? {} : { identity: options.identity }),
+    ...(options.gist === undefined ? {} : { gist: options.gist }),
+    ...(options.ci === undefined ? {} : { ci: options.ci }),
+    ...(options.dryRun === true ? { preview: options.runProbes === true ? "run-commands" : "list-commands" } : {}),
+  };
+}
+
+function closeEffects(repoRef: RepoRef, deps: GraphCliDeps): CloseEffects {
+  return {
+    assertRuntime: deps.assertInstalledRuntime,
+    loadProbeRegistry: async () => await deps.loadProbeRegistry(repoRef),
+    probeCwd: deps.probeCwd,
+    describeProbeTree: deps.describeProbeTree,
+    runProbes: deps.runProbes,
+    describeTool: async (runtimeHash) => await deps.describeTool(deps.fromDevTree, runtimeHash),
+    now: deps.now,
+  };
+}
+
+async function runClose(parsed: ParsedGraphCloseArgs, graph: WorkGraph, repoRef: RepoRef, deps: GraphCliDeps): Promise<string> {
+  const repo = displayRepo(repoRef);
+  if (parsed.options.propose === true) return await runPropose(parsed, graph, repo, deps);
+
+  const outcome = await graph.close({ id: parsed.target }, closeRequest(parsed, deps), closeEffects(repoRef, deps));
+  if (outcome.status === "refused") throw closeRefusal(outcome.refusal, parsed);
+  if (outcome.status === "preview") return renderClosePreview(outcome, parsed.target, repo);
+
+  const { attestation, attestationFacts } = outcome.receipt;
+  const reasons = attestationFacts?.reasons;
+  return [
+    `Closed node ${parsed.target} (${repo}) — attestation: ${attestation}.`,
+    ...(attestation === "unverified" && reasons !== undefined
+      ? ["", "Unverified because:", ...reasons.map((reason) => `- ${reason}`)]
       : []),
     "",
     "Receipt posted to the tracker.",
@@ -2857,7 +2591,7 @@ async function executeGraphCli(input: ParsedGraphArgs, overrides: Partial<GraphC
     case "chart":
       return await runChart(parsed, graph, store, repoRef, deps);
     case "close":
-      return await runClose(parsed, graph, store, repoRef, deps);
+      return await runClose(parsed, graph, repoRef, deps);
     case "audit":
       return await runAudit(parsed, graph, store, repoRef, deps);
     case "decisions":

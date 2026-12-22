@@ -510,6 +510,50 @@ is data. Only execution gates.
 principal 2026-08-04. Related: DD-7 (inbound content untrusted until a
 hash-bound decision exists), `docs/runtime-command-inspection.md`.
 
+#### DD-16 Amendment B: WorkGraph runs the declared probes and derives the evidence
+
+**Status:** Decided (2026-12-22), amends DD-16.
+
+**Context:** DD-16 says the graph contributes "topology + claims and zero
+verification machinery". The rules that make a close receipt honest therefore
+grew in the CLI: which evidence a caller may supply, how probe results and
+ratifications become evidence, how attestation is derived. `WorkGraph.close`
+took a finished receipt, and a finished receipt no longer shows which evidence
+was derived and which was typed. Only `soma graph close` refused hand-written
+evidence of the kinds that close a node (#1462).
+
+**Decision:** `WorkGraph` may run a node's declared probes and derive the
+evidence and attestation from them. A caller asks for a close and gets a typed
+outcome: closed, refused or preview. It cannot supply a receipt, and evidence of
+a reserved kind is refused.
+
+- **The [[checkpoint]] still gates.** The graph runs only the probes the node
+  declares; it decides no new kind of proof.
+- **The 👎 veto moves into the `WorkGraph` close flow** as a typed `vetoed`
+  refusal, read after the probes from the same reactions the ratification is
+  derived from. It stays out of `assertClosable`: it is a reminder, not a
+  contract rule, and a fresh proposal still closes cleanly.
+- **Amendment A is unchanged.** Its probe registry rules apply as written.
+
+**Rejected:**
+- Keep the rules in the CLI — every other caller of `WorkGraph` would have to
+  copy them or close without them.
+- Put the veto in `assertClosable` — the receipt would have to carry reactions,
+  to enforce a rule that a fresh proposal walks around.
+
+**Implications:**
+- `docs/work-graph.md` and the `work graph` entry in `CONTEXT.md` change with
+  the implementation, not in this commit.
+- `GraphStore` stays pure I/O, and its adapters do not change.
+
+**Residual limit — recorded rather than solved:** the caller supplies the probe
+runner and the registry reader, so that the core imports no CLI and tests can use
+fakes. A caller that supplies a dishonest runner gets a dishonest receipt. The
+installed binary remains the trusted base (§1 clause 5).
+
+**Discussion:** [#1462](https://github.com/the-metafactory/soma/issues/1462);
+both questions decided by the principal 2026-12-22.
+
 ## 6. Policy & Security
 
 ### DD-7: Soma owns inbound-content security; scanners provide evidence
