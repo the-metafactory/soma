@@ -295,14 +295,11 @@ refuse before anything runs, and the exception is named as such.
   `resolution` on the same comment, and a long resolution and fifty probe lines
   overrun together with neither half at fault alone.
 
-  Checked in **exactly one place, the CLI close path**, and that placement is a
-  trade rather than an oversight. §3.0's prose conjunct sits in `assertClosable`
-  precisely so it reaches every consumer of the seam; this one cannot, because
-  the contract layer sees a receipt only *after* the probes have run, which is
-  the moment this bound exists to avoid. So a library consumer calling
-  `WorkGraph.close` directly gets no size bound, and learns the same way the CLI
-  used to: the comment POST fails. Two checks would also be two spellings of one
-  bound, a shape that has bitten twice on this map (#582, #588).
+  Checked in **exactly one place, the `WorkGraph.close` flow**, before the probes
+  run, so every caller of `WorkGraph` gets it (#1462). It is not in
+  `assertClosable`, which sees a receipt only *after* the probes have run, the
+  moment this bound exists to avoid. Two checks would also be two spellings of
+  one bound, a shape that has bitten twice on this map (#582, #588).
 
 #### Probe registry (DD-16 Amendment A)
 
@@ -1047,11 +1044,41 @@ its effect.
 
 ## 3. Receipts by autonomy class
 
+**No caller hands `WorkGraph` a receipt** (DD-16 Amendment B, #1462).
+`WorkGraph.close(ref, request, effects)` takes a request, runs the declared
+probes, derives the evidence and the attestation, and builds the receipt itself.
+A request may carry informational evidence only: a kind that closes the node's
+autonomy class is refused, because a finished receipt cannot show which evidence
+was derived and which was typed.
+
+The outcome is a value: `closed`, `refused` or `preview`. A refusal names its
+reason and carries its facts; the CLI owns the wording, the flag names and the
+file reads. The rules run in this order, and all but the last three run before
+any probe:
+
+1. `node-closed`
+2. `reserved-evidence`
+3. `resolution-unreadable`, `resolution-empty`
+4. `receipt-too-large`
+5. `resolution-missing` (a preview reports this in its verdict instead)
+6. `probes-blocked` (a preview reports this in its verdict instead)
+7. `vetoed`
+8. `not-closable`: `assertCloseTarget` against a fresh read of the node (a
+   preview judges the first read, in its verdict)
+
+`effects` is what a close needs from the machine: the runtime check, the probe
+registry, the probe runner, the probe directory and tree reads, the tool stamp
+and the clock. The flow trusts them, so a caller supplying a dishonest runner
+gets a dishonest receipt; the installed binary stays the trusted base (§1 clause
+5). Posting a proposal (`close --propose`) is not a close request: it is an
+additive comment that closes nothing.
+
 ### 3.0 Every close carries prose
 
 **Status: enforced**
 ([#588](https://github.com/the-metafactory/soma/issues/588)), in
-`assertClosable` (contract) and `soma graph close` (surface).
+`assertClosable` (on the receipt) and the `WorkGraph.close` flow (before the
+probes).
 
 A close has two halves: the receipt, written for machines, and the **resolution**
 — why this node resolved the way it did, in prose. The second is the half a later
@@ -1090,9 +1117,9 @@ that it says anything. Adopted knowingly. Stating it plainly is load-bearing: a
 conjunct described as verification when it is a prompt to write something is the
 self-declared verification DD-16 exists to refuse.
 
-The CLI refuses **before the probes run**, so a missing paragraph costs nothing
-rather than a 900-second `bun test`; the contract refuses on the receipt, so the
-rule holds for every consumer of the seam and not merely for the CLI. `--dry-run`
+`WorkGraph.close` refuses **before the probes run**, so a missing paragraph costs
+nothing rather than a 900-second `bun test`; `assertClosable` refuses again on
+the receipt, which is also how a dry run reports it. `--dry-run`
 renders the prose and writes nothing. `--propose` with `--resolution-file` is
 refused rather than silently preferring one.
 
@@ -1152,9 +1179,10 @@ What remains:
   👎 from the graph root's author on that comment refuses that close, naming who
   refused.
 
-  A reminder, not a control, and its limits are not a closed list: it lives in
-  the CLI rather than `assertClosable`, so a non-CLI consumer of the seam gets
-  none of it; a bare `close` reads no reactions; nothing binds a new proposal to
+  A reminder, not a control. It lives in the `WorkGraph.close` flow, as a typed
+  `vetoed` refusal read after the probes, and not in `assertClosable`, because it
+  is not a contract rule (DD-16 Amendment B). Its limits are not a closed list: a
+  bare `close` reads no reactions; nothing binds a new proposal to
   a refused one; and it needs the root author to resolve, so where the root walk
   fails nothing refuses, silently.
 

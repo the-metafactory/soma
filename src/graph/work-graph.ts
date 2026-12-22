@@ -1,5 +1,6 @@
 import { compareFrontier, rankSubtree, type FrontierRank } from "./work-graph-frontier-rank";
 import { replaceNodeProse, rewriteSpawnBudget } from "./work-graph-node-block";
+import { closeNode, type CloseEffects, type CloseOutcome, type CloseRequest } from "./work-graph-close";
 /**
  * Work graph — typed contracts (`docs/work-graph.md` §2, DD-16, map #495 / #497).
  *
@@ -1327,14 +1328,14 @@ export class WorkGraph<TStoreData extends StoreCreationData = StoreCreationData>
   }
 
   /**
-   * Consuming mutation (§1 clause 2): gated by {@link assertCloseTarget} against
-   * the node as the store currently reports it — never against a caller-supplied
-   * copy, which the agent authors.
+   * Close a node through its checkpoint gate (§3, DD-16 Amendment B). Takes a
+   * request, never a receipt: the probes are run here and the evidence and
+   * attestation derived from them, so no caller can close on evidence it typed.
+   * An expected refusal is a {@link CloseOutcome}, not a throw; see
+   * `./work-graph-close` for the rules and their order.
    */
-  async close(ref: NodeRef, receipt: CloseReceipt): Promise<void> {
-    const state = await this.store.readNode(ref);
-    assertCloseTarget(state, receipt);
-    await this.store.close(ref, { ...receipt, autonomy: state.node.autonomy }, hashGatedNodeFields(state.node, state.storeFields));
+  async close(ref: NodeRef, request: CloseRequest, effects: CloseEffects): Promise<CloseOutcome> {
+    return await closeNode(this.store, ref, request, effects);
   }
 
   /**

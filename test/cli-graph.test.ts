@@ -10,7 +10,6 @@ import {
   parseProbeTreeStatus,
   probeTreeStatusArgv,
   runGraphCli,
-  selectRatification,
   type GraphCliDeps,
 } from "../src/cli/graph";
 import {
@@ -1270,40 +1269,6 @@ test("without a 👎, a HITL node closes on the session's say-so", async () => {
   expect(store.closed).toHaveLength(1);
   // The receipt still records what it always did; the label is unchanged.
   expect(store.closed[0].receipt.attestation).toBe("unverified");
-});
-
-test("only 👍 ratifies — every other reaction is inert", () => {
-  // §3.2 states this as an absolute ("matched on `+1`, so no other emoji
-  // ratifies"), and until now nothing exercised it: every test seeded `+1`.
-  // A spec absolute with no probe behind it is the claim this repo keeps
-  // learning not to make.
-  const enthusiasm: Reaction[] = [
-    { id: "r1", content: "heart", author: "jcfischer" },
-    { id: "r2", content: "hooray", author: "jcfischer" },
-    { id: "r3", content: "rocket", author: "jcfischer" },
-    { id: "r4", content: "eyes", author: "jcfischer" },
-  ];
-  expect(selectRatification(enthusiasm, "ivy-agent", "jcfischer")).toBeUndefined();
-
-  // And the companion half of the same sentence: whose 👍 it is decides
-  // `attestation`, not admissibility — a non-proposer stranger still ratifies.
-  expect(selectRatification([{ id: "r5", content: "+1", author: "a-stranger" }], "ivy-agent", "jcfischer")).toEqual({
-    kind: "reaction",
-    id: "r5",
-    author: "a-stranger",
-  });
-});
-
-test("selectRatification prefers the root author and ignores the proposer's own reaction", () => {
-  const reactions: Reaction[] = [
-    { id: "r1", content: "+1", author: "ivy-agent" },
-    { id: "r2", content: "+1", author: "mellanon" },
-    { id: "r3", content: "+1", author: "jcfischer" },
-  ];
-
-  expect(selectRatification(reactions, "ivy-agent", "jcfischer")?.author).toBe("jcfischer");
-  expect(selectRatification(reactions, "ivy-agent", undefined)?.author).toBe("jcfischer");
-  expect(selectRatification([{ id: "r1", content: "+1", author: "ivy-agent" }], "ivy-agent", "jcfischer")).toBeUndefined();
 });
 
 test("--dry-run previews the verdict and the receipt without writing either", async () => {
