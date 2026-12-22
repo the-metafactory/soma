@@ -225,7 +225,7 @@ export const ALGORITHM_COMMAND_HELP: { usage: string; subcommands: Record<Algori
   subcommands: {
     new: verbUsage("new"),
     classify: verbUsage("classify", `${flagUsage(PROMPT_FLAGS)} [--record ${flagUsage(RECORD_FLAGS)}]`),
-    batch: `${verbUsage("batch")}\nVerify: --op "verify:<criterion-id>:<passed|failed|dropped|deferred-probe>[+specified|+probed|+tested]:<evidence>". A passed result requires +probed or +tested.`,
+    batch: `${verbUsage("batch", `${flagUsage(RUN_FLAGS)} (--op ${OPERATION_FLAGS["--op"].value} | --ops-json ${OPERATION_FLAGS["--ops-json"].value})... ${flagUsage(SUBSTRATE_FLAGS)}`)}\nVerify: --op "verify:<criterion-id>:<passed|failed|dropped|deferred-probe>[+specified|+probed|+tested]:<evidence>". A passed result requires +probed or +tested.`,
     list: verbUsage("list"),
     show: `${verbUsage("show")}. --render prints the phase banner (the closing summary once the run is complete) from run state.`,
     capabilities:
@@ -306,11 +306,10 @@ function isAntiCriterion(criterion: { id: string }): boolean {
 }
 
 function parseEffort(value: string): AlgorithmEffortTier {
-  if (value === "E1" || value === "E2" || value === "E3" || value === "E4" || value === "E5") {
-    return value;
-  }
+  const effort = ALGORITHM_EFFORT_TIERS.find((tier) => tier === value);
+  if (effort !== undefined) return effort;
 
-  throw new Error("--effort must be one of E1, E2, E3, E4, or E5.");
+  throw new Error(`--effort must be one of ${new Intl.ListFormat("en", { type: "disjunction" }).format(ALGORITHM_EFFORT_TIERS)}.`);
 }
 
 function parseStepStatus(value: string): AlgorithmPlanStep["status"] {

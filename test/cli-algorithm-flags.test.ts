@@ -29,7 +29,7 @@ const USAGE: Record<AlgorithmCliAction, string> = {
   learn: `--id <run-id> --text <text> [--substrate <id>] ${HOMES}`,
   reflect: `--id <run-id> [--missed-early-step <text>] [--missed-verify-or-parallel <text>] [--highest-value-move <text>] [--satisfaction <0-10>] [--within-budget|--over-budget] [--substrate <id>] ${HOMES} (at least`,
   reflections: `[--id <run-id>] [--digest] [--pai-source <jsonl-path>] ${HOMES} (--id`,
-  batch: `--id <run-id> --op <kind:...>... [--ops-json <json>]... [--substrate <id>] ${HOMES}\nVerify:`,
+  batch: `--id <run-id> (--op <kind:...> | --ops-json <json>)... [--substrate <id>] ${HOMES}\nVerify:`,
   advance: `--id <run-id> [--substrate <id>] ${HOMES}`,
   resume: `--id <run-id> --until-phase <phase> [--substrate <id>] ${HOMES}`,
   "sync-from-isa": `--isa <path> --substrate <id> [--promote-on-complete] [--principal-authority] [--lesson <text>] [--applies-when <text>] [--evidence <pointer>]... ${HOMES}. --promote`,
@@ -123,6 +123,7 @@ test("a value of the wrong shape is refused on every verb", () => {
   expect(refusal("verify", "--status", "done")).toBe("--status must be one of passed, failed, dropped, or deferred-probe.");
   expect(refusal("resolve", "--verdict", "maybe")).toBe("--verdict must be one of kept|rejected|answered|done|dropped, got: maybe");
   expect(refusal("list", "--op", "decision:")).toBe("--op decision requires text.");
+  expect(refusal("list", "--effort", "E6")).toBe("--effort must be one of E1, E2, E3, E4, or E5.");
   expect(refusal("batch", "--op", "decision:")).toBe("Algorithm batch refused; no ops recorded. --op decision requires text.");
   expect(refusal("batch", "--ops-json", "{}")).toBe("Algorithm batch refused; no ops recorded. --ops-json must be a JSON array.");
 });

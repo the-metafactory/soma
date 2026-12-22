@@ -111,7 +111,7 @@ Usage: soma algorithm reflect --id <run-id> [--missed-early-step <text>] [--miss
 ## `algorithm batch`
 
 ```text
-Usage: soma algorithm batch --id <run-id> --op <kind:...>... [--ops-json <json>]... [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>]
+Usage: soma algorithm batch --id <run-id> (--op <kind:...> | --ops-json <json>)... [--substrate <id>] [--home-dir <dir>] [--soma-home <dir>]
 Verify: --op "verify:<criterion-id>:<passed|failed|dropped|deferred-probe>[+specified|+probed|+tested]:<evidence>". A passed result requires +probed or +tested.
 ```
 
