@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failed read publishes no state. The path template must stay inside the
   soma home.
 
+### Changed
+
+- The Pi.dev `soma_context` tool cuts every result at 100,000 characters and
+  ends a cut one with a note on how to get the rest. File-backed actions take
+  an `offset`. `algorithm_work_index` lists the 20 most recently updated open
+  runs with the counts instead of the raw index file; `limit` raises the
+  number and `phases: all` adds finished runs. (#1072)
+
 ## [0.36.0] - 2026-12-20
 
 ### Added

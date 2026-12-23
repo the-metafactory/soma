@@ -151,6 +151,12 @@ profile, memory layout, PAI import index, and selected source files under
 behaviour. The projection files remain generated snapshots; `~/.soma` is still
 authoritative.
 
+The tool cuts every result at 100,000 characters and says in a closing note how
+to get the rest. A file or skill is read on with `offset`.
+`algorithm_work_index` lists the 20 most recently updated open runs with the
+total and open counts; `limit` raises the number and `phases: all` adds finished
+runs.
+
 ### Cortex / Myelin
 
 Cortex default availability should be Cortex agent registration, not copied
