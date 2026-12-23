@@ -1,9 +1,9 @@
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { portableProjectionInput } from "../fixtures";
-import { recordedBunRuns, recordingBun, runPiExtension, type RecordingBun } from "../fixtures/fake-pi";
+import { FAKE_PI_CWD, recordedBunRuns, recordingBun, runPiExtension, type RecordingBun } from "../fixtures/fake-pi";
 import { projectPiDevHome } from "../../src/substrates/adapters/pi-dev/adapter";
 import { PI_DEV_HOME_EXTENSION_PATH } from "../../src/substrates/adapters/pi-dev/projection-constants";
 
@@ -57,7 +57,7 @@ beforeAll(async () => {
   await put(join(root, "outside.txt"), SECRET);
   await put(join(root, "soma-other/notes.md"), SECRET);
   await put(join(somaHome, "profile/purpose.md"), "purpose text");
-  await put(join(somaHome, "profile/..odd-name.md"), "odd name text");
+  await put(join(somaHome, "..odd-name.md"), "odd name text");
   await put(join(somaHome, "skills/local/SKILL.md"), "local skill body");
   await symlink(join(root, "outside.txt"), join(somaHome, "profile/link.md"));
   await symlink(root, join(somaHome, "profile/linked-dir"));
@@ -97,8 +97,8 @@ describe("pi-dev soma_context containment", () => {
       `${somaHome}/profile/linked-dir/outside.txt`,
       `${somaHome}/skills/loose.md`,
       "profile/purpose.md",
-      "outside.txt",
-      "../outside.txt",
+      // Relative to the working directory of the run, so it does reach the home.
+      relative(FAKE_PI_CWD, join(somaHome, "profile/purpose.md")),
     ];
     const results = world.read(...paths.map((path) => ({ action: "source_file", path })));
     for (const [index, text] of results.entries()) {
@@ -116,7 +116,7 @@ describe("pi-dev soma_context containment", () => {
   });
 
   test("source_file reads files inside the Soma home", () => {
-    const paths = ["profile/purpose.md", "profile/../profile/purpose.md", "profile/..odd-name.md", "profile/inner-link.md", "skills/local/SKILL.md"];
+    const paths = ["profile/purpose.md", "profile/../profile/purpose.md", "..odd-name.md", "profile/inner-link.md", "skills/local/SKILL.md"];
     expect(world.read(...paths.map((path) => ({ action: "source_file", path: `${world.somaHome}/${path}` })))).toEqual([
       "purpose text", "purpose text", "odd name text", "purpose text", "local skill body",
     ]);

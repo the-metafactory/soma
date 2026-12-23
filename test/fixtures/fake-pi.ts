@@ -4,7 +4,8 @@ import { chmod, readFile, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { isEnoent } from "../../src/core/index";
 
-const repoRoot = resolve(import.meta.dir, "../..");
+/** The working directory of every fake Pi run. */
+export const FAKE_PI_CWD = resolve(import.meta.dir, "../..");
 
 /** One interaction with the loaded extension: fire a handler, or execute a tool. */
 export type FakePiCall = { event: string; payload?: unknown } | { tool: string; params: unknown };
@@ -45,14 +46,14 @@ export function runPiExtension(options: {
 }): unknown[] {
   const runner = join(import.meta.dir, "pi-lifecycle-binding-runner.ts");
   const result = spawnSync(process.execPath, [runner, options.extensionPath, JSON.stringify(options.calls)], {
-    cwd: repoRoot,
+    cwd: FAKE_PI_CWD,
     encoding: "utf8",
     env: {
       ...process.env,
       HOME: options.runtimeHome,
       USERPROFILE: options.runtimeHome,
       BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
-      SOMA_REPO: repoRoot,
+      SOMA_REPO: FAKE_PI_CWD,
       PATH: `${dirname(options.bun.bunPath)}${delimiter}${process.env.PATH ?? ""}`,
     },
     timeout: 30_000,
