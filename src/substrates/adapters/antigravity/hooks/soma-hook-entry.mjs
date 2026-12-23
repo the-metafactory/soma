@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { normalizeAntigravityToolCall } from "./soma-policy-normalize.mjs";
 
@@ -133,21 +133,27 @@ function parseJsonSafe(raw) {
   }
 }
 
+// The file the trusted repo's own `scripts.soma` names, as `bun <file>` (the rule
+// Codex has since #1498). A script with options would name another file first, and
+// a relative repo would name a folder below the hook's own directory.
 function resolveSomaEntrypoint(repo) {
+  if (!isAbsolute(repo)) throw new Error(`the repo path "${repo}" is not absolute`);
+  const script = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"))?.scripts?.soma;
+  const file = typeof script === "string" ? /^bun (\S+\.[cm]?[jt]s)$/.exec(script)?.[1] : undefined;
+  if (!file) throw new Error(`${repo} declares no \`bun <file>\` soma script`);
+  return join(repo, file);
+}
+
+function trustedEntrypoint(config) {
   try {
-    const script = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"))?.scripts?.soma;
-    if (typeof script !== "string") return undefined;
-    const file = script.split(/\s+/).find((token) => /\.[cm]?[jt]s$/.test(token));
-    return file ? join(repo, file) : undefined;
+    return resolveSomaEntrypoint(config.trustedSomaRepo);
   } catch (error) {
-    void error;
-    return undefined;
+    throw new Error(`trusted soma repo unusable: ${errorMessage(error)}`, { cause: error });
   }
 }
 
 function runSomaLifecycle(config, event, extraArgs) {
-  const entrypoint = resolveSomaEntrypoint(config.trustedSomaRepo);
-  if (entrypoint === undefined) return undefined;
+  const entrypoint = trustedEntrypoint(config);
   const bunBin = isUsablePath(config.bunPath) ? config.bunPath : process.execPath;
   const homeDir = isUsablePath(config.homeDir) ? config.homeDir : homedir();
   const args = [
@@ -289,6 +295,8 @@ async function handlePreToolUse(config, input) {
       denyUnavailable(`${input.__somaParseError}.`);
       return;
     }
+    // The guard worker comes from this repo too, so a repo that fails the rule may not answer.
+    trustedEntrypoint(config);
     const normalized = normalizeAntigravityToolCall(input.toolCall);
     const cwd = isUsablePath(input.cwd) ? input.cwd : undefined;
     const args = [
@@ -367,6 +375,7 @@ async function handlePreInvocation(config, input) {
         terminateWithError(unavailable("missing or invalid lastUserInput."));
         return;
       }
+      trustedEntrypoint(config);
       const prompt = input.lastUserInput;
       const guardResult = await runWorker(
         join(config.trustedSomaRepo, "src", "cli", "policy-worker.ts"),
