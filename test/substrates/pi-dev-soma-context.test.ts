@@ -155,3 +155,43 @@ describe("pi-dev soma_context containment", () => {
     );
   });
 });
+
+describe("pi-dev soma_context routing", () => {
+  test("skill_body refuses a name that is not a plain skill name", () => {
+    const names = ["../../etc/passwd", "calendar/../../.ssh/id_rsa", "a/b", "..", ".", "", "-rf", "local\0", "a..b", "a".repeat(129), undefined];
+    const results = world.read(...names.map((skill) => ({ action: "skill_body", skill })));
+    for (const text of results) expect(text).toStartWith("Error: skill_body needs a skill name");
+    expect(results).toHaveLength(names.length);
+  });
+
+  test("skill_body reads the registry slot of every real name shape", async () => {
+    const names = ["calendar", "the-algorithm", "AgentState", "z9._-x"];
+    for (const name of names) await put(join(world.somaHome, "skills", name, "SKILL.md"), `body of ${name}`);
+    expect(world.read(...names.map((skill) => ({ action: "skill_body", skill })))).toEqual(names.map((name) => `body of ${name}`));
+  });
+
+  test("a fixed action reads its projected file and ignores path", async () => {
+    await put(join(world.root, "runtime-home/.pi/agent/soma/profile.md"), "projected profile");
+    expect(world.read({ action: "profile", path: join(world.root, "outside.txt") })).toEqual(["projected profile"]);
+  });
+
+  test("memory_recall and memory_search pass the query to the Soma CLI", async () => {
+    const before = (await recordedBunRuns(world.bun)).length;
+    world.read({ action: "memory_recall", query: "the gateway", limit: 3 }, { action: "memory_search", query: "retries" });
+    const runs = (await recordedBunRuns(world.bun)).slice(before).map((argv) => argv.slice(argv.indexOf("memory")));
+    expect(runs).toEqual([
+      ["memory", "recall", "--soma-home", world.somaHome, "--query", "the gateway", "--limit", "3"],
+      ["memory", "search", "--soma-home", world.somaHome, "--query", "retries"],
+    ]);
+  });
+
+  test("memory_index tells an index that is not built from one it cannot read", async () => {
+    const index = join(world.somaHome, "memory/INDEX.md");
+    expect(world.read({ action: "memory_index" })[0]).toStartWith(`Soma memory INDEX.md not yet built (${index})`);
+    await mkdir(index, { recursive: true });
+    expect(world.read({ action: "memory_index" })[0]).toStartWith(`Error reading Soma memory INDEX.md at ${index}: EISDIR`);
+    await rm(index, { recursive: true });
+    await put(index, "- a durable note");
+    expect(world.read({ action: "memory_index" })).toEqual(["- a durable note"]);
+  });
+});
