@@ -231,3 +231,214 @@ describe("pi-dev soma_context routing", () => {
     expect(world.read({ action: "memory_index" })).toEqual(["- a durable note"]);
   });
 });
+
+const CAP = 100_000;
+
+/** The number after `offset=` in a cut result's note. */
+function nextOffset(text: string): number {
+  return Number(/offset=(\d+)/.exec(text.slice(-500))?.[1]);
+}
+
+/** Splits a cut result into the text and its closing note. */
+function splitNote(text: string): { body: string; note: string } {
+  const at = text.lastIndexOf("\n\n[soma_context");
+  expect(at).toBeGreaterThan(-1);
+  return { body: text.slice(0, at), note: text.slice(at + 2) };
+}
+
+describe("pi-dev soma_context result size", () => {
+  test("a result of exactly the cap is whole, and one character more is cut with a note", async () => {
+    const exact = "x".repeat(CAP);
+    await put(join(world.somaHome, "size/exact.md"), exact);
+    await put(join(world.somaHome, "size/over.md"), `${exact}y`);
+    const [whole, cut] = world.read(
+      { action: "source_file", path: `${world.somaHome}/size/exact.md` },
+      { action: "source_file", path: `${world.somaHome}/size/over.md` },
+    );
+    expect(whole === exact).toBe(true);
+    expect(cut.length).toBeLessThanOrEqual(CAP);
+    const { body, note } = splitNote(cut);
+    expect(note).toContain(`${String(CAP + 1 - body.length)} of ${String(CAP + 1)} characters`);
+    expect(nextOffset(note)).toBe(body.length);
+  });
+
+  test("a long file, skill and projected file read whole in parts", async () => {
+    const long = Array.from({ length: 30_000 }, (_, line) => `line ${String(line)}`).join("\n");
+    await put(join(world.somaHome, "size/long.md"), long);
+    await put(join(world.somaHome, "skills/long/SKILL.md"), long);
+    const projected = { profile: "profile", startup_context: "startup-context", memory_layout: "memory-layout", pai_imports: "pai-imports" };
+    for (const name of Object.values(projected)) await put(join(world.root, `runtime-home/.pi/agent/soma/${name}.md`), long);
+    const requests = [
+      { action: "source_file", path: `${world.somaHome}/size/long.md` },
+      { action: "skill_body", skill: "long" },
+      ...Object.keys(projected).map((action) => ({ action })),
+    ];
+    const read = requests.map(() => "");
+    for (let part = 0; part < 4; part += 1) {
+      const texts = world.read(...requests.map((request, index) => ({ ...request, offset: read[index].length })));
+      for (const [index, text] of texts.entries()) {
+        expect(text.length).toBeLessThanOrEqual(CAP);
+        read[index] += part === 3 ? text : splitNote(text).body;
+      }
+    }
+    for (const text of read) expect(text === long).toBe(true);
+  });
+
+  test("a surrogate pair is never split, at the cut or at the offset", async () => {
+    const path = `${world.somaHome}/size/emoji.md`;
+    const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    // The two files put the pairs on even and on odd offsets.
+    const texts = ["\u{1F600}".repeat(60_000), `a${"\u{1F600}".repeat(60_000)}`];
+    for (const text of texts) {
+      await put(path, text);
+      const { body, note } = splitNote(world.read({ action: "source_file", path })[0]);
+      expect(lone.test(body)).toBe(false);
+      const [rest] = world.read({ action: "source_file", path, offset: nextOffset(note) });
+      expect(body + rest === text).toBe(true);
+    }
+    expect(world.read({ action: "source_file", path, offset: 119_999 }, { action: "source_file", path, offset: 120_000 })).toEqual(["\u{1F600}", "\u{1F600}"]);
+  });
+
+  test("an offset that names no text is an error that says so", async () => {
+    const path = `${world.somaHome}/profile/purpose.md`;
+    await put(join(world.somaHome, "size/empty.md"), "");
+    expect(world.read(
+      ...[12, 13, -1, 1.5].map((offset) => ({ action: "source_file", path, offset })),
+      { action: "source_file", path: `${world.somaHome}/size/empty.md`, offset: 0 },
+    )).toEqual([
+      "Error: offset 12 is past the end; the text has 12 characters",
+      "Error: offset 13 is past the end; the text has 12 characters",
+      "Error: offset must be a whole number, 0 or more, got: -1",
+      "Error: offset must be a whole number, 0 or more, got: 1.5",
+      "",
+    ]);
+  });
+
+  test("a refused path stays refused with an offset", () => {
+    const paths = [join(world.root, "outside.txt"), `${world.somaHome}/profile/link.md`];
+    for (const offset of [0, 3, -1]) {
+      expect(world.read(...paths.map((path) => ({ action: "source_file", path, offset })))).toEqual(paths.map((path) => `Error: refusing to read outside Soma home: ${path}`));
+    }
+  });
+
+  test("an action that is not read in parts refuses an offset", () => {
+    const actions = ["memory_search", "memory_recall", "memory_index", "algorithm_work_index"];
+    for (const [index, text] of world.read(...actions.map((action) => ({ action, query: "q", offset: 5 }))).entries()) {
+      expect(text).toStartWith(`Error: ${actions[index]} takes no offset`);
+    }
+  });
+
+  test("memory results are cut, and the note says how to get the rest", async () => {
+    const root = join(world.root, "loud");
+    const loud = await projectExtension(root, join(root, "soma"));
+    const script = join(root, "loud.ts");
+    // More than execFile's default 1 MiB buffer, so the note's total is the real one.
+    await writeFile(script, 'process.stdout.write("m".repeat(2_000_000));\n');
+    await writeFile(loud.bun.bunPath, `#!/bin/sh\nexec "${process.execPath}" "${script}"\n`);
+    const index = join(loud.somaHome, "memory/INDEX.md");
+    await put(index, "i".repeat(150_000));
+    const [recall, search, memoryIndex] = loud.read({ action: "memory_recall", query: "q" }, { action: "memory_search", query: "q" }, { action: "memory_index" });
+    for (const text of [recall, search]) {
+      expect(text.length).toBeLessThanOrEqual(CAP);
+      expect(splitNote(text).note).toContain("of 2000000 characters");
+      expect(splitNote(text).note).toContain("limit");
+    }
+    expect(memoryIndex.length).toBeLessThanOrEqual(CAP);
+    const { body, note } = splitNote(memoryIndex);
+    expect(note).toContain(`path=${index}`);
+    const [rest] = loud.read({ action: "source_file", path: index, offset: nextOffset(note) });
+    expect(body.length + rest.length).toBe(150_000);
+  });
+});
+
+describe("pi-dev soma_context algorithm_work_index", () => {
+  const phases = ["complete", "observe", "complete", "abandoned", "complete", "learn"];
+
+  /** Oldest first, so the tool's own ordering is what the tests see. */
+  function indexRuns(count: number) {
+    return Array.from({ length: count }, (_, at) => {
+      const id = `run-${String(at).padStart(5, "0")}`;
+      return {
+        id,
+        path: `/soma/memory/WORK/algorithm-runs/${id}.json`,
+        updatedAt: new Date(Date.UTC(2026, 0, 1) + at * 60_000).toISOString(),
+        phase: phases[at % phases.length],
+        effort: "E3",
+        goal: `Synthetic goal ${String(at)} ${"words ".repeat(30)}`,
+        openCriteria: 1, passedCriteria: 2, failedCriteria: 0, droppedCriteria: 0, deferredProbeCriteria: 0,
+        progress: "2/3",
+      };
+    });
+  }
+
+  async function putIndex(content: string): Promise<string> {
+    const path = join(world.somaHome, "memory/STATE/algorithm-work-index.json");
+    await rm(path, { recursive: true, force: true });
+    await put(path, content);
+    return path;
+  }
+
+  const putRuns = (runs: unknown[]) => putIndex(`${JSON.stringify({ updatedAt: "2026-12-24T00:00:00.000Z", runs }, null, 2)}\n`);
+  const rows = (text: string) => text.split("\n").filter((line) => line.startsWith("{")).map((line) => JSON.parse(line) as { id: string });
+
+  test("returns the 20 most recently updated open runs of a 1,900-row index, with the counts", async () => {
+    const runs = indexRuns(1_900);
+    await putRuns(runs);
+    const [text] = world.read({ action: "algorithm_work_index" });
+    const open = runs.filter((run) => run.phase !== "complete" && run.phase !== "abandoned").reverse();
+    expect(text.length).toBeLessThan(20_000);
+    expect(text.split("\n")[0]).toContain(`1900 runs, ${String(open.length)} open`);
+    expect(rows(text)).toEqual(open.slice(0, 20));
+  });
+
+  test("limit raises the number of runs and phases=all lists the finished ones too", async () => {
+    const runs = indexRuns(60);
+    await putRuns(runs);
+    const newest = [...runs].reverse();
+    const [more, all] = world.read({ action: "algorithm_work_index", limit: 100 }, { action: "algorithm_work_index", phases: "all", limit: 25 });
+    expect(rows(more)).toEqual(newest.filter((run) => run.phase === "observe" || run.phase === "learn"));
+    expect(rows(all)).toEqual(newest.slice(0, 25));
+  });
+
+  test("the whole index is still cut, is not JSON, and names the file to read in parts", async () => {
+    const path = await putRuns(indexRuns(1_900));
+    const [text] = world.read({ action: "algorithm_work_index", phases: "all", limit: 5_000 });
+    expect(text.length).toBeLessThanOrEqual(CAP);
+    expect(() => JSON.parse(text) as unknown).toThrow();
+    const { note } = splitNote(text);
+    expect(note).toContain("limit");
+    expect(note).toContain(`path=${path}`);
+  });
+
+  test("a limit that is not a positive whole number is an error", async () => {
+    await putRuns(indexRuns(3));
+    for (const limit of [0, -1, 1.5]) {
+      expect(world.read({ action: "algorithm_work_index", limit })).toEqual([`Error: limit must be a whole number, 1 or more, got: ${String(limit)}`]);
+    }
+  });
+
+  test("an index without runs is empty, and one that is missing or malformed is an error", async () => {
+    await putRuns([]);
+    expect(world.read({ action: "algorithm_work_index" })[0]).toContain("0 runs, 0 open");
+    const malformed = {
+      "": "not valid JSON",
+      '{"runs": [': "not valid JSON",
+      "null": "no runs list",
+      "{}": "no runs list",
+      '{"runs": {}}': "no runs list",
+      '{"runs": [null]}': "run 0 has no id, phase or updatedAt",
+      '{"runs": [{"id": "a", "phase": "observe", "updatedAt": "x"}, {"id": "b"}]}': "run 1 has no id, phase or updatedAt",
+    };
+    for (const [content, problem] of Object.entries(malformed)) {
+      const path = await putIndex(content);
+      const [text] = world.read({ action: "algorithm_work_index" });
+      expect(text).toStartWith(`Error reading the Algorithm work index at ${path}: `);
+      expect(text).toContain(problem);
+    }
+    const path = await putIndex("{}");
+    await rm(path);
+    const [missing] = world.read({ action: "algorithm_work_index" });
+    expect(missing).toStartWith(`Error reading the Algorithm work index at ${path}: `);
+    expect(missing).toContain("ENOENT");
+  });
+});
