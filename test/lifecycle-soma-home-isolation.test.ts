@@ -12,6 +12,7 @@ import { memoryNotePath, type WritableType } from "../src/memory/index";
 import { resolveInstalledLifecycleHomeDir } from "../src/substrates/adapters/shared/lifecycle-home-binding";
 import { buildCodexHomeProjection, buildGrokHomeProjection, buildPiDevHomeProjection } from "../src/substrates/home-projection";
 import { portableProjectionInput } from "./fixtures";
+import { recordingBun, runPiExtension } from "./fixtures/fake-pi";
 import { defaultSubstrateHome } from "../src/substrates/install-spec-registry";
 import { CODEX_LIFECYCLE_CONFIG_PATH } from "../src/substrates/adapters/codex/projection-constants";
 import { GROK_LIFECYCLE_CONFIG_PATH } from "../src/substrates/adapters/grok/projection-constants";
@@ -324,17 +325,6 @@ function hookRuntimeEnv(runtimeHome: string) {
   return { ...process.env, HOME: runtimeHome, USERPROFILE: runtimeHome, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" };
 }
 
-async function lifecycleRecorder(root: string): Promise<{ bunPath: string; recordPath: string }> {
-  const recordPath = join(root, "lifecycle-argv.jsonl");
-  const script = join(root, "recorder.ts");
-  await writeFile(script, `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(recordPath)}, JSON.stringify(process.argv.slice(2)) + "\\n");\n`);
-  const bunPath = join(root, "bun");
-  const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
-  await writeFile(bunPath, `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(script)} "$@"\n`);
-  await chmod(bunPath, 0o755);
-  return { bunPath, recordPath };
-}
-
 async function assertRecordedLifecycle(recordPath: string, event: string, substrate: string, somaHome: string, homeDir: string) {
   const records = (await readFile(recordPath, "utf8")).trim().split("\n").map((line) => JSON.parse(line) as string[]);
   expect(records).toHaveLength(1);
@@ -362,7 +352,7 @@ for (const event of ["session-start", "session-end"] as const) {
       const configFile = join(substrateHome, configPath);
       const config = JSON.parse(await readFile(configFile, "utf8"));
       expect(config).toMatchObject({ somaHome, homeDir });
-      const { bunPath, recordPath } = await lifecycleRecorder(root);
+      const { bunPath, recordPath } = await recordingBun(root);
       await writeFile(configFile, JSON.stringify({ ...config, bunPath }));
 
       const result = spawnSync(process.execPath, [join(substrateHome, "hooks/soma-lifecycle.mjs"), event], {
@@ -395,17 +385,9 @@ test.each([
     const projection = buildPiDevHomeProjection(portableProjectionInput, { homeDir, somaHome });
     const substrateHome = join(homeDir, defaultSubstrateHome("pi-dev"));
     await materializeProjection(projection, substrateHome);
-    const { bunPath, recordPath } = await lifecycleRecorder(root);
-    const result = spawnSync(process.execPath, [
-      join(import.meta.dir, "fixtures/pi-lifecycle-binding-runner.ts"), join(substrateHome, extensionPath), event,
-    ], {
-      cwd: repoRoot,
-      encoding: "utf8",
-      env: { ...hookRuntimeEnv(runtimeHome), SOMA_REPO: repoRoot, PATH: `${dirname(bunPath)}:${process.env.PATH ?? ""}` },
-      timeout: 30_000,
-    });
-    expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: "" });
-    await assertRecordedLifecycle(recordPath, lifecycleEvent, "pi-dev", somaHome, homeDir);
+    const bun = await recordingBun(root);
+    runPiExtension({ extensionPath: join(substrateHome, extensionPath), runtimeHome, bun, calls: [{ event }] });
+    await assertRecordedLifecycle(bun.recordPath, lifecycleEvent, "pi-dev", somaHome, homeDir);
     expect(await listFiles(runtimeHome)).toEqual([]);
   });
 }, 30_000);
