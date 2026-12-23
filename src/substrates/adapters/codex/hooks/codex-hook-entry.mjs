@@ -31,12 +31,14 @@ function readHookInput() {
 // hook config, so a loaded host does not decide their outcome.
 const SESSION_DIGEST_TIMEOUT_MS = 2_500;
 
-// The file the trusted repo's own `scripts.soma` names. `bun run soma` is no
-// substitute: without such a script it runs whatever `soma` is on PATH (#1498).
+// The file the trusted repo's own `scripts.soma` names, as `bun <file>`. `bun run
+// soma` is no substitute: without such a script it runs whatever `soma` is on
+// PATH (#1498). A relative repo would name a folder of the session's project.
 function resolveSomaEntrypoint(repo) {
+  if (!isAbsolute(repo)) throw new Error(`the repo path "${repo}" is not absolute`);
   const script = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"))?.scripts?.soma;
-  const file = typeof script === "string" ? script.split(/\s+/).find((token) => /\.[cm]?[jt]s$/.test(token)) : undefined;
-  if (!file) throw new Error(`${repo} declares no soma script`);
+  const file = /^bun (\S+\.[cm]?[jt]s)$/.exec(script)?.[1];
+  if (!file) throw new Error(`${repo} declares no \`bun <file>\` soma script`);
   return join(repo, file);
 }
 

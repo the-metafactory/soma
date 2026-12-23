@@ -121,7 +121,7 @@ export function renderFeedbackHookModule(options: FeedbackHookHelperOptions): st
   return [
     'import { spawn } from "node:child_process";',
     'import { readFileSync } from "node:fs";',
-    'import { join } from "node:path";',
+    'import { isAbsolute, join } from "node:path";',
     'import { clearTimeout, setTimeout } from "node:timers";',
     "",
     renderSomaEntrypointResolver("js"),

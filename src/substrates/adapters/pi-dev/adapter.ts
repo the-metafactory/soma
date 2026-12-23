@@ -113,7 +113,7 @@ function renderHomeExtension(somaHome: string, homeDir: string): string {
     'import { createHash } from "node:crypto";',
     'import { readFileSync, writeFileSync } from "node:fs";',
     'import { appendFile, mkdir } from "node:fs/promises";',
-    'import { join } from "node:path";',
+    'import { isAbsolute, join } from "node:path";',
     'import { promisify } from "node:util";',
     'import { StringEnum } from "@mariozechner/pi-ai";',
     'import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";',

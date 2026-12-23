@@ -1128,7 +1128,7 @@ function renderClaudeCodeFeedbackCaptureHook(): string {
     "#!/usr/bin/env bun",
     'import { spawn } from "node:child_process";',
     'import { readFileSync, readSync } from "node:fs";',
-    'import { dirname, join } from "node:path";',
+    'import { dirname, isAbsolute, join } from "node:path";',
     'import { clearTimeout, setTimeout } from "node:timers";',
     'import { fileURLToPath } from "node:url";',
     "",
