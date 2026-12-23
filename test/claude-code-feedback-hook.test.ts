@@ -149,7 +149,7 @@ describe("claude-code feedback capture hook: session, actor and drop rules", () 
     runHook(hookPath, { session_id: "sess-123", transcript_path: "/tmp/transcripts/sess-123.jsonl", prompt: FEEDBACK_PROMPT });
 
     const args = await capturedArgs(argsPath);
-    expect(args.slice(0, 4)).toEqual(["run", "soma", "feedback", "capture"]);
+    expect(args.slice(0, 3)).toEqual([resolve("src/cli.ts"), "feedback", "capture"]);
     expect(flagValue(args, "--session-id")).toBe("sess-123");
     expect(flagValue(args, "--transcript-path")).toBe("/tmp/transcripts/sess-123.jsonl");
     expect(flagValue(args, "--actor")).toBe("interactive");
@@ -157,7 +157,7 @@ describe("claude-code feedback capture hook: session, actor and drop rules", () 
 
     // The argv the hook builds is the argv the CLI accepts: replay it into a
     // real capture and check the appended event's metadata.
-    const parsed = parseFeedbackArgs(args.slice(2));
+    const parsed = parseFeedbackArgs(args.slice(1));
     const somaHome = join(dir, ".soma");
     const result = await captureSomaFeedback({ ...parsed.options, somaHome, text: readFileSync(stdinPath, "utf8") });
     expect(result.event?.substrate).toBe("claude-code");
@@ -209,7 +209,7 @@ describe("claude-code feedback capture hook: session, actor and drop rules", () 
     const args = await capturedArgs(argsPath);
     expect(args).not.toContain("--session-id");
     expect(args).not.toContain("--transcript-path");
-    const parsed = parseFeedbackArgs(args.slice(2));
+    const parsed = parseFeedbackArgs(args.slice(1));
     const result = await captureSomaFeedback({ ...parsed.options, somaHome: join(dir, ".soma"), text: readFileSync(stdinPath, "utf8") });
     expect(result.captured).toBe(true);
     expect(result.event?.metadata).not.toHaveProperty("sessionId");

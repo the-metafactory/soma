@@ -31,8 +31,23 @@ function readHookInput() {
 // hook config, so a loaded host does not decide their outcome.
 const SESSION_DIGEST_TIMEOUT_MS = 2_500;
 
+// The file the trusted repo's own `scripts.soma` names. `bun run soma` is no
+// substitute: without such a script it runs whatever `soma` is on PATH (#1498).
+function resolveSomaEntrypoint(repo) {
+  const script = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"))?.scripts?.soma;
+  const file = typeof script === "string" ? script.split(/\s+/).find((token) => /\.[cm]?[jt]s$/.test(token)) : undefined;
+  if (!file) throw new Error(`${repo} declares no soma script`);
+  return join(repo, file);
+}
+
 function runSomaCommand(config, args, env = {}, timeout = 25_000) {
-  return spawnSync(config.bunPath, args, {
+  let entrypoint;
+  try {
+    entrypoint = resolveSomaEntrypoint(config.trustedSomaRepo);
+  } catch (error) {
+    return { status: 1, stdout: "", stderr: `trusted soma repo unusable: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  return spawnSync(config.bunPath, [entrypoint, ...args], {
     cwd: config.trustedSomaRepo,
     encoding: "utf8",
     timeout,
@@ -84,7 +99,7 @@ function resolveSessionTranscript(config, input, sessionId) {
 function runSomaLifecycle(config, event, input) {
   const CODEX_SESSION_END_WORK_REGISTRY_LOCK_TIMEOUT_MS = 1_000;
   const sessionId = typeof input.session_id === "string" && input.session_id.trim().length > 0 ? input.session_id : undefined;
-  const args = ["run", "soma", "lifecycle", event, "--soma-home", config.somaHome, "--home-dir", config.homeDir ?? homedir(), "--substrate", "codex"];
+  const args = ["lifecycle", event, "--soma-home", config.somaHome, "--home-dir", config.homeDir ?? homedir(), "--substrate", "codex"];
   if (sessionId) {
     args.push("--session-id", sessionId);
   }
@@ -120,7 +135,7 @@ function lifecycleFailureDetail(result) {
 // so it never changes the classification; a write that stalls delays it until
 // the subprocess timeout, after which this hook reports the failure as usual.
 function runSomaClassification(config, prompt, sessionId) {
-  const args = ["run", "soma", "algorithm", "classify", "--prompt", prompt || "", "--json", "--record", "--substrate", "codex"];
+  const args = ["algorithm", "classify", "--prompt", prompt || "", "--json", "--record", "--substrate", "codex"];
   if (typeof config.somaHome === "string" && config.somaHome.length > 0) args.push("--soma-home", config.somaHome);
   if (typeof sessionId === "string" && sessionId.trim().length > 0) args.push("--session", sessionId);
   return runSomaCommand(config, args);
@@ -128,8 +143,6 @@ function runSomaClassification(config, prompt, sessionId) {
 
 function runSomaPromptInspection(config, prompt) {
   const args = [
-    "run",
-    "soma",
     "policy",
     "inspect",
     "--soma-home",
@@ -151,8 +164,6 @@ function runSomaPromptInspection(config, prompt) {
 // (src/policy/tool-policy-guard.ts). Tests set `toolGuardTimeoutMs`.
 function runSomaToolGuard(config, call) {
   const args = [
-    "run",
-    "soma",
     "policy",
     "guard",
     "--soma-home",

@@ -3,6 +3,7 @@ import {
   SOMA_FEEDBACK_MACHINE_PROMPT_PREFIXES,
   SOMA_FEEDBACK_STDIN_MAX_BYTES,
 } from "../../../events/index";
+import { renderSomaEntrypointResolver } from "./soma-entrypoint-source";
 
 interface FeedbackHookHelperOptions {
   functionName: string;
@@ -23,6 +24,7 @@ interface FeedbackHookHelperOptions {
   failureComment: string;
 }
 
+/** The rendered code calls `resolveSomaEntrypoint`, so render that beside it (./soma-entrypoint-source.ts). */
 export function renderFeedbackHookHelper(options: FeedbackHookHelperOptions): string {
   const promptDeclaration = options.promptType ? `${options.promptParameter}: ${options.promptType}` : options.promptParameter;
   const hookInputDeclaration = options.hookInputParameter
@@ -62,7 +64,7 @@ export function renderFeedbackHookHelper(options: FeedbackHookHelperOptions): st
     // could never teach anything. Excerpts are best-effort redacted by
     // redactedFeedbackExcerpt (src/feedback.ts); capture without content is
     // cost without signal, so excerpt storage is now the default.
-    `\t\tconst feedbackArgs =["run", "soma", "feedback", "capture", "--soma-home", ${options.somaHomeExpression}, "--substrate", ${JSON.stringify(options.substrate)}, "--source", ${JSON.stringify(options.source)}, "--stdin", "--store-excerpt", "--actor", feedbackActor];`,
+    `\t\tconst feedbackArgs = [resolveSomaEntrypoint(${options.cwdExpression}), "feedback", "capture", "--soma-home", ${options.somaHomeExpression}, "--substrate", ${JSON.stringify(options.substrate)}, "--source", ${JSON.stringify(options.source)}, "--stdin", "--store-excerpt", "--actor", feedbackActor];`,
     ...(options.hookInputParameter
       ? [
           `\t\tconst feedbackHookInput${hookInputRecordType} = ${options.hookInputParameter} && typeof ${options.hookInputParameter} === "object" ? ${options.promptType ? `${options.hookInputParameter} as Record<string, unknown>` : options.hookInputParameter} : {};`,
@@ -118,7 +120,11 @@ export function renderFeedbackHookHelper(options: FeedbackHookHelperOptions): st
 export function renderFeedbackHookModule(options: FeedbackHookHelperOptions): string {
   return [
     'import { spawn } from "node:child_process";',
+    'import { readFileSync } from "node:fs";',
+    'import { join } from "node:path";',
     'import { clearTimeout, setTimeout } from "node:timers";',
+    "",
+    renderSomaEntrypointResolver("js"),
     "",
     renderFeedbackHookHelper({ ...options, exported: true }),
     "",

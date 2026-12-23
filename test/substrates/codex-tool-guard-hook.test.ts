@@ -35,6 +35,7 @@ process.exitCode = status;
 `,
 );
 chmodSync(stub, 0o755);
+writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { soma: "bun src/cli.ts" } }));
 
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 beforeEach(() => rmSync(callLog, { force: true }));
@@ -102,7 +103,7 @@ describe("payload in", () => {
     expect(output).toEqual({ continue: true });
     expect(calls).toHaveLength(1);
     const [{ args, session, input }] = calls;
-    expect(args.slice(0, 4)).toEqual(["run", "soma", "policy", "guard"]);
+    expect(args.slice(0, 3)).toEqual([join(root, "src/cli.ts"), "policy", "guard"]);
     expect(optionValues(args, "--substrate")).toEqual(["codex"]);
     expect(optionValues(args, "--soma-home")).toEqual([CONFIG.somaHome]);
     expect(optionValues(args, "--tool-name")).toEqual(["Bash"]);
