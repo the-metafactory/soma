@@ -5,12 +5,13 @@
  * runs the installed hook against the real guard.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { buildCodexHomeProjection } from "../../src/substrates/home-projection";
+import { portableProjectionInput } from "../fixtures";
 
-const HOOK_ASSETS = join(import.meta.dir, "../../src/substrates/adapters/codex/hooks");
 const SESSION = "00000000-0000-7000-8000-000000000001";
 
 const root = realpathSync.native(mkdtempSync(join(tmpdir(), "soma-codex-tool-guard-")));
@@ -20,7 +21,13 @@ const callLog = join(root, "calls.jsonl");
 const privateRoots = [join(root, "private-a"), join(root, "private-b")];
 const CONFIG = { somaHome: join(root, ".soma"), homeDir: root, trustedSomaRepo: root, bunPath: stub, privateRoots };
 
-for (const asset of ["soma-lifecycle.mjs", "codex-hook-entry.mjs"]) copyFileSync(join(HOOK_ASSETS, asset), join(root, asset));
+/** Every hook file an install writes, by name. */
+const HOOK_FILES = new Map(
+  buildCodexHomeProjection(portableProjectionInput, { homeDir: root })
+    .bundle.files.filter((file) => /^hooks\/.*\.mjs$/.test(file.path))
+    .map((file) => [file.path.slice("hooks/".length), file.content]),
+);
+for (const [name, content] of HOOK_FILES) writeFileSync(join(root, name), content);
 writeFileSync(
   stub,
   `#!${process.execPath}
@@ -318,4 +325,51 @@ describe("a config the hook cannot use", () => {
     expect({ status: digest.status, stdout: digest.stdout }).toEqual({ status: 1, stdout: "" });
     expect(digest.stderr).toStartWith("Soma hook session-digest failed");
   }, 60_000);
+});
+
+/** #1499: a file beside the hook that does not load must not crash it, for the same reason. */
+describe("a file the hook loads", () => {
+  const neighbours = [...HOOK_FILES.keys()].filter((name) => name !== "soma-lifecycle.mjs");
+  const DAMAGE: [string, (path: string) => void][] = [
+    ["is missing", (path) => rmSync(path)],
+    ["has a syntax error", (path) => writeFileSync(path, "export const broken = ;\n")],
+    ["is empty", (path) => writeFileSync(path, "")],
+    ["throws while it loads", (path) => writeFileSync(path, 'throw new Error("damaged");\n')],
+  ];
+
+  function runWithDamage(name: string, damage: (path: string) => void, event: string) {
+    const path = join(root, name);
+    writeFileSync(join(root, "soma-lifecycle.config.json"), JSON.stringify(CONFIG));
+    writeFileSync(stubReply, JSON.stringify(answer("allow")));
+    damage(path);
+    try {
+      const { status, stdout, stderr } = spawnSync(process.execPath, [join(root, "soma-lifecycle.mjs"), event], {
+        cwd: root,
+        env: { ...process.env, HOME: root },
+        input: JSON.stringify({ ...CALL, prompt: "hello" }),
+        encoding: "utf8",
+      });
+      return { status, stdout, stderr };
+    } finally {
+      writeFileSync(path, HOOK_FILES.get(name) ?? "");
+    }
+  }
+
+  const rows = neighbours.flatMap((name) => DAMAGE.map(([state, damage]) => [name, state, damage] as const));
+
+  test.each(rows)("%s: a tool call is denied when it %s", (name, _state, damage) => {
+    const { status, stdout, stderr } = runWithDamage(name, damage, "pre-tool-use");
+    expect({ status, stderr }).toEqual({ status: 0, stderr: "" });
+    expect(denialReason(JSON.parse(stdout) as HookOutput)).toContain("failed closed");
+    expect(existsSync(callLog)).toBe(false);
+  });
+
+  test.each(rows)("%s: the session goes on when it %s", (name, _state, damage) => {
+    const prompt = runWithDamage(name, damage, "prompt-submit");
+    expect({ status: prompt.status, stderr: prompt.stderr }).toEqual({ status: 0, stderr: "" });
+    expect(JSON.parse(prompt.stdout)).toEqual({ continue: true, systemMessage: expect.stringContaining("Soma hook prompt-submit failed") });
+    const digest = runWithDamage(name, damage, "session-digest");
+    expect({ status: digest.status, stdout: digest.stdout }).toEqual({ status: 1, stdout: "" });
+    expect(digest.stderr).toStartWith("Soma hook session-digest failed");
+  });
 });
