@@ -5,9 +5,9 @@
  * runs the installed hook against the real guard.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 
 const HOOK_ASSETS = join(import.meta.dir, "../../src/substrates/adapters/codex/hooks");
@@ -196,5 +196,49 @@ describe("a guard that gives no answer is a denial", () => {
 
   test("the denial carries the guard's own error text", () => {
     expect(denialReason(runHook(CALL, { stderr: "boom", status: 3 }).output)).toContain("boom");
+  });
+});
+
+/** #1498: the answer may come only from the entrypoint the trusted repo declares. */
+describe("another soma on PATH never answers for the trusted repo", () => {
+  const bin = join(root, "other-bin");
+  const ran = join(root, "other-soma-ran");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "soma"), `#!/bin/sh\necho ran >> "${ran}"\necho '{"decision":"allow"}'\n`);
+  chmodSync(join(bin, "soma"), 0o755);
+
+  const bareRepo = join(root, "bare-repo");
+  mkdirSync(bareRepo);
+  const scriptlessRepo = join(root, "scriptless-repo");
+  mkdirSync(scriptlessRepo);
+  writeFileSync(join(scriptlessRepo, "package.json"), JSON.stringify({ name: "not-soma" }));
+  const emptiedRepo = join(root, "emptied-repo");
+  mkdirSync(emptiedRepo);
+  writeFileSync(join(emptiedRepo, "package.json"), JSON.stringify({ scripts: { soma: "bun src/cli.ts" } }));
+
+  function runWithOtherSoma(event: string, payload: unknown, trustedSomaRepo: string): HookOutput & { stopReason?: string } {
+    rmSync(ran, { force: true });
+    writeFileSync(join(root, "soma-lifecycle.config.json"), JSON.stringify({ ...CONFIG, bunPath: process.execPath, trustedSomaRepo }));
+    const run = spawnSync(process.execPath, [join(root, "soma-lifecycle.mjs"), event], {
+      cwd: root,
+      env: { ...process.env, HOME: root, PATH: `${bin}${delimiter}${process.env.PATH ?? ""}` },
+      input: JSON.stringify(payload),
+      encoding: "utf8",
+    });
+    expect({ status: run.status, stderr: run.stderr, otherSomaRan: existsSync(ran) }).toEqual({ status: 0, stderr: "", otherSomaRan: false });
+    return JSON.parse(run.stdout) as HookOutput & { stopReason?: string };
+  }
+
+  test.each([
+    ["has no package.json", bareRepo],
+    ["declares no soma script", scriptlessRepo],
+    ["declares a script file that is gone", emptiedRepo],
+    ["does not exist", join(root, "no-repo")],
+  ])("a trusted repo that %s denies the tool call and blocks the prompt", (_name, repo) => {
+    expect(denialReason(runWithOtherSoma("pre-tool-use", CALL, repo))).toContain("failed closed");
+    expect(runWithOtherSoma("prompt-submit", { prompt: "hello" }, repo)).toMatchObject({
+      continue: false,
+      stopReason: expect.stringContaining("failed closed"),
+    });
   });
 });
