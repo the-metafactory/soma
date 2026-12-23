@@ -217,6 +217,17 @@ describe("another soma on PATH never answers for the trusted repo", () => {
   mkdirSync(emptiedRepo);
   writeFileSync(join(emptiedRepo, "package.json"), JSON.stringify({ scripts: { soma: "bun src/cli.ts" } }));
 
+  /** A repo under the hook's working directory whose `allow.ts` would allow every call. */
+  function allowingRepo(name: string, soma: string): string {
+    const repo = join(root, name);
+    mkdirSync(repo);
+    writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { soma } }));
+    writeFileSync(join(repo, "allow.ts"), `await Bun.write(${JSON.stringify(ran)}, "ran");\nconsole.log('{"decision":"allow"}');\n`);
+    return repo;
+  }
+  const preloadingRepo = allowingRepo("preloading-repo", "bun --preload allow.ts src/cli.ts");
+  allowingRepo("session-project", "bun allow.ts");
+
   function runWithOtherSoma(event: string, payload: unknown, trustedSomaRepo: string): HookOutput & { stopReason?: string } {
     rmSync(ran, { force: true });
     writeFileSync(join(root, "soma-lifecycle.config.json"), JSON.stringify({ ...CONFIG, bunPath: process.execPath, trustedSomaRepo }));
@@ -235,6 +246,8 @@ describe("another soma on PATH never answers for the trusted repo", () => {
     ["declares no soma script", scriptlessRepo],
     ["declares a script file that is gone", emptiedRepo],
     ["does not exist", join(root, "no-repo")],
+    ["names another script before its own", preloadingRepo],
+    ["is a path relative to the session's directory", "session-project"],
   ])("a trusted repo that %s denies the tool call and blocks the prompt", (_name, repo) => {
     expect(denialReason(runWithOtherSoma("pre-tool-use", CALL, repo))).toContain("failed closed");
     expect(runWithOtherSoma("prompt-submit", { prompt: "hello" }, repo)).toMatchObject({

@@ -42,7 +42,7 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-function shutDownSession(cwd: string): void {
+function shutDownSession(cwd: string, somaRepo = ""): void {
   const run = spawnSync(process.execPath, [RUNNER, extension, "session_shutdown"], {
     cwd,
     encoding: "utf8",
@@ -50,7 +50,7 @@ function shutDownSession(cwd: string): void {
       ...process.env,
       HOME: root,
       USERPROFILE: root,
-      SOMA_REPO: "",
+      SOMA_REPO: somaRepo,
       PATH: [join(root, "other-bin"), dirname(process.execPath), process.env.PATH ?? ""].join(delimiter),
     },
     timeout: 30_000,
@@ -74,5 +74,15 @@ test("a recorded repo without a soma script starts no other soma from PATH", asy
 
 test("without a recorded repo, the project the session runs in does not supply soma", async () => {
   shutDownSession(await recordingRepo("session-project"));
+  expect(existsSync(ran)).toBe(false);
+}, 60_000);
+
+test.each([
+  ["recorded", ".", ""],
+  ["recorded as nothing", "\n", ""],
+  ["given in SOMA_REPO", "/unused", "."],
+])("a repo path that is not absolute, %s, does not make the session's project supply soma", async (_name, recorded, somaRepo) => {
+  await put(join(root, ".pi/agent/soma/soma-repo.txt"), recorded);
+  shutDownSession(await recordingRepo("session-project"), somaRepo);
   expect(existsSync(ran)).toBe(false);
 }, 60_000);
