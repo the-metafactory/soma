@@ -29,13 +29,14 @@ const SHELL_CALLS = [
   { substrate: "grok", toolName: "run_terminal_command", key: "command" },
 ] as const;
 
+/** What the guard answers on each substrate, or the message it throws. */
 async function decisions(command: string): Promise<string[]> {
-  const results = await Promise.all(
+  const results = await Promise.allSettled(
     SHELL_CALLS.map(({ substrate, toolName, key }) =>
       evaluateToolCallPolicyGuard({ substrate, toolName, toolInput: { [key]: command }, somaHome, homeDir, cwd: homeDir, record: "none", env: {} }),
     ),
   );
-  return results.map(({ decision, stage }) => `${decision}/${stage}`);
+  return results.map((result) => (result.status === "fulfilled" ? `${result.value.decision}/${result.value.stage}` : (result.reason as Error).message));
 }
 
 const DENIED = SHELL_CALLS.map(() => "deny/write-target");
@@ -60,6 +61,7 @@ const NESTED_FORMS: readonly ((command: string) => string)[] = [
   (command) => `echo "$(cat <<'EOF'\n${command}\nEOF\n)" | bash`,
   (command) => `echo "$(cat <<EOF\n${command}\nEOF\n)" | bash`,
   (command) => `cat <<EOF > >(python3)\n${command}\nEOF`,
+  (command) => `echo "$(date)"; cat <<EOF | $(echo python3)\n${command}\nEOF`,
   (command) => `cat <<A; python3 <<B\nx\nA\n${command}\nB`,
 ];
 
@@ -98,6 +100,7 @@ test("text no shell runs, and a nested command that only reads, stay allowed", a
     `cat <<'EOF'\nrm -rf ${dir}\nEOF`,
     `cat <<EOF\nrm -rf ${dir}\nEOF`,
     `cat <<EOF | head -5\nThe folder ${dir} holds $(date) notes.\nEOF`,
+    `echo "$(date)"; cat <<EOF\nrm -rf ${dir}\nEOF`,
     `echo '$(rm -rf ${dir})'`,
     `echo "\\$(rm -rf ${dir})"`,
     `echo "$(cat ${dir}/identity.md)"`,
@@ -111,6 +114,10 @@ test("text no shell runs, and a nested command that only reads, stay allowed", a
   }
 });
 
-test("the guard refuses a command whose nested command never closes", async () => {
-  await expect(decisions(`echo "$(rm -rf ${somaHome}/profile`)).rejects.toThrow("never closes");
+test("a nested command that never closes, or nests too deeply, is refused on every substrate", async () => {
+  const unclosed = "A quote or bracket in the command never closes, so the command cannot be judged.";
+  expect(await decisions(`echo "$(rm -rf ${somaHome}/profile`)).toEqual(SHELL_CALLS.map(() => unclosed));
+  const nested = (depth: number): string => `${"(".repeat(depth)}ls${")".repeat(depth)}`;
+  expect(await decisions(nested(32))).toEqual(ALLOWED);
+  expect(await decisions(nested(33))).toEqual(SHELL_CALLS.map(() => "The command nests other commands too deeply to be judged."));
 });

@@ -795,22 +795,27 @@ function withLinesJoined(command: string): string {
   return command.replace(/(?<!\\)\\\n/gu, " ");
 }
 
+/** How deep commands may stand inside each other. No real command comes near it, and each level is read again. */
+const MAX_NESTED_COMMANDS = 32;
+
 /**
  * The command and every command the shell runs inside it, each with the paths
  * assigned around it. Lines stay as written: a comment ends at its line, also
  * after a backslash. A quote or bracket that never closes runs to the end of the
  * text here; the permissions gate, which the guard runs first, refuses the call.
+ * Nesting past `MAX_NESTED_COMMANDS` throws, so the guard refuses that call too.
  */
 function commandWithNested(command: string): string[] {
   const reachesShell = runsShell(command);
   const commands: string[] = [];
-  const visit = (text: string, isNested: boolean): void => {
+  const visit = (text: string, depth: number): void => {
+    if (depth > MAX_NESTED_COMMANDS) throw new Error("The command nests other commands too deeply to be judged.");
     commands.push(text);
-    for (const inner of readShellCommand(withAssignmentsExpanded(text), isNested && reachesShell).nested) {
-      if (reachesShell || !inner.isData) visit(inner.text, true);
+    for (const inner of readShellCommand(withAssignmentsExpanded(text), depth > 0 && reachesShell).nested) {
+      if (reachesShell || !inner.isData) visit(inner.text, depth + 1);
     }
   };
-  visit(command, false);
+  visit(command, 0);
   return commands;
 }
 

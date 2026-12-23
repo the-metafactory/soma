@@ -1229,12 +1229,20 @@ interface NestedCommand {
   isData: boolean;
 }
 
-/** Whether a heredoc body, given the text before it, feeds data sinks only. A line with a second heredoc or a nested command counts as unknown. */
+/**
+ * Whether a heredoc body, given the text before it, feeds data sinks only. A
+ * second heredoc on the line, or a nested command from the body's reader on
+ * (`cat <<EOF > >(sh)`), counts as unknown.
+ */
 function bodyIsData({ before, isBody }: ShellFragment): boolean {
-  const line = before.split("\n").at(-2) ?? "";
-  if (!isBody || line.split("<<").length !== 2 || line.includes(FRAGMENT_PLACEHOLDER)) return false;
+  if (!isBody) return false;
+  const lineEnd = before.lastIndexOf("\n");
+  const line = before.slice(before.lastIndexOf("\n", lineEnd - 1) + 1, lineEnd);
   const scan = scanLine(line);
-  return scan.opener !== null && feedsDataSinks(line, scan, scan.opener);
+  const { opener } = scan;
+  if (opener === null || line.split("<<").length !== 2) return false;
+  const readerStart = scan.operators.filter(({ index }) => index < opener.index).at(-1)?.index ?? 0;
+  return !line.includes(FRAGMENT_PLACEHOLDER, readerStart) && feedsDataSinks(line, scan, opener);
 }
 
 /**
