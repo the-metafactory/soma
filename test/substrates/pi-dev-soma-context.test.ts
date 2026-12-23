@@ -39,12 +39,15 @@ async function projectExtension(root: string, somaHome: string): Promise<World> 
     root,
     somaHome,
     bun,
-    read: (...params) =>
-      runPiExtension({ extensionPath, runtimeHome, bun, calls: params.map((entry) => ({ tool: "soma_context", params: entry })) }).map((result) => {
+    read: (...params) => {
+      const results = runPiExtension({ extensionPath, runtimeHome, bun, calls: params.map((entry) => ({ tool: "soma_context", params: entry })) });
+      expect(results).toHaveLength(params.length);
+      return results.map((result) => {
         const { content: parts } = result as { content: { type: string; text: string }[] };
         expect(parts.map((part) => part.type)).toEqual(["text"]);
         return parts[0].text;
-      }),
+      });
+    },
   };
 }
 
@@ -90,8 +93,7 @@ describe("pi-dev soma_context containment", () => {
     const { root, somaHome } = world;
     const paths = [
       join(root, "outside.txt"),
-      `${somaHome}/../outside.txt`,
-      `${somaHome}/profile/../../outside.txt`,
+      join(root, "absent.txt"),
       `${root}/soma-other/notes.md`,
       `${somaHome}/profile/link.md`,
       `${somaHome}/profile/linked-dir/outside.txt`,
@@ -106,6 +108,20 @@ describe("pi-dev soma_context containment", () => {
     }
   });
 
+  test("a path with a parent segment is refused, wherever it leads", () => {
+    const { somaHome } = world;
+    const paths = [
+      `${somaHome}/../outside.txt`,
+      `${somaHome}/profile/../../outside.txt`,
+      `${somaHome}/skills/packaged/../../../outside.txt`,
+      `${somaHome}/missing/../profile/purpose.md`,
+      `${somaHome}/skills/../profile/purpose.md`,
+    ];
+    expect(world.read(...paths.map((path) => ({ action: "source_file", path })))).toEqual(
+      paths.map((path) => `Error reading ${path}: a path with a ".." segment is refused`),
+    );
+  });
+
   test("a path that does not resolve is an error without content", () => {
     const paths = [`${world.somaHome}/profile/absent.md`, `${world.somaHome}/profile/dangling.md`, `${world.somaHome}/profile/purpose.md\0`];
     for (const text of world.read(...paths.map((path) => ({ action: "source_file", path })))) {
@@ -116,9 +132,9 @@ describe("pi-dev soma_context containment", () => {
   });
 
   test("source_file reads files inside the Soma home", () => {
-    const paths = ["profile/purpose.md", "profile/../profile/purpose.md", "..odd-name.md", "profile/inner-link.md", "skills/local/SKILL.md"];
+    const paths = ["profile/purpose.md", "..odd-name.md", "profile/inner-link.md", "skills/local/SKILL.md"];
     expect(world.read(...paths.map((path) => ({ action: "source_file", path: `${world.somaHome}/${path}` })))).toEqual([
-      "purpose text", "purpose text", "odd name text", "purpose text", "local skill body",
+      "purpose text", "odd name text", "purpose text", "local skill body",
     ]);
   });
 
@@ -131,10 +147,10 @@ describe("pi-dev soma_context containment", () => {
       { action: "source_file", path: join(linked.somaHome, "profile/purpose.md") },
       { action: "skill_body", skill: "local" },
       { action: "skill_body", skill: "packaged" },
-      { action: "source_file", path: `${linked.somaHome}/../../outside.txt` },
+      { action: "source_file", path: `${linked.somaHome}/profile/link.md` },
     )).toEqual([
       "purpose text", "local skill body", "packaged skill body",
-      `Error: refusing to read outside Soma home: ${linked.somaHome}/../../outside.txt`,
+      `Error: refusing to read outside Soma home: ${linked.somaHome}/profile/link.md`,
     ]);
   });
 
@@ -149,7 +165,7 @@ describe("pi-dev soma_context containment", () => {
 
   test("a path that leaves an installed skill's folder is refused", () => {
     const skill = `${world.somaHome}/skills/packaged`;
-    const paths = [`${skill}/references/escape.md`, `${skill}/sibling/x.md`, `${skill}/../../../outside.txt`];
+    const paths = [`${skill}/references/escape.md`, `${skill}/sibling/x.md`];
     expect(world.read(...paths.map((path) => ({ action: "source_file", path })), { action: "skill_body", skill: "hollow" })).toEqual(
       [...paths, `${world.somaHome}/skills/hollow/SKILL.md`].map((path) => `Error: refusing to read outside Soma home: ${path}`),
     );
@@ -165,6 +181,16 @@ describe("pi-dev soma_context containment", () => {
       { action: "skill_body", skill: "packaged" },
     )).toEqual(["packaged-other/x.md", "packaged/SKILL.md"].map((path) => `Error: refusing to read outside Soma home: ${linked.somaHome}/skills/${path}`));
   });
+
+  test("a skills folder that is an alias of another folder in the home grants no exception", async () => {
+    const root = join(world.root, "skills-aliased");
+    await mkdir(join(root, "soma/profile"), { recursive: true });
+    await symlink(world.root, join(root, "soma/profile/linked-dir"));
+    await symlink(join(root, "soma/profile"), join(root, "soma/skills"));
+    const aliased = await projectExtension(root, join(root, "soma"));
+    const path = `${aliased.somaHome}/skills/linked-dir/outside.txt`;
+    expect(aliased.read({ action: "source_file", path })).toEqual([`Error: refusing to read outside Soma home: ${path}`]);
+  });
 });
 
 describe("pi-dev soma_context routing", () => {
@@ -172,7 +198,6 @@ describe("pi-dev soma_context routing", () => {
     const names = ["../../etc/passwd", "calendar/../../.ssh/id_rsa", "a/b", "..", ".", "", "-rf", "local\0", "a..b", "a".repeat(129), undefined];
     const results = world.read(...names.map((skill) => ({ action: "skill_body", skill })));
     for (const text of results) expect(text).toStartWith("Error: skill_body needs a skill name");
-    expect(results).toHaveLength(names.length);
   });
 
   test("skill_body reads the registry slot of every real name shape", async () => {
