@@ -13,7 +13,7 @@ export function renderSomaEntrypointResolver(language: "js" | "ts"): string {
     `function resolveSomaEntrypoint(${parameter})${result} {`,
     '\tif (!isAbsolute(repo)) throw new Error(`the repo path "${repo}" is not absolute`);',
     '\tconst script = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"))?.scripts?.soma;',
-    "\tconst file = /^bun (\\S+\\.[cm]?[jt]s)$/.exec(script)?.[1];",
+    '\tconst file = typeof script === "string" ? /^bun (\\S+\\.[cm]?[jt]s)$/.exec(script)?.[1] : undefined;',
     "\tif (!file) throw new Error(`${repo} declares no \\`bun <file>\\` soma script`);",
     "\treturn join(repo, file);",
     "}",

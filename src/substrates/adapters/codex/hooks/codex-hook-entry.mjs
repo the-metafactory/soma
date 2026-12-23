@@ -37,7 +37,7 @@ const SESSION_DIGEST_TIMEOUT_MS = 2_500;
 function resolveSomaEntrypoint(repo) {
   if (!isAbsolute(repo)) throw new Error(`the repo path "${repo}" is not absolute`);
   const script = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"))?.scripts?.soma;
-  const file = /^bun (\S+\.[cm]?[jt]s)$/.exec(script)?.[1];
+  const file = typeof script === "string" ? /^bun (\S+\.[cm]?[jt]s)$/.exec(script)?.[1] : undefined;
   if (!file) throw new Error(`${repo} declares no \`bun <file>\` soma script`);
   return join(repo, file);
 }
