@@ -111,7 +111,7 @@ function renderHomeExtension(somaHome: string, homeDir: string): string {
   return [
     'import { execFile, spawn } from "node:child_process";',
     'import { createHash } from "node:crypto";',
-    'import { readFileSync, realpathSync, writeFileSync } from "node:fs";',
+    'import { readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";',
     'import { appendFile, mkdir } from "node:fs/promises";',
     'import { isAbsolute, join, relative, sep } from "node:path";',
     'import { promisify } from "node:util";',
@@ -422,6 +422,8 @@ function renderHomeExtension(somaHome: string, homeDir: string): string {
     '\tif (target.split(/[\\\\/]/).includes("..")) throw new Error(\'a path with a ".." segment is refused\');',
     "\tif (!isAbsolute(target) || !isInside(SOMA_HOME, target)) return undefined;",
     "\tconst [folder, skill, ...inSkill] = relative(SOMA_HOME, target).split(sep);",
+    "\t// realpathSync accepts `file.md/` and `file.md/.`; stat rejects them as the OS does.",
+    "\tstatSync(target);",
     "\tconst canonical = realpathSync(target);",
     "\tconst home = realpathSync(SOMA_HOME);",
     '\tconst inInstalledSkill = folder === "skills" && inSkill.length > 0 && realpathSync(join(SOMA_HOME, folder)) === join(home, folder);',
