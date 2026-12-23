@@ -1,9 +1,9 @@
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { portableProjectionInput } from "../fixtures";
-import { FAKE_PI_CWD, recordedBunRuns, recordingBun, runPiExtension, type RecordingBun } from "../fixtures/fake-pi";
+import { recordedBunRuns, recordingBun, runPiExtension, type RecordingBun } from "../fixtures/fake-pi";
 import { projectPiDevHome } from "../../src/substrates/adapters/pi-dev/adapter";
 import { PI_DEV_HOME_EXTENSION_PATH } from "../../src/substrates/adapters/pi-dev/projection-constants";
 
@@ -40,7 +40,7 @@ async function projectExtension(root: string, somaHome: string): Promise<World> 
     somaHome,
     bun,
     read: (...params) => {
-      const results = runPiExtension({ extensionPath, runtimeHome, bun, calls: params.map((entry) => ({ tool: "soma_context", params: entry })) });
+      const results = runPiExtension({ extensionPath, runtimeHome, bun, cwd: root, calls: params.map((entry) => ({ tool: "soma_context", params: entry })) });
       expect(results).toHaveLength(params.length);
       return results.map((result) => {
         const { content: parts } = result as { content: { type: string; text: string }[] };
@@ -99,8 +99,8 @@ describe("pi-dev soma_context containment", () => {
       `${somaHome}/profile/linked-dir/outside.txt`,
       `${somaHome}/skills/loose.md`,
       "profile/purpose.md",
-      // Relative to the working directory of the run, so it does reach the home.
-      relative(FAKE_PI_CWD, join(somaHome, "profile/purpose.md")),
+      // The run starts in `root`, so this one does reach a file in the home.
+      "soma/profile/purpose.md",
     ];
     const results = world.read(...paths.map((path) => ({ action: "source_file", path })));
     for (const [index, text] of results.entries()) {
