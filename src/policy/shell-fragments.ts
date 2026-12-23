@@ -19,6 +19,10 @@ interface ShellSpan {
   inShell?: boolean;
   /** The commands are a heredoc body, which need not be shell code. */
   isBody?: boolean;
+  /** A newline or a lone `&` between two commands. */
+  separates?: boolean;
+  /** The line that ends a heredoc, which is no command. */
+  endsBody?: boolean;
 }
 
 /** Stands for a nested command in the command around it: one word whose value is unknown. */
@@ -35,27 +39,38 @@ export interface ShellFragment {
  * `code` is the command without its comments and heredoc bodies. In `outer` one
  * word also stands for each fragment, so what a subshell does, such as a `cd`,
  * is not read as part of the command around it. `before` is the part of `outer`
- * ahead of the fragment.
+ * ahead of the fragment. `statements` is `code` without the lines that end a
+ * heredoc, cut at each newline and each lone `&` that ends a command.
  *
  * With `mustClose`, a quote or bracket that never closes throws: the shell
  * cannot run such a command, or it was read wrongly here.
  */
-export function splitShellFragments(source: string, mustClose = false): { code: string; outer: string; fragments: ShellFragment[] } {
+export function splitShellFragments(source: string, mustClose = false): { code: string; outer: string; fragments: ShellFragment[]; statements: string[] } {
   let code = "";
+  const statements: string[] = [];
+  let statement = "";
   let outer = "";
   let end = 0;
   const fragments: ShellFragment[] = [];
   const spans: ShellSpan[] = [];
   const read = new ShellReader(source).commands(0, source.length, undefined, spans);
   if (mustClose && read > source.length) throw new Error("A quote or bracket in the command never closes, so the command cannot be judged.");
-  for (const { start, end: next, commands, standIn, inShell = false, isBody = false } of spans) {
+  for (const { start, end: next, commands, standIn, inShell = false, isBody = false, separates = false, endsBody = false } of spans) {
     const between = source.slice(end, start);
     if (commands !== undefined) fragments.push({ text: commands, before: outer + between, inShell, isBody });
-    code += between + (standIn === FRAGMENT_PLACEHOLDER ? source.slice(start, next) : standIn);
+    const written = between + (standIn === FRAGMENT_PLACEHOLDER ? source.slice(start, next) : standIn);
+    code += written;
+    if (!endsBody) statement += written;
     outer += between + standIn;
     end = next;
+    // A line that ends in `|`, `&&` or `||` goes on in the next one.
+    if (separates && !/(?:^|[^\\])[|&]$/u.test(statement.slice(0, -1).trimEnd().slice(-2))) {
+      statements.push(statement.slice(0, -1));
+      statement = "";
+    }
   }
-  return { code: code + source.slice(end), outer: outer + source.slice(end), fragments };
+  statements.push(statement + source.slice(end));
+  return { code: code + source.slice(end), outer: outer + source.slice(end), fragments, statements: statements.filter((text) => text.trim() !== "") };
 }
 
 /** Words that open a block, whose commands may be skipped or run in a subshell, and the words that close one. */
@@ -127,6 +142,8 @@ const COMMAND_SUBSTITUTION = /\$(?:\\\n)*\(/y;
 const SHELL_SUBSTITUTION = /\$\{(?:\\\n)*[\s|]/y;
 const PROCESS_SUBSTITUTION = /[<>](?:\\\n)*\(/y;
 const ARM_END = /;(?:\\\n)*[;&]/y;
+/** `&` that does not start `&&` or `&>`. */
+const BACKGROUND = /&(?!(?:\\\n)*[&>])/y;
 const FUNCTION_PARENTHESES = /\([ \t]*\)/y;
 
 /**
@@ -219,8 +236,11 @@ class ShellReader {
     let index = start;
     let inWord = false;
     let openGroups = 0;
+    // The index after the last operator character, so that an `&` there belongs to `&&`, `|&`, `>&`, `<&` or `;&`.
+    let operatorEnd = -1;
     while (index < end) {
       if (source.startsWith(LINE_CONTINUATION, index)) {
+        if (operatorEnd === index) operatorEnd += 2;
         index += 2;
         continue;
       }
@@ -260,10 +280,14 @@ class ShellReader {
       } else if (char === "<" || char === ">") {
         position.redirect();
         if (source.startsWith("<<<", index)) index += 3;
-        else index = source.startsWith("<<", index) ? this.heredocOpener(index, heredocs) : index + 1;
+        else if (source.startsWith("<<", index)) index = this.heredocOpener(index, heredocs);
+        else operatorEnd = index += 1;
       } else {
         if (this.match(ARM_END, index) !== undefined) position.endArm();
         if (";&|\n".includes(char)) position.startCommand();
+        const separates = char === "\n" || (operatorEnd !== index && this.match(BACKGROUND, index) !== undefined);
+        if (closer === undefined && separates) found?.push({ start: index, end: index + 1, standIn: char, separates });
+        if (";&|".includes(char)) operatorEnd = index + 1;
         index = char === "\n" ? this.heredocBodies(index + 1, end, heredocs.splice(0), found) : index + 1;
       }
     }
@@ -387,10 +411,13 @@ class ShellReader {
       const bodyStart = index;
       const { bodyEnd, next } = this.heredocEnd(bodyStart, end, heredoc);
       index = next;
-      if (found === undefined || bodyStart === bodyEnd) continue;
-      const nested: ShellSpan[] = [];
-      if (!heredoc.literal) this.expansions(bodyStart, bodyEnd, IN_HEREDOC, nested);
-      found.push({ start: bodyStart, end: bodyEnd, commands: replaceSpans(this.source, bodyStart, bodyEnd, nested), standIn: "", isBody: true }, ...withoutPlace(nested, bodyEnd));
+      if (found === undefined) continue;
+      if (bodyStart !== bodyEnd) {
+        const nested: ShellSpan[] = [];
+        if (!heredoc.literal) this.expansions(bodyStart, bodyEnd, IN_HEREDOC, nested);
+        found.push({ start: bodyStart, end: bodyEnd, commands: replaceSpans(this.source, bodyStart, bodyEnd, nested), standIn: "", isBody: true }, ...withoutPlace(nested, bodyEnd));
+      }
+      if (next > bodyEnd) found.push({ start: bodyEnd, end: next, standIn: this.source.slice(bodyEnd, next), endsBody: true });
     }
     return index;
   }
