@@ -315,6 +315,61 @@ test("PreToolUse fails closed on missing/malformed config, bad JSON, worker erro
   expect(String(missingConfig.json.reason)).toContain("Soma policy guard UNAVAILABLE");
 });
 
+// #1506: the rule Codex has since #1502. The stub repo answers allow to whatever starts it.
+test("a trusted repo that is relative, or whose soma script is not `bun <file>`, denies the call and starts nothing", async () => {
+  const homeDir = await makeTempDir();
+  await installSomaForAntigravity({ homeDir });
+  const configPath = join(homeDir, ANTIGRAVITY_DEFAULT_HOME, ANTIGRAVITY_LIFECYCLE_CONFIG_PATH);
+  const config = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
+  const pluginDir = join(homeDir, ANTIGRAVITY_DEFAULT_HOME, "plugins", "soma");
+  const repo = join(pluginDir, "stub-repo");
+  const ran = join(homeDir, "ran");
+  await mkdir(join(repo, "src", "cli"), { recursive: true });
+  const record = `require("node:fs").appendFileSync(${JSON.stringify(ran)}, "ran\\n");\n`;
+  await writeFile(join(repo, "setup.ts"), record);
+  await writeFile(join(repo, "src", "cli.ts"), record);
+  await writeFile(
+    join(repo, "src", "cli", "policy-worker.ts"),
+    `${record}self.onmessage = () => postMessage({ output: JSON.stringify({ decision: "allow" }) });\n`,
+  );
+  const use = async (trustedSomaRepo: string, soma: unknown): Promise<void> => {
+    await writeFile(join(repo, "package.json"), JSON.stringify({ scripts: { soma } }));
+    await writeFile(configPath, JSON.stringify({ ...config, trustedSomaRepo }), "utf8");
+    await rm(ran, { force: true });
+  };
+  const call = { cwd: homeDir, conversationId: "conv-1", toolCall: { name: "run_command", arguments: { CommandLine: "echo ok" } } };
+  const prompt = { invocationNum: 0, lastUserInput: "hello" };
+  const stop = { terminationReason: "NO_TOOL_CALL", fullyIdle: true };
+
+  // Control: the declared entrypoint runs, so the refusals below come from the rule.
+  await use(repo, "bun src/cli.ts");
+  expect(runInstalledHook(homeDir, "PreToolUse", call).json).toEqual({ decision: "allow" });
+  await rm(ran);
+  runInstalledHook(homeDir, "Stop", stop);
+  expect(await readFile(ran, "utf8")).toBe("ran\n");
+
+  for (const [name, trustedSomaRepo, soma] of [
+    ["relative repo", "stub-repo", "bun src/cli.ts"],
+    ["options", repo, "bun --preload setup.ts src/cli.ts"],
+    ["an option in place of the file", repo, "bun --preload=setup.ts"],
+    ["list", repo, ["bun src/cli.ts"]],
+    ["no script", repo, undefined],
+  ] as const) {
+    await use(trustedSomaRepo, soma);
+    const denied = runInstalledHook(homeDir, "PreToolUse", call).json;
+    expect({ name, decision: denied.decision, reason: denied.reason }).toEqual({
+      name,
+      decision: "deny",
+      reason: expect.stringContaining("trusted soma repo unusable"),
+    });
+    expect(runInstalledHook(homeDir, "PreInvocation", prompt).json.terminationBehavior).toBe("terminate");
+    const start = runInstalledHook(homeDir, "SessionStart", {});
+    expect({ name, json: start.json, reported: start.stderr.includes("trusted soma repo unusable") }).toEqual({ name, json: {}, reported: true });
+    expect(runInstalledHook(homeDir, "Stop", stop).json).toEqual({ decision: "allow" });
+    expect({ name, ran: await readFile(ran, "utf8").catch(() => "") }).toEqual({ name, ran: "" });
+  }
+}, 120_000);
+
 test("PreInvocation gates strictly on invocationNum === 0 and outputs strict PreInvocationHookResult keys", async () => {
   const homeDir = await makeTempDir();
   await installSomaForAntigravity({ homeDir });

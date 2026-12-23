@@ -8,11 +8,9 @@
 //     config (somaHome, trustedSomaRepo, privateRoots)
 //   - this file is shipped verbatim by `projectCodexHome`; no
 //     install-time string templating
-import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { runCodexHook } from "./codex-hook-entry.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const config = JSON.parse(readFileSync(join(here, "soma-lifecycle.config.json"), "utf8"));
-runCodexHook(config);
+runCodexHook(join(here, "soma-lifecycle.config.json"));

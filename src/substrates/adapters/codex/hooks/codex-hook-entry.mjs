@@ -35,9 +35,11 @@ const SESSION_DIGEST_TIMEOUT_MS = 2_500;
 // soma` is no substitute: without such a script it runs whatever `soma` is on
 // PATH (#1498). A relative repo would name a folder of the session's project.
 function resolveSomaEntrypoint(repo) {
-  if (!isAbsolute(repo)) throw new Error(`the repo path "${repo}" is not absolute`);
+  // Windows calls `\soma` absolute, but it names a folder of whichever drive the session is on.
+  const anchored = process.platform !== "win32" || /^(?:[a-z]:|\\)\\/i.test(join(repo));
+  if (!isAbsolute(repo) || !anchored) throw new Error(`the repo path "${repo}" is not absolute`);
   const script = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"))?.scripts?.soma;
-  const file = typeof script === "string" ? /^bun (\S+\.[cm]?[jt]s)$/.exec(script)?.[1] : undefined;
+  const file = typeof script === "string" ? /^bun (?!-)(\S+\.[cm]?[jt]s)$/.exec(script)?.[1] : undefined;
   if (!file) throw new Error(`${repo} declares no \`bun <file>\` soma script`);
   return join(repo, file);
 }
@@ -428,7 +430,52 @@ function handleLifecycleEvent(config, event, input) {
   emitAndExit({ continue: true, systemMessage: `Soma lifecycle ${event} handled.` });
 }
 
-export function runCodexHook(config, event = process.argv[2], input = readHookInput()) {
+function isNonEmptyString(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function readHookConfig(path) {
+  let config;
+  try {
+    config = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    throw new Error(`cannot read ${path}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+  }
+  if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error(`${path} is not a JSON object`);
+  return config;
+}
+
+// Only a tool call needs every field: without its private roots the guard protects fewer folders.
+function requireGuardConfig(config, path) {
+  const missing = ["somaHome", "trustedSomaRepo", "bunPath"].filter((field) => !isNonEmptyString(config[field]));
+  const { privateRoots } = config;
+  if (!Array.isArray(privateRoots) || privateRoots.length === 0 || !privateRoots.every(isNonEmptyString)) missing.push("privateRoots");
+  if (missing.length > 0) throw new Error(`${path} has no usable ${missing.join(", ")}`);
+}
+
+// Codex runs a tool call whose hook crashes, so an error on a tool call must end in a printed deny.
+function reportHookFailure(event, error) {
+  const detail = error instanceof Error ? error.message : String(error);
+  if (event === "pre-tool-use") denyPreToolUse(`Soma policy guard failed closed: ${detail}`);
+  // Codex reads no output from a SessionEnd hook; it reports a failed exit.
+  if (event === "session-digest") {
+    process.stderr.write(`Soma hook ${event} failed: ${detail}\n`);
+    process.exit(1);
+  }
+  emitAndExit({ continue: true, systemMessage: `Soma hook ${event} failed: ${detail}` });
+}
+
+export function runCodexHook(configPath, event = process.argv[2]) {
+  try {
+    const config = readHookConfig(configPath);
+    if (event === "pre-tool-use") requireGuardConfig(config, configPath);
+    return dispatchCodexEvent(config, event, readHookInput());
+  } catch (error) {
+    return reportHookFailure(event, error);
+  }
+}
+
+function dispatchCodexEvent(config, event, input) {
   if (event === "post-tool-use") {
     return import(pathToFileURL(join(config.somaHome, "runtime/tool-nudges.mjs")).href).then(({ postToolUseNudgeOutput }) => {
       const output = postToolUseNudgeOutput(config.somaHome, input.tool_name ?? input.toolName, input.tool_input ?? input.toolInput);

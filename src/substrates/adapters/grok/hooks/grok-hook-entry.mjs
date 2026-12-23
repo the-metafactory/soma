@@ -24,7 +24,7 @@
 import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { GROK_PRE_TOOL_USE_VERB } from "./grok-hook-verbs.mjs";
 // __SOMA_HOOK_MODULE_IMPORTS__
 
@@ -54,19 +54,17 @@ function hookSessionId(input) {
   return typeof candidate === "string" && candidate.length > 0 ? candidate : undefined;
 }
 
-// Resolve soma's entrypoint file from the trusted repo's declared `scripts.soma`
-// (e.g. "bun src/cli.ts" → "<repo>/src/cli.ts"), anchored to trustedSomaRepo.
-// Returns undefined if the repo has no such script — i.e. it isn't a soma
-// checkout. Tracks the declared invocation contract rather than hardcoding a path.
+// The file the trusted repo's own `scripts.soma` names, as `bun <file>` (the rule
+// Codex has since #1498). A script with options would name another file first, and
+// a relative repo would name a folder of the session's project.
 function resolveSomaEntrypoint(repo) {
-  try {
-    const script = JSON.parse(readFileSync(join(repo, "package.json"), "utf8")).scripts?.soma;
-    if (typeof script !== "string") return undefined;
-    const file = script.split(/\s+/).find((token) => /\.[cm]?[jt]s$/.test(token));
-    return file ? join(repo, file) : undefined;
-  } catch {
-    return undefined;
-  }
+  // Windows calls `\soma` absolute, but it names a folder of whichever drive the session is on.
+  const anchored = process.platform !== "win32" || /^(?:[a-z]:|\\)\\/i.test(join(repo));
+  if (!isAbsolute(repo) || !anchored) throw new Error(`the repo path "${repo}" is not absolute`);
+  const script = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"))?.scripts?.soma;
+  const file = typeof script === "string" ? /^bun (?!-)(\S+\.[cm]?[jt]s)$/.exec(script)?.[1] : undefined;
+  if (!file) throw new Error(`${repo} declares no \`bun <file>\` soma script`);
+  return join(repo, file);
 }
 
 // Invoke soma by the trusted repo's OWN entrypoint, NOT `bun run soma`. `bun run
@@ -77,9 +75,11 @@ function resolveSomaEntrypoint(repo) {
 // unresolvable repo yields a synthetic non-zero result, and the caller's
 // `status !== 0` legs fail closed. Ties every policy decision to the trusted repo.
 function runSomaCommand(config, args, env = {}) {
-  const entrypoint = resolveSomaEntrypoint(config.trustedSomaRepo);
-  if (entrypoint === undefined) {
-    return { status: 1, stdout: "", stderr: `trusted soma repo unusable: no soma entrypoint under ${config.trustedSomaRepo}` };
+  let entrypoint;
+  try {
+    entrypoint = resolveSomaEntrypoint(config.trustedSomaRepo);
+  } catch (error) {
+    return { status: 1, stdout: "", stderr: `trusted soma repo unusable: ${error instanceof Error ? error.message : String(error)}` };
   }
   return spawnSync(config.bunPath, [entrypoint, ...args], {
     cwd: config.trustedSomaRepo,

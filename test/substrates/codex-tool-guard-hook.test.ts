@@ -258,3 +258,64 @@ describe("another soma on PATH never answers for the trusted repo", () => {
     });
   });
 });
+
+/** #1506: Codex 0.179 runs a call whose hook crashes, so a config the hook cannot use must still end in a printed deny. */
+describe("a config the hook cannot use", () => {
+  const configPath = join(root, "soma-lifecycle.config.json");
+  const text = (content: string) => () => writeFileSync(configPath, content);
+  const changed = (change: Record<string, unknown>) => text(JSON.stringify({ ...CONFIG, ...change }));
+
+  function runWithConfig(event: string, prepare: () => void): { status: number | null; stdout: string; stderr: string; asked: boolean } {
+    rmSync(configPath, { recursive: true, force: true });
+    prepare();
+    writeFileSync(stubReply, JSON.stringify(answer("allow")));
+    const { status, stdout, stderr } = spawnSync(process.execPath, [join(root, "soma-lifecycle.mjs"), event], {
+      cwd: root,
+      env: { ...process.env, HOME: root },
+      input: JSON.stringify({ ...CALL, prompt: "hello" }),
+      encoding: "utf8",
+    });
+    rmSync(configPath, { recursive: true, force: true });
+    return { status, stdout, stderr, asked: existsSync(callLog) };
+  }
+
+  const UNREADABLE: [string, () => void][] = [
+    ["is missing", () => undefined],
+    ["cannot be read as a file", () => mkdirSync(configPath)],
+    ["is empty", text("")],
+    ["is cut off", text('{"somaHome":')],
+    ["is null", text("null")],
+    ["is a list", text("[]")],
+  ];
+
+  test.each<[string, () => void]>([
+    ...UNREADABLE,
+    ["is an empty object", text("{}")],
+    ["has no Soma home", changed({ somaHome: undefined })],
+    ["has an empty Soma home", changed({ somaHome: "" })],
+    ["has a blank Soma home", changed({ somaHome: " " })],
+    ["has no trusted repo", changed({ trustedSomaRepo: undefined })],
+    ["has no bun path", changed({ bunPath: undefined })],
+    ["has a bun path that is not text", changed({ bunPath: 7 })],
+    ["has no private roots", changed({ privateRoots: undefined })],
+    ["has an empty list of private roots", changed({ privateRoots: [] })],
+    ["has a blank private root", changed({ privateRoots: [" "] })],
+    ["has private roots that are not a list", changed({ privateRoots: "/private" })],
+    ["has a private root that is not text", changed({ privateRoots: [...privateRoots, 7] })],
+  ])("a tool call is denied when the config %s", (_name, prepare) => {
+    const { status, stdout, stderr, asked } = runWithConfig("pre-tool-use", prepare);
+    expect({ status, stderr, asked }).toEqual({ status: 0, stderr: "", asked: false });
+    expect(denialReason(JSON.parse(stdout) as HookOutput)).toContain("soma-lifecycle.config.json");
+  });
+
+  test.each(UNREADABLE)("the other events report a config that %s and let the session go on", (_name, prepare) => {
+    for (const event of ["session-start", "prompt-submit", "post-tool-use", "algorithm-updated", "session-end"]) {
+      const { status, stdout, stderr } = runWithConfig(event, prepare);
+      expect({ event, status, stderr }).toEqual({ event, status: 0, stderr: "" });
+      expect(JSON.parse(stdout)).toEqual({ continue: true, systemMessage: expect.stringContaining("soma-lifecycle.config.json") });
+    }
+    const digest = runWithConfig("session-digest", prepare);
+    expect({ status: digest.status, stdout: digest.stdout }).toEqual({ status: 1, stdout: "" });
+    expect(digest.stderr).toStartWith("Soma hook session-digest failed");
+  }, 60_000);
+});

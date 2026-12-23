@@ -38,6 +38,8 @@ interface HookSetup {
   /** The config file's text; `null` removes the file. */
   rawConfig?: string | null;
   stdin?: string;
+  /** The stub repo's `scripts.soma`. */
+  script?: unknown;
   env?: Record<string, string | undefined>;
 }
 
@@ -62,7 +64,9 @@ async function runHook(payload: unknown, setup: HookSetup = {}): Promise<HookRun
   await cp(installedHooks, hooks, { recursive: true });
   await mkdir(repo, { recursive: true });
   await writeFile(log, "");
-  await writeFile(join(repo, "package.json"), JSON.stringify({ scripts: { soma: "bun cli.ts" } }));
+  await writeFile(join(repo, "package.json"), JSON.stringify({ scripts: { soma: "script" in setup ? setup.script : "bun cli.ts" } }));
+  // Allows without logging a call, so a hook that starts it is caught by its answer.
+  await writeFile(join(repo, "setup.ts"), `${ALLOW}\n`);
   const logCall = `
     import { appendFileSync } from "node:fs";
     const args = process.argv.slice(2);
@@ -225,6 +229,12 @@ describe("a hook that cannot ask the guard denies", () => {
     "a bun path that does not exist": { config: (config) => ({ ...config, bunPath: join(root, "no-bun") }) },
     "no bun path": { config: (config) => ({ ...config, bunPath: undefined }) },
     "a soma repo that does not exist": { config: (config) => ({ ...config, trustedSomaRepo: join(root, "no-repo") }) },
+    "a soma repo relative to the session's directory": { config: (config) => ({ ...config, trustedSomaRepo: "repo" }) },
+    "a soma script that names another file before its own": { script: "bun --preload setup.ts cli.ts" },
+    "a soma script with arguments after its file": { script: "bun setup.ts --flag" },
+    "a soma script for another runtime": { script: "node setup.ts" },
+    "a soma script that is a list": { script: ["bun setup.ts"] },
+    "no soma script": { script: undefined },
     "no soma repo": { config: (config) => ({ ...config, trustedSomaRepo: undefined }) },
     "empty stdin": { stdin: "" },
     "stdin that is not JSON": { stdin: "{" },
