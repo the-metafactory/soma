@@ -43,7 +43,7 @@ afterEach(async () => {
 });
 
 function shutDownSession(cwd: string, somaRepo = ""): void {
-  const run = spawnSync(process.execPath, [RUNNER, extension, "session_shutdown"], {
+  const run = spawnSync(process.execPath, [RUNNER, extension, JSON.stringify([{ event: "session_shutdown" }])], {
     cwd,
     encoding: "utf8",
     env: {

@@ -23,19 +23,11 @@ test("pi.dev adapter builds an extension-shaped context bundle", () => {
 test("pi.dev home extension wires note-aware recall, live INDEX, and a digest wrap-up rule", () => {
   const bundle = projectPiDevHome(portableProjectionInput, "/tmp/soma-home");
   const extension = bundle.files.find((file) => file.path === "agent/extensions/soma.ts")?.content ?? "";
-  // Both new soma_context actions and their routing exist in the rendered extension.
+  // Both actions are offered; pi-dev-soma-context.test.ts runs their routing.
   expect(extension).toContain('"memory_recall"');
   expect(extension).toContain('"memory_index"');
-  expect(extension).toContain("memoryRecallArgs");
-  expect(extension).toContain("memory/INDEX.md");
-  // memory_index distinguishes not-built (ENOENT) from a genuine read error,
-  // rather than collapsing every blank read into a rebuild hint.
-  expect(extension).toContain("ENOENT");
-  expect(extension).toContain("Error reading Soma memory INDEX.md");
   // Digest capture is agent-invoked (Pi has no SessionEnd digest hook).
   expect(extension).toContain("soma memory digest");
-  // Back-compat: legacy line-grep search is not removed.
-  expect(extension).toContain("memorySearchArgs");
   // Regression (#402): the rendered extension must be syntactically valid TS.
   // A backtick-wrapped shell command was embedded RAW inside the `somaPrompt`
   // template literal, closing it early → Pi refused to load with
