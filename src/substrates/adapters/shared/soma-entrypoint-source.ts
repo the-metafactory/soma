@@ -12,9 +12,10 @@ export function renderSomaEntrypointResolver(language: "js" | "ts"): string {
   const [parameter, result] = language === "ts" ? ["repo: string", ": string"] : ["repo", ""];
   return [
     `function resolveSomaEntrypoint(${parameter})${result} {`,
-    '\tconst driveless = process.platform === "win32" && /^[\\\\/](?![\\\\/])/.test(repo);',
-    '\tif (!isAbsolute(repo) || driveless) throw new Error(`the repo path "${repo}" is not absolute`);',
-    '\tconst script = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"))?.scripts?.soma;',
+    '\tconst manifest = join(repo, "package.json");',
+    '\tconst anchored = process.platform !== "win32" || /^(?:[a-z]:|\\\\)\\\\/i.test(manifest);',
+    '\tif (!isAbsolute(repo) || !anchored) throw new Error(`the repo path "${repo}" is not absolute`);',
+    '\tconst script = JSON.parse(readFileSync(manifest, "utf8"))?.scripts?.soma;',
     '\tconst file = typeof script === "string" ? /^bun (?!-)(\\S+\\.[cm]?[jt]s)$/.exec(script)?.[1] : undefined;',
     "\tif (!file) throw new Error(`${repo} declares no \\`bun <file>\\` soma script`);",
     "\treturn join(repo, file);",
