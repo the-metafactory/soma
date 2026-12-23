@@ -351,6 +351,7 @@ test("a trusted repo that is relative, or whose soma script is not `bun <file>`,
   for (const [name, trustedSomaRepo, soma] of [
     ["relative repo", "stub-repo", "bun src/cli.ts"],
     ["options", repo, "bun --preload setup.ts src/cli.ts"],
+    ["an option in place of the file", repo, "bun --preload=setup.ts"],
     ["list", repo, ["bun src/cli.ts"]],
     ["no script", repo, undefined],
   ] as const) {

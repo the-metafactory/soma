@@ -18,14 +18,14 @@ function resolverIn(asset: string): string {
 }
 
 type PathModule = Pick<typeof posix, "isAbsolute" | "join">;
-type Bind = (readFileSync: (path: string) => string, isAbsolute: PathModule["isAbsolute"], join: PathModule["join"]) => (repo: string) => string;
+type Bind = (readFileSync: (path: string) => string, isAbsolute: PathModule["isAbsolute"], join: PathModule["join"], process: { platform: string }) => (repo: string) => string;
 
 const dir = mkdtempSync(join(tmpdir(), "soma-entrypoint-rule-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 async function load(name: string, source: string): Promise<[string, Bind]> {
   const file = join(dir, `${name}.mjs`);
-  writeFileSync(file, `export function bind(readFileSync, isAbsolute, join) {\n${source}\nreturn resolveSomaEntrypoint;\n}\n`);
+  writeFileSync(file, `export function bind(readFileSync, isAbsolute, join, process) {\n${source}\nreturn resolveSomaEntrypoint;\n}\n`);
   return [name, ((await import(file)) as { bind: Bind }).bind];
 }
 
@@ -42,7 +42,7 @@ function resolveWith(bind: Bind, platform: PathModule, repo: string, soma: unkno
     if (path !== manifest) throw new Error(`unexpected read of ${path}`);
     return JSON.stringify({ scripts: { soma } });
   };
-  return bind(read, platform.isAbsolute, platform.join)(repo);
+  return bind(read, platform.isAbsolute, platform.join, { platform: platform === win32 ? "win32" : "linux" })(repo);
 }
 
 describe.each(COPIES)("the %s copy", (_name, bind) => {
@@ -58,13 +58,15 @@ describe.each(COPIES)("the %s copy", (_name, bind) => {
   test.each([
     [win32, "soma"],
     [win32, "C:soma"],
+    [win32, "\\soma"],
+    [win32, "/soma"],
     [posix, "soma"],
     [posix, "C:\\work\\soma"],
   ])("refuses a repo that is not absolute (%#)", (platform, repo) => {
     expect(() => resolveWith(bind, platform, repo, "bun src/cli.ts")).toThrow("is not absolute");
   });
 
-  test.each([["bun --preload setup.ts src/cli.ts"], ["bun src/cli.ts --flag"], ["bun  src/cli.ts"], ["node src/cli.ts"], ["src/cli.ts"], [["bun src/cli.ts"]], [undefined]])(
+  test.each([["bun --preload setup.ts src/cli.ts"], ["bun --preload=setup.ts"], ["bun src/cli.ts --flag"], ["bun  src/cli.ts"], ["node src/cli.ts"], ["src/cli.ts"], [["bun src/cli.ts"]], [undefined]])(
     "refuses the script %p",
     (soma) => {
       expect(() => resolveWith(bind, posix, "/opt/soma", soma)).toThrow("declares no `bun <file>` soma script");

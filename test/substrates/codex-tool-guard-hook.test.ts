@@ -293,11 +293,13 @@ describe("a config the hook cannot use", () => {
     ["is an empty object", text("{}")],
     ["has no Soma home", changed({ somaHome: undefined })],
     ["has an empty Soma home", changed({ somaHome: "" })],
+    ["has a blank Soma home", changed({ somaHome: " " })],
     ["has no trusted repo", changed({ trustedSomaRepo: undefined })],
     ["has no bun path", changed({ bunPath: undefined })],
     ["has a bun path that is not text", changed({ bunPath: 7 })],
     ["has no private roots", changed({ privateRoots: undefined })],
     ["has an empty list of private roots", changed({ privateRoots: [] })],
+    ["has a blank private root", changed({ privateRoots: [" "] })],
     ["has private roots that are not a list", changed({ privateRoots: "/private" })],
     ["has a private root that is not text", changed({ privateRoots: [...privateRoots, 7] })],
   ])("a tool call is denied when the config %s", (_name, prepare) => {
