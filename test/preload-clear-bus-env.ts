@@ -15,3 +15,7 @@ for (const name of RUN_LEDGER_ENV_VARS) {
 // The CLI honours SOMA_HOME (#1436), so a test that passes only a temp homeDir
 // would otherwise write into whatever home the developer's shell names.
 delete process.env.SOMA_HOME;
+
+// Ranger runs this suite with RANGER_JOURNAL_PATH set. The VSA gate lets a
+// ranger session through, so a test that reads process.env would see "allow".
+delete process.env.RANGER_JOURNAL_PATH;

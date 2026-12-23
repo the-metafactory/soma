@@ -1301,6 +1301,21 @@ function searchGlobCandidates(path: string | undefined, glob: string | undefined
   return [...expanded, ...(base ? expanded.map((name) => `${base}/${name}`) : [])];
 }
 
+const SHELL_OPTION_NAMES = "errexit|nounset|noglob|noclobber|errtrace|pipefail";
+const SHELL_OPTION_WORD = String.raw`(?:[-+][eufCE]*o[ \t]+(?:${SHELL_OPTION_NAMES})|[-+][eufCE]+)`;
+/**
+ * A `set` in command position that only changes shell options, so it prints
+ * nothing. It is an allowlist that fails closed: every argument must be listed,
+ * and the command must end right after them. `a` / `allexport` stay off it,
+ * because `set -a` followed by sourcing a file exports that file's secrets;
+ * `x` / `xtrace` stay off it, because tracing prints expanded values.
+ * Case-sensitive, so match it before lowercasing.
+ */
+const SHELL_OPTION_ONLY_SET = new RegExp(
+  String.raw`((?:^|[|;&]|\$\(|\x60|\n)\s*)set(?:[ \t]+${SHELL_OPTION_WORD})+(?=[ \t]*(?:$|[;\n|]|&&))`,
+  "gu",
+);
+
 function inspectToolCall(options: RuntimePolicyInspectOptions): RuntimePolicyFinding[] {
   if (!options.toolCall || typeof options.toolCall.toolName !== "string") {
     return [finding("malformed-tool-call", "critical", "Tool-call inspection requires a toolName.", INPUT_INSPECTOR_ID)];
@@ -1329,9 +1344,10 @@ function inspectToolCall(options: RuntimePolicyInspectOptions): RuntimePolicyFin
   // The heredoc pass reads `command`, not `normalized`: delimiters are
   // case-sensitive, so it must run before the lowercasing.
   const unquoted = stripDataHeredocBodies(command)
-    .toLowerCase()
     .replace(/'[^']*'/gu, " '' ")
-    .replace(/"[^"]*"/gu, ' "" ');
+    .replace(/"[^"]*"/gu, ' "" ')
+    .replace(SHELL_OPTION_ONLY_SET, "$1true")
+    .toLowerCase();
   const hasEnvDump = /(?:^|[|;&]|\$\(|`|\n)\s*(?:printenv|env|export|set)\b/u.test(unquoted);
   // A credential term is only egress when a VALUE is attached to it
   // (`token=…`, `"password":…`, `api_key: …`). Naming the word is not egress —

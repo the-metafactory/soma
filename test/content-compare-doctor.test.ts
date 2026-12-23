@@ -54,34 +54,32 @@ function substrateRoots(homeDir: string, substrate: InstallSubstrate): string[] 
   return [join(homeDir, dirName)];
 }
 
-test("soma#370: reprojecting every doctor-supported substrate twice is byte-identical, headers included", async () => {
-  for (const substrate of PROJECTION_LIFECYCLE_SUBSTRATES) {
-    await withTempHome(async (homeDir) => {
-      await runSomaCli(["install", substrate, "--apply", "--home-dir", homeDir]);
-      const roots = substrateRoots(homeDir, substrate);
-      const before = await collectFileBytes(roots);
-      expect(Object.keys(before).length).toBeGreaterThan(0);
+test.each([...PROJECTION_LIFECYCLE_SUBSTRATES])("soma#370: reprojecting %s twice is byte-identical, headers included", async (substrate) => {
+  await withTempHome(async (homeDir) => {
+    await runSomaCli(["install", substrate, "--apply", "--home-dir", homeDir]);
+    const roots = substrateRoots(homeDir, substrate);
+    const before = await collectFileBytes(roots);
+    expect(Object.keys(before).length).toBeGreaterThan(0);
 
-      await runSomaCli(["reproject", substrate, "--home-dir", homeDir]);
-      const after = await collectFileBytes(roots);
+    await runSomaCli(["reproject", substrate, "--home-dir", homeDir]);
+    const after = await collectFileBytes(roots);
 
-      expect(after).toEqual(before);
+    expect(after).toEqual(before);
 
-      // The doctor itself must agree: a substrate that just reprojected
-      // cleanly has zero content-compare drift for that substrate. Uses
-      // diagnoseContentCompareDrift directly (not the full `soma doctor`
-      // CLI text) so this loop is not coupled to unrelated onboarding
-      // findings (e.g. `starter-profile`, which every freshly-bootstrapped
-      // test home carries and which would otherwise make the CLI exit
-      // non-zero for a reason unrelated to this test).
-      const findings = await diagnoseContentCompareDrift({
-        substrate,
-        homeDir,
-        somaHome: join(homeDir, ".soma"),
-      });
-      expect(findings).toEqual([]);
+    // The doctor itself must agree: a substrate that just reprojected
+    // cleanly has zero content-compare drift for that substrate. Uses
+    // diagnoseContentCompareDrift directly (not the full `soma doctor`
+    // CLI text) so this loop is not coupled to unrelated onboarding
+    // findings (e.g. `starter-profile`, which every freshly-bootstrapped
+    // test home carries and which would otherwise make the CLI exit
+    // non-zero for a reason unrelated to this test).
+    const findings = await diagnoseContentCompareDrift({
+      substrate,
+      homeDir,
+      somaHome: join(homeDir, ".soma"),
     });
-  }
+    expect(findings).toEqual([]);
+  });
 });
 
 test("soma#370: cursor content-compare is clean right after install", async () => {
