@@ -50,6 +50,7 @@ describe.each(COPIES)("the %s copy", (_name, bind) => {
     [win32, "C:\\work\\soma repo", "C:\\work\\soma repo\\src\\cli.ts"],
     [win32, "C:/work/soma", "C:\\work\\soma\\src\\cli.ts"],
     [win32, "\\\\host\\share\\soma", "\\\\host\\share\\soma\\src\\cli.ts"],
+    [win32, "//host/share/soma", "\\\\host\\share\\soma\\src\\cli.ts"],
     [posix, "/opt/soma repo", "/opt/soma repo/src/cli.ts"],
   ])("resolves `bun src/cli.ts` in an absolute repo (%#)", (platform, repo, expected) => {
     expect(resolveWith(bind, platform, repo, "bun src/cli.ts")).toBe(expected);
@@ -60,6 +61,10 @@ describe.each(COPIES)("the %s copy", (_name, bind) => {
     [win32, "C:soma"],
     [win32, "\\soma"],
     [win32, "/soma"],
+    [win32, "///soma"],
+    [win32, "\\\\\\soma"],
+    [win32, "/\\/soma"],
+    [win32, "//"],
     [posix, "soma"],
     [posix, "C:\\work\\soma"],
   ])("refuses a repo that is not absolute (%#)", (platform, repo) => {
