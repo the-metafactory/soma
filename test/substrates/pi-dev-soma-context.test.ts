@@ -123,7 +123,7 @@ describe("pi-dev soma_context containment", () => {
   });
 
   test("a path that does not resolve is an error without content", () => {
-    const paths = [`${world.somaHome}/profile/absent.md`, `${world.somaHome}/profile/dangling.md`, `${world.somaHome}/profile/purpose.md\0`];
+    const paths = [`${world.somaHome}/profile/absent.md`, `${world.somaHome}/profile/dangling.md`, `${world.somaHome}/profile/purpose.md\0`, `${world.somaHome}/profile/purpose.md/`, `${world.somaHome}/profile/purpose.md/.`];
     for (const text of world.read(...paths.map((path) => ({ action: "source_file", path })))) {
       expect(text).toStartWith("Error reading ");
       expect(text).not.toContain("purpose text");
