@@ -22,7 +22,7 @@ interface ShellSpan {
 }
 
 /** Stands for a nested command in the command around it: one word whose value is unknown. */
-const FRAGMENT_PLACEHOLDER = "$(…)";
+export const FRAGMENT_PLACEHOLDER = "$(…)";
 
 export interface ShellFragment {
   text: string;

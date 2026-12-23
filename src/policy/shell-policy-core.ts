@@ -25,6 +25,7 @@ import { dirname, isAbsolute, resolve } from "node:path";
 import { hasSomaPolicyPrivateMarker } from "./policy-marker";
 import { DESTRUCTIVE_COMMANDS } from "./policy-path-guard";
 import type { SomaPolicyTargetConfig } from "./policy-targets";
+import { readShellCommand, runsShell } from "./runtime-policy";
 import type { SomaPolicyBatchTarget } from "./types";
 
 /** One relative path prefix an adapter treats as private or protected. */
@@ -768,7 +769,7 @@ function isLiteralShellCommand(command: string): boolean {
   return !/[^\p{L}\p{M}\p{N}_\s./~:=+,@%>|;&-]|\r|(?<!&)&(?!&)/u.test(unquoted);
 }
 
-const PLAIN_ASSIGNMENT = /(?<=^|[;\n]|&&)[ \t]*([A-Za-z_]\w*)=("?)((?:\$HOME\/)?[\p{L}\p{N}_./~:@%+-]+)\2[ \t]*(?=$|[;\n]|&&)/gu;
+const PLAIN_ASSIGNMENT = /(?<=^|[;\n]|&&)[ \t]*([A-Za-z_]\w*)=("?)((?:\$HOME\/)?[\p{L}\p{N}_./~:@%+-]+)\2(?:[ \t]|\\\n)*(?=$|[;\n]|&&)/gu;
 
 /**
  * The command with `NAME=path; … $NAME` written out, so every pass sees the
@@ -777,7 +778,7 @@ const PLAIN_ASSIGNMENT = /(?<=^|[;\n]|&&)[ \t]*([A-Za-z_]\w*)=("?)((?:\$HOME\/)?
  * `for NAME in`) keeps its `$`, and so the command stays untrusted.
  */
 function withAssignmentsExpanded(command: string): string {
-  let expanded = command.replace(/(?<!\\)\\\n/gu, " ");
+  let expanded = command;
   for (const match of [...expanded.matchAll(PLAIN_ASSIGNMENT)]) {
     const [assignment, name, , value] = match;
     if ([...expanded.matchAll(new RegExp(`(?<![\\w$]|\\$\\{)${name}(?!\\w)`, "gu"))].length !== 1) continue;
@@ -787,6 +788,35 @@ function withAssignmentsExpanded(command: string): string {
     expanded = `${expanded.slice(0, start)} ${name}=${value}${rest}`;
   }
   return expanded;
+}
+
+/** The command with each continued line joined to the next, as the tokenizer here needs it. */
+function withLinesJoined(command: string): string {
+  return command.replace(/(?<!\\)\\\n/gu, " ");
+}
+
+/** How deep commands may stand inside each other. No real command comes near it, and each level is read again. */
+const MAX_NESTED_COMMANDS = 32;
+
+/**
+ * The command and every command the shell runs inside it, each with the paths
+ * assigned around it. Lines stay as written: a comment ends at its line, also
+ * after a backslash. A quote or bracket that never closes runs to the end of the
+ * text here; the permissions gate, which the guard runs first, refuses the call.
+ * Nesting past `MAX_NESTED_COMMANDS` throws, so the guard refuses that call too.
+ */
+function commandWithNested(command: string): string[] {
+  const reachesShell = runsShell(command);
+  const commands: string[] = [];
+  const visit = (text: string, depth: number): void => {
+    if (depth > MAX_NESTED_COMMANDS) throw new Error("The command nests other commands too deeply to be judged.");
+    commands.push(text);
+    for (const inner of readShellCommand(withAssignmentsExpanded(text), depth > 0 && reachesShell).nested) {
+      if (reachesShell || !inner.isData) visit(inner.text, depth + 1);
+    }
+  };
+  visit(command, 0);
+  return commands;
 }
 
 /**
@@ -1448,8 +1478,9 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
     return targets;
   }
 
-  return function extractShellTarget(config: ShellPolicyTargetConfig, context: ShellPolicyCommandContext): SomaPolicyBatchTarget[] {
-    const command = withRemoteCommandsHidden(withAssignmentsExpanded(context.command));
+  /** The targets of one command, read without the commands nested in it. */
+  function extractCommandTargets(config: ShellPolicyTargetConfig, context: ShellPolicyCommandContext): SomaPolicyBatchTarget[] {
+    const command = withRemoteCommandsHidden(withAssignmentsExpanded(withLinesJoined(context.command)));
     const literal = isLiteralShellCommand(command);
     const tokens = tokenizeShellCommand(command, literal);
     // A `GIT_*` variable can name a program that git runs.
@@ -1464,6 +1495,10 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
     // No structured pass produced a target — fail closed if a private marker is
     // nonetheless present in a non-read-only/non-sink segment.
     return extractFailClosedBackstopTargets(config, tokens, context.cwd, { literal, readersTrusted });
+  }
+
+  return function extractShellTarget(config: ShellPolicyTargetConfig, { command, cwd }: ShellPolicyCommandContext): SomaPolicyBatchTarget[] {
+    return commandWithNested(command).flatMap((text) => extractCommandTargets(config, { command: text, cwd }));
   };
 }
 
