@@ -154,6 +154,17 @@ describe("pi-dev soma_context containment", () => {
       [...paths, `${world.somaHome}/skills/hollow/SKILL.md`].map((path) => `Error: refusing to read outside Soma home: ${path}`),
     );
   });
+
+  test("a skills folder that is itself a symlink out of the home is refused", async () => {
+    const root = join(world.root, "skills-linked");
+    await mkdir(join(root, "soma"), { recursive: true });
+    await symlink(join(world.root, "packages/skills"), join(root, "soma/skills"));
+    const linked = await projectExtension(root, join(root, "soma"));
+    expect(linked.read(
+      { action: "source_file", path: `${linked.somaHome}/skills/packaged-other/x.md` },
+      { action: "skill_body", skill: "packaged" },
+    )).toEqual(["packaged-other/x.md", "packaged/SKILL.md"].map((path) => `Error: refusing to read outside Soma home: ${linked.somaHome}/skills/${path}`));
+  });
 });
 
 describe("pi-dev soma_context routing", () => {
