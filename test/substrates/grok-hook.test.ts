@@ -1090,10 +1090,10 @@ test("soma#327: private reference glued behind a non-path prefix fails closed fo
     'iex"@.soma/memory/x"', // marker embedded in an opaque alnum-led token (full-text scan, not deglue)
   ]) {
     const targets = extractor(config, { command, cwd });
-    expect(targets).toHaveLength(1);
     // Emits the private ROOT, which `policy check` honors — a toothless
-    // cwd-relative source would resolve under no root and ALLOW.
-    expect(targets[0].sourcePath).toBe(root);
+    // cwd-relative source would resolve under no root and ALLOW. The text after
+    // an open parenthesis is also a command of its own, with its own target.
+    expect(new Set(targets.map((target) => target.sourcePath))).toEqual(new Set([root]));
   }
 
   // Over-block guards: the deglue strips ONLY a leading non-path glue run and

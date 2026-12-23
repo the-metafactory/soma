@@ -1,4 +1,4 @@
-import { skipCommandLeaders, splitShellFragments } from "./shell-fragments";
+import { FRAGMENT_PLACEHOLDER, skipCommandLeaders, splitShellFragments, type ShellFragment } from "./shell-fragments";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -939,8 +939,12 @@ function stageCommandName(stage: string): string {
  *    the shape #540 is about.
  */
 function heredocBodyIsData(line: string, scan: LineScan, opener: HeredocOpener): boolean {
+  return opener.quoted && feedsDataSinks(line, scan, opener);
+}
+
+/** Every condition of `heredocBodyIsData` but the quoted delimiter: the shell expands such a body, and only data sinks read the result. */
+function feedsDataSinks(line: string, scan: LineScan, opener: HeredocOpener): boolean {
   if (scan.continued || scan.processSubstitution) return false;
-  if (!opener.quoted) return false;
 
   const ownerStart = scan.operators.filter((op) => op.index < opener.index).pop();
   const ownerStage = line.slice(ownerStart ? ownerStart.index + 1 : 0, opener.index);
@@ -1218,14 +1222,39 @@ function printedFileArguments(verb: string, args: string[]): string[] {
   return args.filter((arg) => !(arg.startsWith("-") && arg.length > 1));
 }
 
-/** Nested command text: every `splitShellFragments` fragment, `sh -c "…"`, `rtk run "…"`, `eval …`. */
-function nestedCommands(fragments: { text: string }[], segments: { tokens: string[] }[]): string[] {
-  const nested = fragments.map((fragment) => fragment.text);
-  for (const { tokens } of segments) {
-    const text = shellStringArgument(tokens);
-    if (text) nested.push(text);
-  }
-  return nested;
+/** A text the shell runs inside a command. */
+interface NestedCommand {
+  text: string;
+  /** A heredoc body that only data sinks read. What the shell expands in it is a nested command of its own. */
+  isData: boolean;
+}
+
+/** Whether a heredoc body, given the text before it, feeds data sinks only. A line with a second heredoc or a nested command counts as unknown. */
+function bodyIsData({ before, isBody }: ShellFragment): boolean {
+  const line = before.split("\n").at(-2) ?? "";
+  if (!isBody || line.split("<<").length !== 2 || line.includes(FRAGMENT_PLACEHOLDER)) return false;
+  const scan = scanLine(line);
+  return scan.opener !== null && feedsDataSinks(line, scan, scan.opener);
+}
+
+/**
+ * The commands of a shell text, without the reserved words before them, and the
+ * texts the shell runs inside it: every `splitShellFragments` fragment,
+ * `sh -c "…"`, `rtk run "…"`, `eval …`. A caller reads each of those the same way.
+ *
+ * `keepBodies` reads a quoted heredoc body fed to a data sink too, for a nested
+ * command whose output may reach a shell.
+ */
+export function readShellCommand(command: string, keepBodies: boolean): { segments: { tokens: string[]; operatorAfter?: string }[]; nested: NestedCommand[] } {
+  // Data-heredoc bodies are stdin, not arguments: `cat <<'EOF' > notes.md`
+  // whose body mentions `.env` reads nothing (#540).
+  const { outer, fragments } = splitShellFragments(keepBodies ? command : stripDataHeredocBodies(command));
+  const segments = shellSegments(commandTokens(outer)).map((segment) => ({ ...segment, tokens: skipCommandLeaders(segment.tokens).tokens }));
+  const shellStrings = segments.flatMap(({ tokens }) => shellStringArgument(tokens) ?? []).filter((text) => text !== "");
+  return {
+    segments,
+    nested: [...fragments.map((fragment) => ({ text: fragment.text, isData: bodyIsData(fragment) })), ...shellStrings.map((text) => ({ text, isData: false }))],
+  };
 }
 
 /**
@@ -1234,13 +1263,7 @@ function nestedCommands(fragments: { text: string }[], segments: { tokens: strin
  * Non-printing verbs (`cp`, `tar`, `source`, `nats-server -t`) never fire.
  */
 function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandInspectionConfig, depth = 0, reachesShell = runsShell(command)): RuntimePolicyFinding[] {
-  // Data-heredoc bodies are stdin, not arguments: `cat <<'EOF' > notes.md`
-  // whose body mentions `.env` reads nothing (#540).
-  const { outer, fragments } = splitShellFragments(depth > 0 && reachesShell ? command : stripDataHeredocBodies(command));
-  const segments = shellSegments(commandTokens(outer)).map((segment) => ({
-    ...segment,
-    tokens: skipCommandLeaders(segment.tokens).tokens,
-  }));
+  const { segments, nested } = readShellCommand(command, depth > 0 && reachesShell);
   const patterns = secretReadPatterns(config);
   const findings: RuntimePolicyFinding[] = [];
 
@@ -1253,9 +1276,9 @@ function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandI
   });
 
   if (findings.length === 0 && depth < SECRET_READ_MAX_DEPTH) {
-    for (const inner of nestedCommands(fragments, segments)) {
-      const nested = inspectSecretReadCommand(inner, config, depth + 1, reachesShell);
-      if (nested.length > 0) return nested;
+    for (const { text } of nested) {
+      const innerFindings = inspectSecretReadCommand(text, config, depth + 1, reachesShell);
+      if (innerFindings.length > 0) return innerFindings;
     }
   }
   return findings.slice(0, 1);
