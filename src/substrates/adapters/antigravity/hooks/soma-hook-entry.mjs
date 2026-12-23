@@ -137,9 +137,11 @@ function parseJsonSafe(raw) {
 // Codex has since #1498). A script with options would name another file first, and
 // a relative repo would name a folder below the hook's own directory.
 function resolveSomaEntrypoint(repo) {
-  if (!isAbsolute(repo)) throw new Error(`the repo path "${repo}" is not absolute`);
+  // Windows calls `\soma` absolute, but it names a folder of whichever drive the session is on.
+  const driveless = process.platform === "win32" && /^[\\/](?![\\/])/.test(repo);
+  if (!isAbsolute(repo) || driveless) throw new Error(`the repo path "${repo}" is not absolute`);
   const script = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"))?.scripts?.soma;
-  const file = typeof script === "string" ? /^bun (\S+\.[cm]?[jt]s)$/.exec(script)?.[1] : undefined;
+  const file = typeof script === "string" ? /^bun (?!-)(\S+\.[cm]?[jt]s)$/.exec(script)?.[1] : undefined;
   if (!file) throw new Error(`${repo} declares no \`bun <file>\` soma script`);
   return join(repo, file);
 }

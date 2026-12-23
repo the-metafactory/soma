@@ -5,15 +5,17 @@
  * It returns the file that the repo's own `scripts.soma` names as `bun <file>`,
  * and throws when there is none. `bun run soma` is no substitute: without such a
  * script it runs whatever `soma` is on PATH (#1498). A relative repo is refused,
- * because it would name a folder of the session's project.
+ * because it would name a folder of the session's project, and so is `\soma` on
+ * Windows, which names a folder of whichever drive the session is on.
  */
 export function renderSomaEntrypointResolver(language: "js" | "ts"): string {
   const [parameter, result] = language === "ts" ? ["repo: string", ": string"] : ["repo", ""];
   return [
     `function resolveSomaEntrypoint(${parameter})${result} {`,
-    '\tif (!isAbsolute(repo)) throw new Error(`the repo path "${repo}" is not absolute`);',
+    '\tconst driveless = process.platform === "win32" && /^[\\\\/](?![\\\\/])/.test(repo);',
+    '\tif (!isAbsolute(repo) || driveless) throw new Error(`the repo path "${repo}" is not absolute`);',
     '\tconst script = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"))?.scripts?.soma;',
-    '\tconst file = typeof script === "string" ? /^bun (\\S+\\.[cm]?[jt]s)$/.exec(script)?.[1] : undefined;',
+    '\tconst file = typeof script === "string" ? /^bun (?!-)(\\S+\\.[cm]?[jt]s)$/.exec(script)?.[1] : undefined;',
     "\tif (!file) throw new Error(`${repo} declares no \\`bun <file>\\` soma script`);",
     "\treturn join(repo, file);",
     "}",

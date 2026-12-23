@@ -35,9 +35,11 @@ const SESSION_DIGEST_TIMEOUT_MS = 2_500;
 // soma` is no substitute: without such a script it runs whatever `soma` is on
 // PATH (#1498). A relative repo would name a folder of the session's project.
 function resolveSomaEntrypoint(repo) {
-  if (!isAbsolute(repo)) throw new Error(`the repo path "${repo}" is not absolute`);
+  // Windows calls `\soma` absolute, but it names a folder of whichever drive the session is on.
+  const driveless = process.platform === "win32" && /^[\\/](?![\\/])/.test(repo);
+  if (!isAbsolute(repo) || driveless) throw new Error(`the repo path "${repo}" is not absolute`);
   const script = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"))?.scripts?.soma;
-  const file = typeof script === "string" ? /^bun (\S+\.[cm]?[jt]s)$/.exec(script)?.[1] : undefined;
+  const file = typeof script === "string" ? /^bun (?!-)(\S+\.[cm]?[jt]s)$/.exec(script)?.[1] : undefined;
   if (!file) throw new Error(`${repo} declares no \`bun <file>\` soma script`);
   return join(repo, file);
 }
@@ -429,7 +431,7 @@ function handleLifecycleEvent(config, event, input) {
 }
 
 function isNonEmptyString(value) {
-  return typeof value === "string" && value.length > 0;
+  return typeof value === "string" && value.trim().length > 0;
 }
 
 function readHookConfig(path) {
