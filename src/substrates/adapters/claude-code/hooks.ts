@@ -5,6 +5,7 @@ import { dirname, resolve } from "node:path";
 import { resolveBunExecutable } from "../../../core/index";
 import { isEnoent } from "../../../core/index";
 import { renderFeedbackHookHelper } from "../shared/feedback-helper";
+import { renderSomaEntrypointResolver } from "../shared/soma-entrypoint-source";
 import { isClaudeCodeInstallOptions } from "./install-options";
 // The always-installed hook paths are install facts declared in `./spec`; this
 // module exports them unchanged so its own consumers keep working.
@@ -1127,9 +1128,11 @@ function renderClaudeCodeFeedbackCaptureHook(): string {
     "#!/usr/bin/env bun",
     'import { spawn } from "node:child_process";',
     'import { readFileSync, readSync } from "node:fs";',
-    'import { dirname, join } from "node:path";',
+    'import { dirname, isAbsolute, join } from "node:path";',
     'import { clearTimeout, setTimeout } from "node:timers";',
     'import { fileURLToPath } from "node:url";',
+    "",
+    renderSomaEntrypointResolver("js"),
     "",
     renderFeedbackHookHelper({
       functionName: "runSomaFeedbackCapture",

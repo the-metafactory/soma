@@ -149,7 +149,7 @@ describe("claude-code feedback capture hook: session, actor and drop rules", () 
     runHook(hookPath, { session_id: "sess-123", transcript_path: "/tmp/transcripts/sess-123.jsonl", prompt: FEEDBACK_PROMPT });
 
     const args = await capturedArgs(argsPath);
-    expect(args.slice(0, 4)).toEqual(["run", "soma", "feedback", "capture"]);
+    expect(args.slice(0, 3)).toEqual([resolve("src/cli.ts"), "feedback", "capture"]);
     expect(flagValue(args, "--session-id")).toBe("sess-123");
     expect(flagValue(args, "--transcript-path")).toBe("/tmp/transcripts/sess-123.jsonl");
     expect(flagValue(args, "--actor")).toBe("interactive");
@@ -157,7 +157,7 @@ describe("claude-code feedback capture hook: session, actor and drop rules", () 
 
     // The argv the hook builds is the argv the CLI accepts: replay it into a
     // real capture and check the appended event's metadata.
-    const parsed = parseFeedbackArgs(args.slice(2));
+    const parsed = parseFeedbackArgs(args.slice(1));
     const somaHome = join(dir, ".soma");
     const result = await captureSomaFeedback({ ...parsed.options, somaHome, text: readFileSync(stdinPath, "utf8") });
     expect(result.event?.substrate).toBe("claude-code");
@@ -209,7 +209,7 @@ describe("claude-code feedback capture hook: session, actor and drop rules", () 
     const args = await capturedArgs(argsPath);
     expect(args).not.toContain("--session-id");
     expect(args).not.toContain("--transcript-path");
-    const parsed = parseFeedbackArgs(args.slice(2));
+    const parsed = parseFeedbackArgs(args.slice(1));
     const result = await captureSomaFeedback({ ...parsed.options, somaHome: join(dir, ".soma"), text: readFileSync(stdinPath, "utf8") });
     expect(result.captured).toBe(true);
     expect(result.event?.metadata).not.toHaveProperty("sessionId");
@@ -228,5 +228,32 @@ describe("claude-code feedback capture hook: session, actor and drop rules", () 
 
     const source = readFileSync(hookPath, "utf8");
     expect(source).not.toMatch(/(?:readFileSync|createReadStream|openSync)\([^)]*transcript/i);
+  });
+
+  // #1498: Codex, Grok and Pi.dev render the same helper.
+  test("a trusted repo without a soma script starts no other soma from PATH", async () => {
+    const substrateHome = tempHome();
+    await installInto(substrateHome);
+    const otherBin = mkdtempSync(join(tmpdir(), "soma-cc-feedback-other-soma-"));
+    const logPath = join(otherBin, "ran.log");
+    writeFileSync(join(otherBin, "soma"), `#!/bin/sh\necho other >> "${logPath}"\n`);
+    chmodSync(join(otherBin, "soma"), 0o755);
+    const bareRepo = mkdtempSync(join(tmpdir(), "soma-cc-feedback-bare-repo-"));
+    const trustedRepo = mkdtempSync(join(tmpdir(), "soma-cc-feedback-trusted-repo-"));
+    writeFileSync(join(trustedRepo, "package.json"), JSON.stringify({ scripts: { soma: "bun record.ts" } }));
+    writeFileSync(join(trustedRepo, "record.ts"), `require("node:fs").appendFileSync(${JSON.stringify(logPath)}, "trusted\\n");\n`);
+
+    const configPath = resolve(substrateHome, SOMA_CLAUDE_FEEDBACK_CONFIG_RELATIVE_PATH);
+    const config = JSON.parse(readFileSync(configPath, "utf8"));
+    const captureFrom = (trustedSomaRepo: string): void => {
+      writeFileSync(configPath, JSON.stringify({ ...config, bunPath: process.execPath, trustedSomaRepo }));
+      runHook(resolve(substrateHome, SOMA_CLAUDE_FEEDBACK_RELATIVE_PATH), { prompt: FEEDBACK_PROMPT }, { PATH: `${otherBin}:${process.env.PATH ?? ""}` });
+    };
+    captureFrom(bareRepo);
+    // Positive control, spawned after: once it lands, the other soma would have landed too.
+    captureFrom(trustedRepo);
+    await capturedArgs(logPath);
+    await Bun.sleep(200);
+    expect(readFileSync(logPath, "utf8")).toBe("trusted\n");
   });
 });

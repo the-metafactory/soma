@@ -15,7 +15,6 @@ const SRC = join(import.meta.dir, "..", "..", "src");
 const ALLOWED: Record<string, string> = {
   "core/path-utils.ts": "invocationCwd() itself: the fallback when no launcher declared a directory",
   "cli-launcher.ts": "spawns the CLI in soma's install tree on purpose, so bun reads soma's bunfig.toml and not the caller's",
-  "substrates/adapters/pi-dev/adapter.ts": "a string of extension source that runs inside pi, whose cwd is the session's",
   "substrates/adapters/pi-dev/path-guard.ts": "a pi extension: runs inside pi, whose cwd is the session's",
   "substrates/adapters/pi-dev/extensions/policy-targets.ts": "a pi extension: runs inside pi, whose cwd is the session's",
   "substrates/adapters/pi-dev/extensions/soma-algorithm.ts": "a pi extension: runs inside pi, whose cwd is the session's",
