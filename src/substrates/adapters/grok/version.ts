@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isEnoent } from "../../../core/index";
@@ -68,6 +69,25 @@ export async function validateGrokInstallRuntime(substrateRoot: string): Promise
         `'grok inspect --json' shape, and the enumerated runtime tool names. Upgrade grok and rerun soma install grok.`,
     );
   }
+}
+
+/** The first grok known to read `failClosed` on a hook entry, from the hook guide in its binary. */
+const FAIL_CLOSED_GROK_VERSION = "1.0.116";
+
+/**
+ * Whether the installed grok is known to read `failClosed`. An older or unknown
+ * one might reject the field and load no hook at all, so it does not get it.
+ */
+export function grokReadsFailClosed(substrateRoot: string): boolean {
+  let manifest: string;
+  try {
+    manifest = readFileSync(join(substrateRoot, GROK_VERSION_MANIFEST), "utf8");
+  } catch (error) {
+    if (isEnoent(error)) return false;
+    throw error;
+  }
+  const version = /"version"\s*:\s*"([^"]*)"/u.exec(manifest)?.[1];
+  return version !== undefined && parseVersion(version) !== undefined && !isBelowVersionFloor(version, FAIL_CLOSED_GROK_VERSION);
 }
 
 function invalidGrokVersionError(manifestPath: string): Error {

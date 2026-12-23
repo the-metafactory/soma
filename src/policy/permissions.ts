@@ -16,7 +16,8 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { invocationCwd } from "../core/index";
 import type { BehaviorPolicy } from "./behavior-policy";
 import type { RuntimePolicyDecision } from "./types";
-import { shellCommandName, shellSegments, skipCommandPrefixes, stripDataHeredocBodies, tokenizeCommand } from "./runtime-policy";
+import { BACKGROUND_OPERATOR, commandTokens, runsShell, SHELL_STRING_RUNNER_SET, shellCommandName, shellSegments, shellStringArgument, skipCommandPrefixes, stripDataHeredocBodies, tokenizeCommand } from "./runtime-policy";
+import { skipCommandLeaders, splitShellFragments } from "./shell-fragments";
 
 export const PERMISSIONS_TABLE_RELATIVE_PATH = "policy/permissions.json";
 
@@ -620,7 +621,7 @@ function shellWriteTargets(tokens: string[]): ShellWriteTarget[] {
   tokens.forEach((token, index) => {
     if ((token === ">" || token === ">>") && tokens[index + 1]) targets.push({ path: tokens[index + 1], removes: false });
   });
-  const { verb, args } = segmentCommand(stripRedirectTokens(tokens));
+  const { verb, args } = segmentCommand(skipCommandLeaders(stripRedirectTokens(tokens)).tokens);
   const operands = args.filter((arg) => !arg.startsWith("-"));
   const add = (paths: string[], removes = false): void => {
     targets.push(...paths.map((path) => ({ path, removes })));
@@ -638,8 +639,8 @@ function shellWriteTargets(tokens: string[]): ShellWriteTarget[] {
 }
 
 function expandHome(path: string, homeDir: string | undefined): string {
-  if (path === "~" || path.startsWith("~/")) return join(homeDir ?? homedir(), path.slice(1));
-  return path;
+  const inHome = /^(?:~|\$HOME|\$\{HOME\})(?=\/|$)(.*)$/su.exec(path);
+  return inHome === null ? path : join(homeDir ?? homedir(), inHome[1]);
 }
 
 function absolutePath(candidate: string, cwd: string, homeDir: string | undefined): string {
@@ -675,9 +676,6 @@ function touchesTable(target: ShellWriteTarget, tablePath: string, cwd: string, 
 
 const TABLE_WRITE_VERBS = new Set(["grant", "revoke"]);
 const SOMA_ENTRYPOINT = /(?:^|\/)cli\.[cm]?[jt]s$/u;
-/** Commands that run a string argument as shell code. */
-const SHELL_STRING_RUNNERS = ["bash", "sh", "zsh", "dash", "ksh", "fish", "eval"] as const;
-const SHELL_STRING_RUNNER_SET: ReadonlySet<string> = new Set(SHELL_STRING_RUNNERS);
 const NESTED_SHELL_DEPTH = 4;
 
 /** A token without the grouping the tokenizer leaves on it: `(soma`, `$(soma`, `x=$(soma`, a backtick, `{`, a closing `)`. */
@@ -847,20 +845,26 @@ function maskGhRepoWords(command: string): string {
 interface CwdState {
   /** Resolves relative paths as well as the guard can. */
   pathCwd: string;
+  /** The same in a shell without `chdir`: zsh knows it as `cd`, bash fails on it and stays. */
+  pathCwdWithoutChdir: string;
   /** The directory a grant is checked against; undefined once the command may have moved somewhere unknown. */
   grantCwd: string | undefined;
 }
 
-/** The directories after a `cd`, `pushd` or `popd` segment, or undefined when the segment does not change directory. */
+const DIRECTORY_VERBS: ReadonlySet<string> = new Set(["cd", "chdir", "pushd", "popd"]);
+
+/** The directories after a `cd`, `chdir`, `pushd` or `popd` segment, or undefined when the segment does not change directory. */
 function nextCwd(verb: string, args: string[], state: CwdState, homeDir: string | undefined): CwdState | undefined {
-  if (verb !== "cd" && verb !== "pushd" && verb !== "popd") return undefined;
+  if (!DIRECTORY_VERBS.has(verb)) return undefined;
   const dest = args.find((arg) => !arg.startsWith("-") && !arg.startsWith("+"));
-  let pathCwd: string;
-  if (verb === "cd" && dest === undefined && !args.includes("-")) pathCwd = resolve(homeDir ?? state.pathCwd);
-  else if (verb !== "popd" && dest !== undefined && !isDynamicPath(dest)) pathCwd = absolutePath(dest, state.pathCwd, homeDir);
+  let move: (from: string) => string;
+  if ((verb === "cd" || verb === "chdir") && dest === undefined && !args.includes("-")) move = (from) => resolve(homeDir ?? from);
+  else if (verb !== "popd" && dest !== undefined && !isDynamicPath(dest)) move = (from) => absolutePath(dest, from, homeDir);
   // `popd`, `cd -`, a bare or `+N` `pushd`, or a run-time path: the directory stack is not tracked.
-  else return { pathCwd: state.pathCwd, grantCwd: undefined };
-  return { pathCwd, grantCwd: state.grantCwd === undefined ? undefined : pathCwd };
+  else return { ...state, grantCwd: undefined };
+  const pathCwd = move(state.pathCwd);
+  if (verb === "chdir") return { ...state, pathCwd, grantCwd: undefined };
+  return { pathCwd, pathCwdWithoutChdir: move(state.pathCwdWithoutChdir), grantCwd: state.grantCwd === undefined ? undefined : pathCwd };
 }
 
 /**
@@ -890,57 +894,156 @@ export function classifyPermissionActions(options: PermissionGateOptions, table?
   const command = options.toolInput.command ?? options.toolInput.cmd ?? options.toolInput.script;
   if (typeof command !== "string" || command.trim() === "") return matches;
 
-  // `pathCwd` resolves relative paths as best it can; `grantCwd` is undefined once the command may have moved somewhere unknown.
-  let pathCwd = callCwd;
-  let grantCwd: string | undefined = callCwd;
-  // A heredoc body fed to a data sink (`cat <<EOF > notes.md`) is text, not commands.
-  let segmentIndex = -1;
-  // Set once a segment other than a directory change has run before the current one: it may have moved HEAD.
-  let ranCommand = false;
-  const source = stripDataHeredocBodies(command);
-  const tokenize = (text: string): string[] => tokenizeCommand(text, { newlineAsSeparator: true, keepRedirects: true });
-  const commandTokens = tokenize(source);
-  // Masking swaps one plain word for another, so both lists hold the same segments.
-  const maskedSegments = shellSegments(tokenize(maskGhRepoWords(source)));
-  const indirect = commandIsIndirect(commandTokens);
-  for (const segment of shellSegments(commandTokens)) {
-    segmentIndex += 1;
-    const tokens = stripRedirectTokens(segment.tokens);
-    const text = segment.tokens.join(" ");
-    const { verb, args } = segmentCommand(tokens);
-    const moved = nextCwd(verb, args, { pathCwd, grantCwd }, options.homeDir);
-    if (moved !== undefined) {
-      ({ pathCwd, grantCwd } = moved);
-      continue;
-    }
-    // Any GIT_DIR= or GIT_WORK_TREE= outside a command prefix (`export`, `declare -x`, a bare assignment) points every later git elsewhere.
-    if (tokens.slice(skipCommandPrefixes(tokens)).some((token) => GIT_LOCATION_ENV.test(token)) || (verb === "" && tokens.some((token) => GIT_LOCATION_ENV.test(token)))) {
-      grantCwd = undefined;
-    }
-    const at = (cwd: string | undefined): { cwd?: string } => (cwd === undefined ? {} : { cwd });
-    if (verb === "git") {
-      const git = gitMatches(args);
-      const gitCwd = gitGrantCwd(git, tokens, grantCwd, options.homeDir);
-      if (git.push !== undefined) {
-        const trunk = pushesDefaultBranch(git.push, gitCwd, ranCommand);
-        if (trunk === "yes") matches.push({ action: "push-trunk", detail: text, segment: segmentIndex, ...at(gitCwd) });
-        if (trunk === "unresolved") matches.push({ action: "push-trunk", detail: text + " (target not resolved, counted as the default branch; name the branch, as in git push origin <branch>)", segment: segmentIndex });
-      }
-      matches.push(...git.actions.map((action) => ({ action, detail: text, segment: segmentIndex, ...at(gitCwd) })));
-    }
-    if (isRawMerge(verb, args)) matches.push({ action: "merge", detail: text, rawMerge: true, ...at(grantCwd) });
-    for (const [action, rule] of CATALOG) if (rule(verb, args)) matches.push({ action, detail: text, ...at(grantCwd) });
-    if (invokesTableWriteVerb(stripRedirectTokens(maskedSegments[segmentIndex].tokens), indirect)) matches.push({ action: "permissions-table-edit", detail: text, ...at(grantCwd) });
-    for (const target of shellWriteTargets(segment.tokens)) {
-      if (touchesTable(target, tablePath, pathCwd, options.homeDir)) matches.push({ action: "permissions-table-edit", detail: text, ...at(grantCwd) });
-      if (ENV_FILE.test(target.path)) matches.push({ action: "env-edit", detail: text, ...at(grantCwd) });
-    }
-    for (const [action, list] of Object.entries(table?.patterns ?? {}) as [PermissionAction, string[]][]) {
-      if (list.some((pattern) => new RegExp(pattern, "iu").test(text))) matches.push({ action, detail: text, ...at(grantCwd) });
-    }
-    ranCommand = true;
-  }
+  const run: ShellRun = { options, tablePath, table, matches, segments: 0 };
+  classifyShellCommand(run, command, { pathCwd: callCwd, pathCwdWithoutChdir: callCwd, grantCwd: callCwd }, { isShellCode: true, indirect: false, nested: false, runsShell: runsShell(command), ranCommand: false });
   return matches;
+}
+
+/** One tool call's shell command, shared by every fragment of it. */
+interface ShellRun {
+  options: PermissionGateOptions;
+  tablePath: string;
+  table: PermissionsTable | undefined;
+  matches: PermissionMatch[];
+  /** Segments read so far, so each has its own number. */
+  segments: number;
+}
+
+interface ShellContext {
+  /** A shell parses this very text; a heredoc body may be another language, and the text of an `eval` is only approximate. */
+  isShellCode: boolean;
+  /** The command around this one is `commandIsIndirect`. */
+  indirect: boolean;
+  /** This command stands inside another one. */
+  nested: boolean;
+  /** The whole tool call `runsShell`. */
+  runsShell: boolean;
+  /** A command other than a directory change ran before this one: it may have moved HEAD. */
+  ranCommand: boolean;
+}
+
+interface PlacedSegment {
+  /** The words as written, redirects included. */
+  tokens: string[];
+  /** The command's own words, from the first that is not a reserved word. */
+  command: string[];
+  verb: string;
+  args: string[];
+  /** The directories the segment runs in. */
+  state: CwdState;
+  /** The segment is a `cd`, `chdir`, `pushd` or `popd`. */
+  moves: boolean;
+}
+
+/** Text that `eval` or a `${ …; }` runs in this shell and that changes its directory or git's, or may: it holds a value known only at run time. */
+const MAY_CHANGE_DIRECTORY = /\b(?:cd|chdir|pushd|popd|GIT_DIR|GIT_WORK_TREE)\b|[$`]/u;
+
+/** First words of a `cd` that every shell runs itself. zsh runs `command cd` as a program, which moves nothing. */
+const SHELL_CD: ReadonlySet<string> = new Set(["cd", "pushd", "popd", "builtin"]);
+
+/** A `cd` that `||` may skip, that a pipe runs in a subshell, or that stands in a block, may leave the shell where it was. */
+function cdMayNotApply(operatorBefore: string | undefined, operatorAfter: string | undefined, inBlock: boolean): boolean {
+  return inBlock || operatorBefore === "||" || operatorBefore === "|" || operatorAfter === "|";
+}
+
+/**
+ * Each segment with the directories it runs in, and the directories after the
+ * last one. The directory for grants is unknown after a `cd` that may not
+ * apply; after `a && cd b` it is known only as far as the `&&` chain goes. So
+ * it is after a `cd` in a list that ends in `&`: bash runs the whole list in a
+ * subshell, zsh only its last command.
+ */
+function placeSegments(tokens: string[], start: CwdState, homeDir: string | undefined): { segments: PlacedSegment[]; end: CwdState } {
+  const segments: PlacedSegment[] = [];
+  let state = start;
+  let listStart = start;
+  let openBlocks = 0;
+  let definesFunction = false;
+  let operatorBefore: string | undefined;
+  let movedInAndChain = false;
+  for (const { tokens: written, operatorAfter } of shellSegments(tokens)) {
+    const words = skipCommandLeaders(stripRedirectTokens(written));
+    openBlocks = Math.max(0, openBlocks + words.blocks);
+    definesFunction ||= words.definesFunction;
+    const { verb, args } = segmentCommand(words.tokens);
+    const moved = nextCwd(verb, args, state, homeDir);
+    // Any GIT_DIR= or GIT_WORK_TREE= outside a command prefix (`export`, `declare -x`, a bare assignment) points this and every later git elsewhere.
+    if (moved === undefined && setsGitLocation(words.tokens, verb)) state = { ...state, grantCwd: undefined };
+    segments.push({ tokens: written, command: words.tokens, verb, args, state, moves: moved !== undefined });
+    if (moved !== undefined) {
+      state = cdMayNotApply(operatorBefore, operatorAfter, openBlocks > 0 || definesFunction || !SHELL_CD.has(words.tokens[0])) ? { ...moved, grantCwd: undefined } : moved;
+      movedInAndChain ||= operatorBefore === "&&";
+    } else if (verb === "eval" && MAY_CHANGE_DIRECTORY.test(args.join(" "))) {
+      state = { ...state, grantCwd: undefined };
+    }
+    const chainEnds = operatorAfter !== undefined && operatorAfter !== "&&";
+    if (chainEnds && movedInAndChain) state = { ...state, grantCwd: undefined };
+    if (chainEnds) movedInAndChain = false;
+    // Inside a block a `;` or `&` ends no list out here, and a `cd` there has already made the directory unknown.
+    if (openBlocks === 0 && operatorAfter === BACKGROUND_OPERATOR) state = state.grantCwd === listStart.grantCwd ? listStart : { ...listStart, grantCwd: undefined };
+    if (openBlocks === 0 && (operatorAfter === BACKGROUND_OPERATOR || operatorAfter === ";")) listStart = state;
+    operatorBefore = operatorAfter;
+  }
+  return { segments, end: state };
+}
+
+function setsGitLocation(tokens: string[], verb: string): boolean {
+  return tokens.slice(verb === "" ? 0 : skipCommandPrefixes(tokens)).some((token) => GIT_LOCATION_ENV.test(token));
+}
+
+/** Classify a command and, with the same rules, every command the shell runs inside it. */
+function classifyShellCommand(run: ShellRun, command: string, callerState: CwdState, context: ShellContext): void {
+  const { homeDir } = run.options;
+  // A heredoc body fed to a data sink (`cat <<EOF > notes.md`) is text, not commands, unless a shell may read the command around it.
+  const source = context.nested && context.runsShell ? command : stripDataHeredocBodies(command);
+  const { code, outer, fragments } = splitShellFragments(source, context.isShellCode);
+  const mayMoveShell = fragments.some(({ text, inShell }) => inShell && MAY_CHANGE_DIRECTORY.test(text));
+  const start = mayMoveShell ? { ...callerState, grantCwd: undefined } : callerState;
+  const indirect = context.indirect || commandIsIndirect(commandTokens(source));
+  // This check reads words wherever they stand, so it sees the text with its fragments, and without them, where their quotes pair with nothing.
+  for (const { tokens } of [...new Set([code, outer])].flatMap((text) => shellSegments(commandTokens(maskGhRepoWords(text))))) {
+    if (invokesTableWriteVerb(stripRedirectTokens(tokens), indirect)) run.matches.push({ action: "permissions-table-edit", detail: tokens.join(" ") });
+  }
+  const nestedContext = { indirect, nested: true, runsShell: context.runsShell };
+  let { ranCommand } = context;
+  for (const segment of placeSegments(commandTokens(outer), start, homeDir).segments) {
+    run.segments += 1;
+    if (segment.moves) continue;
+    classifySegment(run, segment, ranCommand);
+    ranCommand = true;
+    const nested = shellStringArgument(segment.command);
+    if (nested) classifyShellCommand(run, nested, segment.state, { ...nestedContext, isShellCode: false, ranCommand });
+  }
+  for (const { text, before, isBody } of fragments) {
+    classifyShellCommand(run, text, placeSegments(commandTokens(before), start, homeDir).end, { ...nestedContext, isShellCode: context.isShellCode && !isBody, ranCommand: context.ranCommand || /[^\s;&|{]/u.test(before) });
+  }
+}
+
+function classifySegment(run: ShellRun, segment: PlacedSegment, ranCommand: boolean): void {
+  const { matches, options, table } = run;
+  const { command, verb, args, state } = segment;
+  const { grantCwd } = state;
+  const text = segment.tokens.join(" ");
+  const at = (cwd: string | undefined): { cwd?: string } => (cwd === undefined ? {} : { cwd });
+  if (verb === "git") {
+    const git = gitMatches(args);
+    const gitCwd = gitGrantCwd(git, command, grantCwd, options.homeDir);
+    if (git.push !== undefined) {
+      const trunk = pushesDefaultBranch(git.push, gitCwd, ranCommand);
+      if (trunk === "yes") matches.push({ action: "push-trunk", detail: text, segment: run.segments, ...at(gitCwd) });
+      if (trunk === "unresolved") matches.push({ action: "push-trunk", detail: text + " (target not resolved, counted as the default branch; name the branch, as in git push origin <branch>)", segment: run.segments });
+    }
+    matches.push(...git.actions.map((action) => ({ action, detail: text, segment: run.segments, ...at(gitCwd) })));
+  }
+  if (isRawMerge(verb, args)) matches.push({ action: "merge", detail: text, rawMerge: true, ...at(grantCwd) });
+  for (const [action, rule] of CATALOG) if (rule(verb, args)) matches.push({ action, detail: text, ...at(grantCwd) });
+  for (const target of shellWriteTargets(segment.tokens)) {
+    if ([state.pathCwd, state.pathCwdWithoutChdir].some((cwd) => touchesTable(target, run.tablePath, cwd, options.homeDir))) matches.push({ action: "permissions-table-edit", detail: text, ...at(grantCwd) });
+    if (ENV_FILE.test(target.path)) matches.push({ action: "env-edit", detail: text, ...at(grantCwd) });
+  }
+  for (const [action, list] of Object.entries(table?.patterns ?? {}) as [PermissionAction, string[]][]) {
+    if (list.some((pattern) => new RegExp(pattern, "iu").test(text))) matches.push({ action, detail: text, ...at(grantCwd) });
+  }
 }
 
 function grantCovers(grant: PermissionGrant, match: PermissionMatch, homeDir: string | undefined, now: Date): boolean {

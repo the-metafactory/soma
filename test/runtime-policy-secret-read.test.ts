@@ -57,6 +57,19 @@ describe("secret-read: shell reads that put secrets in context are denied", () =
     ["backticks", "echo `cat .env`"],
     ["$() inside a double-quoted argument runs", 'git commit -m "x $(cat .env)"'],
     ["sh -c", "bash -c 'head -5 .env.local'"],
+    ["subshell", "(cat .env)"],
+    ["heredoc in a process substitution that a shell reads", "bash <(cat <<'EOF'\ncat .env\nEOF\n)"],
+    ["heredoc in a subshell piped to a shell", "(cat <<'EOF'\ncat .env\nEOF\n) | bash"],
+    ["heredoc piped to a shell in another subshell", "(cat <<'EOF'\ncat .env\nEOF\n) | (bash)"],
+    ["heredoc in the text of an eval", "eval \"$(cat <<'EOF'\ncat .env\nEOF\n)\""],
+    ["subshell in a substitution", 'echo "$(true; (cat .env))"'],
+    ["substitution that holds parentheses", 'echo "$(cat .env $(basename x))"'],
+    ["process substitution", "diff <(cat .env) other"],
+    ["group", "{ cat .env; }"],
+    ["conditional", "if true; then cat .env; fi"],
+    ["loop", "for i in 1; do cat .env; done"],
+    ["after a background command", "true & cat .env"],
+    ["after a background command, no blanks", "true&cat .env"],
     ["rtk read", "rtk read ~/.config/glab-cli/config.yml"],
     ["rtk proxy", "rtk proxy cat .env"],
     ["rtk grep", "rtk grep TOKEN ~/.config/cortex/stack.yaml"],
@@ -85,6 +98,13 @@ describe("secret-read: shell reads that put secrets in context are denied", () =
       expect(result.findings).toContainEqual(expect.objectContaining({ kind: "secret-read", severity: "high", decision: "deny" }));
     });
   }
+});
+
+test("secret-read: deeply nested eval stays fast", async () => {
+  const start = performance.now();
+  await bash("eval $(".repeat(40) + "x" + ")".repeat(40));
+  await bash('eval "$('.repeat(40) + "x" + ')"'.repeat(40));
+  expect(performance.now() - start).toBeLessThan(3_000);
 });
 
 describe("secret-read: reads that keep secrets out of context are allowed", () => {

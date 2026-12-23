@@ -143,6 +143,11 @@ when it uses path characters and has a second segment or an extension, so a
 base64 secret that starts with `/` is still masked. The finding names the path, not its content, so the path lands in
 the trace and the event metadata.
 
+A read inside another command counts too: in `( )`, `{ }`, `$( )`, `<( )` or
+backticks, after `then` or `do`, and after a single `&`. A redactor must run in
+the same pipe as the read: `(cat .env | soma redact -)` passes, and
+`(cat .env) | soma redact -` is refused.
+
 `secret-read` does not catch:
 
 - a recursive search of an ordinary directory that happens to contain a

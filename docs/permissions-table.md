@@ -24,8 +24,14 @@ An `mv` or `rm` of the file or of any directory that holds it is denied too,
 since a missing table turns the gate off. Relative paths resolve against the
 call's directory after any `cd` earlier in the command.
 
+Every check in the gate reads the commands inside a command by the same rules:
+inside `( )`, `{ }`, `$( )`, `<( )` and backticks, double-quoted or not, after
+`then`, `do` or another reserved word, in a function body, after a `case`
+pattern, after a single `&`, and in the text of
+`bash -c '…'`, `eval '…'` and `rtk run '…'`.
+
 The verb check also catches options before either word (`soma --soma-home x
-policy grant`), the verb inside `( )`, `$( )` or backticks, text a shell runs
+policy grant`), text a shell runs
 (`bash -c '…'`, `eval '…'`, `printf '…' | sh`, a heredoc fed to `bash`,
 `… | xargs soma`), a shell function or alias defined in the same command
 (`f() { soma "$@"; }; f policy grant push`), and a variable standing in for
@@ -171,7 +177,7 @@ Every substrate with a tool-call guard runs the same gate:
 Called with `--substrate codex`, `grok` or `pi-dev`, `soma policy guard` and
 `soma policy inspect --permissions-cwd` know that substrate's own edit tools, so
 the gate also covers a Codex `apply_patch` (every file it names, move
-destinations included) and a Grok `StrReplace`. No current hook uses the
+destinations included) and a Grok `StrReplace` or `search_replace`. No current hook uses the
 `inspect` form; it stays for Codex and Grok hooks from earlier installs.
 `src/policy/tool-dialects.ts` maps Codex, Grok and Pi.dev to their tool names
 and input keys, and `test/policy/tool-dialect-hook-parity.test.ts` runs a sample of
@@ -262,7 +268,7 @@ no table the raw command runs as before; with an invalid table it stays denied.
 This is a pattern gate over named commands. It does not catch: a single-file
 `rm`, a push or send done from inside a script, an interpreter or an API call
 (`gh api`, `curl` to a non-webhook URL), a `gh` or `glab` alias, a command built from variables, MCP
-tools, a `cd` inside a subshell or script, or a push that names only a source
+tools, a `cd` inside a script, or a push that names only a source
 branch (`git push origin feat/x`) that git remaps to the default branch
 through `remote.<name>.push` (set in config, by `git -c` or by `GIT_CONFIG_*`):
 the guard matches such a push by the branch name it names and does not read
@@ -272,13 +278,26 @@ set-head <remote> -d`, a single-file `rm`), a push to that branch does not
 match `push-trunk`.
 
 A grant's `cwd` is only as good as the directory the guard can see. When the
-command can point itself somewhere the guard cannot resolve (`cd $X`, `cd ~user`,
-a path with a backtick, `cd -`, `popd`, a bare or `+N` `pushd`, `git --git-dir`,
-`git --work-tree`, or `GIT_DIR=` or `GIT_WORK_TREE=` anywhere in the command:
-a prefix, `export`, `declare -x` or a bare assignment), the match has no known directory and only a grant without
-`cwd` covers it. A `cd` inside `$( )`, a script that changes directory, and a
-variable exported before the tool call are not seen.
-Those stay under the prose rule and the principal's review.
+command can point itself somewhere the guard cannot resolve (`cd $X`, `cd
+~user`, a path with a backtick, `cd -`, `popd`, a bare or `+N` `pushd`, `git
+--git-dir`, `git --work-tree`, or `GIT_DIR=` or `GIT_WORK_TREE=` anywhere in the
+command: a prefix, `export`, `declare -x` or a bare assignment), the match has
+no known directory and only a grant without `cwd` covers it. The same holds
+after a `cd` in `{ }`, an `if`, a loop, a `case`, a function body or the text of
+an `eval`, after a `cd` that `&&` or `||` may skip (`a && cd b; …`), after one
+in a pipe or in a list that ends in `&`, and after `command cd` or `chdir`. A
+`cd` inside `( )` or `$( )` counts for the commands beside it there and moves
+nothing after it. A script that changes directory and a variable exported before
+the tool call are not seen. Those stay under the prose rule and the principal's
+review.
+
+A command with a quote or bracket that never closes is refused: the shell could
+not run it, or the guard misread it. That does not hold inside a heredoc body,
+which may be another language, or the text of `bash -c`, `eval` or `rtk run`;
+those are judged as far as the guard can read them. A command that bash and zsh
+read differently, because of a single quote inside a quoted `"${ }"`, is refused
+when the two readings end in different places. A heredoc inside another command
+counts as plain text only when nothing in the tool call runs a shell.
 
 ## Pushes to the default branch
 

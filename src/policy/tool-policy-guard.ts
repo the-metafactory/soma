@@ -206,6 +206,15 @@ export function nativeWritePaths(
   return [...new Set([...dialectPaths, ...vsaGateCallFromToolInput(options.toolInput).targetPaths])];
 }
 
+/** The name the checks know a tool by: they recognise a shell, a read and an edit by Claude Code's names. */
+function checkedToolName({ substrate, toolName }: ToolCallPolicyGuardOptions): string {
+  const dialect = TOOL_DIALECTS[substrate];
+  if (dialect === undefined) return toolName;
+  const kind = Object.hasOwn(dialect.targetExtractors, toolName) ? dialect.targetExtractors[toolName] : undefined;
+  if (kind !== undefined) return kind === "shell" ? "Bash" : "Edit";
+  return dialect.inboundTargetExtractors.includes(toolName) ? "Read" : toolName;
+}
+
 /**
  * The facts of a call in its substrate's own dialect, or undefined when the
  * dialect does not name the tool.
@@ -252,8 +261,26 @@ function markerRoots({ substrate, homeDir, privateRoots = [] }: ToolCallPolicyGu
  * thrown error maps to fail-closed; this function only throws on genuine engine
  * faults so the hook can deny on them.
  */
-export async function evaluateToolCallPolicyGuard(options: ToolCallPolicyGuardOptions): Promise<ToolCallPolicyGuardResult> {
+export async function evaluateToolCallPolicyGuard(call: ToolCallPolicyGuardOptions): Promise<ToolCallPolicyGuardResult> {
+  return evaluateResolvedToolCall({ ...call, toolInput: withOpenedPaths(call) });
+}
+
+/** The input with each path as the substrate's tool opens it, so every check reads the file the call reaches. */
+function withOpenedPaths({ substrate, toolInput, homeDir }: ToolCallPolicyGuardOptions): Record<string, unknown> {
+  const dialect = TOOL_DIALECTS[substrate];
+  const toolPath = dialect?.toolPath;
+  if (dialect === undefined || toolPath === undefined) return toolInput;
+  const opened = { ...toolInput };
+  for (const key of dialect.keys.filePath) {
+    const written = opened[key];
+    if (typeof written === "string") opened[key] = toolPath(written, homeDir);
+  }
+  return opened;
+}
+
+async function evaluateResolvedToolCall(options: ToolCallPolicyGuardOptions): Promise<ToolCallPolicyGuardResult> {
   const record = options.record ?? "deny";
+  const toolName = checkedToolName(options);
 
   // 0. The tool call's working directory. Relative paths, `cd` segments and
   // grants all resolve against it, and soma's own cwd or ARC_INVOCATION_CWD is
@@ -273,7 +300,7 @@ export async function evaluateToolCallPolicyGuard(options: ToolCallPolicyGuardOp
     surface: "tool_call",
     somaHome: options.somaHome,
     homeDir: options.homeDir,
-    toolCall: { toolName: options.toolName, input: options.toolInput },
+    toolCall: { toolName, input: options.toolInput },
     record,
     timestamp: options.timestamp,
   });
@@ -291,7 +318,7 @@ export async function evaluateToolCallPolicyGuard(options: ToolCallPolicyGuardOp
   const permissions = await evaluatePermissionGate({
     somaHome: runtime.somaHome,
     homeDir: options.homeDir,
-    toolName: options.toolName,
+    toolName,
     toolInput: options.toolInput,
     writePaths: call.writePaths,
     cwd,
@@ -350,7 +377,7 @@ export async function evaluateToolCallPolicyGuard(options: ToolCallPolicyGuardOp
     sessionId: env[SOMA_SESSION_ENV],
     actor: vsaGateActorFromEnv(env),
     cwd,
-    toolName: options.toolName,
+    toolName,
     ...call.vsa,
     record: permissionsAsk === undefined,
   });

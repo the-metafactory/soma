@@ -1,3 +1,4 @@
+import { skipCommandLeaders, splitShellFragments } from "./shell-fragments";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -651,6 +652,9 @@ interface TokenizeOptions {
   keepRedirects?: boolean;
 }
 
+/** What `commandTokens` returns for `&`. No command text holds a NUL, so a quoted `"&"` stays an argument. */
+export const BACKGROUND_OPERATOR = "\0&";
+
 export function tokenizeCommand(command: string, options: TokenizeOptions = {}): string[] {
   const source = options.newlineAsSeparator ? command.replace(/\\\n/gu, " ") : command;
   const pattern = new RegExp(String.raw`"([^"]*)"|'([^']*)'|&&|\|\||[|;<>]{1,2}${options.newlineAsSeparator ? String.raw`|\n` : ""}|[^\s|;<>]+`, "gu");
@@ -664,7 +668,7 @@ export function tokenizeCommand(command: string, options: TokenizeOptions = {}):
 }
 
 function isShellOperator(token: string): boolean {
-  return token === "&&" || token === "||" || token === "|" || token === ";";
+  return token === "&&" || token === "||" || token === "|" || token === ";" || token === BACKGROUND_OPERATOR;
 }
 
 export function shellSegments(tokens: string[]): { tokens: string[]; operatorAfter?: string }[] {
@@ -690,7 +694,7 @@ export function skipCommandPrefixes(tokens: string[]): number {
   let index = 0;
   while (index < tokens.length) {
     const token = tokens[index];
-    if (/^[A-Za-z_][A-Za-z0-9_]*=.*$/u.test(token) || ["command", "exec", "time", "nice", "nohup"].includes(token)) {
+    if (/^[A-Za-z_][A-Za-z0-9_]*=.*$/u.test(token) || ["command", "builtin", "exec", "time", "nice", "nohup"].includes(token)) {
       index += 1;
       continue;
     }
@@ -709,6 +713,64 @@ export function skipCommandPrefixes(tokens: string[]): number {
     break;
   }
   return index;
+}
+
+// A word runs on through its quoted parts (`x="a b"`). A quote that never closes is an ordinary character. `2>&1` and `&>file` start no command.
+const COMMAND_TOKEN = /&&|\|\||[|;<>]{1,2}|\n|(?<background>(?<![<>])&(?![&>]))|(?:\\[\s\S]|\$?'(?:(?<=\$')(?:[^'\\]|\\[\s\S])*|(?<!\$')[^']*)'|"(?:[^"\\]|\\[\s\S])*"|[^\s|;<>&"'\\]|["'\\])+|&[^\s|;<>&]*/gu;
+const QUOTED_PART = /\\([\s\S])|\$'((?:[^'\\]|\\[\s\S])*)'|'([^']*)'|"((?:[^"\\]|\\[\s\S])*)"/gu;
+
+/** A word as the command receives it, without its quotes and escapes. */
+function unquoteWord(word: string): string {
+  return word.replace(QUOTED_PART, (_, escaped?: string, ansi?: string, single?: string, double?: string) =>
+    escaped ?? single ?? ansi?.replace(/\\(['"\\])/gu, "$1") ?? double?.replace(/\\(["$`\\])/gu, "$1") ?? "");
+}
+
+/**
+ * The tokens the permissions gate and the secret-read check judge a command by:
+ * words without their quotes, redirects, and the operators that end a command
+ * (a newline and `;;` as `;`).
+ */
+export function commandTokens(text: string): string[] {
+  const joined = text.replace(/\\([\s\S])/gu, (pair, char: string) => (char === "\n" ? "" : pair));
+  return [...joined.matchAll(COMMAND_TOKEN)]
+    .map((match) => {
+      if (match[0] === "\n" || match[0] === ";;") return ";";
+      if (match.groups?.background !== undefined) return BACKGROUND_OPERATOR;
+      if (/^(?:<|>|>>)$/u.test(match[0])) return match[0];
+      return cleanShellToken(unquoteWord(match[0]));
+    })
+    .filter(Boolean);
+}
+
+/** Commands that run a string argument as shell code. */
+const SHELL_STRING_RUNNERS = ["bash", "sh", "zsh", "dash", "ksh", "fish", "eval"] as const;
+export const SHELL_STRING_RUNNER_SET: ReadonlySet<string> = new Set(SHELL_STRING_RUNNERS);
+
+/** The text a segment hands to a shell: `bash -c '…'`, `eval …`, `rtk run '…'`, also through `rtk` or `rtk proxy`. */
+export function shellStringArgument(tokens: string[]): string | undefined {
+  const [program, ...args] = tokens.slice(skipCommandPrefixes(tokens));
+  const name = shellCommandName(program);
+  if (name === "rtk") return args[0] === "run" ? args[1] : shellStringArgument(args[0] === "proxy" ? args.slice(1) : args);
+  if (name === "eval") return args.join(" ");
+  if (!SHELL_STRING_RUNNER_SET.has(name)) return undefined;
+  const flag = args.findIndex((arg) => /^-[A-Za-z]*c$/u.test(arg));
+  return flag === -1 ? undefined : args[flag + 1];
+}
+
+/**
+ * Some part of the command runs a shell. A heredoc in a nested command may then
+ * reach that shell (`bash <(cat <<EOF …)`, `x=$(cat <<EOF …); eval "$x"`), so
+ * its body is not plain text.
+ */
+export function runsShell(command: string): boolean {
+  const { outer, fragments } = splitShellFragments(stripDataHeredocBodies(command));
+  if (fragments.some(({ text }) => runsShell(text))) return true;
+  return shellSegments(commandTokens(outer)).some(({ tokens }) => {
+    const words = skipCommandLeaders(tokens).tokens;
+    const first = words.at(skipCommandPrefixes(words));
+    if (first === "." || first === "source") return true;
+    return words.some((word, index) => SHELL_STRING_RUNNER_SET.has(shellCommandName(word)) || (word === "rtk" && words.at(index + 1) === "run"));
+  });
 }
 
 // A heredoc body is DATA fed to a command's stdin — but only when the consumer
@@ -1156,45 +1218,12 @@ function printedFileArguments(verb: string, args: string[]): string[] {
   return args.filter((arg) => !(arg.startsWith("-") && arg.length > 1));
 }
 
-/**
- * Blank the contents of single-quoted spans. The shell substitutes nothing
- * inside `'…'`, so `git commit -m 'docs: \`cat .env\` is denied'` runs no
- * `cat`; double-quoted spans keep their `$(…)`, because bash does run those.
- */
-function blankSingleQuoted(command: string): string {
-  let out = "";
-  let quote: "'" | '"' | null = null;
-  for (const char of command) {
-    if (quote === "'") {
-      if (char === "'") quote = null;
-      out += char === "'" ? char : " ";
-      continue;
-    }
-    if (char === quote) quote = null;
-    else if (!quote && (char === "'" || char === '"')) quote = char;
-    out += char;
-  }
-  return out;
-}
-
-/** Nested command text: `$(…)`, backticks, `sh -c "…"`, `rtk run "…"`, `eval …`. */
-function nestedCommands(rawCommand: string, segments: { tokens: string[] }[]): string[] {
-  const substitutable = blankSingleQuoted(rawCommand);
-  const nested = [
-    ...[...substitutable.matchAll(/\$\(([^()]*)\)/gu)].map((match) => match[1]),
-    ...[...substitutable.matchAll(/`([^`]*)`/gu)].map((match) => match[1]),
-  ];
+/** Nested command text: every `splitShellFragments` fragment, `sh -c "…"`, `rtk run "…"`, `eval …`. */
+function nestedCommands(fragments: { text: string }[], segments: { tokens: string[] }[]): string[] {
+  const nested = fragments.map((fragment) => fragment.text);
   for (const { tokens } of segments) {
-    const index = skipCommandPrefixes(tokens);
-    const name = shellCommandName(tokens[index]);
-    if (["sh", "bash", "zsh", "dash", "ksh"].includes(name)) {
-      const flag = tokens.findIndex((token, at) => at > index && /^-[A-Za-z]*c$/u.test(token));
-      if (flag !== -1 && tokens[flag + 1]) nested.push(tokens[flag + 1]);
-    } else if (name === "rtk" && tokens[index + 1] === "run" && tokens[index + 2]) {
-      nested.push(tokens[index + 2]);
-    } else if (name === "eval") {
-      nested.push(tokens.slice(index + 1).join(" "));
-    }
+    const text = shellStringArgument(tokens);
+    if (text) nested.push(text);
   }
   return nested;
 }
@@ -1204,11 +1233,14 @@ function nestedCommands(rawCommand: string, segments: { tokens: string[] }[]): s
  * secret-bearing path, unless the pipe chain it feeds ends in a redactor.
  * Non-printing verbs (`cp`, `tar`, `source`, `nats-server -t`) never fire.
  */
-function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandInspectionConfig, depth = 0): RuntimePolicyFinding[] {
+function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandInspectionConfig, depth = 0, reachesShell = runsShell(command)): RuntimePolicyFinding[] {
   // Data-heredoc bodies are stdin, not arguments: `cat <<'EOF' > notes.md`
   // whose body mentions `.env` reads nothing (#540).
-  const stripped = stripDataHeredocBodies(command);
-  const segments = shellSegments(tokenizeCommand(stripped, { newlineAsSeparator: true, keepRedirects: true }));
+  const { outer, fragments } = splitShellFragments(depth > 0 && reachesShell ? command : stripDataHeredocBodies(command));
+  const segments = shellSegments(commandTokens(outer)).map((segment) => ({
+    ...segment,
+    tokens: skipCommandLeaders(segment.tokens).tokens,
+  }));
   const patterns = secretReadPatterns(config);
   const findings: RuntimePolicyFinding[] = [];
 
@@ -1221,8 +1253,8 @@ function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandI
   });
 
   if (findings.length === 0 && depth < SECRET_READ_MAX_DEPTH) {
-    for (const inner of nestedCommands(stripped, segments)) {
-      const nested = inspectSecretReadCommand(inner, config, depth + 1);
+    for (const inner of nestedCommands(fragments, segments)) {
+      const nested = inspectSecretReadCommand(inner, config, depth + 1, reachesShell);
       if (nested.length > 0) return nested;
     }
   }

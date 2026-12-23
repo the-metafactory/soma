@@ -1,4 +1,5 @@
 import type { AdapterPolicyTargetDescriptor } from "./shell-policy-core";
+import { grokToolPath } from "./tool-path";
 
 /**
  * Grok's descriptor. The predicate matrix is intentionally uneven — `bare`
@@ -7,10 +8,12 @@ import type { AdapterPolicyTargetDescriptor } from "./shell-policy-core";
  * PROTECTED check (its private entry is prefix-only). Exported so the
  * descriptor-sensitivity tests assert against the shipped value, not a copy.
  *
- * Tool names are the verified Grok runtime names (2026-06-10-003 enumeration);
- * the PreToolUse matcher admits exactly these, so enumerate live before adding
- * more. Input keys are Grok's (`path`, `contents`, `new_string`), with the
- * snake_case codex aliases kept as fallbacks for safety.
+ * Tool names come from two sources: `Write`, `StrReplace`, `Shell` and `Read`
+ * from a live enumeration of grok 0.2.38, the rest from the hook guide and tool
+ * schemas in the grok 1.0.116 binary. That guide lists `StrReplace`, `Shell`,
+ * `EditNotebook` and `Delete` for its Cursor preset only; elsewhere hooks get
+ * `search_replace` and `run_terminal_command`. The hook matchers are built from
+ * these names, so a tool listed here is also one Grok asks the hook about.
  */
 export const GROK_SHELL_POLICY_DESCRIPTOR = Object.freeze({
   privatePathPrefixes: [
@@ -28,15 +31,26 @@ export const GROK_SHELL_POLICY_DESCRIPTOR = Object.freeze({
     Write: "write",
     StrReplace: "edit",
     Shell: "shell",
+    write: "write",
+    write_file: "write",
+    search_replace: "edit",
+    hashline_edit: "multi-edit",
+    apply_patch: "apply-patch",
+    EditNotebook: "edit",
+    // It adds no text; as an edit it counts for the file it names.
+    Delete: "edit",
+    run_terminal_command: "shell",
+    run_terminal_cmd: "shell",
   },
-  inboundTargetExtractors: ["Read"],
+  inboundTargetExtractors: ["Read", "read_file", "hashline_read"],
   keys: {
     toolName: ["toolName", "tool_name"],
     toolInput: ["toolInput", "tool_input"],
-    filePath: ["path", "file_path", "filePath"],
+    filePath: ["path", "file_path", "filePath", "target_file", "target_notebook"],
     sourcePath: ["source_path", "sourcePath"],
     content: ["contents", "content"],
-    editContent: ["new_string", "newString"],
+    editContent: ["new_string", "newString", "content"],
     command: ["command", "cmd"],
   },
+  toolPath: grokToolPath,
 } as const satisfies AdapterPolicyTargetDescriptor);

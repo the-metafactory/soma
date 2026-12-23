@@ -6,6 +6,7 @@ import type { SomaAdapter, Projection } from "../../types";
 import type { ProjectionInput } from "../../../home/types";
 import { activeVsaBundleFile } from "../../../vsa/index";
 import { resolveBunExecutable } from "../../../core/index";
+import { GROK_SHELL_POLICY_DESCRIPTOR } from "../../../policy/grok-tool-dialect";
 import { behaviorPolicyAdvisory } from "../../../policy/behavior-policy";
 import { somaPolicyPrivateMarkers } from "../../../policy/policy";
 import { somaMemoryPrivateRoots, somaProjectionPrivateRoots } from "../../../policy/projection-private-roots";
@@ -50,28 +51,25 @@ export function grokHomeDir(homeDir?: string): string {
   return resolve(base, ".grok");
 }
 
-/**
- * PostToolUse matcher for the algorithm-updated refresh. Grok matchers
- * are ANCHORED full-match regexes over the runtime tool names, and the
- * runtime names are Claude-style PascalCase — both verified live on
- * 2026-06-10 (grok 0.2.38 enumeration probe: Shell, Read, Write,
- * StrReplace, Grep, Glob). The docs' snake_case alias table
- * (`search_replace` etc.) does NOT reflect the runtime and would never
- * match. Mirrors codex's edit-tool intent (Edit|Write|apply_patch); the
- * absence of an `apply_patch` analogue is intentional — Grok exposes no
- * patch-style edit tool (the enumeration probe found only Write/StrReplace),
- * so there is nothing to match.
- */
-export const GROK_ALGORITHM_UPDATED_MATCHER = "Write|StrReplace";
+const { targetExtractors: GROK_TOOL_KINDS, inboundTargetExtractors: GROK_READ_TOOLS } = GROK_SHELL_POLICY_DESCRIPTOR;
 
 /**
- * PreToolUse matcher for the fail-closed policy chain: the verified
- * read/write/shell tool names from the same enumeration table. Grep and
- * Glob are deliberately absent (read-only search surfaces with no policy
- * leg); unverified tools (web_search, subagents, MCP) must be enumerated
- * live before they are matched — the version pin guards renames.
+ * PostToolUse matcher for the algorithm-updated refresh: every tool that
+ * writes a file. Grok reads a matcher of plain names and `|` as a list and
+ * compares each name exactly, in 0.2.38 and in 1.0.116.
  */
-export const GROK_PRE_TOOL_USE_MATCHER = "Shell|Read|Write|StrReplace";
+export const GROK_ALGORITHM_UPDATED_MATCHER = Object.entries(GROK_TOOL_KINDS)
+  .filter(([, kind]) => kind !== "shell")
+  .map(([name]) => name)
+  .join("|");
+
+/**
+ * PreToolUse matcher for the fail-closed policy chain: every tool the guard's
+ * Grok dialect names, so the hook and the guard cannot disagree about a name.
+ * Search tools are absent (no policy leg), and so are web, subagent and MCP
+ * tools.
+ */
+export const GROK_PRE_TOOL_USE_MATCHER = [...Object.keys(GROK_TOOL_KINDS), ...GROK_READ_TOOLS].join("|");
 
 interface GrokHomeProjectionOptions {
   homeDir?: string;
@@ -79,6 +77,8 @@ interface GrokHomeProjectionOptions {
   grokHome?: string;
   /** The bun the hooks run; omitted → the validated bun on this machine. */
   bunPath?: string;
+  /** The installed grok reads `failClosed` on a hook entry; omitted → the entry goes without. */
+  readsFailClosed?: boolean;
 }
 
 /**
@@ -240,10 +240,11 @@ const GROK_HOOK_TIMEOUT_SECONDS = 30;
  *   - SessionEnd never fired in probes (headless exit, ACP
  *     disconnect); it is registered best-effort alongside Stop, and
  *     nothing load-bearing hangs on either.
- *   - PreToolUse registers the fail-closed policy hook over the
- *     verified tool matcher Shell|Read|Write|StrReplace.
+ *   - PreToolUse registers the policy hook with `failClosed` where grok
+ *     reads it: without it Grok lets the call run when the hook crashes or
+ *     times out.
  */
-function renderGrokHooksJson(grokHome: string, bunPath: string): string {
+function renderGrokHooksJson(grokHome: string, bunPath: string, readsFailClosed: boolean): string {
   const hook = (verb: string) => ({
     type: "command",
     command: grokHookCommand(grokHome, bunPath, verb),
@@ -258,7 +259,7 @@ function renderGrokHooksJson(grokHome: string, bunPath: string): string {
         // Fail-closed policy enforcement — the only blocking event grok
         // has. Deny shape {"decision":"deny"} on stdout is honored
         // regardless of exit code; --yolo does not bypass it.
-        PreToolUse: [{ matcher: GROK_PRE_TOOL_USE_MATCHER, hooks: [hook(GROK_PRE_TOOL_USE_VERB)] }],
+        PreToolUse: [{ matcher: GROK_PRE_TOOL_USE_MATCHER, hooks: [{ ...hook(GROK_PRE_TOOL_USE_VERB), ...(readsFailClosed ? { failClosed: true } : {}) }] }],
         PostToolUse: [{ matcher: GROK_ALGORITHM_UPDATED_MATCHER, hooks: [hook("algorithm-updated")] }],
         // Compaction refresh — persist Algorithm state before the context
         // cut, re-point the model at the projected startup context after
@@ -611,7 +612,7 @@ export function projectGrokHome(input: ProjectionInput, somaHome: string, option
       // Working method (principles + playbooks): omitted when the home has no installed the-algorithm skill.
       ...workingMethodFile(input, "skills/soma/principles.md"),
       // JSON cannot carry comments; hooks registration stays unwrapped.
-      { path: "hooks/soma-lifecycle.json", content: renderGrokHooksJson(grokHome, bunPath) },
+      { path: "hooks/soma-lifecycle.json", content: renderGrokHooksJson(grokHome, bunPath, options.readsFailClosed ?? false) },
       // Shipped verbatim; the install-time facts live in the colocated
       // config (same split as codex, soma#73). executable:true is
       // harmless POSIX parity — Grok invokes via the explicit bunPath.

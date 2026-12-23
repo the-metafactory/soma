@@ -140,6 +140,21 @@ function runGrokPreToolUse(
   });
 }
 
+test("grok hooks ask to fail closed only on a version that documents the field", async () => {
+  // An older grok might reject the unknown field and load no hook at all.
+  for (const [version, expected] of [["1.0.116", true], ["2.0.0", true], ["1.0.115", undefined], ["0.2.38", undefined], [undefined, undefined]] as const) {
+    await withTempHome(async (homeDir) => {
+      if (version !== undefined) {
+        await mkdir(join(homeDir, ".grok"), { recursive: true });
+        await writeFile(join(homeDir, ".grok/version.json"), JSON.stringify({ stable_version: "9.9.9", version }));
+      }
+      await installSomaForGrok({ homeDir });
+      const { hooks } = JSON.parse(await readFile(join(homeDir, ".grok/hooks/soma-lifecycle.json"), "utf8"));
+      expect([version, hooks.PreToolUse[0].hooks[0].failClosed]).toEqual([version, expected]);
+    });
+  }
+});
+
 test("grok install renders a Windows-safe bare-exec hook surface", async () => {
   await withTempHome(async (homeDir) => {
     await installSomaForGrok({ homeDir });
@@ -163,15 +178,19 @@ test("grok install renders a Windows-safe bare-exec hook surface", async () => {
     for (const event of ["SessionStart", "UserPromptSubmit", "Stop", "SessionEnd", "PreCompact", "PostCompact"]) {
       expect(hooksJson.hooks[event][0].matcher).toBeUndefined();
     }
-    // Empirical tool names (2026-06-10 enumeration probe, grok 0.2.38):
-    // matchers are ANCHORED full-match regex and the real edit tools are
-    // Write/StrReplace — not the docs' `search_replace` alias.
+    // The names of grok 0.2.38 and of grok 1.0.116, whose hooks report
+    // `search_replace` where 0.2.38 reported `StrReplace`.
     expect(hooksJson.hooks.PostToolUse[0].matcher).toBe(GROK_ALGORITHM_UPDATED_MATCHER);
-    expect(GROK_ALGORITHM_UPDATED_MATCHER).toBe("Write|StrReplace");
+    expect(GROK_ALGORITHM_UPDATED_MATCHER.split("|")).toEqual(expect.arrayContaining(["Write", "StrReplace", "write", "search_replace", "hashline_edit"]));
+    expect(GROK_ALGORITHM_UPDATED_MATCHER.split("|")).not.toContain("run_terminal_command");
     // the fail-closed policy hook covers the verified
     // read/write/shell tool names from the enumeration table.
     expect(hooksJson.hooks.PreToolUse[0].matcher).toBe(GROK_PRE_TOOL_USE_MATCHER);
-    expect(GROK_PRE_TOOL_USE_MATCHER).toBe("Shell|Read|Write|StrReplace");
+    expect(GROK_PRE_TOOL_USE_MATCHER.split("|")).toEqual(
+      expect.arrayContaining(["Shell", "Read", "Write", "StrReplace", "run_terminal_command", "read_file", "search_replace", "write", "hashline_edit", "EditNotebook", "Delete"]),
+    );
+    // Any other character would make Grok read the list as an unanchored regex.
+    expect(GROK_PRE_TOOL_USE_MATCHER).toMatch(/^[A-Za-z_|]+$/);
 
     const verbs = new Set<string>();
     for (const entries of Object.values(hooksJson.hooks)) {
