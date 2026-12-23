@@ -65,6 +65,8 @@ describe.each(COPIES)("the %s copy", (_name, bind) => {
     [win32, "\\\\\\soma"],
     [win32, "/\\/soma"],
     [win32, "//"],
+    [win32, "//host"],
+    [win32, "\\\\host\\"],
     [posix, "soma"],
     [posix, "C:\\work\\soma"],
   ])("refuses a repo that is not absolute (%#)", (platform, repo) => {
