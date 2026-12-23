@@ -177,7 +177,9 @@ function evaluateResolvedSomaPolicy(options: SomaPolicyCheckOptions, scope: Soma
   const decision = findings.length > 0 ? "deny" : "allow";
   const reason =
     decision === "deny"
-      ? `Private Soma context cannot be written to public destination ${markerFor(destinationPath, options.homeDir)}.`
+      ? options.destinationAssumed
+        ? "Could not verify this command, which refers to the private Soma home. If it only reads, run the read on its own, without variables, loops or command substitution."
+        : `Private Soma context cannot be written to public destination ${markerFor(destinationPath, options.homeDir)}.`
       : `No private Soma source markers found for ${markerFor(destinationPath, options.homeDir)}.`;
 
   return {
@@ -267,7 +269,8 @@ export async function evaluateSomaPolicyBatch(options: SomaPolicyBatchCheckOptio
   const results = await Promise.all(
     options.targets.map((target) => evaluateSomaPolicyWithFilesystem(policyOptionsForTarget(options, target), rootScopes)),
   );
-  const denied = results.find((result) => result.decision === "deny");
+  const denied = results.find((result, index) => result.decision === "deny" && !options.targets[index].destinationAssumed)
+    ?? results.find((result) => result.decision === "deny");
 
   return {
     decision: denied ? "deny" : "allow",
@@ -286,6 +289,7 @@ export function policyOptionsForTarget(options: Omit<SomaPolicyBatchCheckOptions
     substrate: options.substrate,
     action: target.action ?? options.action,
     destinationPath: target.filePath,
+    destinationAssumed: target.destinationAssumed,
     sourcePath: target.sourcePath,
     content: target.content,
     record: options.record,

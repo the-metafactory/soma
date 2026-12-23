@@ -18,11 +18,9 @@ export async function checkSomaPolicyBatch(options: SomaPolicyBatchCheckOptions)
       recordSomaPolicyCheck(policyOptionsForTarget(checkOptions, checkOptions.targets[index]), result),
     ),
   );
-  const denied = results.find((result) => result.decision === "deny");
-
   return {
-    decision: denied ? "deny" : "allow",
-    reason: denied?.reason ?? batch.reason,
+    decision: batch.decision,
+    reason: batch.reason,
     results,
   };
 }
