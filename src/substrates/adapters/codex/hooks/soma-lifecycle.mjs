@@ -28,10 +28,10 @@ function errorText(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function load(name, exported) {
+async function load(name, exported, type) {
   try {
     const value = (await import(`./${name}`))[exported];
-    if (!value) throw new Error(`it does not export ${exported}`);
+    if (!value || typeof value !== type) throw new Error(`it does not export ${exported}`);
     return value;
   } catch (error) {
     throw new Error(`cannot load ${join(here, name)}: ${errorText(error)}`, { cause: error });
@@ -40,9 +40,9 @@ async function load(name, exported) {
 
 async function answer() {
   const [answerHook, codexHook, captureFeedback] = await Promise.all([
-    load("soma-hook-steps.mjs", "answerHook"),
-    load("codex-hook-entry.mjs", "codexHook"),
-    load("soma-feedback-capture.mjs", "runSomaFeedbackCapture"),
+    load("soma-hook-steps.mjs", "answerHook", "function"),
+    load("codex-hook-entry.mjs", "codexHook", "object"),
+    load("soma-feedback-capture.mjs", "runSomaFeedbackCapture", "function"),
   ]);
   return answerHook({ ...codexHook, deny, blockPrompt, captureFeedback }, join(here, "soma-lifecycle.config.json"), event);
 }
@@ -56,7 +56,16 @@ function failureReply(error) {
   return { stdout: { continue: true, systemMessage: `Soma hook ${event} failed: ${detail}` } };
 }
 
-const { stdout, stderr, exitCode = 0 } = await answer().catch(failureReply);
+// Everything that can throw happens here, so a bad reply still ends in a deny or a block.
+function render({ stdout, stderr = "", exitCode = 0 }) {
+  const output = stdout ? JSON.stringify(stdout) : undefined;
+  const gate = event === "pre-tool-use" || event === "prompt-submit";
+  // Codex lets the session go on after an empty reply or a failed exit.
+  if (gate && (!output?.startsWith("{") || exitCode !== 0)) throw new Error("the hook steps returned no usable reply");
+  return { output, stderr: String(stderr), exitCode: Number(exitCode) };
+}
+
+const { output, stderr, exitCode } = await answer().then(render).catch((error) => render(failureReply(error)));
 if (stderr) process.stderr.write(stderr);
-if (stdout) console.log(JSON.stringify(stdout));
+if (output) console.log(output);
 process.exit(exitCode);
