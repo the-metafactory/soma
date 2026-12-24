@@ -1019,14 +1019,16 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
     for (const segment of placeSegments(commandTokens(reading), start, homeDir).segments) {
       run.segments += 1;
       const { unknownOption } = findCommandStart(segment.command);
-      if (unknownOption !== undefined) run.matches.push({ action: "unknown-runner-option", detail: withoutValue(unknownOption) });
+      if (unknownOption !== undefined) run.matches.push({ action: "unknown-runner-option", detail: `${withoutValue(unknownOption)}, an option or assignment of a program that starts another one` });
+      const { commands, tooMany } = launchedCommands(segment.command);
+      if (tooMany !== undefined) run.matches.push({ action: "unknown-runner-option", detail: tooMany });
       if (segment.moves) continue;
       classifySegment(run, segment, ranCommand);
       ranCommand = true;
       // Also with the targets: in `bash 2> -c <<< '…'` the shell runs the here-string.
       const nested = shellStringArgument(segment.command) ?? shellStringArgument(segment.tokens.filter((token) => !REDIRECTS.has(token)));
       if (nested) classifyShellCommand(run, nested, segment.state, { ...nestedContext, isShellCode: false, ranCommand });
-      for (const { text, inFileDirectory } of launchedCommands(segment.command)) {
+      for (const { text, inFileDirectory } of commands) {
         classifyShellCommand(run, text, inFileDirectory ? { ...segment.state, grantCwd: undefined } : segment.state, { ...nestedContext, isShellCode: false, ranCommand });
       }
     }
@@ -1078,8 +1080,8 @@ function withoutValue(option: string): string {
   return option.replace(/^(-[^-]|[^=]*=).+$/su, "$1…");
 }
 
-function unknownOptionReason(option: string): string {
-  return `Soma cannot tell which command runs behind ${option}, an option or assignment of a program that starts another one. Run the command without it.`;
+function unknownOptionReason(detail: string): string {
+  return `Soma cannot tell which command runs behind ${detail}. Run the command without it.`;
 }
 
 function rawMergeReason(detail: string): string {

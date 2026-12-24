@@ -414,14 +414,14 @@ pin("launched commands inside each other are judged four levels deep and refused
   ["xargs ".repeat(4) + "cat .env", "-S----"],
   ["xargs -I{} ".repeat(4) + "git push origin main", "P-----"],
   ["xargs bash -c 'find . -exec bash -c \"xargs cat .env\" \\;'", "-S----"],
-  ["xargs ".repeat(5) + "ls", "!!!!--"],
-  ["find . -exec ".repeat(5) + "ls", "!!!!--"],
-  ["xargs sh -c 'xargs xargs xargs xargs ls'", "!!!!--"],
+  ["xargs ".repeat(5) + "ls", "T-----"],
+  ["find . -exec ".repeat(5) + "ls", "T-----"],
+  ["xargs sh -c 'xargs xargs xargs xargs ls'", "T-----"],
 ]);
 
 test("many launched commands inside each other are refused quickly", async () => {
   const start = performance.now();
-  for (const prefix of ["xargs -i -n2 ", "xargs --new xargs ", "find . -exec "]) expect(await answers(prefix.repeat(12) + "cat .env")).toBe("!!!!--");
+  for (const prefix of ["xargs -i -n2 ", "xargs --new xargs ", "find . -exec "]) expect(await answers(prefix.repeat(12) + "cat .env")).toBe("T-----");
   expect(performance.now() - start).toBeLessThan(1_000);
 });
 

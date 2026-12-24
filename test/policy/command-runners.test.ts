@@ -106,6 +106,14 @@ test("without a permissions table an unlisted option is refused too", async () =
   expect(await verdict("timeout 5 git push origin main", call, join(base, "no-table"))).toBe("allow");
 });
 
+test("too many xargs or find calls in one command are refused, with and without a permissions table", async () => {
+  const [call] = SHELL_CALLS;
+  for (const command of ["xargs ".repeat(5) + "cat .env", "find . -exec ".repeat(5) + "ls"]) {
+    const seen = await Promise.all([...SHELL_CALLS.map(async (each) => verdict(command, each)), verdict(command, call, join(base, "no-table"))]);
+    expect(seen.filter((answer) => answer !== "refused")).toEqual([]);
+  }
+});
+
 test("words that rtk hands to a shell are read as shell text", async () => {
   await expectVerdict("permissions: ask", ["rtk run 'git push origin main'", "rtk run git push origin main", "rtk err 'git push origin main'", "rtk test 'ls; git push origin main'", "rtk summary timeout 5 git push origin main"]);
 });

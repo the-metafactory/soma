@@ -41,10 +41,14 @@ also without a permissions table.
 The command that `xargs` starts, or `find` through `-exec`, `-execdir`, `-ok` or
 `-okdir`, is judged too. The words that the pipe or `find` fills in count as a
 variable: `… | xargs git push origin` is a push whose branch is not resolved, and
-`… | xargs rm -rf` a delete. After `-execdir` and `-okdir` the directory is
+`… | xargs rm -rf` a delete. With an option that replaces a word (`-I`, `-J`,
+`-i`, `--replace`) the command is judged twice, once with every such word replaced
+and once as written with the input at its end, and the stricter answer counts. So
+`… | xargs -I{} git push origin feat/x` asks for `push-trunk` too. After `-execdir` and `-okdir` the directory is
 unknown, so only a grant without `cwd` covers the command. An `xargs` option that
 the guard does not know is not refused: the word after it is read both as its
-value and as the command.
+value and as the command. A command that holds more than four `xargs` or `find`
+calls, counted from the outermost one and in the text of `sh -c` too, is refused.
 
 The verb check also catches options before either word (`soma --soma-home x
 policy grant`), text a shell runs

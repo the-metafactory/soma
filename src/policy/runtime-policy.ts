@@ -1300,6 +1300,8 @@ interface NestedCommand {
   text: string;
   /** A heredoc body that only data sinks read. What the shell expands in it is a nested command of its own. */
   isData: boolean;
+  /** `xargs` or `find` starts it. It is judged like the command alone, so it counts as no nesting level. */
+  isLaunched?: boolean;
 }
 
 /**
@@ -1345,7 +1347,8 @@ export function readShellCommand(command: string, keepBodies: boolean, arrange =
   const segments = read.map((segment, index) => {
     const tokens = arrange(skipCommandLeaders(segment.tokens).tokens);
     const text = shellStringArgument(tokens);
-    const own = [...(text ? [text] : []), ...launchedCommands(tokens).map((launched) => launched.text)].map((inner) => ({ text: inner, isData: false }));
+    const own: NestedCommand[] = launchedCommands(tokens).commands.map((launched) => ({ text: launched.text, isData: false, isLaunched: true }));
+    if (text) own.push({ text, isData: false });
     shellStrings.push(...own);
     return { ...segment, tokens, nested: [...inWords[index], ...own] };
   });
@@ -1370,9 +1373,10 @@ function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandI
     findings.push(secretReadFinding(normalizePathLikeToken(path), "Command"));
   });
 
-  if (findings.length === 0 && depth < SECRET_READ_MAX_DEPTH) {
-    for (const { text } of nested) {
-      const innerFindings = inspectSecretReadCommand(text, config, arrange, depth + 1, reachesShell);
+  if (findings.length === 0) {
+    for (const { text, isLaunched } of nested) {
+      if (!isLaunched && depth >= SECRET_READ_MAX_DEPTH) continue;
+      const innerFindings = inspectSecretReadCommand(text, config, arrange, isLaunched ? depth : depth + 1, reachesShell);
       if (innerFindings.length > 0) return innerFindings;
     }
   }
