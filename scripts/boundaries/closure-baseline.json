@@ -16,7 +16,7 @@
   "flows-goals": 22000,
   "flows-errata": 20000,
   "flows-lifecycle": 46000,
-  "flows-onboarding": 50000,
+  "flows-onboarding": 50500,
   "jobs": 500,
   "skill-check": 2000,
   "ship": 17000,
@@ -26,5 +26,5 @@
   "cli:src/cli-launcher": 1000,
   "cli:src/cli/policy-worker": 12000,
   "cli:src/cli/mode-classifier-worker": 3000,
-  "cli": 14000
+  "cli": 14500
 }

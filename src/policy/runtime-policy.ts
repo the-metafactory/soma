@@ -1,3 +1,4 @@
+import { findCommand } from "./command-runners";
 import { FRAGMENT_PLACEHOLDER, skipCommandLeaders, splitShellFragments, type ShellFragment } from "./shell-fragments";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -695,31 +696,6 @@ export function shellCommandName(token: string | undefined): string {
   return (token ?? "").split("/").pop()?.toLowerCase() ?? "";
 }
 
-export function skipCommandPrefixes(tokens: string[]): number {
-  let index = 0;
-  while (index < tokens.length) {
-    const token = tokens[index];
-    if (/^[A-Za-z_][A-Za-z0-9_]*=.*$/u.test(token) || ["command", "builtin", "exec", "time", "nice", "nohup"].includes(token)) {
-      index += 1;
-      continue;
-    }
-    if (token === "sudo") {
-      index += 1;
-      while (index < tokens.length && tokens[index].startsWith("-")) index += 1;
-      continue;
-    }
-    if (token === "env") {
-      index += 1;
-      while (index < tokens.length && (tokens[index].startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=.*$/u.test(tokens[index]))) {
-        index += 1;
-      }
-      continue;
-    }
-    break;
-  }
-  return index;
-}
-
 // A word runs on through its quoted parts (`x="a b"`). A quote that never closes is an ordinary character. `2>&1` and `&>file` start no command.
 const COMMAND_TOKEN = /&&|\|\||[|;<>]{1,2}|\n|(?<background>(?<![<>])&(?![&>]))|(?:\\[\s\S]|\$?'(?:(?<=\$')(?:[^'\\]|\\[\s\S])*|(?<!\$')[^']*)'|"(?:[^"\\]|\\[\s\S])*"|[^\s|;<>&"'\\]|["'\\])+|&[^\s|;<>&]*/gu;
 const QUOTED_PART = /\\([\s\S])|\$'((?:[^'\\]|\\[\s\S])*)'|'([^']*)'|"((?:[^"\\]|\\[\s\S])*)"/gu;
@@ -751,15 +727,25 @@ export function commandTokens(text: string): string[] {
 const SHELL_STRING_RUNNERS = ["bash", "sh", "zsh", "dash", "ksh", "fish", "eval"] as const;
 export const SHELL_STRING_RUNNER_SET: ReadonlySet<string> = new Set(SHELL_STRING_RUNNERS);
 
-/** The text a segment hands to a shell: `bash -c '…'`, `eval …`, `rtk run '…'`, also through `rtk` or `rtk proxy`. */
+/**
+ * The text a segment hands to a shell: `bash -c '…'`, `eval …`, `rtk run '…'`,
+ * `env -S '…'`, also behind other runners. Throws when an unknown option leaves
+ * open which of two texts it is: following both at every level could double the
+ * work each time.
+ */
 export function shellStringArgument(tokens: string[]): string | undefined {
-  const [program, ...args] = tokens.slice(skipCommandPrefixes(tokens));
-  const name = shellCommandName(program);
-  if (name === "rtk") return args[0] === "run" ? args[1] : shellStringArgument(args[0] === "proxy" ? args.slice(1) : args);
-  if (name === "eval") return args.join(" ");
-  if (!SHELL_STRING_RUNNER_SET.has(name)) return undefined;
-  const flag = args.findIndex((arg) => /^-[A-Za-z]*c$/u.test(arg));
-  return flag === -1 ? undefined : args[flag + 1];
+  const { starts, texts } = findCommand(tokens);
+  const strings = starts.map((start) => {
+    const name = shellCommandName(tokens[start]);
+    const args = tokens.slice(start + 1);
+    if (name === "eval") return args.join(" ");
+    if (!SHELL_STRING_RUNNER_SET.has(name)) return undefined;
+    const flag = args.findIndex((arg) => /^-[A-Za-z]*c$/u.test(arg));
+    return flag === -1 ? undefined : args[flag + 1];
+  });
+  const found = new Set([...texts, ...strings].filter((text) => text !== undefined && text !== ""));
+  if (found.size > 1) throw new Error("An unknown option leaves open which text the shell runs, so the command cannot be judged.");
+  return [...found].at(0);
 }
 
 /**
@@ -772,8 +758,8 @@ export function runsShell(command: string): boolean {
   if (fragments.some(({ text }) => runsShell(text))) return true;
   return shellSegments(commandTokens(outer)).some(({ tokens }) => {
     const words = skipCommandLeaders(tokens).tokens;
-    const first = words.at(skipCommandPrefixes(words));
-    if (first === "." || first === "source") return true;
+    const { starts, texts } = findCommand(words);
+    if (texts.length > 0 || starts.some((start) => words[start] === "." || words[start] === "source")) return true;
     return words.some((word, index) => SHELL_STRING_RUNNER_SET.has(shellCommandName(word)) || (word === "rtk" && words.at(index + 1) === "run"));
   });
 }
@@ -921,8 +907,7 @@ function scanLine(line: string): LineScan {
  */
 function stageCommandName(stage: string): string {
   const words = stage.trim().split(/\s+/u).filter(Boolean);
-  const start = skipCommandPrefixes(words);
-  return start < words.length ? shellCommandName(words[start]) : "";
+  return shellCommandName(words[findCommand(words).certain]);
 }
 
 /**
@@ -1048,9 +1033,7 @@ function commandHasOutboundIntent(command: string, config: RuntimePolicyCommandI
 }
 
 function segmentHasOutboundIntent(segment: string[], config: RuntimePolicyCommandInspectionConfig): boolean {
-  const commandIndex = skipCommandPrefixes(segment);
-  const command = shellCommandName(segment[commandIndex]);
-  if (configuredOutboundTools(config).includes(command)) return true;
+  if (findCommand(segment).starts.some((start) => configuredOutboundTools(config).includes(shellCommandName(segment[start])))) return true;
   return segment.some((token) => /^https?:\/\//iu.test(token));
 }
 
@@ -1156,14 +1139,10 @@ function secretReadFinding(path: string, via: string): RuntimePolicyFinding {
   };
 }
 
-/** Resolve the verb a segment runs, looking through `rtk` and `rtk proxy`. */
-function secretReadVerb(tokens: string[]): { verb: string; argsFrom: number } {
-  const index = skipCommandPrefixes(tokens);
-  const name = shellCommandName(tokens[index]);
-  if (name !== "rtk") return { verb: name, argsFrom: index + 1 };
-  const sub = (tokens[index + 1] ?? "").toLowerCase();
-  if (sub === "proxy") return { verb: shellCommandName(tokens[index + 2]), argsFrom: index + 3 };
-  return { verb: RTK_PRINTER_ALIASES[sub] ?? `rtk-${sub}`, argsFrom: index + 2 };
+/** The verb of the command at `start`, under the name of the printer when it is one of rtk's own. */
+function secretReadVerb(tokens: string[], start: number, isRtkSubcommand: boolean): string {
+  const name = shellCommandName(tokens[start]);
+  return (isRtkSubcommand ? RTK_PRINTER_ALIASES[name] : undefined) ?? name;
 }
 
 /**
@@ -1173,7 +1152,7 @@ function secretReadVerb(tokens: string[]): { verb: string; argsFrom: number } {
  * not accepted: any script can be called `cli.ts`.
  */
 function isRedactorSegment(tokens: string[]): boolean {
-  const index = skipCommandPrefixes(tokens);
+  const index = findCommand(tokens).certain;
   const name = shellCommandName(tokens[index]);
   if (name === "redact-cat") return true;
   if (name === "soma") return tokens[index + 1] === "redact";
@@ -1206,7 +1185,10 @@ function pipeChainEndsInRedactor(segments: ShellSegment[], from: number): boolea
   if (end === from || !isRedactorSegment(segments[end].tokens)) return false;
   const beforeRedactor = segments.slice(from, end);
   if (beforeRedactor.some(({ tokens }) => redirectsOutputElsewhere(tokens))) return false;
-  return beforeRedactor.slice(1).every(({ tokens }) => REDACT_PIPE_FILTERS.has(secretReadVerb(tokens).verb));
+  return beforeRedactor.slice(1).every(({ tokens }) => {
+    const { certain, isRtkSubcommand } = findCommand(tokens);
+    return REDACT_PIPE_FILTERS.has(secretReadVerb(tokens, certain, isRtkSubcommand));
+  });
 }
 
 /**
@@ -1331,11 +1313,14 @@ function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandI
   const findings: RuntimePolicyFinding[] = [];
 
   segments.forEach((segment, position) => {
-    const { verb, argsFrom } = secretReadVerb(segment.tokens);
-    if (!SECRET_READ_PRINTERS.has(verb)) return;
-    const path = printedFileArguments(verb, withoutOutputRedirects(segment.tokens.slice(argsFrom))).find((token) => tokenMatchesAnyPattern(token, patterns));
-    if (!path || pipeChainEndsInRedactor(segments, position)) return;
-    findings.push(secretReadFinding(normalizePathLikeToken(path), "Command"));
+    const { starts, isRtkSubcommand } = findCommand(segment.tokens);
+    for (const start of starts) {
+      const verb = secretReadVerb(segment.tokens, start, isRtkSubcommand);
+      if (!SECRET_READ_PRINTERS.has(verb)) continue;
+      const path = printedFileArguments(verb, withoutOutputRedirects(segment.tokens.slice(start + 1))).find((token) => tokenMatchesAnyPattern(token, patterns));
+      if (!path || pipeChainEndsInRedactor(segments, position)) continue;
+      findings.push(secretReadFinding(normalizePathLikeToken(path), "Command"));
+    }
   });
 
   if (findings.length === 0 && depth < SECRET_READ_MAX_DEPTH) {

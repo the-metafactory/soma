@@ -30,6 +30,15 @@ inside `( )`, `{ }`, `$( )`, `<( )` and backticks, double-quoted or not, after
 pattern, after a single `&`, and in the text of
 `bash -c '…'`, `eval '…'` and `rtk run '…'`.
 
+A command behind a program that only starts it is judged like the command alone:
+`sudo -u me …`, `timeout 60 …`, `nice -n 5 …`, `env -u X …`, `rtk …`. The
+programs and their options are listed in `src/policy/command-runners.ts`. After
+an option that list does not know, the guard judges the command both as if the
+next word were the option's value and as if it were not, so the option hides
+nothing. A grant with a `cwd` does not cover a command after such an option, or
+after one that changes directory (`env -C`, `sudo -D`, `sudo -i`) or writes a
+file (`time -o`). A command that `xargs` starts is not judged.
+
 The verb check also catches options before either word (`soma --soma-home x
 policy grant`), text a shell runs
 (`bash -c '…'`, `eval '…'`, `printf '…' | sh`, a heredoc fed to `bash`,

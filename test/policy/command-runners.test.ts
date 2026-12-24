@@ -32,7 +32,7 @@ const SHELL_CALLS = [
 /** The stage that stops the call, or "allow". */
 async function verdict(command: string, { substrate, toolName, key }: (typeof SHELL_CALLS)[number] = SHELL_CALLS[0]): Promise<string> {
   const { decision, stage } = await evaluateToolCallPolicyGuard({ substrate, toolName, toolInput: { [key]: command }, somaHome, homeDir, cwd, record: "none", env: {} });
-  return decision === "allow" ? "allow" : String(stage);
+  return decision === "allow" ? "allow" : stage;
 }
 
 async function expectVerdicts(rows: readonly (readonly [command: string, verdict: string])[]): Promise<void> {
@@ -124,6 +124,10 @@ test("a grant for a directory does not cover a command that a runner may start e
     ["env -C ../other wrangler deploy", "permissions"],
     ["sudo --chdir=../other wrangler deploy", "permissions"],
     ["sudo -i wrangler deploy", "permissions"],
+    ["env -C ../other bash -c 'wrangler deploy'", "permissions"],
+    ["timeout 5 bash -c 'wrangler deploy'", "allow"],
+    ["rtk run -c 'wrangler deploy'", "allow"],
+    ["env -S '-C ../other wrangler deploy'", "permissions"],
     ["sudo -Z wrangler deploy", "permissions"],
   ]);
 });

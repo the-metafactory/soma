@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize, resolve } from "node:path";
+import { findCommand } from "./command-runners";
 import { isInsidePath } from "../core/index";
 import type { SomaProtectedPath } from "./types";
 
@@ -56,7 +57,8 @@ export const DESTRUCTIVE_MOVE_COMMANDS = new Set(["mv"]);
 
 const DESTRUCTIVE_WRITE_COMMANDS = new Set(["cp", "dd", "tee"]);
 
-export const NON_DESTRUCTIVE_PREFIXES = new Set(["sudo", "bun", "node", "npx", "bunx", "time", "nice", "exec", "env", "nohup", "command"]);
+/** Run a script or package named after them; the other runners are in `findCommand`. */
+const SCRIPT_LAUNCHERS = new Set(["bun", "node", "npx", "bunx"]);
 
 const SHELL_WRAPPER_COMMANDS = new Set(["bash", "sh", "zsh"]);
 const REPARSE_WRAPPER_COMMANDS = new Set(["eval"]);
@@ -180,10 +182,6 @@ function isFlag(token: string): boolean {
 
 function isChainOperator(token: string): boolean {
   return token === ";" || token === "&&" || token === "||" || token === "|";
-}
-
-function isNonDestructivePrefix(token: string): boolean {
-  return NON_DESTRUCTIVE_PREFIXES.has(token);
 }
 
 function expandHomeVariables(path: string): string {
@@ -370,26 +368,36 @@ function pathArguments(tokens: string[], startIndex: number): string[] {
   return args;
 }
 
-function skipPrefixes(tokens: string[]): number {
-  let cmdIndex = 0;
-  while (cmdIndex < tokens.length) {
-    const token = tokens[cmdIndex];
-    if (isNonDestructivePrefix(token) || /^[A-Za-z_][A-Za-z0-9_]*=.*$/.test(token)) {
-      cmdIndex++;
-      continue;
+/** Where the segment's command may start, and the texts a runner splits itself. */
+function commandsBehindPrefixes(tokens: string[]): { starts: number[]; texts: string[] } {
+  const starts = new Set<number>();
+  const texts: string[] = [];
+  // A set grows while it is read, so each position is followed once.
+  const positions = new Set([0]);
+  for (const position of positions) {
+    const found = findCommand(tokens.slice(position));
+    texts.push(...found.texts);
+    for (const start of found.starts.map((index) => position + index)) {
+      if (SCRIPT_LAUNCHERS.has(tokens[start])) positions.add(start + 1);
+      else starts.add(start);
     }
-    break;
   }
-  return cmdIndex;
+  return { starts: [...starts], texts };
 }
 
 function parseTokenSegment(tokens: string[], cwd: string, depth: number): SomaBashCommandParseResult {
   if (tokens.length === 0) return { command: "", targetPaths: [] };
-  const cmdIndex = skipPrefixes(tokens);
-  if (cmdIndex >= tokens.length) return { command: "", targetPaths: [] };
+  const { starts, texts } = commandsBehindPrefixes(tokens);
+  const results = starts.map((start) => parseCommandAt(tokens, start, cwd, depth));
+  if (depth < 4) results.push(...texts.map((text) => parseBashDestructivePathsInternal(text, cwd, depth + 1)));
+  return { command: results.find(({ command }) => command !== "")?.command ?? "", targetPaths: [...new Set(results.flatMap(({ targetPaths }) => targetPaths))] };
+}
+
+function parseCommandAt(tokens: string[], cmdIndex: number, cwd: string, depth: number): SomaBashCommandParseResult {
+  const redirectedPaths = redirectTargets(tokens, cwd);
+  if (cmdIndex >= tokens.length) return { command: "", targetPaths: redirectedPaths };
 
   const mainCommand = basename(tokens[cmdIndex]);
-  const redirectedPaths = redirectTargets(tokens, cwd);
 
   if (depth < 4 && SHELL_WRAPPER_COMMANDS.has(mainCommand)) {
     const payloadIndex = shellPayloadIndex(tokens, cmdIndex);
