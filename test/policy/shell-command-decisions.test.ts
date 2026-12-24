@@ -155,13 +155,12 @@ pinForms("gap: the path guard reads neither a lone &, reserved words, nesting no
   [(c) => `rtk run '${c}'`, "P--W--", "-SO---"],
   [(c) => `builtin ${c}`, "P--W--", "-SO---"],
   [(c) => `time -p ${c}`, "P--W--", "-SO---"],
+  [(c) => `sudo -u root ${c}`, "P--W--", "-SO---"],
+  [(c) => `nice -n 5 ${c}`, "P--W--", "-SO---"],
+  [(c) => `timeout 5 ${c}`, "P--W--", "-SO---"],
 ]);
 
 pinForms("gap: a check other than the path guard misses the command", [
-  // The permissions gate and the secret-read check take `root`, `5` or `timeout` for the command.
-  [(c) => `sudo -u root ${c}`, "---W--", "--O---"],
-  [(c) => `nice -n 5 ${c}`, "---W--", "--O---"],
-  [(c) => `timeout 5 ${c}`, "---W--", "--O---"],
   // The secret-read check knows `rtk read`, not `rtk cat`.
   [(c) => `rtk ${c}`, "P--W--", "--O---"],
   // Only the write-target check reads PowerShell and cmd payloads.
