@@ -16,12 +16,20 @@ import { dirname, join } from "node:path";
 const here = dirname(fileURLToPath(import.meta.url));
 const event = process.argv[2];
 
+const refusals = new Set();
+
+function refuse(stdout) {
+  const reply = { stdout };
+  refusals.add(reply);
+  return reply;
+}
+
 function deny(reason) {
-  return { stdout: { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } } };
+  return refuse({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });
 }
 
 function blockPrompt(reason) {
-  return { stdout: { continue: false, stopReason: reason, hookSpecificOutput: { hookEventName: "UserPromptSubmit", decision: "block", reason } } };
+  return refuse({ continue: false, stopReason: reason, hookSpecificOutput: { hookEventName: "UserPromptSubmit", decision: "block", reason } });
 }
 
 function errorText(error) {
@@ -57,12 +65,12 @@ function failureReply(error) {
 }
 
 // Everything that can throw happens here, so a bad reply still ends in a deny or a block.
-function render({ stdout, stderr = "", exitCode = 0 }) {
-  const output = stdout ? JSON.stringify(stdout) : undefined;
+function render(reply) {
+  const { stdout, stderr = "", exitCode = 0 } = reply;
   const gate = event === "pre-tool-use" || event === "prompt-submit";
-  // Codex lets the session go on after an empty reply or a failed exit.
-  if (gate && (!output?.startsWith("{") || exitCode !== 0)) throw new Error("the hook steps returned no usable reply");
-  return { output, stderr: String(stderr), exitCode: Number(exitCode) };
+  // Codex lets the session go on after a reply it does not know or a failed exit.
+  if (gate && !refusals.has(reply) && (stdout?.continue !== true || exitCode !== 0)) throw new Error("the hook steps returned no usable reply");
+  return { output: stdout ? JSON.stringify(stdout) : undefined, stderr: String(stderr), exitCode: Number(exitCode) };
 }
 
 const { output, stderr, exitCode } = await answer().then(render).catch((error) => render(failureReply(error)));

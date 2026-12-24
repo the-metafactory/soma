@@ -448,7 +448,8 @@ describe("an error while a prompt is handled", () => {
 
   test("adds context to a prompt that may go on", () => {
     // The stub gives the inspection and the classification the same reply.
-    expect(submitPrompt(answer("allow", { mode: "algorithm", effort: "E3" }))).toEqual({
+    const output: unknown = submitPrompt(answer("allow", { mode: "algorithm", effort: "E3" }));
+    expect(output).toEqual({
       continue: true,
       hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: expect.stringContaining("Soma: ALGORITHM E3") },
     });
