@@ -139,7 +139,7 @@ async function diagnoseGrokHookFileIntegrity(homeDir: string): Promise<SomaDocto
   return [{
     id: "grok-hook-files-incomplete",
     severity: "warning",
-    message: `Soma hook files under ~/.grok/hooks are incomplete or not Soma-owned: ${problems.join("; ")}. Until this is repaired, grok can run tool calls unchecked or have all of them denied.`,
+    message: `Soma hook files under ~/.grok/hooks are incomplete, from an earlier Soma, or not Soma-owned: ${problems.join("; ")}. A complete set from an earlier Soma still works. With a file missing from its own set, grok can run tool calls unchecked or have all of them denied.`,
     action: "soma reproject grok",
   }];
 }

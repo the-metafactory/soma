@@ -119,7 +119,7 @@ test("grok doctor flags a missing hook sibling as integrity drift", async () => 
   });
 });
 
-test("grok doctor does not claim that calls are denied when the installed hook predates soma-hook-steps.mjs", async () => {
+test("grok doctor says that a complete hook set from an earlier Soma still works", async () => {
   await withTempHome(async (homeDir) => {
     await writePatchedAgentsFile(homeDir);
     await writeSomaHookFiles(homeDir);
@@ -135,7 +135,8 @@ test("grok doctor does not claim that calls are denied when the installed hook p
 
     expect(findings.map((finding) => finding.id)).toEqual(["grok-hook-files-incomplete"]);
     expect(findings[0]?.message).toContain("soma-hook-steps.mjs is missing");
-    expect(findings[0]?.message).toContain("grok can run tool calls unchecked");
+    expect(findings[0]?.message).toContain("from an earlier Soma");
+    expect(findings[0]?.message).toContain("A complete set from an earlier Soma still works.");
     expect(findings[0]?.message).not.toContain("denies every tool call");
     expect(findings[0]?.action).toBe("soma reproject grok");
   });
