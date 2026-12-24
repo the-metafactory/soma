@@ -72,6 +72,10 @@ test("a runner that splits or runs a text is read through it", async () => {
     ["env -iS'git push origin main'", "permissions"],
     ["env --split-string='-u X git push' origin main", "permissions"],
     ["env -S 'cat .env'", "runtime"],
+    // env passes the words after the text on as they are, so the shell gets the whole push.
+    ["env -S 'sh -c' 'git push origin main'", "permissions"],
+    ["env -S 'sh -c' 'cat .env'", "runtime"],
+    ["env -S 'sh -c' \"echo 'a b'; git push origin main\"", "permissions"],
     ["rtk run -c 'git push origin main'", "permissions"],
     ["rtk run git push origin main", "permissions"],
     ["timeout 5 bash -c 'git push origin main'", "permissions"],
@@ -95,8 +99,21 @@ test("an option the list does not know hides no command, with or without a value
   ]);
 });
 
+test("a file that a runner writes is judged like a redirect", async () => {
+  await expectVerdicts([
+    ["/usr/bin/time -o .env true", "permissions"],
+    ["time -o.env true", "permissions"],
+    ["timeout 5 time --output=.env true", "permissions"],
+    [`time -o ${somaHome}/policy/permissions.json true`, "permissions"],
+    ["time -o out.txt true", "allow"],
+  ]);
+  expect(parseBashDestructivePaths("time -o out.txt true", cwd).targetPaths).toEqual([join(cwd, "out.txt")]);
+});
+
 test("many unknown options are read in reasonable time", async () => {
   const started = performance.now();
+  expect(() => parseBashDestructivePaths(`env ${"-Z -S ".repeat(100)}ls`, cwd)).toThrow("cannot be judged");
+  expect(() => parseBashDestructivePaths(`sudo ${"-Z eval ".repeat(100)}ls`, cwd)).toThrow("cannot be judged");
   expect(await verdict(`${"sudo -Z ".repeat(1500)}git push origin main`)).toBe("permissions");
   expect(performance.now() - started).toBeLessThan(5000);
 });
@@ -160,6 +177,7 @@ test("the path guard finds a delete behind every runner", () => {
   const missed = [...PREFIXES, "sudo -Z", "sudo -Z value", "npx", "env -u X bun"].filter((prefix) => !blocks(`${prefix} rm -rf ${PRIVATE}`));
   expect(missed).toEqual([]);
   expect(blocks(`env -S 'rm -rf ${PRIVATE}'`)).toBe(true);
+  expect(blocks(`env -S 'sh -c' 'rm -rf ${PRIVATE}'`)).toBe(true);
   expect(blocks(`env -S ls > ${PRIVATE}/a.md`)).toBe(true);
   expect(blocks(`echo timeout 5 rm -rf ${PRIVATE}`)).toBe(false);
 });

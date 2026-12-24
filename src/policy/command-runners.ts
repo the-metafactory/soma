@@ -7,9 +7,11 @@
 interface RunnerOption {
   /** Its value is the next word, unless glued on: `-n 5`, `-n5`, `--user me`, `--user=me`. */
   takesValue: boolean;
-  /** `!`: it moves the command to another directory or writes a file itself. */
-  hasOwnEffect: boolean;
-  /** `$`: its value, with the words after it, is the command. */
+  /** `!`: it moves the command to another directory. */
+  moves: boolean;
+  /** `>`: its value is a file that the runner writes. */
+  writes: boolean;
+  /** `$`: its value is text that holds the command. */
   holdsCommand: boolean;
   /** `?`: with it the runner only describes the command. */
   runsNothing: boolean;
@@ -23,11 +25,11 @@ interface Runner {
   assignments: boolean;
 }
 
-/** Reads a list in the style of getopt: `u:` takes a value, and `!`, `$` and `?` are the marks of `RunnerOption`. */
+/** Reads a list in the style of getopt: `u:` takes a value, and `!`, `>`, `$` and `?` are the marks of `RunnerOption`. */
 function runner(options: string, { operands = 0, assignments = false }: Partial<Omit<Runner, "options">> = {}): Runner {
-  const entries = [...options.matchAll(/(?<name>[\w-]+)(?<marks>[:!$?]*)/gu)].map(({ groups }): [string, RunnerOption] => {
+  const entries = [...options.matchAll(/(?<name>[\w-]+)(?<marks>[:!>$?]*)/gu)].map(({ groups }): [string, RunnerOption] => {
     const marks = groups?.marks ?? "";
-    return [groups?.name ?? "", { takesValue: marks.includes(":"), hasOwnEffect: marks.includes("!"), holdsCommand: marks.includes("$"), runsNothing: marks.includes("?") }];
+    return [groups?.name ?? "", { takesValue: marks.includes(":"), moves: marks.includes("!"), writes: marks.includes(">"), holdsCommand: marks.includes("$"), runsNothing: marks.includes("?") }];
   });
   return { options: new Map(entries), operands, assignments };
 }
@@ -67,7 +69,7 @@ const RUNNERS: ReadonlyMap<string, Runner> = new Map([
       { assignments: true },
     ),
   ],
-  ["time", runner("a h l p q v V o:! f: append portability quiet verbose output:! format:")],
+  ["time", runner("a h l p q v V o:> f: append portability quiet verbose output:> format:")],
   ["timeout", runner("f p v k: s: foreground preserve-status verbose kill-after: signal:", { operands: 1 })],
 ]);
 
@@ -81,6 +83,11 @@ function runnerNamed(word: string): Runner | undefined {
   return RUNNERS.get(name) ?? (name.startsWith("g") ? RUNNERS.get(name.slice(1)) : undefined);
 }
 
+/** A word as it is written in shell text, so that reading the text gives the same word. A redirect stays one. */
+function quoted(word: string): string {
+  return /^(?:[\w./:=@%+,~-]+|>>?|<)$/u.test(word) ? word : `'${word.replaceAll("'", String.raw`'\''`)}'`;
+}
+
 interface OptionReading {
   /** The words that may come after the option: two when it is unknown, as the next word is then its value or not. */
   next: number[];
@@ -88,6 +95,8 @@ interface OptionReading {
   isPlain: boolean;
   /** The command, when the option holds it. */
   text?: string;
+  /** The file the runner writes. */
+  writes?: string;
   runsNothing?: boolean;
 }
 
@@ -103,12 +112,13 @@ function readOption(words: readonly string[], index: number, { options }: Runner
     const option = options.get(name);
     if (option === undefined) return equals === -1 ? unknown : { next: [index + 1], isPlain: false };
     if (option.runsNothing) return { next: [], isPlain, runsNothing: true };
-    isPlain &&= !option.hasOwnEffect;
+    isPlain &&= !option.moves && !option.writes;
     if (!option.takesValue) continue;
     const glued = isLong ? (equals === -1 ? "" : word.slice(equals + 1)) : word.slice(position + 2);
     const next = glued === "" && equals === -1 ? index + 2 : index + 1;
-    if (!option.holdsCommand) return { next: [next], isPlain };
-    return { next: [], isPlain, text: [next === index + 2 ? words.at(index + 1) : glued, ...words.slice(next)].join(" ") };
+    const value = next === index + 2 ? (words.at(index + 1) ?? "") : glued;
+    if (!option.holdsCommand) return { next: [next], isPlain, ...(option.writes ? { writes: value } : {}) };
+    return { next: [next], isPlain, text: value };
   }
   return { next: [index + 1], isPlain };
 }
@@ -128,6 +138,8 @@ export interface CommandPlace {
   certain: number;
   /** Text that a runner splits or hands to a shell itself: `env -S '…'`, `rtk run '…'`. */
   texts: string[];
+  /** Files that a runner writes itself: `time -o FILE`. */
+  writes: string[];
   /** The command is a subcommand of rtk, which can have its own name for it: `rtk read`. */
   isRtkSubcommand: boolean;
 }
@@ -136,6 +148,7 @@ export interface CommandPlace {
 export function findCommand(words: readonly string[]): CommandPlace {
   const starts = new Set<number>();
   const texts = new Set<string>();
+  const writes = new Set<string>();
   const seen = new Map<Runner, Set<number>>();
   let doubtful = words.length;
   let isRtkSubcommand = false;
@@ -150,9 +163,11 @@ export function findCommand(words: readonly string[]): CommandPlace {
     while (index < words.length && words[index].startsWith("-") && words[index] !== "--") {
       if (read.has(index)) return;
       read.add(index);
-      const { next, isPlain, text, runsNothing = false } = readOption(words, index, current);
+      const { next, isPlain, text, writes: written, runsNothing = false } = readOption(words, index, current);
       if (!isPlain) doubt(runnerIndex);
-      if (text !== undefined) texts.add(current === RTK_SHELL ? text : `env ${text}`);
+      if (written !== undefined) writes.add(written);
+      // rtk hands its shell the text alone. env splits it and passes the words after it on as they are.
+      if (text !== undefined) texts.add(current === RTK_SHELL ? text : ["env", text, ...words.slice(next[0]).map(quoted)].join(" "));
       if (text !== undefined || runsNothing) {
         starts.add(words.length);
         return;
@@ -193,5 +208,5 @@ export function findCommand(words: readonly string[]): CommandPlace {
 
   readCommand(0);
   const [first = words.length] = starts;
-  return { starts: [...starts], certain: Math.min(doubtful, first), texts: [...texts], isRtkSubcommand };
+  return { starts: [...starts], certain: Math.min(doubtful, first), texts: [...texts], writes: [...writes], isRtkSubcommand };
 }

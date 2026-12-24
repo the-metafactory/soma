@@ -368,28 +368,45 @@ function pathArguments(tokens: string[], startIndex: number): string[] {
   return args;
 }
 
-/** Where the segment's command may start, and the texts a runner splits itself. */
-function commandsBehindPrefixes(tokens: string[]): { starts: number[]; texts: string[] } {
+/** Where the segment's command may start, the texts a runner splits itself and the files it writes. */
+function commandsBehindPrefixes(tokens: string[]): { starts: number[]; texts: string[]; writes: string[] } {
   const starts = new Set<number>();
   const texts: string[] = [];
+  const writes: string[] = [];
   // A set grows while it is read, so each position is followed once.
   const positions = new Set([0]);
   for (const position of positions) {
     const found = findCommand(tokens.slice(position));
     texts.push(...found.texts);
+    writes.push(...found.writes);
     for (const start of found.starts.map((index) => position + index)) {
       if (SCRIPT_LAUNCHERS.has(tokens[start])) positions.add(start + 1);
       else starts.add(start);
     }
   }
-  return { starts: [...starts], texts };
+  return { starts: [...starts], texts, writes };
+}
+
+/** The text that `bash -c` or `eval` at `start` runs. */
+function shellPayload(tokens: string[], start: number): string | undefined {
+  const command = basename(tokens[start] ?? "");
+  if (REPARSE_WRAPPER_COMMANDS.has(command)) return tokens.slice(start + 1).join(" ");
+  const payloadIndex = SHELL_WRAPPER_COMMANDS.has(command) ? shellPayloadIndex(tokens, start) : undefined;
+  return payloadIndex === undefined ? undefined : tokens.slice(payloadIndex).join(" ");
 }
 
 function parseTokenSegment(tokens: string[], cwd: string, depth: number): SomaBashCommandParseResult {
   if (tokens.length === 0) return { command: "", targetPaths: [] };
-  const { starts, texts } = commandsBehindPrefixes(tokens);
-  const results = starts.map((start) => parseCommandAt(tokens, start, cwd, depth));
-  if (depth < 4) results.push(...texts.map((text) => parseBashDestructivePathsInternal(text, cwd, depth + 1)));
+  const { starts, texts, writes } = commandsBehindPrefixes(tokens);
+  const payloads = new Map(starts.map((start) => [start, depth < 4 ? shellPayload(tokens, start) : undefined]));
+  const nested = new Set([...(depth < 4 ? texts : []), ...payloads.values()].filter((text) => text !== undefined));
+  // Following each of several texts at every level would multiply the work.
+  if (nested.size > 1) throw new Error("An unknown option leaves open which text the shell runs, so the command cannot be judged.");
+  const results = [
+    ...[...nested].map((text) => parseBashDestructivePathsInternal(text, cwd, depth + 1, basename(tokens[starts[0]] ?? ""))),
+    ...starts.filter((start) => payloads.get(start) === undefined).map((start) => parseCommandAt(tokens, start, cwd, depth)),
+    { command: "", targetPaths: writes.map((path) => resolvePath(path, cwd)) },
+  ];
   return { command: results.find(({ command }) => command !== "")?.command ?? "", targetPaths: [...new Set(results.flatMap(({ targetPaths }) => targetPaths))] };
 }
 
@@ -398,17 +415,6 @@ function parseCommandAt(tokens: string[], cmdIndex: number, cwd: string, depth: 
   if (cmdIndex >= tokens.length) return { command: "", targetPaths: redirectedPaths };
 
   const mainCommand = basename(tokens[cmdIndex]);
-
-  if (depth < 4 && SHELL_WRAPPER_COMMANDS.has(mainCommand)) {
-    const payloadIndex = shellPayloadIndex(tokens, cmdIndex);
-    if (payloadIndex !== undefined) {
-      return parseBashDestructivePathsInternal(tokens.slice(payloadIndex).join(" "), cwd, depth + 1, mainCommand);
-    }
-  }
-
-  if (depth < 4 && REPARSE_WRAPPER_COMMANDS.has(mainCommand)) {
-    return parseBashDestructivePathsInternal(tokens.slice(cmdIndex + 1).join(" "), cwd, depth + 1, mainCommand);
-  }
 
   if (depth < 4 && XARGS_COMMANDS.has(mainCommand)) {
     const nestedIndex = tokens.findIndex((token, index) => {

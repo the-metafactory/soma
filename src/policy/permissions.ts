@@ -456,13 +456,15 @@ interface SegmentCommand {
   args: string[];
   /** The words before the command: assignments, runners and their options. */
   prefix: string[];
+  /** Files that a runner before the command writes. */
+  runnerWrites: string[];
   /** A runner may start the command in another directory, or has an option the guard does not know. */
   mayMove: boolean;
 }
 
 /** What a segment runs, looking through runners (`sudo`, `rtk`) and package runners (`npx`, `pnpm dlx`). More than one when a runner's option leaves the start of the command open. */
 function segmentCommands(tokens: string[]): SegmentCommand[] {
-  const { starts, certain } = findCommand(tokens);
+  const { starts, certain, writes } = findCommand(tokens);
   return starts.map((start) => {
     let index = start;
     const name = shellCommandName(tokens[index]);
@@ -472,7 +474,7 @@ function segmentCommands(tokens: string[]): SegmentCommand[] {
     }
     const verb = shellCommandName(tokens[index]);
     const args = tokens.slice(index + 1);
-    return { verb, args: FORGE_CLIS.has(verb) ? dropForgeRepoFlag(args) : args, prefix: tokens.slice(0, start), mayMove: certain !== start };
+    return { verb, args: FORGE_CLIS.has(verb) ? dropForgeRepoFlag(args) : args, prefix: tokens.slice(0, start), runnerWrites: writes, mayMove: certain !== start };
   });
 }
 
@@ -627,9 +629,9 @@ interface ShellWriteTarget {
   removes: boolean;
 }
 
-/** The files one segment writes, moves or removes: redirects, `tee`, `cp`, `mv`, `install`, `ln`, `sed -i`, `perl -i`, `rm`, `truncate`. */
-function shellWriteTargets(tokens: string[], verb: string, args: string[]): ShellWriteTarget[] {
-  const targets: ShellWriteTarget[] = [];
+/** The files one segment writes, moves or removes: redirects, `time -o`, `tee`, `cp`, `mv`, `install`, `ln`, `sed -i`, `perl -i`, `rm`, `truncate`. */
+function shellWriteTargets(tokens: string[], { verb, args, runnerWrites }: SegmentCommand): ShellWriteTarget[] {
+  const targets: ShellWriteTarget[] = runnerWrites.map((path) => ({ path, removes: false }));
   tokens.forEach((token, index) => {
     if ((token === ">" || token === ">>") && tokens[index + 1]) targets.push({ path: tokens[index + 1], removes: false });
   });
@@ -1046,7 +1048,7 @@ function classifySegment(run: ShellRun, segment: PlacedSegment, command: Segment
   }
   if (isRawMerge(verb, args)) matches.push({ action: "merge", detail: text, rawMerge: true, ...at(grantCwd) });
   for (const [action, rule] of CATALOG) if (rule(verb, args)) matches.push({ action, detail: text, ...at(grantCwd) });
-  for (const target of shellWriteTargets(segment.tokens, verb, args)) {
+  for (const target of shellWriteTargets(segment.tokens, command)) {
     if ([state.pathCwd, state.pathCwdWithoutChdir].some((cwd) => touchesTable(target, run.tablePath, cwd, options.homeDir))) matches.push({ action: "permissions-table-edit", detail: text, ...at(grantCwd) });
     if (ENV_FILE.test(target.path)) matches.push({ action: "env-edit", detail: text, ...at(grantCwd) });
   }
