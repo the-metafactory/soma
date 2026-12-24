@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { portableProjectionInput } from "../fixtures";
 import { recordedBunRuns, recordingBun, runPiExtension, type RecordingBun } from "../fixtures/fake-pi";
+import { memoryNotePath, serializeMemoryNote } from "../../src/memory/index";
 import { projectPiDevHome } from "../../src/substrates/adapters/pi-dev/adapter";
 import { PI_DEV_HOME_EXTENSION_PATH } from "../../src/substrates/adapters/pi-dev/projection-constants";
 
@@ -357,6 +358,36 @@ describe("pi-dev soma_context result size", () => {
     const [rest] = loud.read({ action: "source_file", path: index, offset: nextOffset(note) });
     expect(body.length + rest.length).toBe(150_000);
   });
+});
+
+describe("pi-dev soma_context oversized note", () => {
+  test("the note of a cut memory_recall leads to the end of a note longer than the cap", async () => {
+    const root = join(world.root, "long-note");
+    const home = await projectExtension(root, join(root, "soma"));
+    // The real CLI, so recall and search return what they really print.
+    await writeFile(home.bun.bunPath, `#!/bin/sh\nexec "${process.execPath}" "$@"\n`);
+    const id = "long-gateway-note";
+    const body = `${Array.from({ length: 6_000 }, (_, line) => `gateway line ${String(line)}`).join("\n")}\nTHE LAST LINE`;
+    expect(body.length).toBeGreaterThan(CAP);
+    await put(memoryNotePath(home.somaHome, "semantic", id), serializeMemoryNote({
+      id, body, type: "semantic", created: "2026-07-01", last_verified: "2026-07-01", valid_until: null, provenance: "conversation",
+      trust: "principal", source_of_truth: null, project: null, links: [], resurface_count: 0,
+    }));
+
+    const [recall] = home.read({ action: "memory_recall", query: "gateway", limit: 1 });
+    expect(recall).toContain(`━━ ${id} `);
+    expect(recall).not.toContain("THE LAST LINE");
+    const { note } = splitNote(recall);
+    expect(note).toContain("action=memory_search with the note id from its ━━ heading as query");
+    expect(note).toContain("action=source_file");
+
+    const [search] = home.read({ action: "memory_search", query: id });
+    const path = /^- (.+?):\d+ /m.exec(search)?.[1];
+    const [first] = home.read({ action: "source_file", path });
+    const start = splitNote(first);
+    const [last] = home.read({ action: "source_file", path, offset: nextOffset(start.note) });
+    expect((start.body + last).includes(body)).toBe(true);
+  }, 60_000);
 });
 
 describe("pi-dev soma_context algorithm_work_index", () => {
