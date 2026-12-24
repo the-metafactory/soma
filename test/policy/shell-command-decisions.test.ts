@@ -355,6 +355,8 @@ pin("a command that xargs starts is judged with the words the pipe adds as unkno
   ["echo main | xargs -J % git push origin %", "P-----"],
   ["echo main | xargs -i git push origin {}", "P-----"],
   ["echo main | xargs --replace=B git push origin B", "P-----"],
+  ["echo main | xargs --rep=feat sh -c 'git push origin feat'", "P-----"],
+  ["echo main | xargs --r sh -c 'git push origin {}'", "P-----"],
   ["echo main | xargs -I{} sh -c 'git push origin {}'", "P-----"],
   // A command behind a replacement option is also judged as written with the input at its end.
   ["echo x | xargs -I{} git push origin feat", "P-----"],
@@ -415,13 +417,15 @@ pin("launched commands inside each other are judged four levels deep and refused
   ["xargs -I{} ".repeat(4) + "git push origin main", "P-----"],
   ["xargs bash -c 'find . -exec bash -c \"xargs cat .env\" \\;'", "-S----"],
   ["xargs ".repeat(5) + "ls", "T-----"],
-  ["find . -exec ".repeat(5) + "ls", "T-----"],
+  ["find . -exec ".repeat(5) + "cat .env", "-S----"],
+  ["xargs -I{} ".repeat(5) + "cat .env", "T-----"],
   ["xargs sh -c 'xargs xargs xargs xargs ls'", "T-----"],
 ]);
 
 test("many launched commands inside each other are refused quickly", async () => {
   const start = performance.now();
-  for (const prefix of ["xargs -i -n2 ", "xargs --new xargs ", "find . -exec "]) expect(await answers(prefix.repeat(12) + "cat .env")).toBe("T-----");
+  for (const prefix of ["xargs -i -n2 ", "xargs --new xargs "]) expect(await answers(prefix.repeat(12) + "cat .env")).toBe("T-----");
+  for (const prefix of ["find . -exec ", "-exec "]) expect(await answers("find . " + prefix.repeat(30) + "cat .env")).toBe("-S----");
   expect(performance.now() - start).toBeLessThan(1_000);
 });
 
@@ -436,6 +440,11 @@ pin("ordinary uses of xargs and find stay free", [
   ["git ls-files | xargs wc -l > .env.example", "------"],
   ["ls | xargs -0 -n1 echo", "------"],
   ["ls | xargs --unknown 5 grep x", "------"],
+  ["ls | xargs --max-a=5 echo git push origin main", "------"],
+  ["ls | xargs --rep=B echo git push origin main", "------"],
+  ["find . -exec grep -F 'xargs xargs xargs xargs ls' {} +", "------"],
+  ["ls | xargs grep 'find find find find pattern'", "------"],
+  ["ls | xargs grep -e xargs -e find -e xargs -e find -e xargs", "------"],
   ["ls | xargs grep -n .env", "------"],
   ["git log --grep xargs -- git push origin main", "------"],
   ["echo xargs git push origin main", "------"],

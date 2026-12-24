@@ -106,9 +106,9 @@ test("without a permissions table an unlisted option is refused too", async () =
   expect(await verdict("timeout 5 git push origin main", call, join(base, "no-table"))).toBe("allow");
 });
 
-test("too many xargs or find calls in one command are refused, with and without a permissions table", async () => {
+test("too many xargs calls inside each other are refused, with and without a permissions table", async () => {
   const [call] = SHELL_CALLS;
-  for (const command of ["xargs ".repeat(5) + "cat .env", "find . -exec ".repeat(5) + "ls"]) {
+  for (const command of ["xargs ".repeat(5) + "cat .env", "xargs -I{} ".repeat(12) + "ls"]) {
     const seen = await Promise.all([...SHELL_CALLS.map(async (each) => verdict(command, each)), verdict(command, call, join(base, "no-table"))]);
     expect(seen.filter((answer) => answer !== "refused")).toEqual([]);
   }
