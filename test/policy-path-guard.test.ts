@@ -432,6 +432,20 @@ test("reads a written file as a script when the command runs it, not when bun or
   expect(allowed.filter((command) => blocksOnCortexConfig(command))).toEqual([]);
 });
 
+test("reads a written file as a script when bun runs it as shell, however the call is written", () => {
+  const written = (name: string, run: string) => `cat > ${name} <<'EOF'\nrm ${CORTEX_CONFIG}\nEOF\n${run}`;
+  const runs = ["bun x.sh", "bun  x.sh", "bun\tx.sh", "bun \\\n  x.sh", 'bun "x.sh"', "bun './x.sh'", "bun run x.sh", "bun  run  x.sh", "bun run --silent x.sh", "bun --cwd . run x.sh a", "/opt/bun/bin/bun  x.sh", "timeout 5 bun  x.sh", "rtk proxy bun  x.sh", "x=$(bun  x.sh)", "if bun  x.sh; then ls; fi"];
+  expect(runs.filter((run) => !blocksOnCortexConfig(written("x.sh", run)))).toEqual([]);
+  expect(blocksOnCortexConfig(written('"my x.sh"', 'bun "my x.sh"'))).toBe(true);
+  const allowed = [written("x.sh.txt", "bun run  x.ts"), written("notes.md", "git commit -m 'bun  x.sh'")];
+  expect(allowed.filter((command) => blocksOnCortexConfig(command))).toEqual([]);
+});
+
+test("returns the command and its target paths, and nothing else", () => {
+  const results = ["rm a", "bun x.sh", "bash -c 'rm a'"].map((command) => parseBashDestructivePaths(command, "/srv"));
+  expect(results.map((result) => Object.keys(result).sort())).toEqual(results.map(() => ["command", "targetPaths"]));
+});
+
 test("refuses to judge commands nested too deeply, and reads nesting below that fast", () => {
   const nest = (levels: number) => "$(cat <<EOF\n".repeat(levels) + "rm x" + "\nEOF\n)".repeat(levels);
   expect(() => parseBashDestructivePaths("$(".repeat(40) + "rm x" + ")".repeat(40), "/srv")).toThrow("too deeply");
