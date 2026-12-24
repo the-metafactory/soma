@@ -70,15 +70,19 @@ const answer = (decision: unknown, extra: Record<string, unknown> = {}): StubRep
   stdout: JSON.stringify({ decision, reason: `guard says ${String(decision)}`, ...extra }),
 });
 
-function runHook(
+const runHook = (payload: unknown, reply: StubReply, config: Record<string, unknown> = {}, env: NodeJS.ProcessEnv = {}) =>
+  runHookEvent("pre-tool-use", payload, reply, config, env);
+
+function runHookEvent(
+  event: string,
   payload: unknown,
   reply: StubReply,
-  config: Record<string, unknown> = {},
+  config: Record<string, unknown>,
   env: NodeJS.ProcessEnv = {},
 ): { output: HookOutput; calls: GuardCall[] } {
   writeFileSync(join(root, "soma-lifecycle.config.json"), JSON.stringify({ ...CONFIG, ...config }));
   writeFileSync(stubReply, JSON.stringify(reply));
-  const run = spawnSync(process.execPath, [join(root, "soma-lifecycle.mjs"), "pre-tool-use"], {
+  const run = spawnSync(process.execPath, [join(root, "soma-lifecycle.mjs"), event], {
     cwd: root,
     env: { ...process.env, HOME: root, ...env },
     input: typeof payload === "string" ? payload : JSON.stringify(payload),
@@ -338,6 +342,7 @@ describe("a file the hook loads", () => {
     ["has a syntax error", (path) => writeFileSync(path, "export const broken = ;\n")],
     ["throws while it loads", (path) => writeFileSync(path, 'throw new Error("damaged");\n')],
     ["is empty", (path) => writeFileSync(path, "")],
+    ["exports nulls", (path) => writeFileSync(path, "export const answerHook = null, codexHook = null, runSomaFeedbackCapture = null;\n")],
   ];
 
   function runWithDamage(name: string, damage: (path: string) => void, event: string) {
@@ -378,6 +383,13 @@ describe("a file the hook loads", () => {
     });
   });
 
+  test("shared steps of the wrong shape block the tool call and the prompt", () => {
+    const name = "soma-hook-steps.mjs";
+    const damage = (path: string) => writeFileSync(path, "export const answerHook = {};\n");
+    expect(denialReason(JSON.parse(runWithDamage(name, damage, "pre-tool-use").stdout) as HookOutput)).toContain("failed closed");
+    expect(JSON.parse(runWithDamage(name, damage, "prompt-submit").stdout)).toMatchObject({ continue: false, stopReason: expect.stringContaining("failed closed") });
+  });
+
   test.each(rows)("%s: the session goes on when it %s", (name, _state, damage) => {
     const start = runWithDamage(name, damage, "session-start");
     expect({ status: start.status, stderr: start.stderr }).toEqual({ status: 0, stderr: "" });
@@ -385,5 +397,20 @@ describe("a file the hook loads", () => {
     const digest = runWithDamage(name, damage, "session-digest");
     expect({ status: digest.status, stdout: digest.stdout }).toEqual({ status: 1, stdout: "" });
     expect(digest.stderr).toStartWith("Soma hook session-digest failed");
+  });
+});
+
+describe("an error while a prompt is handled", () => {
+  function submitPrompt(reply: StubReply, config: Record<string, unknown> = {}) {
+    return runHookEvent("prompt-submit", { ...CALL, prompt: "hello" }, reply, config).output;
+  }
+
+  test("blocks the prompt before the inspection answered", () => {
+    expect(submitPrompt(answer("allow"), { bunPath: undefined })).toMatchObject({ continue: false, stopReason: expect.stringContaining("failed closed") });
+  });
+
+  test("lets the prompt go on once the inspection passed", () => {
+    // The stub gives the classification the same reply, and a mode that is not text makes its reader throw.
+    expect(submitPrompt(answer("allow", { mode: 7 }))).toEqual({ continue: true, systemMessage: expect.stringContaining("Soma hook prompt-submit failed") });
   });
 });
