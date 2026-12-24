@@ -57,6 +57,8 @@ export function runPiExtension(options: {
       PATH: `${dirname(options.bun.bunPath)}${delimiter}${process.env.PATH ?? ""}`,
     },
     timeout: 30_000,
+    // Room for an uncapped result, so a size test fails on its own assertion.
+    maxBuffer: 64 * 1024 * 1024,
   });
   if (result.status !== 0 || result.stderr !== "") {
     throw new Error(`The fake Pi run exited ${String(result.status)}: ${result.stderr}`);
