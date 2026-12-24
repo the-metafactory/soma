@@ -372,7 +372,7 @@ test("takes a value for -t and -S only in the command that deletes, moves or cop
   expect(allowed.filter((command) => blocksOnCortexConfig(command))).toEqual([]);
 });
 
-test("counts every argument inside a substitution as a path of its word, except those of basename", () => {
+test("counts every argument inside a substitution as a path of its word, without its folder for basename", () => {
   const X = CORTEX_CONFIG;
   const folder = dirname(X);
   const blocked = [
@@ -389,6 +389,16 @@ test("counts every argument inside a substitution as a path of its word, except 
   expect(blocked.filter((command) => !blocksOnCortexConfig(command))).toEqual([]);
   expect(allowed.filter((command) => blocksOnCortexConfig(command))).toEqual([]);
   expect(blocksOnCortexConfig(`rm $(basename ${X})`, folder)).toBe(true);
+  expect(blocksOnCortexConfig(`rm -rf $(basename ${folder})`, dirname(folder))).toBe(true);
+  expect(blocksOnCortexConfig(`rm -rf "$(basename ${folder})"`, dirname(folder))).toBe(true);
+});
+
+test("reads a written file as a script when the command runs it, not when bun or node does", () => {
+  const written = (name: string, run: string) => `cat > ${name} <<'EOF'\nrm ${CORTEX_CONFIG}\nEOF\n${run}`;
+  const blocked = [written("x.py", "./x.py"), written("x.ts", "./x.ts"), written("x", "./x"), written("x.py", "sudo ./x.py"), written("x.py", "npx ./x.py"), written("x.py", "rtk ./x.py")];
+  const allowed = [written("edit.ts", "bun edit.ts"), written("edit.ts", "bun ./edit.ts"), written("edit.mjs", "node edit.mjs"), written("edit.ts", "rtk bun edit.ts"), written("x.py", "python3 x.py")];
+  expect(blocked.filter((command) => !blocksOnCortexConfig(command))).toEqual([]);
+  expect(allowed.filter((command) => blocksOnCortexConfig(command))).toEqual([]);
 });
 
 test("refuses to judge commands nested too deeply, and reads nesting below that fast", () => {
