@@ -412,6 +412,31 @@ describe("a file the hook loads", () => {
     expect(promptWarning(JSON.parse(prompt.stdout))).toStartWith(NOT_INSPECTED);
   });
 
+  const UNREADABLE_ERRORS = [
+    ["an object without a prototype", "Object.create(null)"],
+    ["an object whose toString throws", '{ toString() { throw new Error("no text"); } }'],
+    ["an error whose message throws", 'Object.defineProperty(new Error(), "message", { get() { throw Object.create(null); } })'],
+    ["an error whose message is an object", 'Object.assign(new Error(), { message: Object.create(null) })'],
+    ["a symbol", 'Symbol("odd")'],
+    ["nothing", "undefined"],
+  ];
+
+  test.each(UNREADABLE_ERRORS)("%s, thrown by the shared steps, still ends in a deny or a warning", (_name, thrown) => {
+    const damage = steps(`() => { throw ${thrown}; }`);
+    const call = runWithDamage("soma-hook-steps.mjs", damage, "pre-tool-use");
+    expect({ status: call.status, stderr: call.stderr }).toEqual({ status: 0, stderr: "" });
+    expect(denialReason(JSON.parse(call.stdout) as HookOutput)).toStartWith("Soma policy guard failed closed: ");
+    const prompt = runWithDamage("soma-hook-steps.mjs", damage, "prompt-submit");
+    expect({ status: prompt.status, stderr: prompt.stderr }).toEqual({ status: 0, stderr: "" });
+    expect(promptWarning(JSON.parse(prompt.stdout))).toStartWith(NOT_INSPECTED);
+  });
+
+  test.each(UNREADABLE_ERRORS)("%s, thrown while a file loads, still ends in a deny", (_name, thrown) => {
+    const call = runWithDamage("codex-hook-entry.mjs", (path) => writeFileSync(path, `throw ${thrown};\n`), "pre-tool-use");
+    expect({ status: call.status, stderr: call.stderr }).toEqual({ status: 0, stderr: "" });
+    expect(denialReason(JSON.parse(call.stdout) as HookOutput)).toContain("cannot load");
+  });
+
   test.each(["post-tool-use", "session-start"])("an empty reply to %s prints nothing", (event) => {
     expect(runWithDamage("soma-hook-steps.mjs", steps("() => ({})"), event)).toEqual({ status: 0, stdout: "", stderr: "" });
   });
@@ -457,17 +482,12 @@ describe("an error while a prompt is handled", () => {
     });
   });
 
-  test.each(["deny", "ask"])("classifies a prompt the policy answers with %s like any other, and adds the warning", (decision) => {
-    const output: unknown = submitPrompt(answer(decision, { mode: "algorithm", effort: "E3" }));
-    expect(output).toEqual({
-      continue: true,
-      systemMessage: `${FLAGGED}guard says ${decision}`,
-      hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: expect.stringContaining("Soma: ALGORITHM E3") },
-    });
-  });
-
-  test("keeps both messages when a flagged prompt cannot be classified", () => {
-    expect(promptWarning(submitPrompt(answer("deny", { mode: 7 })))).toMatch(/^Soma's policy flagged .*: guard says deny\nSoma hook prompt-submit failed: /);
+  test.each(["deny", "ask"])("only warns about a prompt the policy answers with %s, and passes its text to nothing else", (decision) => {
+    const reply = answer(decision, { mode: "algorithm", effort: "E3" });
+    const { output, calls } = runHookEvent("prompt-submit", { ...CALL, prompt: "hello" }, reply, {});
+    expect(promptWarning(output)).toBe(`${FLAGGED}guard says ${decision}`);
+    expect(calls.map(({ args }) => args.slice(1, 3))).toEqual([["policy", "inspect"]]);
+    expect(calls[0]?.args).not.toContain("hello");
   });
 
   test("inspects an empty prompt like any other", () => {
