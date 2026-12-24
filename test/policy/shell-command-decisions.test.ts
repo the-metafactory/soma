@@ -338,6 +338,9 @@ pin("#1521: the gate judges both readings where shells disagree on a redirect", 
   ["git push {a}>out.log main feat", "P-----"],
   ["git push origin feat 12>out.log", "------"],
   ["echo x <1-5> .env", "P-----"],
+  // To bash `-c` is the file that `>` writes, and the shell runs the here-string.
+  ["bash <1-5>-c <<< 'git push'", "P-----"],
+  ["cat <1-5> <<< 'git push'", "------"],
 ]);
 
 pin("a change to the permissions table is refused", [

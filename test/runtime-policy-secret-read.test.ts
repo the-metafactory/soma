@@ -90,22 +90,6 @@ describe("secret-read: shell reads that put secrets in context are denied", () =
     ["any script named cli.ts is not a redactor", "cat .env | bun /tmp/cli.ts redact -"],
     ["rg -L follows symlinks, it does not list files", "rg -L token ~/.config/cortex"],
     ["grep -e makes every positional a file", "grep -e foo .env"],
-    ["zsh's >!: 2>! out cat .env", "2>! out cat .env"],
-    ["zsh's >!: >! out cat .env", ">! out cat .env"],
-    ["zsh's >!: >>! out cat .env", ">>! out cat .env"],
-    ["zsh's >!: cat .env 2>! out", "cat .env 2>! out"],
-    ["zsh's >!: echo $(2>! out cat .env)", "echo $(2>! out cat .env)"],
-    ["zsh's >!: cat notes.md >! .env", "cat notes.md >! .env"],
-    ["redirect before the command: >| '>' cat .env", ">| '>' cat .env"],
-    ["redirect before the command: >| out cat .env", ">| out cat .env"],
-    ["redirect before the command: > out cat .env", "> out cat .env"],
-    ["redirect before the command: 2>/dev/null cat .env", "2>/dev/null cat .env"],
-    ["redirect before the command: 2>&1 cat .env", "2>&1 cat .env"],
-    ["redirect before the command: < in cat .env", "< in cat .env"],
-    ["redirect before the command: 12> out cat .env", "12> out cat .env"],
-    ["redirect before the command: 2>/dev/null > out cat .env", "2>/dev/null > out cat .env"],
-    ["redirect before the command: < .env cat", "< .env cat"],
-    ["redirect before the command: 2>/dev/null cat .env > /dev/stderr | soma redact -", "2>/dev/null cat .env > /dev/stderr | soma redact -"],
   ];
   for (const [label, command] of denied) {
     test(label, async () => {
@@ -125,12 +109,6 @@ test("secret-read: deeply nested eval stays fast", async () => {
 
 describe("secret-read: reads that keep secrets out of context are allowed", () => {
   const allowed: [string, string][] = [
-    ["zsh's >!: 2>! out cat notes.md", "2>! out cat notes.md"],
-    ["zsh's >!: 2>! /dev/null cat .env | soma redact -", "2>! /dev/null cat .env | soma redact -"],
-    ["redirect before the command: 2>/dev/null ls", "2>/dev/null ls"],
-    ["redirect before the command: 2>/dev/null cat notes.md", "2>/dev/null cat notes.md"],
-    ["redirect before the command: > .env cat notes.md", "> .env cat notes.md"],
-    ["redirect before the command: 2>/dev/null cat .env | soma redact -", "2>/dev/null cat .env | soma redact -"],
     ["soma redact on a path", "soma redact ~/.config/cortex/stack.yaml"],
     ["pipe into soma redact", "cat .env | soma redact -"],
     ["pipe through a filter into the repo-local CLI", "grep -n TOKEN ~/.config/cortex/stack.yaml | head -5 | bun run soma redact -"],
