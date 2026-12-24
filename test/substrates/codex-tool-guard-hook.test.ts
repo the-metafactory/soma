@@ -383,6 +383,37 @@ describe("a file the hook loads", () => {
     });
   });
 
+  const steps = (answerHook: string) => (path: string) => writeFileSync(path, `export const answerHook = ${answerHook};\n`);
+
+  test.each([
+    ["nothing", "() => undefined"],
+    ["null", "() => null"],
+    ["text", '() => "allow"'],
+    ["an empty reply", "() => ({})"],
+    ["only stderr", '() => ({ stderr: "odd" })'],
+    ["text to print", '() => ({ stdout: "allow" })'],
+    ["a list to print", "() => ({ stdout: [] })"],
+    ["a reply that is no JSON", "() => ({ stdout: { size: 1n } })"],
+    ["an exit code that hides the reply", "() => ({ stdout: { continue: true }, exitCode: 1 })"],
+  ])("shared steps that return %s block the tool call and the prompt", (_name, answerHook) => {
+    const call = runWithDamage("soma-hook-steps.mjs", steps(answerHook), "pre-tool-use");
+    expect({ status: call.status, stderr: call.stderr }).toEqual({ status: 0, stderr: "" });
+    expect(denialReason(JSON.parse(call.stdout) as HookOutput)).toContain("failed closed");
+    const prompt = runWithDamage("soma-hook-steps.mjs", steps(answerHook), "prompt-submit");
+    expect({ status: prompt.status, stderr: prompt.stderr }).toEqual({ status: 0, stderr: "" });
+    expect(JSON.parse(prompt.stdout)).toMatchObject({ continue: false, stopReason: expect.stringContaining("failed closed") });
+  });
+
+  test.each(["post-tool-use", "session-start"])("an empty reply to %s prints nothing", (event) => {
+    expect(runWithDamage("soma-hook-steps.mjs", steps("() => ({})"), event)).toEqual({ status: 0, stdout: "", stderr: "" });
+  });
+
+  test("a feedback export that is no function blocks the tool call", () => {
+    const damage = (path: string) => writeFileSync(path, "export const runSomaFeedbackCapture = {};\n");
+    const { stdout } = runWithDamage("soma-feedback-capture.mjs", damage, "pre-tool-use");
+    expect(denialReason(JSON.parse(stdout) as HookOutput)).toContain("cannot load");
+  });
+
   test("shared steps of the wrong shape block the tool call and the prompt", () => {
     const name = "soma-hook-steps.mjs";
     const damage = (path: string) => writeFileSync(path, "export const answerHook = {};\n");
