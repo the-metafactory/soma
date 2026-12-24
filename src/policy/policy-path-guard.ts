@@ -306,24 +306,32 @@ function argumentTargets([command, ...args]: readonly Word[], cwd: string): stri
 /** How deep commands may stand inside each other. Deeper throws, so the guard refuses the call. */
 const MAX_NESTED_COMMANDS = 32;
 
-/** The command makes a script (`cat <<'E' > x.sh … chmod +x x.sh`), or `bun` runs one: it reads a `.sh` file as shell. */
-const WRITES_SCRIPT = /^#!.*sh\b|\bchmod\b|\bbun (?:run )?\S*\.sh\b/mu;
+/** The command makes a script: `cat <<'E' > x.sh … chmod +x x.sh`. */
+const WRITES_SCRIPT = /^#!.*sh\b|\bchmod\b/mu;
+
+/** `bun` reads a `.sh` file as shell. */
+function runsShellWithBun(tokens: readonly string[]): boolean {
+  const start = tokens.findIndex((token) => basename(token) === "bun");
+  return start !== -1 && tokens.slice(start).some((token) => token.endsWith(".sh"));
+}
 
 export function parseBashDestructivePaths(command: string, cwd: string): SomaBashCommandParseResult {
-  if (runsShell(command) || WRITES_SCRIPT.test(command)) return parsePaths(command, cwd, true);
-  const parsed = parsePaths(command, cwd, false);
-  const written = new Set(parsed.targetPaths.map((path) => basename(path)));
-  // `cat <<'E' > x … ./x` runs the text too, when `x` was executable before.
-  return parsed.programs.some((name) => written.has(name)) ? parsePaths(command, cwd, true) : parsed;
+  if (runsShell(command) || WRITES_SCRIPT.test(command)) return parsePaths(command, cwd, true).result;
+  const { result, runsScript } = parsePaths(command, cwd, false);
+  return runsScript ? parsePaths(command, cwd, true).result : result;
+}
+
+/** What the shell starts itself. In `bun x.ts` that is `bun`, which reads `x.ts` as JavaScript. */
+function startedPrograms(tokens: string[]): string[] {
+  return commandLine(withoutRunners(tokens, PROGRAM_RUNNERS), []).words.slice(0, 1).map(({ token }) => basename(token));
 }
 
 /** With `reachesShell`, a shell or a script in the command may run any heredoc's text. */
-function parsePaths(command: string, cwd: string, reachesShell: boolean): SomaBashCommandParseResult & { programs: string[] } {
+function parsePaths(command: string, cwd: string, reachesShell: boolean): { result: SomaBashCommandParseResult; runsScript: boolean } {
   const names: string[] = [];
-  // What the shell starts itself. In `bun x.ts` that is `bun`, which reads `x.ts` as JavaScript.
-  const programs: string[] = [];
+  const commands: string[][] = [];
   const arrange = (tokens: string[]): string[] => {
-    programs.push(...commandLine(withoutRunners(tokens, PROGRAM_RUNNERS), []).words.slice(0, 1).map(({ token }) => basename(token)));
+    commands.push(tokens);
     return withoutRunners(tokens, SCRIPT_RUNNERS);
   };
   const targetPaths = new Set<string>();
@@ -357,7 +365,12 @@ function parsePaths(command: string, cwd: string, reachesShell: boolean): SomaBa
     for (const payload of payloads) visit(payload, depth + 1);
   };
   visit(command, 0);
-  return { command: names.at(0) ?? "", programs, targetPaths: [...targetPaths] };
+  // `cat <<'E' > x … ./x` runs the text too, when `x` was executable before.
+  const written = new Set([...targetPaths].map((path) => basename(path)));
+  return {
+    result: { command: names.at(0) ?? "", targetPaths: [...targetPaths] },
+    runsScript: commands.some((tokens) => runsShellWithBun(tokens) || startedPrograms(tokens).some((name) => written.has(name))),
+  };
 }
 
 export interface SomaPathGuardOptions {
