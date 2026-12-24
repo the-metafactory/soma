@@ -24,11 +24,19 @@ function refuse(stdout) {
   return reply;
 }
 
-function deny(reason) {
-  return refuse({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });
+// Codex runs a call whose deny it rejects, and it rejects a reason that is not text,
+// is only white space or holds half a surrogate pair.
+function readable(reason) {
+  const text = typeof reason === "string" ? reason.toWellFormed() : "";
+  return /[^\p{White_Space}\p{C}]/u.test(text) ? text : "Soma refused this and gave no readable reason.";
 }
 
-function blockPrompt(reason) {
+function deny(reason) {
+  return refuse({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: readable(reason) } });
+}
+
+function blockPrompt(given) {
+  const reason = readable(given);
   return refuse({ continue: false, stopReason: reason, hookSpecificOutput: { hookEventName: "UserPromptSubmit", decision: "block", reason } });
 }
 
