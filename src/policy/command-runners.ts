@@ -57,8 +57,6 @@ const RUNNERS: ReadonlyMap<string, Runner> = new Map([
   ["timeout", runner({ flags: "fpv", values: "ks", longFlags: "foreground|preserve-status|verbose", longValues: "kill-after|signal", operand: "duration" })],
 ]);
 
-/** `./nice` can be any program. */
-const TRANSPARENT = /^(?:builtin|command|env|exec|nice|nohup|rtk|sudo|time)$/u;
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/u;
 /** With these a runner runs nothing. The option then stands where the command would. */
 const ONLY_DESCRIBES = /^--(?:help|version)$/u;
@@ -74,26 +72,24 @@ export interface CommandStart {
   index: number;
   /** The option before the command that is not in the list. `index` then points at it. */
   unknownOption?: string;
-  /** Every runner is a bare name of `TRANSPARENT` without options, so a check may trust what the command does with its input. */
-  isTransparent: boolean;
 }
 
-/** Words are read only from the front, so a runner named in an argument is none. */
+/**
+ * For checks that stop a command, never to trust one: a word taken for an
+ * assignment can be a program. Words are read only from the front, so a runner
+ * named in an argument is none.
+ */
 export function findCommandStart(words: readonly string[]): CommandStart {
   let index = 0;
-  let isTransparent = true;
   for (;;) {
-    // Behind a runner that takes no assignments, `X=dir/file` is itself the program.
-    if (index > 0 && ASSIGNMENT.test(words.at(index) ?? "")) isTransparent = false;
     while (index < words.length && ASSIGNMENT.test(words[index])) index += 1;
     const runnerIndex = index;
     const current = runnerNamed(words.at(index) ?? "");
-    if (current === undefined) return { index, isTransparent };
+    if (current === undefined) return { index };
     index += 1;
     const isProxy = current === RTK && words.at(index) === "proxy";
     const isShell = current === RTK && RTK_SHELL_SUBCOMMAND.test(words.at(index) ?? "");
     if (isProxy || isShell) index += 1;
-    if (isProxy || !TRANSPARENT.test(words[runnerIndex])) isTransparent = false;
     // sudo takes options after an assignment too.
     const isAssignment = (word: string | undefined): boolean => current.operand === "assignments" && word?.includes("=") === true;
     while (isAssignment(words.at(index)) || (words.at(index)?.startsWith("-") && (words[index] !== "--" || current === RTK))) {
@@ -101,15 +97,14 @@ export function findCommandStart(words: readonly string[]): CommandStart {
         index += 1;
         continue;
       }
-      if (ONLY_DESCRIBES.test(words[index]) || (current === COMMAND && /^-p*[vV]+$/u.test(words[index]))) return { index, isTransparent };
+      if (ONLY_DESCRIBES.test(words[index]) || (current === COMMAND && /^-[pvV]*[vV][pvV]*$/u.test(words[index]))) return { index };
       const takesTwo = current.twoWords.test(words[index]);
-      if (!takesTwo && !current.oneWord.test(words[index])) return { index, unknownOption: words[index], isTransparent };
+      if (!takesTwo && !current.oneWord.test(words[index])) return { index, unknownOption: words[index] };
       index += takesTwo ? 2 : 1;
-      isTransparent = false;
     }
     if (words[index] === "--") index += 1;
     while (isAssignment(words.at(index))) index += 1;
     if (current.operand === "duration") index += 1;
-    if (current === RTK && !isProxy && (isShell || runnerNamed(words.at(index) ?? "") === undefined)) return { index: runnerIndex, isTransparent };
+    if (current === RTK && !isProxy && (isShell || runnerNamed(words.at(index) ?? "") === undefined)) return { index: runnerIndex };
   }
 }

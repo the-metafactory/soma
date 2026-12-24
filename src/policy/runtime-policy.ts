@@ -700,10 +700,9 @@ export function skipCommandPrefixes(tokens: readonly string[]): number {
   return findCommandStart(tokens).index;
 }
 
-/** For a check that allows more when it knows the command: a runner that is not transparent is itself the command. */
-function trustedCommandIndex(tokens: readonly string[]): number {
-  const { index, isTransparent } = findCommandStart(tokens);
-  return isTransparent ? index : 0;
+/** For a check that allows more when it knows the command. No runner is looked through, and `X=dir/cat` is not `cat`. */
+function trustedCommandName(token: string | undefined): string {
+  return token?.includes("=") ? "" : shellCommandName(token);
 }
 
 // A word runs on through its quoted parts (`x="a b"`). A quote that never closes is an ordinary character. `2>&1` and `&>file` start no command.
@@ -902,13 +901,10 @@ function scanLine(line: string): LineScan {
 
 /**
  * First word of a pipeline stage, as a bare command name. Empty when the stage is
- * blank or is nothing but env-assignment prefixes, which no allow-list contains —
- * so an all-prefix stage fails the sink test rather than reaching a lookup.
+ * blank or starts with an assignment, which no allow-list contains.
  */
 function stageCommandName(stage: string): string {
-  const words = stage.trim().split(/\s+/u).filter(Boolean);
-  const start = trustedCommandIndex(words);
-  return start < words.length ? shellCommandName(words[start]) : "";
+  return trustedCommandName(stage.trim().split(/\s+/u)[0]);
 }
 
 /**
@@ -1158,12 +1154,17 @@ function secretReadVerb(tokens: string[]): { verb: string; argsFrom: number } {
  * not accepted: any script can be called `cli.ts`.
  */
 function isRedactorSegment(tokens: string[]): boolean {
-  const index = trustedCommandIndex(tokens);
-  const name = shellCommandName(tokens[index]);
+  const name = trustedCommandName(tokens[0]);
   if (name === "redact-cat") return true;
-  if (name === "soma") return tokens[index + 1] === "redact";
+  if (name === "soma") return tokens[1] === "redact";
   if (name !== "bun") return false;
-  return tokens[index + 1] === "run" && shellCommandName(tokens[index + 2]) === "soma" && tokens[index + 3] === "redact";
+  return tokens[1] === "run" && shellCommandName(tokens[2]) === "soma" && tokens[3] === "redact";
+}
+
+/** The segment runs a filter that writes only to the pipe, itself or behind plain `rtk` or `rtk proxy`. */
+function isPipeFilter(tokens: string[]): boolean {
+  const start = tokens[0] === "rtk" ? (tokens[1] === "proxy" ? 2 : 1) : 0;
+  return REDACT_PIPE_FILTERS.has(trustedCommandName(tokens[start])) && REDACT_PIPE_FILTERS.has(secretReadVerb(tokens).verb);
 }
 
 // Redirect targets that send nothing around the redactor: discarding output,
@@ -1191,7 +1192,7 @@ function pipeChainEndsInRedactor(segments: ShellSegment[], from: number): boolea
   if (end === from || !isRedactorSegment(segments[end].tokens)) return false;
   const beforeRedactor = segments.slice(from, end);
   if (beforeRedactor.some(({ tokens }) => redirectsOutputElsewhere(tokens))) return false;
-  return beforeRedactor.slice(1).every(({ tokens }) => findCommandStart(tokens).isTransparent && REDACT_PIPE_FILTERS.has(secretReadVerb(tokens).verb));
+  return beforeRedactor.slice(1).every(({ tokens }) => isPipeFilter(tokens));
 }
 
 /**

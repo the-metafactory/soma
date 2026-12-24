@@ -101,7 +101,7 @@ test("words that rtk hands to a shell are read as shell text", async () => {
 test("a runner that is only an argument, or only describes itself, is not a runner", async () => {
   await expectVerdict("allow", [
     "echo timeout 5 git push", "grep nice -n 5 file", "echo sudo -u me gh pr merge 1", "echo env -S x", "git commit -m 'env -S x'",
-    "timeout 5 echo git push", "man timeout", "command -v mail", "command -pv mail", "timeout --version", "rtk --help", "sudo --version",
+    "timeout 5 echo git push", "man timeout", "command -v mail", "command -pv mail", "command -vp mail", "command -V mail", "command -p -v mail", "timeout --version", "rtk --help", "sudo --version",
     "cat <<'EOF'\ntime -o x ls\nEOF",
   ]);
 });
@@ -110,16 +110,27 @@ test("a grant for a directory still covers a command behind a listed option", as
   await expectVerdict("allow", ["wrangler deploy", "timeout 5 wrangler deploy", "sudo -u me wrangler deploy"]);
 });
 
-test("only a bare runner without options leaves a redactor trusted", async () => {
+/** Each can put another program in front of the words after it (`sudo /tmp/copy=1 …` runs `/tmp/copy=1`). */
+const UNTRUSTED = [
+  "A=b", "X=dir/cat", "sudo", "sudo -n", "nice", "nice -n 5", "env A=b", "command", "timeout 5", "caffeinate",
+  "./nice", "./rtk", "nice X=dir/file", "nice -- X=dir/file", "sudo /tmp/copy=1", "env /tmp/copy=1", "rtk nice", "rtk proxy nice",
+];
+
+test("a redactor and the filters before it are trusted behind no runner but rtk", async () => {
   await expectVerdict("runtime", [
-    "cat .env | timeout 5 soma redact -",
-    "cat .env | ./nice soma redact -",
-    "cat .env | nice X=dir/file soma redact -",
-    "cat .env | nice -- X=dir/file soma redact -",
-    "cat .env | ./nice grep x | soma redact -",
-    "cat .env | caffeinate soma redact -",
+    ...UNTRUSTED.flatMap((prefix) => [`cat .env | ${prefix} soma redact -`, `cat .env | ${prefix} grep x | soma redact -`]),
+    "cat .env | rtk soma redact -",
     "cat .env | rtk proxy soma redact -",
-    "cat .env | nice -n 5 grep x | soma redact -",
   ]);
-  await expectVerdict("allow", ["timeout 5 cat .env | soma redact -", "cat .env | nice soma redact -", "cat .env | A=b nice soma redact -", "cat .env | env A=b soma redact -", "cat .env | rtk grep x | soma redact -"]);
+  await expectVerdict("allow", [
+    "cat .env | soma redact -", "timeout 5 cat .env | soma redact -", "cat .env | grep x | soma redact -",
+    "cat .env | rtk grep x | soma redact -", "cat .env | rtk proxy grep x | soma redact -",
+  ]);
+});
+
+test("a heredoc body is data only when the sink is the command itself", async () => {
+  const body = "<<'EOF'\ncat .env\nEOF";
+  await expectVerdict("runtime", UNTRUSTED.map((prefix) => `${prefix} cat ${body}`));
+  await expectVerdict("runtime", [`X=dir/cat bash ${body}`]);
+  await expectVerdict("allow", [`cat ${body}`, `cat ${body.replace("EOF'", "EOF' | tee notes.txt")}`]);
 });
