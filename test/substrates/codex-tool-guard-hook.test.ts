@@ -401,9 +401,31 @@ describe("a file the hook loads", () => {
 });
 
 describe("an error while a prompt is handled", () => {
-  function submitPrompt(reply: StubReply, config: Record<string, unknown> = {}) {
-    return runHookEvent("prompt-submit", { ...CALL, prompt: "hello" }, reply, config).output;
+  function submitPrompt(reply: StubReply, config: Record<string, unknown> = {}, payload: unknown = { ...CALL, prompt: "hello" }) {
+    return runHookEvent("prompt-submit", payload, reply, config).output;
   }
+  const BLOCKED = { continue: false, stopReason: expect.stringContaining("Soma runtime policy inspection") };
+
+  test.each([
+    ["is not JSON", "{"],
+    ["is a list", "[]"],
+    ["has no prompt", { ...CALL }],
+    ["has a prompt that is not text", { ...CALL, prompt: { text: "hello" } }],
+  ])("blocks a prompt whose payload %s", (_name, payload) => {
+    expect(submitPrompt(answer("allow"), {}, payload)).toMatchObject(BLOCKED);
+  });
+
+  test.each<[string, StubReply]>([
+    ["is unknown", answer("maybe")],
+    ["is empty", answer("")],
+    ["comes on stderr only", { stderr: answer("allow").stdout }],
+  ])("blocks a prompt when the inspection's decision %s", (_name, reply) => {
+    expect(submitPrompt(reply)).toMatchObject(BLOCKED);
+  });
+
+  test("inspects an empty prompt like any other", () => {
+    expect(submitPrompt(answer("allow"), {}, { ...CALL, prompt: "" })).toEqual({ continue: true });
+  });
 
   test("blocks the prompt before the inspection answered", () => {
     expect(submitPrompt(answer("allow"), { bunPath: undefined })).toMatchObject({ continue: false, stopReason: expect.stringContaining("failed closed") });
