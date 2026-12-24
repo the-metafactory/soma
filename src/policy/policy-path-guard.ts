@@ -279,12 +279,14 @@ const MAX_NESTED_COMMANDS = 32;
 /** The command makes a script: `cat <<'E' > x.sh … chmod +x x.sh`. */
 const WRITES_SCRIPT = /^#!.*sh\b|\bchmod\b/mu;
 
+const OTHER_LANGUAGE = /\.(?:[cm]?[jt]sx?|py)$/u;
+
 export function parseBashDestructivePaths(command: string, cwd: string): SomaBashCommandParseResult {
   if (runsShell(command) || WRITES_SCRIPT.test(command)) return parsePaths(command, cwd, true);
   const parsed = parsePaths(command, cwd, false);
   const written = new Set(parsed.targetPaths.map((path) => basename(path)));
   // `cat <<'E' > x … ./x` runs the text too, when `x` was executable before.
-  return parsed.names.some((name) => written.has(name)) ? parsePaths(command, cwd, true) : parsed;
+  return parsed.names.some((name) => written.has(name) && !OTHER_LANGUAGE.test(name)) ? parsePaths(command, cwd, true) : parsed;
 }
 
 /** With `reachesShell`, a shell or a script in the command may run any heredoc's text. */

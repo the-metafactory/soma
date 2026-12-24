@@ -383,7 +383,7 @@ test("blocks a delete in a script the command writes and runs", () => {
 
 test("allows a command that only reads or names a protected path", () => {
   const X = CORTEX_CONFIG;
-  const commands = [`cp ${X} "/tmp/$(basename ${X})"`, `cat > notes.md <<'EOF'\nrm ${X}\nEOF\ngit add notes.md`, `cat ${X} 2>/dev/null`, `cp ${X} copy.yaml 2>&1`, `git commit -F - <<'EOF'\nrm ${X}\nEOF`, `git commit -m "$(cat <<'EOF'\nrm ${X}\nEOF\n)"`];
+  const commands = [`cp ${X} "/tmp/$(basename ${X})"`, `cat > notes.md <<'EOF'\nrm ${X}\nEOF\ngit add notes.md`, `cat > edit.ts <<'EOF'\nif (a > ${X}) b();\nEOF\nbun edit.ts`, `cat ${X} 2>/dev/null`, `cp ${X} copy.yaml 2>&1`, `git commit -F - <<'EOF'\nrm ${X}\nEOF`, `git commit -m "$(cat <<'EOF'\nrm ${X}\nEOF\n)"`];
   expect(commands.filter(blocksOnCortexConfig)).toEqual([]);
 });
 
