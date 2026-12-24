@@ -812,7 +812,7 @@ function commandWithNested(command: string): string[] {
   const visit = (text: string, depth: number): void => {
     if (depth > MAX_NESTED_COMMANDS) throw new Error("The command nests other commands too deeply to be judged.");
     commands.push(text);
-    for (const inner of readShellCommand(withAssignmentsExpanded(text), depth > 0, depth > 0 && reachesShell).nested) {
+    for (const inner of readShellCommand(withAssignmentsExpanded(text), { isNested: depth > 0, reachesShell }).nested) {
       if (reachesShell || !inner.isData) visit(inner.text, depth + 1);
     }
   };
