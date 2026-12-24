@@ -385,6 +385,16 @@ describe("a file the hook loads", () => {
     expect(promptWarning(JSON.parse(stdout))).toStartWith(`${NOT_INSPECTED}cannot load ${join(root, name)}: `);
   });
 
+  /** The tool call is denied and the prompt goes on with a warning; both quote `detail`. */
+  function expectGateFailure(name: string, damage: (path: string) => void, detail = ""): void {
+    const call = runWithDamage(name, damage, "pre-tool-use");
+    expect({ status: call.status, stderr: call.stderr }).toEqual({ status: 0, stderr: "" });
+    expect(denialReason(JSON.parse(call.stdout) as HookOutput)).toStartWith(`Soma policy guard failed closed: ${detail}`);
+    const prompt = runWithDamage(name, damage, "prompt-submit");
+    expect({ status: prompt.status, stderr: prompt.stderr }).toEqual({ status: 0, stderr: "" });
+    expect(promptWarning(JSON.parse(prompt.stdout))).toStartWith(`${NOT_INSPECTED}${detail}`);
+  }
+
   const steps = (answerHook: string) => (path: string) => writeFileSync(path, `export const answerHook = ${answerHook};\n`);
 
   test.each([
@@ -404,12 +414,7 @@ describe("a file the hook loads", () => {
     ["a reply that is no JSON", "() => ({ stdout: { size: 1n } })"],
     ["an exit code that hides the reply", "() => ({ stdout: { continue: true }, exitCode: 1 })"],
   ])("shared steps that return %s block the tool call and warn about the prompt", (_name, answerHook) => {
-    const call = runWithDamage("soma-hook-steps.mjs", steps(answerHook), "pre-tool-use");
-    expect({ status: call.status, stderr: call.stderr }).toEqual({ status: 0, stderr: "" });
-    expect(denialReason(JSON.parse(call.stdout) as HookOutput)).toContain("failed closed");
-    const prompt = runWithDamage("soma-hook-steps.mjs", steps(answerHook), "prompt-submit");
-    expect({ status: prompt.status, stderr: prompt.stderr }).toEqual({ status: 0, stderr: "" });
-    expect(promptWarning(JSON.parse(prompt.stdout))).toStartWith(NOT_INSPECTED);
+    expectGateFailure("soma-hook-steps.mjs", steps(answerHook));
   });
 
   const UNREADABLE_ERRORS = [
@@ -422,19 +427,11 @@ describe("a file the hook loads", () => {
   ];
 
   test.each(UNREADABLE_ERRORS)("%s, thrown by the shared steps, still ends in a deny or a warning", (_name, thrown) => {
-    const damage = steps(`() => { throw ${thrown}; }`);
-    const call = runWithDamage("soma-hook-steps.mjs", damage, "pre-tool-use");
-    expect({ status: call.status, stderr: call.stderr }).toEqual({ status: 0, stderr: "" });
-    expect(denialReason(JSON.parse(call.stdout) as HookOutput)).toStartWith("Soma policy guard failed closed: ");
-    const prompt = runWithDamage("soma-hook-steps.mjs", damage, "prompt-submit");
-    expect({ status: prompt.status, stderr: prompt.stderr }).toEqual({ status: 0, stderr: "" });
-    expect(promptWarning(JSON.parse(prompt.stdout))).toStartWith(NOT_INSPECTED);
+    expectGateFailure("soma-hook-steps.mjs", steps(`() => { throw ${thrown}; }`));
   });
 
-  test.each(UNREADABLE_ERRORS)("%s, thrown while a file loads, still ends in a deny", (_name, thrown) => {
-    const call = runWithDamage("codex-hook-entry.mjs", (path) => writeFileSync(path, `throw ${thrown};\n`), "pre-tool-use");
-    expect({ status: call.status, stderr: call.stderr }).toEqual({ status: 0, stderr: "" });
-    expect(denialReason(JSON.parse(call.stdout) as HookOutput)).toContain("cannot load");
+  test.each(UNREADABLE_ERRORS)("%s, thrown while a file loads, still ends in a deny or a warning", (_name, thrown) => {
+    expectGateFailure("codex-hook-entry.mjs", (path) => writeFileSync(path, `throw ${thrown};\n`), "cannot load ");
   });
 
   test.each(["post-tool-use", "session-start"])("an empty reply to %s prints nothing", (event) => {
