@@ -424,7 +424,7 @@ describe("an error while a prompt is handled", () => {
   });
 
   test("inspects an empty prompt like any other", () => {
-    expect(submitPrompt(answer("allow"), {}, { ...CALL, prompt: "" })).toEqual({ continue: true });
+    expect(submitPrompt(answer("deny"), {}, { ...CALL, prompt: "" })).toMatchObject({ continue: false, stopReason: "guard says deny" });
   });
 
   test("blocks the prompt before the inspection answered", () => {
