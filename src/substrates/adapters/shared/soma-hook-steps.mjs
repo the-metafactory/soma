@@ -190,6 +190,7 @@ function askPolicyGuard(adapter, config, input) {
   requirePayload(input);
   const toolName = firstSet(input, adapter.toolNameKeys);
   if (!isNonBlank(toolName)) throw new Error("the hook input names no tool");
+  // A null or missing input is a call without arguments, which the guard still judges.
   const toolInput = adapter.toolInput(toolName, firstSet(input, adapter.toolInputKeys) ?? {});
   // A cwd the payload carries goes through as is, so the guard denies a relative one.
   const cwd = typeof input.cwd === "string" ? input.cwd : process.cwd();

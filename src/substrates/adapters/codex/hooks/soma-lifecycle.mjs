@@ -18,11 +18,10 @@ const event = process.argv[2];
 
 const denials = new Set();
 
-// Codex runs a call whose deny it rejects, and it rejects a reason that is not text,
-// is only white space or holds half a surrogate pair.
+// Codex runs a call whose deny it rejects, and it rejects a reason that is not text
+// or is only white space.
 function readable(reason) {
-  const text = typeof reason === "string" ? reason.toWellFormed() : "";
-  return /[^\p{White_Space}\p{C}]/u.test(text) ? text : "Soma refused this and gave no readable reason.";
+  return typeof reason === "string" && /[^\p{White_Space}\p{C}]/u.test(reason) ? reason : "Soma refused this and gave no readable reason.";
 }
 
 function deny(reason) {
@@ -74,13 +73,18 @@ function failureReply(error) {
   return { stdout: { continue: true, systemMessage: `Soma hook ${event} failed: ${detail}` } };
 }
 
+// Codex rejects a reply that holds half a surrogate pair in any of its texts.
+function wellFormed(_key, value) {
+  return typeof value === "string" ? value.toWellFormed() : value;
+}
+
 // Everything that can throw happens here, so a bad reply still ends in a deny or a warning.
 function render(reply) {
   const { stdout, stderr = "", exitCode = 0 } = reply;
   const gate = event === "pre-tool-use" || event === "prompt-submit";
   // Codex lets the session go on after a reply it does not know or a failed exit.
   if (gate && !denials.has(reply) && (stdout?.continue !== true || exitCode !== 0)) throw new Error("the hook steps returned no usable reply");
-  return { output: stdout ? JSON.stringify(stdout) : undefined, stderr: String(stderr), exitCode: Number(exitCode) };
+  return { output: stdout ? JSON.stringify(stdout, wellFormed) : undefined, stderr: String(stderr), exitCode: Number(exitCode) };
 }
 
 const { output, stderr, exitCode } = await answer().then(render).catch((error) => render(failureReply(error)));

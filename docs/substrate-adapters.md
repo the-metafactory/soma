@@ -56,7 +56,8 @@ gate. The hook only translates: it passes on the tool call, the directory, the
 session id and the private roots in its config, and turns the answer into
 Codex's deny shape. It denies when the guard gives no answer, and when the
 payload names no tool or carries an input the guard cannot read (anything but an
-object, or text for `apply_patch`). An edit in a project with a `VSA.md` whose
+object, or text for `apply_patch`). A `null` or missing input counts as a call
+without arguments, which the guard still judges. An edit in a project with a `VSA.md` whose
 payload has no session id goes through with a `systemMessage` that says the gate
 is off.
 
