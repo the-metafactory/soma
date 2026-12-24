@@ -239,7 +239,7 @@ pin("the permissions gate asks when the directory or the branch of a push is not
 ]);
 
 /** Neither the target of a redirect nor its descriptor is an argument of the command. */
-const REDIRECTS = ["2>&1", "> out.log", ">out.log", ">> out.log", "2>/dev/null", "2> /dev/null", "&> out.log", "&>>out.log", ">& out.log", ">| out.log", "< in.txt", "<in.txt", "<> io.txt", "<<< text", '<<< ""', "> '>'", "2>&-", "{fd}> out.log"];
+const REDIRECTS = ["2>&1", "> out.log", ">out.log", ">> out.log", "2>/dev/null", "2> /dev/null", "&> out.log", "&>>out.log", ">& out.log", ">&out.log", ">&'out log'", '&>"out log"', ">| out.log", "< in.txt", "<in.txt", "<> io.txt", "<<< text", '<<< ""', "> '>'", "2>&-", "{fd}> out.log"];
 
 /** The command with each redirect before it and after each of its words. */
 function redirected(command: string, answer: string, after = ""): Row[] {
@@ -293,6 +293,8 @@ pin("#1521: the other readers of arguments take no redirect for one", [
   ["cp a .env 2>/dev/null", "P-----"],
   ["echo x >| .env", "P-----"],
   ["echo x >& .env", "P-----"],
+  ["echo x >&.env", "P-----"],
+  ["echo x >&'.env'", "P-----"],
   ["ls;>out.log git push", "P-----"],
 ]);
 
