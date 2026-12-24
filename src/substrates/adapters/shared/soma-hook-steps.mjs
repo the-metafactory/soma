@@ -8,7 +8,8 @@
 // runs under Bun and Node and imports only Node built-ins.
 //
 // A throw from `answerHook` is the hook's to report. On a tool call it must print
-// a deny, because a substrate may run a call whose hook crashes.
+// a deny, because a substrate may run a call whose hook crashes. On a prompt it
+// must block: nothing inspected the prompt.
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -47,6 +48,7 @@ import { isAbsolute, join } from "node:path";
  * @property {(toolName: string, native: unknown) => object} toolInput Throws on an input the guard cannot judge.
  * @property {(warning?: string) => HookReply} allow
  * @property {(reason: string) => HookReply} deny
+ * @property {(reason: string) => HookReply} blockPrompt
  * @property {() => string} startupContextPath
  * @property {string} algorithmSkillPath
  * @property {(event: string, input: HookPayload, config: C) => string[]} lifecycleArgs
@@ -261,12 +263,26 @@ function contextReply(hookEventName, additionalContext) {
 function answerPrompt(adapter, config, input) {
   const prompt = /** @type {string} */ (input.prompt || "");
   const reason = promptDenyReason(adapter.substrate, config, prompt);
-  if (reason !== undefined) {
-    const hookSpecificOutput = { hookEventName: "UserPromptSubmit", decision: "block", reason };
-    return { stdout: { continue: false, stopReason: reason, hookSpecificOutput } };
+  if (reason !== undefined) return adapter.blockPrompt(reason);
+  try {
+    adapter.captureFeedback(config, input.prompt);
+    return classifyPrompt(adapter, config, input, prompt);
+  } catch (error) {
+    return promptGoesOn(error);
   }
+}
 
-  adapter.captureFeedback(config, input.prompt);
+/** @param {unknown} error @returns {HookReply} */
+function promptGoesOn(error) {
+  return { stdout: { continue: true, systemMessage: `Soma hook prompt-submit failed: ${errorText(error)}` } };
+}
+
+/**
+ * @template {HookConfig} C
+ * @param {HookAdapter<C>} adapter @param {C} config @param {HookPayload} input @param {string} prompt
+ * @returns {HookReply}
+ */
+function classifyPrompt(adapter, config, input, prompt) {
   // `--record` appends one `soma judge` ledger line (a prompt hash, never the
   // prompt). The CLI swallows a failed write, so it never changes the
   // classification; a write that stalls delays it until the timeout.
@@ -352,7 +368,14 @@ function answerLifecycle(adapter, config, event, input) {
  * @returns {Promise<HookReply>}
  */
 export async function answerHook(adapter, configPath, event) {
-  const loaded = readHookConfig(configPath);
+  let loaded;
+  try {
+    loaded = readHookConfig(configPath);
+  } catch (error) {
+    // A config nobody can read reports itself and lets the prompt go on (#1507).
+    if (event === "prompt-submit") return promptGoesOn(error);
+    throw error;
+  }
   if (event === "pre-tool-use") requireGuardConfig(loaded, configPath);
   const config = /** @type {C} */ (/** @type {unknown} */ (loaded));
   const input = readHookInput();

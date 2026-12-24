@@ -69,7 +69,7 @@ function sessionId(input) {
   return typeof input.session_id === "string" ? input.session_id : "";
 }
 
-/** @type {Omit<CodexHookAdapter, "deny" | "captureFeedback">} */
+/** @type {Omit<CodexHookAdapter, "deny" | "blockPrompt" | "captureFeedback">} */
 export const codexHook = {
   substrate: "codex",
   toolNameKeys: ["tool_name", "toolName"],
