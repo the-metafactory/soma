@@ -137,6 +137,10 @@ describe("a prompt", () => {
 });
 
 test.each(["prompt", "userPrompt", "message"])("a tool call that also carries `%s` is judged and denied as a tool call", (key) => {
-  answers('{"decision":"deny","reason":"no."}')();
+  // `policy guard` judges a tool call and `policy inspect` a prompt: only the first denies here.
+  useWorker(`self.onmessage = ({ data }) => {
+    const decision = data.args[1] === "guard" && data.env.SOMA_RUNTIME_POLICY_TOOL_INPUT.includes("ls -la") ? "deny" : "allow";
+    self.postMessage({ output: JSON.stringify({ decision, reason: "no." }) });
+  };\n`);
   expect(runHook(JSON.stringify({ ...CALL, [key]: "hello" }))).toEqual(deny("no."));
 });
