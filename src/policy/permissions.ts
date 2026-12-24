@@ -17,6 +17,7 @@ import { invocationCwd } from "../core/index";
 import type { BehaviorPolicy } from "./behavior-policy";
 import type { RuntimePolicyDecision } from "./types";
 import { BACKGROUND_OPERATOR, commandTokens, REDIRECTS, runsShell, SHELL_STRING_RUNNER_SET, shellCommandName, shellSegments, shellStringArguments, skipCommandPrefixes, stripDataHeredocBodies, tokenizeCommand } from "./runtime-policy";
+import { findCommandStart } from "./command-runners";
 import { skipCommandLeaders, splitShellFragments } from "./shell-fragments";
 
 export const PERMISSIONS_TABLE_RELATIVE_PATH = "policy/permissions.json";
@@ -68,7 +69,7 @@ export type PermissionsTableLoad =
   | { status: "ok"; path: string; table: PermissionsTable };
 
 export interface PermissionMatch {
-  action: PermissionAction | "permissions-table-edit";
+  action: PermissionAction | "permissions-table-edit" | "unknown-runner-option";
   detail: string;
   /** A raw forge merge (`gh pr merge`, `glab mr merge`). A loaded table refuses it whatever its grants say: `soma ship merge` is the agent's path to a merge. */
   rawMerge?: true;
@@ -451,10 +452,10 @@ function isRawMerge(verb: string, args: string[]): boolean {
   return (verb === "gh" && args[0] === "pr" && args[1] === "merge") || (verb === "glab" && args[0] === "mr" && args[1] === "merge");
 }
 
-/** Resolve the verb a segment runs and its arguments, looking through `rtk`, `rtk proxy` and package runners (`npx`, `pnpm dlx`). */
+/** Resolve the verb a segment runs and its arguments, looking through runners (`sudo`, `rtk`) and package runners (`npx`, `pnpm dlx`). */
 function segmentCommand(tokens: string[]): { verb: string; args: string[] } {
   let index = skipCommandPrefixes(tokens);
-  if (shellCommandName(tokens[index]) === "rtk") index += tokens[index + 1] === "proxy" ? 2 : 1;
+  if (shellCommandName(tokens[index]) === "rtk") index += 1;
   const name = shellCommandName(tokens[index]);
   if (PACKAGE_RUNNERS.has(name) || ((name === "pnpm" || name === "yarn") && tokens[index + 1] === "dlx")) {
     index += PACKAGE_RUNNERS.has(name) ? 1 : 2;
@@ -1014,6 +1015,8 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
     let { ranCommand } = context;
     for (const segment of placeSegments(commandTokens(reading), start, homeDir).segments) {
       run.segments += 1;
+      const { unknownOption } = findCommandStart(segment.command);
+      if (unknownOption !== undefined) run.matches.push({ action: "unknown-runner-option", detail: withoutValue(unknownOption) });
       if (segment.moves) continue;
       classifySegment(run, segment, ranCommand);
       ranCommand = true;
@@ -1062,13 +1065,22 @@ function grantCovers(grant: PermissionGrant, match: PermissionMatch, homeDir: st
 const TABLE_EDIT_REASON =
   `Soma permissions table: no session may write, move or remove ${PERMISSIONS_TABLE_RELATIVE_PATH} or run \`soma policy grant\` or \`soma policy revoke\`; the principal runs those from a terminal outside the session, so no session can grant itself.`;
 
+/** `--split-string=…`, `-S…`: the value can hold a secret, and the reason is shown and recorded. */
+function withoutValue(option: string): string {
+  return option.replace(/^(-[^-]|[^=]*=).+$/su, "$1…");
+}
+
+function unknownOptionReason(option: string): string {
+  return `Soma cannot tell which command runs behind ${option}, an option or assignment of a program that starts another one. Run the command without it.`;
+}
+
 function rawMergeReason(detail: string): string {
   return `Soma permissions table: a raw merge is refused while a table is loaded, whatever its grants say (${detail}). Merge with \`soma ship merge <pr-number>\`, which checks the grant, the review on the head and CI before it merges.`;
 }
 
 /**
- * The gate. No table: the gate is off and only the table file itself is
- * protected. An invalid table: every action the catalog matches is denied
+ * The gate. No table: the gate is off, except that the table file itself is
+ * protected and a runner option outside the list is refused. An invalid table: every action the catalog matches is denied
  * (fail closed). A valid table: a raw `gh pr merge` or `glab mr merge` is
  * denied whatever the grants say, and each other matched action takes its decision; "ask"
  * passes only under a grant that covers the directory the command runs in and
@@ -1083,6 +1095,8 @@ export async function evaluatePermissionGate(options: PermissionGateOptions): Pr
   if (matches.length === 0) return { decision: "allow", reason: "No gated action.", matches };
 
   if (matches.some((match) => match.action === "permissions-table-edit")) return { decision: "deny", reason: TABLE_EDIT_REASON, matches };
+  const unknownOption = matches.find((match) => match.action === "unknown-runner-option");
+  if (unknownOption !== undefined) return { decision: "deny", reason: unknownOptionReason(unknownOption.detail), matches };
   if (loaded.status === "absent") return { decision: "allow", reason: `No permissions table at ${loaded.path}; the gate is off.`, matches };
   if (loaded.status === "invalid") {
     const actions = [...new Set(matches.map((match) => match.action))].join(", ");

@@ -30,6 +30,14 @@ inside `( )`, `{ }`, `$( )`, `<( )` and backticks, double-quoted or not, after
 pattern, after a single `&`, and in the text of
 `bash -c '…'`, `eval '…'` and `rtk run '…'`.
 
+A command behind a program that only starts it is judged like the command alone:
+`sudo -u me …`, `timeout 60 …`, `nice -n 5 …`, `env -u X …`. The programs and
+the options that leave the command as written are listed in
+`src/policy/command-runners.ts`. Any other option before the command, such as
+`env -S`, `env -C`, `sudo -i` or `time -o`, and a word with `=` that may be a
+program, such as `sudo /tmp/a=b/git`, makes the guard refuse the call,
+also without a permissions table. A command that `xargs` starts is not judged.
+
 The verb check also catches options before either word (`soma --soma-home x
 policy grant`), text a shell runs
 (`bash -c '…'`, `eval '…'`, `printf '…' | sh`, a heredoc fed to `bash`,
