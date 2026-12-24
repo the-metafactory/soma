@@ -372,7 +372,7 @@ test("takes a value for -t and -S only in the command that deletes, moves or cop
   expect(allowed.filter((command) => blocksOnCortexConfig(command))).toEqual([]);
 });
 
-test("counts every argument inside a substitution as a path of its word, without its folder for basename", () => {
+test("counts every argument inside a substitution as a path of its word", () => {
   const X = CORTEX_CONFIG;
   const folder = dirname(X);
   const blocked = [
@@ -385,13 +385,42 @@ test("counts every argument inside a substitution as a path of its word, without
     `dd if=a of="$(echo ${X})"`,
     `cp --target-directory="$(dirname ${X})" a`,
   ];
-  const allowed = [`cp new "$(basename ${X})"`, `cp ${X} "/tmp/$(basename ${X})"`, `cat ${X} > "/tmp/$(basename ${X})"`, `rm /tmp/$(basename ${X})`];
   expect(blocked.filter((command) => !blocksOnCortexConfig(command))).toEqual([]);
-  expect(allowed.filter((command) => blocksOnCortexConfig(command))).toEqual([]);
-  expect(blocksOnCortexConfig(`rm $(basename ${X})`, folder)).toBe(true);
-  expect(blocksOnCortexConfig(`rm -rf $(basename ${folder})`, dirname(folder))).toBe(true);
-  expect(blocksOnCortexConfig(`rm -rf "$(basename ${folder})"`, dirname(folder))).toBe(true);
-  expect(blocksOnCortexConfig(`rm -rf $(basename $(dirname ${X}))`, dirname(folder))).toBe(true);
+});
+
+test("puts the name a plain basename prints into its word, and counts every argument of any other basename", () => {
+  const X = CORTEX_CONFIG;
+  const folder = dirname(X);
+  const above = dirname(folder);
+  const repo = "/srv/me/repo";
+  const everywhere = [repo, above, folder];
+  const blocked: [string, string[]][] = [
+    [`rm -rf ${above}/$(basename ${folder}/)`, everywhere],
+    [`rm -rf "${above}/$(basename '${folder}')"`, everywhere],
+    [`rm /tmp/$(basename ${folder}/*.bak)`, everywhere],
+    [`rm /tmp/$(basename -a ${X} b)`, everywhere],
+    [`rm /tmp/$(basename ${X} 2>/dev/null)`, everywhere],
+    [`rm /tmp/$(basename ${X} | tr a b)`, everywhere],
+    [`rm "/tmp/$(basename "${folder}/$name")"`, everywhere],
+    [`rm /tmp/$(basename a)$(ls ${X})`, everywhere],
+    [`rm -rf $(basename ${folder})`, [above]],
+    [`rm -rf "$(basename ${folder}/)"`, [above]],
+    [`rm -rf "$(basename /tmp/cortex.bak .bak)"`, [above]],
+    [`rm -rf $(basename ${folder}/cortex.bak .bak)`, [above]],
+    [`rm -rf $(basename $(dirname ${X}))`, [above]],
+    [`rm $(basename ${X})`, [folder]],
+  ];
+  const allowed: [string, string[]][] = [
+    [`cp ${X} "/tmp/$(basename ${X})"`, everywhere],
+    [`cat ${X} > "/tmp/$(basename ${X} .yaml).bak"`, everywhere],
+    [`rm /tmp/$(basename ${X})`, everywhere],
+    [`cp new "$(basename ${X})"`, [repo, above]],
+    [`rm -rf $(basename /tmp/cortex.bak)`, [above]],
+  ];
+  const wrong = (rows: [string, string[]][], expected: boolean) =>
+    rows.flatMap(([command, folders]) => folders.filter((cwd) => blocksOnCortexConfig(command, cwd) !== expected).map((cwd) => `${cwd}: ${command}`));
+  expect(wrong(blocked, true)).toEqual([]);
+  expect(wrong(allowed, false)).toEqual([]);
 });
 
 test("reads a written file as a script when the command runs it, not when bun or node does", () => {
