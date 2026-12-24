@@ -1,4 +1,4 @@
-import { findCommandStart, RTK_SHELL_SUBCOMMAND } from "./command-runners";
+import { findCommandStart, launchedCommands, RTK_SHELL_SUBCOMMAND } from "./command-runners";
 import { FRAGMENT_PLACEHOLDER, skipCommandLeaders, splitShellFragments, type ShellFragment } from "./shell-fragments";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -1329,7 +1329,7 @@ function nestedBySegment(outer: string, segments: readonly ShellSegment[], fragm
 /**
  * The commands of a shell text, without the reserved words before them, and the
  * texts the shell runs inside it: every `splitShellFragments` fragment,
- * `sh -c "…"`, `rtk run "…"`, `eval …`. A caller reads each of those the same way.
+ * `sh -c "…"`, `rtk run "…"`, `eval …`, and what `xargs` or `find -exec` starts. A caller reads each of those the same way.
  *
  * `keepBodies` reads a quoted heredoc body fed to a data sink too, for a nested
  * command whose output may reach a shell. `arrange` reorders each command's words.
@@ -1345,7 +1345,7 @@ export function readShellCommand(command: string, keepBodies: boolean, arrange =
   const segments = read.map((segment, index) => {
     const tokens = arrange(skipCommandLeaders(segment.tokens).tokens);
     const text = shellStringArgument(tokens);
-    const own = text ? [{ text, isData: false }] : [];
+    const own = [...(text ? [text] : []), ...launchedCommands(tokens).map((launched) => launched.text)].map((inner) => ({ text: inner, isData: false }));
     shellStrings.push(...own);
     return { ...segment, tokens, nested: [...inWords[index], ...own] };
   });

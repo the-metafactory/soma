@@ -82,8 +82,9 @@ It fires on:
 - a shell command whose printing verb (`cat`, `head`, `tail`, `sed`, `awk`,
   `grep`, `rg`, `jq`, `xxd`, `base64`, … and rtk's `read`/`grep`/`proxy`) takes
   a secret-bearing path as a file argument, including on a later script line,
-  after `&&`/`;`, inside `$(…)` or backticks, inside `sh -c`/`rtk run`, and with
-  a redirect before the verb or among its arguments (`2>/dev/null cat .env`);
+  after `&&`/`;`, inside `$(…)` or backticks, inside `sh -c`/`rtk run`, with
+  a redirect before the verb or among its arguments (`2>/dev/null cat .env`), and
+  as the command that `xargs` or `find -exec` starts (`ls | xargs cat .env`);
 - a file-reading tool (`Read`, `read`, `view`, `read_file`) on such a path;
 - a content-search tool on such a path, or whose `glob` selects such files
   (`.env*`, `**/*.creds`), unless its input names a list or count
@@ -157,7 +158,9 @@ the same pipe as the read: `(cat .env | soma redact -)` passes, and
   secret file (`grep -rn KEY .`); only paths that match a pattern count;
 - `git diff`, `git show` or `git log -p` of a tracked secret file;
 - a read by an interpreter (`bun -e`, `python -c`) or through a variable
-  (`f=.env; cat $f`).
+  (`f=.env; cat $f`);
+- a file name that arrives as data (`echo .env | xargs cat`,
+  `find . -name .env -exec cat {} \;`).
 
 `soma redact` masks what it recognises. A secret under a key it does not
 recognise, in a format it does not parse, prints.

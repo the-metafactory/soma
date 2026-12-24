@@ -57,6 +57,21 @@ const RUNNERS: ReadonlyMap<string, Runner> = new Map([
   ["timeout", runner({ flags: "fpv", values: "ks", longFlags: "foreground|preserve-status|verbose", longValues: "kill-after|signal", operand: "duration" })],
 ]);
 
+/** From the manuals of macOS and GNU findutils 4.10. */
+const XARGS = runner({
+  flags: "0oprtx",
+  values: "adEIJLnPRSs",
+  longFlags: "exit|interactive|no-run-if-empty|null|open-tty|show-limits|verbose|(?:eof|max-lines|replace)(?:=.*)?",
+  longValues: "arg-file|delimiter|max-args|max-chars|max-procs|process-slot-var",
+});
+/** `-e`, `-i` and `-l` take a value only in the same word. */
+const XARGS_OPTIONAL_VALUE = /^-[0oprtx]*[eil]/u;
+/** The options that name the word which the input replaces: `-I %`, `-i`, `--replace=%`. */
+const XARGS_REPLACES = /^(?:-[0oprtx]*(?:(?<named>[IJ])|i)|--replace(?:=|$))(?<word>.*)$/su;
+const FIND_EXEC = /^-(?:exec|ok)(?<inFileDirectory>dir)?$/u;
+/** Stands for words known only at run time, so the checks read it like any variable. */
+const UNKNOWN_ARGUMENT = "$ARG";
+
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/u;
 /** With these a runner runs nothing. The option then stands where the command would. */
 const ONLY_DESCRIBES = /^--(?:help|version)$/u;
@@ -109,4 +124,67 @@ export function findCommandStart(words: readonly string[]): CommandStart {
     // `sudo /tmp/a=b/git` and `nice X=dir/git` run a program of that name.
     if (words.at(index)?.includes("=")) return { index, unknownOption: words[index] };
   }
+}
+
+/** A command that `xargs` or `find` starts, as shell text. */
+export interface LaunchedCommand {
+  text: string;
+  /** It runs in the directory of each file `find` finds. */
+  inFileDirectory: boolean;
+}
+
+/** The words as shell text that reads back as the same words. A redirect stays one. */
+function launched(words: readonly string[], inFileDirectory = false): LaunchedCommand[] {
+  if (words.length === 0) return [];
+  const text = words.map((word) => (/^(?:<>?|>>?)$/u.test(word) ? word : "'" + word.replaceAll("'", "'\\''") + "'")).join(" ");
+  return [{ text, inFileDirectory }];
+}
+
+function xargsCommands(words: readonly string[]): LaunchedCommand[] {
+  let index = 0;
+  let replaced: string | undefined;
+  let afterUnknown = false;
+  while (words.at(index)?.startsWith("-") && words[index] !== "--") {
+    const option = words[index];
+    const replaces = XARGS_REPLACES.exec(option)?.groups;
+    if (replaces !== undefined) replaced = replaces.word || (replaces.named ? words.at(index + 1) : "{}");
+    const takesTwo = !XARGS_OPTIONAL_VALUE.test(option) && XARGS.twoWords.test(option);
+    afterUnknown = !takesTwo && !XARGS_OPTIONAL_VALUE.test(option) && !XARGS.oneWord.test(option);
+    index += takesTwo ? 2 : 1;
+  }
+  if (words[index] === "--") index += 1;
+  // The word after an unknown option is its value or the command, so both are judged.
+  return (afterUnknown ? [index, index + 1] : [index]).flatMap((start) => {
+    const command = words.slice(start);
+    if (command.length === 0) return [];
+    return launched(replaced ? command.map((word) => word.replaceAll(replaced, UNKNOWN_ARGUMENT)) : [...command, UNKNOWN_ARGUMENT]);
+  });
+}
+
+function findCommands(words: readonly string[]): LaunchedCommand[] {
+  const commands: LaunchedCommand[] = [];
+  for (let index = 0; index < words.length; index += 1) {
+    const exec = FIND_EXEC.exec(words[index]);
+    if (exec === null) continue;
+    const start = index + 1;
+    index = start;
+    while (index < words.length && !(words[index] === "+" && words[index - 1] === "{}")) index += 1;
+    commands.push(...launched(words.slice(start, index).map((word) => word.replaceAll("{}", UNKNOWN_ARGUMENT)), exec.groups?.inFileDirectory !== undefined));
+  }
+  return commands;
+}
+
+/**
+ * The commands that `xargs`, or `-exec` and its like in `find`, start, given
+ * the words of one command. The `\;` of an `-exec` ends a command for the
+ * callers, so words that go on with an option or a parenthesis belong to the
+ * `find` before them.
+ */
+export function launchedCommands(words: readonly string[]): LaunchedCommand[] {
+  const { index } = findCommandStart(words);
+  const start = runnerNamed(words.at(index) ?? "") === RTK ? index + 1 : index;
+  const program = words.at(start) ?? "";
+  const name = program.slice(program.lastIndexOf("/") + 1).toLowerCase();
+  if (name === "xargs" || name === "gxargs") return xargsCommands(words.slice(start + 1));
+  return name === "find" || name === "gfind" || /^[-(),!]/u.test(program) ? findCommands(words.slice(start)) : [];
 }

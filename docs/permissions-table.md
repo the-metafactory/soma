@@ -36,7 +36,15 @@ the options that leave the command as written are listed in
 `src/policy/command-runners.ts`. Any other option before the command, such as
 `env -S`, `env -C`, `sudo -i` or `time -o`, and a word with `=` that may be a
 program, such as `sudo /tmp/a=b/git`, makes the guard refuse the call,
-also without a permissions table. A command that `xargs` starts is not judged.
+also without a permissions table.
+
+The command that `xargs` starts, or `find` through `-exec`, `-execdir`, `-ok` or
+`-okdir`, is judged too. The words that the pipe or `find` fills in count as a
+variable: `… | xargs git push origin` is a push whose branch is not resolved, and
+`… | xargs rm -rf` a delete. After `-execdir` and `-okdir` the directory is
+unknown, so only a grant without `cwd` covers the command. An `xargs` option that
+the guard does not know is not refused: the word after it is read both as its
+value and as the command.
 
 The verb check also catches options before either word (`soma --soma-home x
 policy grant`), text a shell runs
@@ -270,12 +278,13 @@ no table the raw command runs as before; with an invalid table it stays denied.
 | deploy | `wrangler deploy/publish`, `vercel --prod/deploy`, `netlify deploy`, `fly deploy`, `firebase deploy`, `npm/pnpm/yarn/bun/cargo publish`, `kubectl apply`, `helm install/upgrade`, `terraform/tofu apply`; also through `npx`, `bunx`, `pnpx`, `pnpm dlx`, `yarn dlx` |
 | delete | `rm` with a recursive flag, `git branch -d/-D`, `git push --delete` or `:ref`, `git clean -f`, `gh`/`glab ... delete`, `find -delete`, `kubectl delete`, `terraform/tofu destroy` |
 | send | `mail`, `mailx`, `sendmail`, `msmtp`, `mutt`, `neomutt`, `gh pr/issue comment`, `glab ... note`, any argument naming a Slack, Discord or Telegram webhook |
-| env-edit | Write or Edit of a `.env` or `.env.<name>` file (not `.example`, `.sample`, `.template`, `.dist`); a shell redirect, `tee`, `cp`, `mv`, `rm`, `sed -i` or `truncate` that names one |
+| env-edit | Write or Edit of a `.env` or `.env.<name>` file (not `.example`, `.sample`, `.template`, `.dist`); a shell redirect, `tee`, `cp`, `mv`, `rm`, `sed -i`, `truncate` or `sudoedit` that names one (`sudo -e` is refused as an option the guard does not know) |
 | spend, principal-content, irreversible | nothing by default; the table records them for coverage, and `patterns` can add commands |
 
 This is a pattern gate over named commands. It does not catch: a single-file
 `rm`, a push or send done from inside a script, an interpreter or an API call
-(`gh api`, `curl` to a non-webhook URL), a `gh` or `glab` alias, a command built from variables, MCP
+(`gh api`, `curl` to a non-webhook URL), a `gh` or `glab` alias, a command built from variables, a file
+name that reaches a command as data (`echo .env | xargs tee`), MCP
 tools, a `cd` inside a script, or a push that names only a source
 branch (`git push origin feat/x`) that git remaps to the default branch
 through `remote.<name>.push` (set in config, by `git -c` or by `GIT_CONFIG_*`):

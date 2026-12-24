@@ -17,7 +17,7 @@ import { invocationCwd } from "../core/index";
 import type { BehaviorPolicy } from "./behavior-policy";
 import type { RuntimePolicyDecision } from "./types";
 import { BACKGROUND_OPERATOR, commandTokens, REDIRECTS, runsShell, SHELL_STRING_RUNNER_SET, shellCommandName, shellSegments, shellStringArgument, skipCommandPrefixes, stripDataHeredocBodies, tokenizeCommand } from "./runtime-policy";
-import { findCommandStart } from "./command-runners";
+import { findCommandStart, launchedCommands } from "./command-runners";
 import { skipCommandLeaders, splitShellFragments } from "./shell-fragments";
 
 export const PERMISSIONS_TABLE_RELATIVE_PATH = "policy/permissions.json";
@@ -617,7 +617,7 @@ interface ShellWriteTarget {
   removes: boolean;
 }
 
-/** The files one segment writes, moves or removes: redirects, `tee`, `cp`, `mv`, `install`, `ln`, `sed -i`, `perl -i`, `rm`, `truncate`. */
+/** The files one segment writes, moves or removes: redirects, `tee`, `cp`, `mv`, `install`, `ln`, `sed -i`, `perl -i`, `rm`, `truncate`, `sudoedit`. */
 function shellWriteTargets(tokens: string[]): ShellWriteTarget[] {
   const targets: ShellWriteTarget[] = [];
   tokens.forEach((token, index) => {
@@ -628,7 +628,7 @@ function shellWriteTargets(tokens: string[]): ShellWriteTarget[] {
   const add = (paths: string[], removes = false): void => {
     targets.push(...paths.map((path) => ({ path, removes })));
   };
-  if (verb === "tee" || verb === "truncate") add(operands);
+  if (verb === "tee" || verb === "truncate" || verb === "sudoedit") add(operands);
   if (verb === "cp" || verb === "install" || verb === "ln") add(operands.slice(-1));
   if ((verb === "sed" || verb === "perl") && args.some((arg) => /^-[a-zA-Z]*i/u.test(arg))) add(operands);
   if (verb === "rm") add(operands, true);
@@ -1026,6 +1026,9 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
       // Also with the targets: in `bash 2> -c <<< '…'` the shell runs the here-string.
       const nested = shellStringArgument(segment.command) ?? shellStringArgument(segment.tokens.filter((token) => !REDIRECTS.has(token)));
       if (nested) classifyShellCommand(run, nested, segment.state, { ...nestedContext, isShellCode: false, ranCommand });
+      for (const { text, inFileDirectory } of launchedCommands(segment.command)) {
+        classifyShellCommand(run, text, inFileDirectory ? { ...segment.state, grantCwd: undefined } : segment.state, { ...nestedContext, isShellCode: false, ranCommand });
+      }
     }
   }
   for (const { text, before, isBody } of fragments) {
