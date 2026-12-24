@@ -721,7 +721,7 @@ export function skipCommandPrefixes(tokens: string[]): number {
 }
 
 // A word runs on through its quoted parts (`x="a b"`). A quote that never closes is an ordinary character. `2>&1` and `&>file` start no command.
-const COMMAND_TOKEN = /(?<descriptor>(?:\d+|\{[A-Za-z_]\w*\})(?=[<>]))|&&|\|\||;;|<<<|<<-?|<>|>>|>\||[|;<>]|\n|(?<background>(?<!(?<!\\)(?:\\\\)*[<>])&(?![&>]))|(?:\\[\s\S]|\$?'(?:(?<=\$')(?:[^'\\]|\\[\s\S])*|(?<!\$')[^']*)'|"(?:[^"\\]|\\[\s\S])*"|[^\s|;<>&"'\\]|["'\\])+|&(?:(?:\d+-?|-)(?![^\s|;<>&]))?/gu;
+const COMMAND_TOKEN = /(?<descriptor>(?:\d+|\{[A-Za-z_]\w*\})(?=[<>]))|&&|\|\||;;|<<<|<<-?|<>|>>?&?\||>>|[|;<>]|\n|(?<background>(?<!(?<!\\)(?:\\\\)*[<>])&(?![&>]))|(?:\\[\s\S]|\$?'(?:(?<=\$')(?:[^'\\]|\\[\s\S])*|(?<!\$')[^']*)'|"(?:[^"\\]|\\[\s\S])*"|[^\s|;<>&"'\\]|["'\\])+|&(?:(?:\d+-?|-)(?![^\s|;<>&]))?/gu;
 const QUOTED_PART = /\\([\s\S])|\$'((?:[^'\\]|\\[\s\S])*)'|'([^']*)'|"((?:[^"\\]|\\[\s\S])*)"/gu;
 
 /** A word as the command receives it, without its quotes and escapes. */
@@ -733,8 +733,8 @@ function unquoteWord(word: string): string {
 /**
  * The tokens the permissions gate and the secret-read check judge a command by:
  * words without their quotes, redirects, and the operators that end a command
- * (a newline and `;;` as `;`). `>|` counts as `>` and every input redirect as
- * `<`. The descriptor in `2>` and the `&` of `&>file` and `>&file` are left out;
+ * (a newline and `;;` as `;`). `>|` counts as `>`, and a heredoc and a
+ * here-string as `<`. The descriptor in `2>` and the `&` of `&>file` and `>&file` are left out;
  * `>&1` keeps `&1`. The word after a redirect is always its target, even an
  * empty one.
  */
@@ -745,11 +745,12 @@ export function commandTokens(text: string): string[] {
     .map((match) => {
       if (match[0] === "\n" || match[0] === ";;") return ";";
       if (match.groups?.background !== undefined) return BACKGROUND_OPERATOR;
+      if (match[0] === "<>") return "<>";
       if (match[0].startsWith("<")) return "<";
-      if (match[0].startsWith(">")) return match[0] === ">>" ? ">>" : ">";
+      if (match[0].startsWith(">")) return match[0].startsWith(">>") ? ">>" : ">";
       return cleanShellToken(unquoteWord(match[0]));
     })
-    .filter((token, index, all) => token !== "" || /^(?:<|>>?)$/u.test(all[index - 1] ?? ""));
+    .filter((token, index, all) => token !== "" || /^(?:<>?|>>?)$/u.test(all[index - 1] ?? ""));
 }
 
 /** Commands that run a string argument as shell code. */
@@ -1257,7 +1258,7 @@ function grepFileArguments(verb: string, args: string[]): string[] | undefined {
 
 /** Drop `> file` / `>> file` targets: a redirect writes the file, it does not print it. */
 function withoutOutputRedirects(args: string[]): string[] {
-  return args.filter((token, index) => token !== ">" && token !== ">>" && args[index - 1] !== ">" && args[index - 1] !== ">>" && token !== "<");
+  return args.filter((token, index) => token !== ">" && token !== ">>" && args[index - 1] !== ">" && args[index - 1] !== ">>" && token !== "<" && token !== "<>");
 }
 
 /** The tokens of a printer segment that name files whose content it prints. */

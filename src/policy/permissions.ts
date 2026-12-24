@@ -406,7 +406,8 @@ const CATALOG: readonly [PermissionAction, CommandRule][] = [
 const ENV_FILE = /(^|\/)\.env(\.(?!example$|sample$|template$|dist$)[^/]+)?$/u;
 const WRITE_TOOLS = new Set(["write", "edit", "multiedit", "notebookedit"]);
 const SHELL_TOOL = /\b(bash|shell|exec_command)\b/u;
-const REDIRECTS = new Set([">", ">>", "<"]);
+const WRITE_REDIRECTS = new Set([">", ">>", "<>"]);
+const REDIRECTS = new Set([...WRITE_REDIRECTS, "<"]);
 
 function isWriteCall(options: PermissionGateOptions): boolean {
   return options.writePaths !== undefined || WRITE_TOOLS.has(options.toolName.toLowerCase());
@@ -620,7 +621,7 @@ interface ShellWriteTarget {
 function shellWriteTargets(tokens: string[]): ShellWriteTarget[] {
   const targets: ShellWriteTarget[] = [];
   tokens.forEach((token, index) => {
-    if ((token === ">" || token === ">>") && tokens[index + 1]) targets.push({ path: tokens[index + 1], removes: false });
+    if (WRITE_REDIRECTS.has(token) && tokens[index + 1]) targets.push({ path: tokens[index + 1], removes: false });
   });
   const { verb, args } = segmentCommand(skipCommandLeaders(withoutRedirects(tokens)).tokens);
   const operands = args.filter((arg) => !arg.startsWith("-"));
