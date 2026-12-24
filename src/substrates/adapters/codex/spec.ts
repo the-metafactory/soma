@@ -9,6 +9,7 @@ export const CODEX_HOME_FILES = [
   "hooks/soma-lifecycle.mjs",
   CODEX_LIFECYCLE_CONFIG_PATH,
   "hooks/codex-hook-entry.mjs",
+  "hooks/soma-hook-steps.mjs",
   "hooks/soma-feedback-capture.mjs",
   "skills/soma/SKILL.md",
   "skills/the-algorithm/SKILL.md",

@@ -18,13 +18,17 @@
 import codexHookEntry from "./codex-hook-entry.mjs" with { type: "text" };
 // @ts-expect-error text import: inlined by bun, unknown to tsc
 import somaLifecycle from "./soma-lifecycle.mjs" with { type: "text" };
+// @ts-expect-error text import: inlined by bun, unknown to tsc
+import somaHookSteps from "../../shared/soma-hook-steps.mjs" with { type: "text" };
 
 type CodexHookAsset =
   | "codex-hook-entry.mjs"
+  | "soma-hook-steps.mjs"
   | "soma-lifecycle.mjs";
 
 const ASSETS: Record<CodexHookAsset, string> = {
   "codex-hook-entry.mjs": codexHookEntry as string,
+  "soma-hook-steps.mjs": somaHookSteps as string,
   "soma-lifecycle.mjs": somaLifecycle as string,
 };
 

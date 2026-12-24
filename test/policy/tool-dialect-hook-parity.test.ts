@@ -350,6 +350,14 @@ test("antigravity: an edit without a session id is let through with a warning, n
   expect(await runHook("antigravity", edit, "")).toEqual({ decision: "allow", reason: expect.stringContaining("no session id") });
 });
 
+test("codex: a call without arguments is the guard's to judge", async () => {
+  const noInput = null as unknown as Call["input"];
+  // Nothing in it to refuse for a shell; an edit still meets the read-the-VSA gate.
+  expect(await runHook("codex", { tool: "Bash", input: noInput }, "no-input")).toEqual({ continue: true });
+  const edit = await runHook("codex", { tool: "Edit", input: noInput, cwd: vsaDir }, "no-input");
+  expect(edit.hookSpecificOutput?.permissionDecision).toBe("deny");
+});
+
 test("codex: an edit without a session id is let through with a warning, never silently", async () => {
   const edit: Call = { tool: "apply_patch", input: { command: patch(...add("a.ts", "y")) }, cwd: vsaDir };
   const output = await runHook("codex", edit, "");

@@ -43,15 +43,21 @@ until Codex exposes a reliable external-content ingress surface.
 
 Runtime policy: the same lifecycle hook calls `soma policy inspect` for
 `UserPromptSubmit` and `soma policy guard --substrate codex` for `PreToolUse`.
-Decisions of `deny` or `ask` block the substrate action; `allow` and `alert`
-continue. The one guard call covers runtime policy
+For a tool call, decisions of `deny` or `ask` block the substrate action; `allow`
+and `alert` continue. A refused prompt is only a warning: by the principal's
+decision of 2026-12-24 (#544) the hook shows the reason and Codex sends the prompt
+on, because the rule also flags text about security, such as a review prompt. The
+decision is still recorded. A prompt the hook could not inspect goes on with a
+warning as well. Neither kind is classified. The interactive screen shows the
+warning; `codex exec` prints none. The one guard call covers runtime policy
 ([runtime-policy-inspection.md](./runtime-policy-inspection.md)), the
 permissions table, private-source paths, inbound content and the read-the-VSA
 gate. The hook only translates: it passes on the tool call, the directory, the
 session id and the private roots in its config, and turns the answer into
 Codex's deny shape. It denies when the guard gives no answer, and when the
 payload names no tool or carries an input the guard cannot read (anything but an
-object, or text for `apply_patch`). An edit in a project with a `VSA.md` whose
+object, or text for `apply_patch`). A `null` or missing input counts as a call
+without arguments, which the guard still judges. An edit in a project with a `VSA.md` whose
 payload has no session id goes through with a `systemMessage` that says the gate
 is off.
 
