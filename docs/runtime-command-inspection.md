@@ -93,10 +93,12 @@ It fires on:
 It does not fire on:
 
 - a pipe chain whose last stage runs a redactor (`soma redact`,
-  `bun run soma redact` or `redact-cat`, resolved from the command position)
-  and whose stages in between are filters with no way to write a file
-  (`head`, `tail`, `grep`, `rg`, `cut`, `tr`), none of which, the read
-  included, redirects its output (`2>/dev/null` and `2>&1` are fine). Only the
+  `bun run soma redact` or `redact-cat`, called by its bare name with no
+  assignment or runner such as `sudo` in front) and whose stages in between are
+  filters with no way to write a file (`head`, `tail`, `grep`, `rg`, `cut`,
+  `tr`, also by bare name, and behind no runner but plain `rtk` or
+  `rtk proxy`), none of which, the read included, redirects its output
+  (`2>/dev/null` and `2>&1` are fine). Only the
   chain the read feeds counts, so `cat .env | soma redact -; cat .env` still
   fires, and so do `cat .env | tee /dev/stderr | soma redact -` and
   `cat .env > /dev/stderr | soma redact -`, which carry the raw file around

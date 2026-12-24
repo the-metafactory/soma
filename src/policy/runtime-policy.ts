@@ -1151,7 +1151,8 @@ function secretReadVerb(tokens: string[]): { verb: string; argsFrom: number } {
  * The segment RUNS a redactor: `soma redact`, `bun run soma redact` or
  * `redact-cat`, resolved from the command position — not merely a
  * `soma redact` token pair somewhere in its arguments. `bun <any>/cli.ts` is
- * not accepted: any script can be called `cli.ts`.
+ * not accepted: any script can be called `cli.ts`. A program that poses as the
+ * redactor is out of scope: docs/runtime-command-inspection.md, "Secret Reads".
  */
 function isRedactorSegment(tokens: string[]): boolean {
   const name = trustedCommandName(tokens[0]);
