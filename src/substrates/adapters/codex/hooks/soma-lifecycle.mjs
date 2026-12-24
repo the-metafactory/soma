@@ -35,9 +35,9 @@ function deny(reason) {
   return refuse({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: readable(reason) } });
 }
 
-function blockPrompt(given) {
-  const reason = readable(given);
-  return refuse({ continue: false, stopReason: reason, hookSpecificOutput: { hookEventName: "UserPromptSubmit", decision: "block", reason } });
+// Codex sends the prompt on when this reply has a key it does not know.
+function blockPrompt(reason) {
+  return refuse({ continue: false, stopReason: readable(reason) });
 }
 
 function errorText(error) {
