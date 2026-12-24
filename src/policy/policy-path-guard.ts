@@ -60,7 +60,8 @@ export const DESTRUCTIVE_MOVE_COMMANDS = new Set(["mv"]);
 const DESTRUCTIVE_WRITE_COMMANDS = new Set(["cp", "dd", "tee"]);
 
 /** Runners that start a command in their arguments, besides `rtk` and those `skipCommandPrefixes` knows: `bunx trash x`. */
-const SCRIPT_RUNNERS = new Set(["bun", "node", "npx", "bunx"]);
+const PROGRAM_RUNNERS = new Set(["npx", "bunx"]);
+const SCRIPT_RUNNERS = new Set([...PROGRAM_RUNNERS, "bun", "node"]);
 
 const XARGS_COMMANDS = new Set(["xargs"]);
 
@@ -186,19 +187,20 @@ interface CommandLine {
   writes: string[];
 }
 
-function withoutScriptRunners(tokens: string[]): string[] {
+function withoutRunners(tokens: string[], runners: ReadonlySet<string>): string[] {
   const start = skipCommandPrefixes(tokens);
-  const isRunner = SCRIPT_RUNNERS.has(tokens[start]) || (tokens[start] === "rtk" && !RTK_SHELL_SUBCOMMAND.test(tokens.at(start + 1) ?? ""));
-  return isRunner ? withoutScriptRunners(tokens.filter((_, index) => index !== start)) : tokens;
+  const isRunner = runners.has(tokens[start]) || (tokens[start] === "rtk" && !RTK_SHELL_SUBCOMMAND.test(tokens.at(start + 1) ?? ""));
+  return isRunner ? withoutRunners(tokens.filter((_, index) => index !== start), runners) : tokens;
 }
 
 function argumentsIn({ text }: NestedCommand): string[] {
   const { segments } = readShellCommand(text, { isNested: true, tokenize: commandTokens });
   return segments.flatMap(({ tokens, nested }) => {
     const { words } = commandLine(tokens, nested);
-    // `basename` prints a name without its folder.
-    if (words.length === 0 || basename(words[0].token) === "basename") return [];
-    return words.slice(1).filter(({ token }) => !isFlag(token)).flatMap(({ paths }) => paths);
+    const args = words.slice(1).filter(({ token }) => !isFlag(token));
+    if (words.length === 0 || basename(words[0].token) !== "basename") return args.flatMap(({ paths }) => paths);
+    // It prints the name without the folder. What a `$(…)` in its argument prints is not known, so there the paths stay too.
+    return args.flatMap(({ paths }) => [...(paths.length > 1 ? paths : []), ...paths.map((path) => basename(path))]);
   });
 }
 
@@ -285,29 +287,33 @@ function argumentTargets([command, ...args]: readonly Word[], cwd: string): stri
 /** How deep commands may stand inside each other. Deeper throws, so the guard refuses the call. */
 const MAX_NESTED_COMMANDS = 32;
 
-/** The command makes a script: `cat <<'E' > x.sh … chmod +x x.sh`. */
-const WRITES_SCRIPT = /^#!.*sh\b|\bchmod\b/mu;
-
-const OTHER_LANGUAGE = /\.(?:[cm]?[jt]sx?|py)$/u;
+/** The command makes a script (`cat <<'E' > x.sh … chmod +x x.sh`), or `bun` runs one: it reads a `.sh` file as shell. */
+const WRITES_SCRIPT = /^#!.*sh\b|\bchmod\b|\bbun (?:run )?\S*\.sh\b/mu;
 
 export function parseBashDestructivePaths(command: string, cwd: string): SomaBashCommandParseResult {
   if (runsShell(command) || WRITES_SCRIPT.test(command)) return parsePaths(command, cwd, true);
   const parsed = parsePaths(command, cwd, false);
   const written = new Set(parsed.targetPaths.map((path) => basename(path)));
   // `cat <<'E' > x … ./x` runs the text too, when `x` was executable before.
-  return parsed.names.some((name) => written.has(name) && !OTHER_LANGUAGE.test(name)) ? parsePaths(command, cwd, true) : parsed;
+  return parsed.programs.some((name) => written.has(name)) ? parsePaths(command, cwd, true) : parsed;
 }
 
 /** With `reachesShell`, a shell or a script in the command may run any heredoc's text. */
-function parsePaths(command: string, cwd: string, reachesShell: boolean): SomaBashCommandParseResult & { names: string[] } {
+function parsePaths(command: string, cwd: string, reachesShell: boolean): SomaBashCommandParseResult & { programs: string[] } {
   const names: string[] = [];
+  // What the shell starts itself. In `bun x.ts` that is `bun`, which reads `x.ts` as JavaScript.
+  const programs: string[] = [];
+  const arrange = (tokens: string[]): string[] => {
+    programs.push(...commandLine(withoutRunners(tokens, PROGRAM_RUNNERS), []).words.slice(0, 1).map(({ token }) => basename(token)));
+    return withoutRunners(tokens, SCRIPT_RUNNERS);
+  };
   const targetPaths = new Set<string>();
   const seen = new Set<string>();
   const visit = (text: string, depth: number): void => {
     if (depth > MAX_NESTED_COMMANDS) throw new Error("The command nests other commands too deeply to be judged.");
     if (seen.has(text)) return;
     seen.add(text);
-    const { segments, nested } = readShellCommand(text, { isNested: depth > 0 || reachesShell, reachesShell, tokenize: commandTokens, arrange: withoutScriptRunners });
+    const { segments, nested } = readShellCommand(text, { isNested: depth > 0 || reachesShell, reachesShell, tokenize: commandTokens, arrange });
     const payloads: string[] = [];
     for (const segment of segments) {
       const { words, writes } = commandLine(segment.tokens, segment.nested);
@@ -320,6 +326,7 @@ function parsePaths(command: string, cwd: string, reachesShell: boolean): SomaBa
         names.push(basename(words[0].token));
         for (const path of argumentTargets(words, cwd)) targetPaths.add(path);
       }
+      // The `&1` of `2>&1` stays a target: the execute-phase check of `soma-algorithm` still counts it (#1537).
       for (const path of writes) targetPaths.add(resolvePath(path, cwd));
     }
     for (const [index, inner] of nested.entries()) {
@@ -331,7 +338,7 @@ function parsePaths(command: string, cwd: string, reachesShell: boolean): SomaBa
     for (const payload of payloads) visit(payload, depth + 1);
   };
   visit(command, 0);
-  return { command: names.at(0) ?? "", names, targetPaths: [...targetPaths] };
+  return { command: names.at(0) ?? "", programs, targetPaths: [...targetPaths] };
 }
 
 export interface SomaPathGuardOptions {
