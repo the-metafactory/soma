@@ -337,7 +337,7 @@ describe("pi-dev soma_context result size", () => {
     }
   });
 
-  test("memory results are cut, and the note says how to get the rest", async () => {
+  test("memory results are cut, and each note says what can and cannot be read on", async () => {
     const root = join(world.root, "loud");
     const loud = await projectExtension(root, join(root, "soma"));
     const script = join(root, "loud.ts");
@@ -350,8 +350,9 @@ describe("pi-dev soma_context result size", () => {
     for (const text of [recall, search]) {
       expect(text.length).toBeLessThanOrEqual(CAP);
       expect(splitNote(text).note).toContain("of 2000000 characters");
-      expect(splitNote(text).note).toContain("limit");
     }
+    expect(splitNote(search).note).toContain("Matches are listed best first, so the omitted ones rank lowest, and they cannot be paged. A narrower query or a lower limit gives a shorter list. To read a match in full, use action=source_file with its path.");
+    expect(splitNote(recall).note).toContain("Matched notes are listed best first, then linked notes and warnings; what is omitted cannot be paged. A narrower query or a lower limit gives a shorter list. To read one note in full, find its file through action=memory_search with the note id from its ━━ heading as query, then use action=source_file with that path.");
     expect(memoryIndex.length).toBeLessThanOrEqual(CAP);
     const { body, note } = splitNote(memoryIndex);
     expect(note).toContain(`path=${index}`);
@@ -378,8 +379,7 @@ describe("pi-dev soma_context oversized note", () => {
     expect(recall).toContain(`━━ ${id} `);
     expect(recall).not.toContain("THE LAST LINE");
     const { note } = splitNote(recall);
-    expect(note).toContain("action=memory_search with the note id from its ━━ heading as query");
-    expect(note).toContain("action=source_file");
+    expect(note).toContain("action=memory_search with the note id from its ━━ heading as query, then use action=source_file");
 
     const [search] = home.read({ action: "memory_search", query: id });
     const path = /^- (.+?):\d+ /m.exec(search)?.[1];
