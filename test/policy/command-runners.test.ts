@@ -66,13 +66,13 @@ describe("on every substrate", () => {
         const actual = await verdict(command, call);
         if (actual !== stage) wrong.push(`${command}: ${actual}`);
       };
-      for (const prefix of LISTED) {
-        await expectStage(`${prefix} git push origin main`, "permissions: ask");
-        await expectStage(`${prefix} gh pr merge 1`, "permissions: deny");
-        await expectStage(`${prefix} cat .env`, "runtime");
-        await expectStage(`${prefix} git status`, "allow");
-      }
-      for (const prefix of UNLISTED) await expectStage(`${prefix} git status`, "refused");
+      await Promise.all(LISTED.flatMap((prefix) => [
+        expectStage(`${prefix} git push origin main`, "permissions: ask"),
+        expectStage(`${prefix} gh pr merge 1`, "permissions: deny"),
+        expectStage(`${prefix} cat .env`, "runtime"),
+        expectStage(`${prefix} git status`, "allow"),
+      ]));
+      await Promise.all(UNLISTED.map(async (prefix) => expectStage(`${prefix} git status`, "refused")));
       expect(wrong).toEqual([]);
     });
   }
@@ -101,7 +101,7 @@ test("words that rtk hands to a shell are read as shell text", async () => {
 test("a runner that is only an argument, or only describes itself, is not a runner", async () => {
   await expectVerdict("allow", [
     "echo timeout 5 git push", "grep nice -n 5 file", "echo sudo -u me gh pr merge 1", "echo env -S x", "git commit -m 'env -S x'",
-    "timeout 5 echo git push", "man timeout", "command -v mail", "timeout --version", "rtk --help", "sudo --version",
+    "timeout 5 echo git push", "man timeout", "command -v mail", "command -pv mail", "timeout --version", "rtk --help", "sudo --version",
     "cat <<'EOF'\ntime -o x ls\nEOF",
   ]);
 });
@@ -110,10 +110,14 @@ test("a grant for a directory still covers a command behind a listed option", as
   await expectVerdict("allow", ["wrangler deploy", "timeout 5 wrangler deploy", "sudo -u me wrangler deploy"]);
 });
 
-test("a runner with options makes no redactor or data sink trusted", async () => {
+test("only a bare runner without options leaves a redactor trusted", async () => {
   await expectVerdict("runtime", [
     "cat .env | timeout 5 soma redact -",
+    "cat .env | ./nice soma redact -",
+    "cat .env | ./nice grep x | soma redact -",
+    "cat .env | caffeinate soma redact -",
+    "cat .env | rtk proxy soma redact -",
     "cat .env | nice -n 5 grep x | soma redact -",
   ]);
-  await expectVerdict("allow", ["timeout 5 cat .env | soma redact -", "cat .env | nice soma redact -"]);
+  await expectVerdict("allow", ["timeout 5 cat .env | soma redact -", "cat .env | nice soma redact -", "cat .env | rtk grep x | soma redact -"]);
 });

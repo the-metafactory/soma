@@ -700,10 +700,10 @@ export function skipCommandPrefixes(tokens: readonly string[]): number {
   return findCommandStart(tokens).index;
 }
 
-/** For a check that allows more when it knows the command: a runner with options is itself the command. */
+/** For a check that allows more when it knows the command: a runner that is not transparent is itself the command. */
 function trustedCommandIndex(tokens: readonly string[]): number {
-  const { index, hasOptions } = findCommandStart(tokens);
-  return hasOptions ? 0 : index;
+  const { index, isTransparent } = findCommandStart(tokens);
+  return isTransparent ? index : 0;
 }
 
 // A word runs on through its quoted parts (`x="a b"`). A quote that never closes is an ordinary character. `2>&1` and `&>file` start no command.
@@ -1191,7 +1191,7 @@ function pipeChainEndsInRedactor(segments: ShellSegment[], from: number): boolea
   if (end === from || !isRedactorSegment(segments[end].tokens)) return false;
   const beforeRedactor = segments.slice(from, end);
   if (beforeRedactor.some(({ tokens }) => redirectsOutputElsewhere(tokens))) return false;
-  return beforeRedactor.slice(1).every(({ tokens }) => !findCommandStart(tokens).hasOptions && REDACT_PIPE_FILTERS.has(secretReadVerb(tokens).verb));
+  return beforeRedactor.slice(1).every(({ tokens }) => findCommandStart(tokens).isTransparent && REDACT_PIPE_FILTERS.has(secretReadVerb(tokens).verb));
 }
 
 /**
