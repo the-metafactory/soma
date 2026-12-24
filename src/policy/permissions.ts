@@ -1015,6 +1015,7 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
   let { ranCommand } = context;
   for (const segment of placeSegments(commandTokens(outer), start, homeDir).segments) {
     run.segments += 1;
+    for (const command of segment.commands) classifyWrites(run, segment, command);
     const commands = segment.commands.filter(({ verb }) => !DIRECTORY_VERBS.has(verb));
     if (commands.length === 0) continue;
     for (const command of commands) classifySegment(run, segment, command, ranCommand);
@@ -1026,6 +1027,16 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
   }
   for (const { text, before, isBody } of fragments) {
     classifyShellCommand(run, text, placeSegments(commandTokens(before), start, homeDir).end, { ...nestedContext, isShellCode: context.isShellCode && !isBody, ranCommand: context.ranCommand || /[^\s;&|{]/u.test(before) });
+  }
+}
+
+/** The writes to the table or an `.env` file. A segment that changes directory can write too: `cd x > .env`. */
+function classifyWrites({ matches, options, tablePath }: ShellRun, { tokens, state }: PlacedSegment, command: SegmentCommand): void {
+  const grantCwd = command.mayMove ? undefined : state.grantCwd;
+  const found = { detail: tokens.join(" "), ...(grantCwd === undefined ? {} : { cwd: grantCwd }) };
+  for (const target of shellWriteTargets(tokens, command)) {
+    if ([state.pathCwd, state.pathCwdWithoutChdir].some((cwd) => touchesTable(target, tablePath, cwd, options.homeDir))) matches.push({ action: "permissions-table-edit", ...found });
+    if (ENV_FILE.test(target.path)) matches.push({ action: "env-edit", ...found });
   }
 }
 
@@ -1048,10 +1059,6 @@ function classifySegment(run: ShellRun, segment: PlacedSegment, command: Segment
   }
   if (isRawMerge(verb, args)) matches.push({ action: "merge", detail: text, rawMerge: true, ...at(grantCwd) });
   for (const [action, rule] of CATALOG) if (rule(verb, args)) matches.push({ action, detail: text, ...at(grantCwd) });
-  for (const target of shellWriteTargets(segment.tokens, command)) {
-    if ([state.pathCwd, state.pathCwdWithoutChdir].some((cwd) => touchesTable(target, run.tablePath, cwd, options.homeDir))) matches.push({ action: "permissions-table-edit", detail: text, ...at(grantCwd) });
-    if (ENV_FILE.test(target.path)) matches.push({ action: "env-edit", detail: text, ...at(grantCwd) });
-  }
   for (const [action, list] of Object.entries(table?.patterns ?? {}) as [PermissionAction, string[]][]) {
     if (list.some((pattern) => new RegExp(pattern, "iu").test(text))) matches.push({ action, detail: text, ...at(grantCwd) });
   }

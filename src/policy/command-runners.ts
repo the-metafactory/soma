@@ -88,6 +88,23 @@ function quoted(word: string): string {
   return /^(?:[\w./:=@%+,~-]+|>>?|<)$/u.test(word) ? word : `'${word.replaceAll("'", String.raw`'\''`)}'`;
 }
 
+/**
+ * The one text a command hands to a shell. An unknown option can leave several
+ * open; that throws, so the guard refuses the call, because following each of
+ * them at every level would multiply the work.
+ */
+export function onlyShellText(candidates: readonly (string | undefined)[]): string | undefined {
+  const texts = new Set(candidates.filter((text) => text !== undefined && text !== ""));
+  if (texts.size > 1) throw new Error("An unknown option leaves open which text the shell runs, so the command cannot be judged.");
+  return [...texts].at(0);
+}
+
+/** env splits the text of `-S` and passes the words after it on as they are. Its escapes are not the shell's: `\_` separates words. */
+function envText(text: string, rest: readonly string[]): string {
+  if (text.includes("\\")) throw new Error("The text of `env -S` has an escape, so the command cannot be judged.");
+  return ["env", text, ...rest.map(quoted)].join(" ");
+}
+
 interface OptionReading {
   /** The words that may come after the option: two when it is unknown, as the next word is then its value or not. */
   next: number[];
@@ -137,7 +154,7 @@ export interface CommandPlace {
    */
   certain: number;
   /** Text that a runner splits or hands to a shell itself: `env -S '…'`, `rtk run '…'`. */
-  texts: string[];
+  text: string | undefined;
   /** Files that a runner writes itself: `time -o FILE`. */
   writes: string[];
   /** The command is a subcommand of rtk, which can have its own name for it: `rtk read`. */
@@ -147,11 +164,11 @@ export interface CommandPlace {
 /** Finds the command behind assignments and runners. Words are read only from the front, so a runner named in an argument is none. */
 export function findCommand(words: readonly string[]): CommandPlace {
   const starts = new Set<number>();
-  const texts = new Set<string>();
   const writes = new Set<string>();
   const seen = new Map<Runner, Set<number>>();
   let doubtful = words.length;
   let isRtkSubcommand = false;
+  let shellText: string | undefined;
 
   const doubt = (index: number): void => { doubtful = Math.min(doubtful, index); };
 
@@ -166,8 +183,7 @@ export function findCommand(words: readonly string[]): CommandPlace {
       const { next, isPlain, text, writes: written, runsNothing = false } = readOption(words, index, current);
       if (!isPlain) doubt(runnerIndex);
       if (written !== undefined) writes.add(written);
-      // rtk hands its shell the text alone. env splits it and passes the words after it on as they are.
-      if (text !== undefined) texts.add(current === RTK_SHELL ? text : ["env", text, ...words.slice(next[0]).map(quoted)].join(" "));
+      if (text !== undefined) shellText = onlyShellText([shellText, current === RTK_SHELL ? text : envText(text, words.slice(next[0]))]);
       if (text !== undefined || runsNothing) {
         starts.add(words.length);
         return;
@@ -177,7 +193,7 @@ export function findCommand(words: readonly string[]): CommandPlace {
     }
     if (words[index] === "--") index += 1;
     if (current === RTK_SHELL) {
-      texts.add(words.slice(index).join(" "));
+      shellText = onlyShellText([shellText, words.slice(index).join(" ")]);
       starts.add(runnerIndex);
       return;
     }
@@ -208,5 +224,5 @@ export function findCommand(words: readonly string[]): CommandPlace {
 
   readCommand(0);
   const [first = words.length] = starts;
-  return { starts: [...starts], certain: Math.min(doubtful, first), texts: [...texts], writes: [...writes], isRtkSubcommand };
+  return { starts: [...starts], certain: Math.min(doubtful, first), text: shellText, writes: [...writes], isRtkSubcommand };
 }

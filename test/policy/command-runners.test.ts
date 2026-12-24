@@ -83,6 +83,11 @@ test("a runner that splits or runs a text is read through it", async () => {
   ]);
 });
 
+test("an escape in the text of env -S is refused, since env reads it in its own way", async () => {
+  await expect(verdict(String.raw`env -S 'git\_push\_origin\_main'`)).rejects.toThrow("cannot be judged");
+  expect(() => parseBashDestructivePaths(String.raw`env -S 'rm\_-rf\_x'`, cwd)).toThrow("cannot be judged");
+});
+
 test("an option the list does not know hides no command, with or without a value", async () => {
   await expectVerdicts([
     ["sudo -Z git push origin main", "permissions"],
@@ -102,6 +107,9 @@ test("an option the list does not know hides no command, with or without a value
 test("a file that a runner writes is judged like a redirect", async () => {
   await expectVerdicts([
     ["/usr/bin/time -o .env true", "permissions"],
+    ["/usr/bin/time -o .env cd /tmp", "permissions"],
+    ["cd /tmp > .env", "permissions"],
+    ["cd /tmp", "allow"],
     ["time -o.env true", "permissions"],
     ["timeout 5 time --output=.env true", "permissions"],
     [`time -o ${somaHome}/policy/permissions.json true`, "permissions"],

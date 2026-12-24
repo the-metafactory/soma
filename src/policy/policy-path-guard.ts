@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize, resolve } from "node:path";
-import { findCommand } from "./command-runners";
+import { findCommand, onlyShellText } from "./command-runners";
 import { isInsidePath } from "../core/index";
 import type { SomaProtectedPath } from "./types";
 
@@ -368,23 +368,23 @@ function pathArguments(tokens: string[], startIndex: number): string[] {
   return args;
 }
 
-/** Where the segment's command may start, the texts a runner splits itself and the files it writes. */
-function commandsBehindPrefixes(tokens: string[]): { starts: number[]; texts: string[]; writes: string[] } {
+/** Where the segment's command may start, the text a runner splits itself and the files it writes. */
+function commandsBehindPrefixes(tokens: string[]): { starts: number[]; text: string | undefined; writes: string[] } {
   const starts = new Set<number>();
-  const texts: string[] = [];
+  let text: string | undefined;
   const writes: string[] = [];
   // A set grows while it is read, so each position is followed once.
   const positions = new Set([0]);
   for (const position of positions) {
     const found = findCommand(tokens.slice(position));
-    texts.push(...found.texts);
+    text = onlyShellText([text, found.text]);
     writes.push(...found.writes);
     for (const start of found.starts.map((index) => position + index)) {
       if (SCRIPT_LAUNCHERS.has(tokens[start])) positions.add(start + 1);
       else starts.add(start);
     }
   }
-  return { starts: [...starts], texts, writes };
+  return { starts: [...starts], text, writes };
 }
 
 /** The text that `bash -c` or `eval` at `start` runs. */
@@ -397,13 +397,11 @@ function shellPayload(tokens: string[], start: number): string | undefined {
 
 function parseTokenSegment(tokens: string[], cwd: string, depth: number): SomaBashCommandParseResult {
   if (tokens.length === 0) return { command: "", targetPaths: [] };
-  const { starts, texts, writes } = commandsBehindPrefixes(tokens);
+  const { starts, text, writes } = commandsBehindPrefixes(tokens);
   const payloads = new Map(starts.map((start) => [start, depth < 4 ? shellPayload(tokens, start) : undefined]));
-  const nested = new Set([...(depth < 4 ? texts : []), ...payloads.values()].filter((text) => text !== undefined));
-  // Following each of several texts at every level would multiply the work.
-  if (nested.size > 1) throw new Error("An unknown option leaves open which text the shell runs, so the command cannot be judged.");
+  const nested = onlyShellText([depth < 4 ? text : undefined, ...payloads.values()]);
   const results = [
-    ...[...nested].map((text) => parseBashDestructivePathsInternal(text, cwd, depth + 1, basename(tokens[starts[0]] ?? ""))),
+    ...(nested === undefined ? [] : [parseBashDestructivePathsInternal(nested, cwd, depth + 1, basename(tokens[starts[0]] ?? ""))]),
     ...starts.filter((start) => payloads.get(start) === undefined).map((start) => parseCommandAt(tokens, start, cwd, depth)),
     { command: "", targetPaths: writes.map((path) => resolvePath(path, cwd)) },
   ];

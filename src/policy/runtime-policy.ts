@@ -1,4 +1,4 @@
-import { findCommand } from "./command-runners";
+import { findCommand, onlyShellText } from "./command-runners";
 import { FRAGMENT_PLACEHOLDER, skipCommandLeaders, splitShellFragments, type ShellFragment } from "./shell-fragments";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -729,12 +729,10 @@ export const SHELL_STRING_RUNNER_SET: ReadonlySet<string> = new Set(SHELL_STRING
 
 /**
  * The text a segment hands to a shell: `bash -c '…'`, `eval …`, `rtk run '…'`,
- * `env -S '…'`, also behind other runners. Throws when an unknown option leaves
- * open which of two texts it is: following both at every level could double the
- * work each time.
+ * `env -S '…'`, also behind other runners.
  */
 export function shellStringArgument(tokens: string[]): string | undefined {
-  const { starts, texts } = findCommand(tokens);
+  const { starts, text } = findCommand(tokens);
   const strings = starts.map((start) => {
     const name = shellCommandName(tokens[start]);
     const args = tokens.slice(start + 1);
@@ -743,9 +741,7 @@ export function shellStringArgument(tokens: string[]): string | undefined {
     const flag = args.findIndex((arg) => /^-[A-Za-z]*c$/u.test(arg));
     return flag === -1 ? undefined : args[flag + 1];
   });
-  const found = new Set([...texts, ...strings].filter((text) => text !== undefined && text !== ""));
-  if (found.size > 1) throw new Error("An unknown option leaves open which text the shell runs, so the command cannot be judged.");
-  return [...found].at(0);
+  return onlyShellText([text, ...strings]);
 }
 
 /**
@@ -758,8 +754,8 @@ export function runsShell(command: string): boolean {
   if (fragments.some(({ text }) => runsShell(text))) return true;
   return shellSegments(commandTokens(outer)).some(({ tokens }) => {
     const words = skipCommandLeaders(tokens).tokens;
-    const { starts, texts } = findCommand(words);
-    if (texts.length > 0 || starts.some((start) => words[start] === "." || words[start] === "source")) return true;
+    const { starts, text } = findCommand(words);
+    if (text !== undefined || starts.some((start) => words[start] === "." || words[start] === "source")) return true;
     return words.some((word, index) => SHELL_STRING_RUNNER_SET.has(shellCommandName(word)) || (word === "rtk" && words.at(index + 1) === "run"));
   });
 }
