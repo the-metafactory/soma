@@ -4,7 +4,7 @@
  * goes on with a warning (#1540).
  */
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -128,7 +128,11 @@ describe("a prompt", () => {
     expect(output).toEqual(warn(output.systemMessage));
     expect(output.systemMessage).toStartWith(REFUSED);
     expect(output.systemMessage).toContain("security-disable-request");
-    expect(readdirSync(join(somaHome, "memory/SECURITY/runtime-policy")).filter((name) => name.includes("-prompt-"))).toHaveLength(1);
+    const records = join(somaHome, "memory/SECURITY/runtime-policy");
+    const names = readdirSync(records).filter((name) => name.includes("-prompt-"));
+    expect(names.map((name) => JSON.parse(readFileSync(join(records, name), "utf8")))).toEqual([
+      expect.objectContaining({ surface: "prompt", decision: "deny", findings: [expect.objectContaining({ kind: "security-disable-request" })] }),
+    ]);
   });
 });
 

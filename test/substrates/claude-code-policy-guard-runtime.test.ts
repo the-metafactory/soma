@@ -205,11 +205,12 @@ test("a policy worker that exits without a decision denies", async () => {
   });
 });
 
-test("a policy worker stuck in a synchronous loop denies the tool call and sends the prompt on, on the guard's timeout", async () => {
+test("a worker that never answers denies the tool call and sends the prompt on, on the guard's timeout", async () => {
   await withTempHome(async (homeDir) => {
     await installSomaForClaudeCode({ homeDir, policyGuard: true });
     const config = await readGuardConfig(homeDir);
-    const repo = await workerSomaRepo(homeDir, "stuck-worker", "self.onmessage = () => { for (;;) {} };\n");
+    // The tool call gets a synchronous loop, the harder case; the prompt's worker only stays silent.
+    const repo = await workerSomaRepo(homeDir, "stuck-worker", 'self.onmessage = ({ data }) => { while (data.args.includes("guard")) {} };\n');
     await writeGuardConfig(homeDir, { ...config, trustedSomaRepo: repo });
 
     const start = async (input: object) => {

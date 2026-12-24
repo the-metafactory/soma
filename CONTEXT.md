@@ -337,6 +337,8 @@ Allowed decisions are `allow`, `deny`, `ask`, and `alert`. `allow` means no poli
 
 When a substrate cannot ask the principal synchronously, `ask` degrades by [[policy enforcement level]]: enforceable surfaces without approval support treat it as `deny`; advisory surfaces treat it as `alert` and record that approval was unavailable.
 
+The principal can make an enforceable surface advisory. The prompt surface on Codex and Claude Code is one (#544, #1540): `deny` and `ask` are recorded, and the prompt goes on with a warning.
+
 **Not synonyms:** Do not use `require_approval` as the Soma term. That is PAI and Claude Code hook vocabulary. Do not use the uppercase [[inbound security decision]] values for runtime policy inspections.
 
 **Why:** Runtime policy needs an advisory path and a principal-approval path in addition to allow/deny, but the terms must stay substrate-neutral.
