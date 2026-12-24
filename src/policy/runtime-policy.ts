@@ -763,17 +763,17 @@ const SHELL_STRING_RUNNERS = ["bash", "sh", "zsh", "dash", "ksh", "fish", "eval"
 export const SHELL_STRING_RUNNER_SET: ReadonlySet<string> = new Set(SHELL_STRING_RUNNERS);
 
 /**
- * The text a segment hands to a shell: `bash -c '…'`, `bash <<< '…'`, `eval …`, `rtk run '…'`, also through `rtk` or `rtk proxy`.
+ * The texts a segment hands to a shell: `bash -c '…'`, `bash <<< '…'`, `eval …`, `rtk run '…'`, also through `rtk` or `rtk proxy`.
  * `written` still holds the redirects when `tokens` does not.
  */
-export function shellStringArgument(tokens: string[], written = tokens): string | undefined {
+export function shellStringArguments(tokens: string[], written = tokens): string[] {
   const [program, ...args] = tokens.slice(skipCommandPrefixes(tokens));
   const name = shellCommandName(program);
-  if (name === "rtk") return args[0] === "run" ? args[1] : shellStringArgument(args[0] === "proxy" ? args.slice(1) : args, written);
-  if (name === "eval") return args.join(" ");
-  if (!SHELL_STRING_RUNNER_SET.has(name)) return undefined;
+  if (name === "rtk") return args[0] === "run" ? args.slice(1, 2) : shellStringArguments(args[0] === "proxy" ? args.slice(1) : args, written);
+  if (name === "eval") return [args.join(" ")];
+  if (!SHELL_STRING_RUNNER_SET.has(name)) return [];
   const flag = args.findIndex((arg) => /^-[A-Za-z]*c$/u.test(arg));
-  return flag === -1 ? written.filter((_, index) => written[index - 1] === HERE_STRING).join("\n") : args[flag + 1];
+  return flag === -1 ? written.filter((_, index) => written[index - 1] === HERE_STRING) : args.slice(flag + 1, flag + 2);
 }
 
 /**
@@ -1326,8 +1326,7 @@ export function readShellCommand(command: string, keepBodies: boolean): { segmen
   const shellStrings: NestedCommand[] = [];
   const segments = read.map((segment, index) => {
     const { tokens } = skipCommandLeaders(segment.tokens);
-    const text = shellStringArgument(tokens);
-    const own = text ? [{ text, isData: false }] : [];
+    const own = shellStringArguments(tokens).map((text) => ({ text, isData: false }));
     shellStrings.push(...own);
     return { ...segment, tokens, nested: [...inWords[index], ...own] };
   });

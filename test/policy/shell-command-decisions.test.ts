@@ -308,7 +308,8 @@ pin("#1521: the other readers of arguments take no redirect for one", [
   ["echo \\\\>& git push", "------"],
 ]);
 
-pin("#1521: zsh reads <1-5> as a pattern, bash as two redirects, and the gate judges both", [
+pin("#1521: the gate judges both readings where shells disagree on a redirect", [
+  // zsh reads `<1-5>` as a pattern, bash as two redirects.
   ["rm <1-5> -rf build", "P-----"],
   ["rm <-> -rf build", "P-----"],
   ["ls <1-5>|git push origin main", "P-----"],
@@ -316,6 +317,11 @@ pin("#1521: zsh reads <1-5> as a pattern, bash as two redirects, and the gate ju
   ["git <1-5> out.log push origin main", "P-----"],
   ["git <1-5>|out.log push origin main", "P-----"],
   ["git push origin feat <1-5>", "------"],
+  // zsh takes `12` for a word, and bash 3.2 `{a}`.
+  ["git -C 12>out.log push origin main", "P-----"],
+  ["git push 12>out.log main feat", "P-----"],
+  ["git push {a}>out.log main feat", "P-----"],
+  ["git push origin feat 12>out.log", "------"],
   ["echo x <1-5> .env", "P-----"],
 ]);
 
@@ -323,8 +329,10 @@ pin("a here-string is judged as a script when a shell reads it", [
   ["bash <<< 'git push origin main'", "P-----"],
   ["bash <<<'git push origin feat'", "------"],
   ["rtk proxy sh -s <<< 'rm -rf build'", "P-----"],
-  // The last one goes to another descriptor.
+  // Each is judged alone, so that no quote in one hides another.
   ["bash <<< 'rm -rf build' 3<<< x", "P-----"],
+  [`bash 3<<< 'echo "' <<< 'git push origin main' 4<<< '"'`, "P-----"],
+  [`bash 3<<< 'echo "' <<< 'cat .env' 4<<< '"'`, "-S----"],
   ["bash <<< 'cat .env'", "-S----"],
   ["cat <<< 'git push origin main'", "------"],
   ["cat <<< 'cat .env'", "------"],

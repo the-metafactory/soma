@@ -16,7 +16,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { invocationCwd } from "../core/index";
 import type { BehaviorPolicy } from "./behavior-policy";
 import type { RuntimePolicyDecision } from "./types";
-import { BACKGROUND_OPERATOR, commandTokens, REDIRECTS, runsShell, SHELL_STRING_RUNNER_SET, shellCommandName, shellSegments, shellStringArgument, skipCommandPrefixes, stripDataHeredocBodies, tokenizeCommand } from "./runtime-policy";
+import { BACKGROUND_OPERATOR, commandTokens, REDIRECTS, runsShell, SHELL_STRING_RUNNER_SET, shellCommandName, shellSegments, shellStringArguments, skipCommandPrefixes, stripDataHeredocBodies, tokenizeCommand } from "./runtime-policy";
 import { skipCommandLeaders, splitShellFragments } from "./shell-fragments";
 
 export const PERMISSIONS_TABLE_RELATIVE_PATH = "policy/permissions.json";
@@ -1007,16 +1007,17 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
     if ([withoutRedirects(tokens), tokens.filter((token) => !REDIRECTS.has(token))].some((words) => invokesTableWriteVerb(words, indirect))) run.matches.push({ action: "permissions-table-edit", detail: tokens.join(" ") });
   }
   const nestedContext = { indirect, nested: true, runsShell: context.runsShell };
-  // `<1-5>` is two redirects to bash and a pattern, so a word, to zsh.
-  for (const reading of new Set(["<$1 >", "$1"].map((written) => outer.replace(/<(\d*-\d*)>/gu, written)))) {
+  // Shells disagree on `<1-5>`, two redirects or a pattern, and on `12>` and `{a}>`, a descriptor or a word.
+  const asRedirects = outer.replace(/<(\d*-\d*)>/gu, "<$1 >");
+  const asWords = outer.replace(/<(\d*-\d*)>/gu, "$1").replace(/(\d\d|\{\w+\})(?=[<>])/gu, "$1 ");
+  for (const reading of new Set([asRedirects, asWords])) {
     let { ranCommand } = context;
     for (const segment of placeSegments(commandTokens(reading), start, homeDir).segments) {
       run.segments += 1;
       if (segment.moves) continue;
       classifySegment(run, segment, ranCommand);
       ranCommand = true;
-      const nested = shellStringArgument(segment.command, segment.tokens);
-      if (nested) classifyShellCommand(run, nested, segment.state, { ...nestedContext, isShellCode: false, ranCommand });
+      for (const nested of shellStringArguments(segment.command, segment.tokens)) classifyShellCommand(run, nested, segment.state, { ...nestedContext, isShellCode: false, ranCommand });
     }
   }
   for (const { text, before, isBody } of fragments) {
