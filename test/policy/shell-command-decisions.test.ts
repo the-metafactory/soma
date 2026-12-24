@@ -132,10 +132,17 @@ pinForms("a command the shell runs is judged by every check that knows it", [
   [(c) => `env A=b ${c}`, "P--WG-", "-SO---"],
   [(c) => `nohup ${c}`, "P--WG-", "-SO---"],
   [(c) => `command ${c}`, "P--WG-", "-SO---"],
+  [(c) => `rtk run '${c}'`, "P--WG-", "-SO---"],
+  [(c) => `builtin ${c}`, "P--WG-", "-SO---"],
+  [(c) => `time -p ${c}`, "P--WG-", "-SO---"],
+  [(c) => `sudo -u root ${c}`, "P--WG-", "-SO---"],
+  [(c) => `nice -n 5 ${c}`, "P--WG-", "-SO---"],
+  [(c) => `timeout 5 ${c}`, "P--WG-", "-SO---"],
+  [(c) => `rtk ${c}`, "P--WG-", "-SO---"],
 ]);
 
 // The guard still denies these on Pi.dev, through the write-target check.
-pinForms("gap: the path guard reads neither a lone &, reserved words, nesting nor every runner", [
+pinForms("gap: the path guard reads neither a lone &, reserved words, nesting nor every shell", [
   [(c) => `ls & ${c}`, "P--W--", "-SO---"],
   [(c) => `if true; then ${c}; fi`, "P--W--", "-SO---"],
   [(c) => `case $X in a) ${c} ;; esac`, "P--W--", "-SO---"],
@@ -152,18 +159,9 @@ pinForms("gap: the path guard reads neither a lone &, reserved words, nesting no
   [(c) => `echo "$(echo "$(${c})")"`, "P--W--", "-SO---"],
   [(c) => `bash -ec '${c}'`, "P--W--", "-SO---"],
   [(c) => `dash -c '${c}'`, "P--W--", "-SO---"],
-  [(c) => `rtk run '${c}'`, "P--W--", "-SO---"],
-  [(c) => `builtin ${c}`, "P--W--", "-SO---"],
-  [(c) => `time -p ${c}`, "P--W--", "-SO---"],
 ]);
 
 pinForms("gap: a check other than the path guard misses the command", [
-  // The permissions gate and the secret-read check take `root`, `5` or `timeout` for the command.
-  [(c) => `sudo -u root ${c}`, "---W--", "--O---"],
-  [(c) => `nice -n 5 ${c}`, "---W--", "--O---"],
-  [(c) => `timeout 5 ${c}`, "---W--", "--O---"],
-  // The secret-read check knows `rtk read`, not `rtk cat`.
-  [(c) => `rtk ${c}`, "P--W--", "--O---"],
   // Only the write-target check reads PowerShell and cmd payloads.
   [(c) => `pwsh -Command "${c}"`, "---W--", "------"],
   [(c) => `cmd /c ${c}`, "---W--", "--O---"],
