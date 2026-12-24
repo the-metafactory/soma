@@ -102,14 +102,10 @@ function denialReason(output: HookOutput): string {
   return output.hookSpecificOutput?.permissionDecisionReason ?? "";
 }
 
-/** The whole block reply, so a field that goes missing or changes shape fails the test. */
+/** The whole block reply: Codex 0.179 rejects one with a key it does not know and sends the prompt on. */
 function blockReason(output: unknown): string {
   const { stopReason } = output as { stopReason: string };
-  expect(output).toEqual({
-    continue: false,
-    stopReason: expect.any(String),
-    hookSpecificOutput: { hookEventName: "UserPromptSubmit", decision: "block", reason: stopReason },
-  });
+  expect(output).toEqual({ continue: false, stopReason: expect.any(String) });
   return stopReason;
 }
 
