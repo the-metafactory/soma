@@ -114,10 +114,12 @@ test("only a bare runner without options leaves a redactor trusted", async () =>
   await expectVerdict("runtime", [
     "cat .env | timeout 5 soma redact -",
     "cat .env | ./nice soma redact -",
+    "cat .env | nice X=dir/file soma redact -",
+    "cat .env | nice -- X=dir/file soma redact -",
     "cat .env | ./nice grep x | soma redact -",
     "cat .env | caffeinate soma redact -",
     "cat .env | rtk proxy soma redact -",
     "cat .env | nice -n 5 grep x | soma redact -",
   ]);
-  await expectVerdict("allow", ["timeout 5 cat .env | soma redact -", "cat .env | nice soma redact -", "cat .env | rtk grep x | soma redact -"]);
+  await expectVerdict("allow", ["timeout 5 cat .env | soma redact -", "cat .env | nice soma redact -", "cat .env | A=b nice soma redact -", "cat .env | env A=b soma redact -", "cat .env | rtk grep x | soma redact -"]);
 });

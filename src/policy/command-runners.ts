@@ -83,6 +83,8 @@ export function findCommandStart(words: readonly string[]): CommandStart {
   let index = 0;
   let isTransparent = true;
   for (;;) {
+    // Behind a runner that takes no assignments, `X=dir/file` is itself the program.
+    if (index > 0 && ASSIGNMENT.test(words.at(index) ?? "")) isTransparent = false;
     while (index < words.length && ASSIGNMENT.test(words[index])) index += 1;
     const runnerIndex = index;
     const current = runnerNamed(words.at(index) ?? "");
