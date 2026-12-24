@@ -102,6 +102,17 @@ function denialReason(output: HookOutput): string {
   return output.hookSpecificOutput?.permissionDecisionReason ?? "";
 }
 
+/** The whole block reply, so a field that goes missing or changes shape fails the test. */
+function blockReason(output: unknown): string {
+  const { stopReason } = output as { stopReason: string };
+  expect(output).toEqual({
+    continue: false,
+    stopReason: expect.any(String),
+    hookSpecificOutput: { hookEventName: "UserPromptSubmit", decision: "block", reason: stopReason },
+  });
+  return stopReason;
+}
+
 const optionValues = (args: readonly string[], name: string): string[] =>
   args.flatMap((arg, index) => (arg === name ? [args[index + 1]] : []));
 
@@ -266,10 +277,7 @@ describe("another soma on PATH never answers for the trusted repo", () => {
     ["is a path relative to the session's directory", "session-project"],
   ])("a trusted repo that %s denies the tool call and blocks the prompt", (_name, repo) => {
     expect(denialReason(runWithOtherSoma("pre-tool-use", CALL, repo))).toContain("failed closed");
-    expect(runWithOtherSoma("prompt-submit", { prompt: "hello" }, repo)).toMatchObject({
-      continue: false,
-      stopReason: expect.stringContaining("failed closed"),
-    });
+    expect(blockReason(runWithOtherSoma("prompt-submit", { prompt: "hello" }, repo))).toContain("failed closed");
   });
 });
 
@@ -376,12 +384,7 @@ describe("a file the hook loads", () => {
   test.each(rows)("%s: a prompt nobody could inspect is blocked when it %s", (name, _state, damage) => {
     const { status, stdout, stderr } = runWithDamage(name, damage, "prompt-submit");
     expect({ status, stderr }).toEqual({ status: 0, stderr: "" });
-    const reason = expect.stringContaining(`failed closed: cannot load ${join(root, name)}: `);
-    expect(JSON.parse(stdout)).toEqual({
-      continue: false,
-      stopReason: reason,
-      hookSpecificOutput: { hookEventName: "UserPromptSubmit", decision: "block", reason },
-    });
+    expect(blockReason(JSON.parse(stdout))).toContain(`failed closed: cannot load ${join(root, name)}: `);
   });
 
   const steps = (answerHook: string) => (path: string) => writeFileSync(path, `export const answerHook = ${answerHook};\n`);
@@ -408,7 +411,7 @@ describe("a file the hook loads", () => {
     expect(denialReason(JSON.parse(call.stdout) as HookOutput)).toContain("failed closed");
     const prompt = runWithDamage("soma-hook-steps.mjs", steps(answerHook), "prompt-submit");
     expect({ status: prompt.status, stderr: prompt.stderr }).toEqual({ status: 0, stderr: "" });
-    expect(JSON.parse(prompt.stdout)).toMatchObject({ continue: false, stopReason: expect.stringContaining("failed closed") });
+    expect(blockReason(JSON.parse(prompt.stdout))).toContain("failed closed");
   });
 
   test.each(["post-tool-use", "session-start"])("an empty reply to %s prints nothing", (event) => {
@@ -429,7 +432,7 @@ describe("an error while a prompt is handled", () => {
   function submitPrompt(reply: StubReply, config: Record<string, unknown> = {}, payload: unknown = { ...CALL, prompt: "hello" }) {
     return runHookEvent("prompt-submit", payload, reply, config).output;
   }
-  const BLOCKED = { continue: false, stopReason: expect.stringContaining("Soma runtime policy inspection") };
+  const INSPECTION = "Soma runtime policy inspection";
 
   test.each([
     ["is not JSON", "{"],
@@ -437,7 +440,7 @@ describe("an error while a prompt is handled", () => {
     ["has no prompt", { ...CALL }],
     ["has a prompt that is not text", { ...CALL, prompt: { text: "hello" } }],
   ])("blocks a prompt whose payload %s", (_name, payload) => {
-    expect(submitPrompt(answer("allow"), {}, payload)).toMatchObject(BLOCKED);
+    expect(blockReason(submitPrompt(answer("allow"), {}, payload))).toContain(INSPECTION);
   });
 
   test.each<[string, StubReply]>([
@@ -445,7 +448,7 @@ describe("an error while a prompt is handled", () => {
     ["is empty", answer("")],
     ["comes on stderr only", { stderr: answer("allow").stdout }],
   ])("blocks a prompt when the inspection's decision %s", (_name, reply) => {
-    expect(submitPrompt(reply)).toMatchObject(BLOCKED);
+    expect(blockReason(submitPrompt(reply))).toContain(INSPECTION);
   });
 
   test("adds context to a prompt that may go on", () => {
@@ -458,15 +461,61 @@ describe("an error while a prompt is handled", () => {
   });
 
   test("inspects an empty prompt like any other", () => {
-    expect(submitPrompt(answer("deny"), {}, { ...CALL, prompt: "" })).toMatchObject({ continue: false, stopReason: "guard says deny" });
+    expect(blockReason(submitPrompt(answer("deny"), {}, { ...CALL, prompt: "" }))).toBe("guard says deny");
   });
 
   test("blocks the prompt before the inspection answered", () => {
-    expect(submitPrompt(answer("allow"), { bunPath: undefined })).toMatchObject({ continue: false, stopReason: expect.stringContaining("failed closed") });
+    expect(blockReason(submitPrompt(answer("allow"), { bunPath: undefined }))).toContain("failed closed");
   });
 
   test("lets the prompt go on once the inspection passed", () => {
     // The stub gives the classification the same reply, and a mode that is not text makes its reader throw.
     expect(submitPrompt(answer("allow", { mode: 7 }))).toEqual({ continue: true, systemMessage: expect.stringContaining("Soma hook prompt-submit failed") });
+  });
+});
+
+/**
+ * Codex 0.179 runs a call whose deny it rejects. It rejects a reason that is not text, is only
+ * white space, or holds half a surrogate pair, so none of these may reach the printed refusal.
+ */
+describe("the reason of a refusal", () => {
+  const refuse = (reason: unknown) => {
+    const reply = answer("deny", { reason });
+    return [
+      denialReason(runHook(CALL, reply).output),
+      blockReason(runHookEvent("prompt-submit", { ...CALL, prompt: "hello" }, reply, {}).output),
+    ];
+  };
+
+  test.each<[string, unknown]>([
+    ["an object", {}],
+    ["an object with text", { text: "no" }],
+    ["a list", ["no"]],
+    ["a number", 7],
+    ["true", true],
+    ["spaces and line breaks", " \r\n\t "],
+    ["a white space only Rust knows", "\u0085"],
+    ["characters nobody sees", "\ufeff\0"],
+  ])("is a readable default when the answer gives %s", (_name, reason) => {
+    for (const text of refuse(reason)) expect(text).toBe("Soma refused this and gave no readable reason.");
+  });
+
+  test.each([
+    ["line breaks", "one\ntwo\r\nthree\u2028four"],
+    ["control characters", "a\0b\u001b[31mc"],
+    ["100 kB", "x".repeat(100_000)],
+    ["a whole emoji", "no \u{1f600}"],
+  ])("keeps text with %s", (_name, reason) => {
+    expect(refuse(reason)).toEqual([reason, reason]);
+  });
+
+  test("replaces half a surrogate pair", () => {
+    expect(refuse("cut \ud83d")).toEqual(["cut \ufffd", "cut \ufffd"]);
+  });
+
+  test("is text when the command fails with a long error", () => {
+    const reply = { status: 1, stderr: "x".repeat(400_000) };
+    expect(denialReason(runHook(CALL, reply).output)).toHaveLength("Soma policy guard failed closed: ".length + 400_000);
+    expect(blockReason(runHookEvent("prompt-submit", { ...CALL, prompt: "hello" }, reply, {}).output)).toContain("failed closed: xxx");
   });
 });
