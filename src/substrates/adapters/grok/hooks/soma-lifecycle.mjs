@@ -14,10 +14,11 @@ import { dirname, join } from "node:path";
 const here = dirname(fileURLToPath(import.meta.url));
 const event = process.argv[2];
 
-const refusals = new Set();
+/** The refusals made here, each with the event it answers. */
+const refusals = new Map();
 
-function refusal(reply) {
-  refusals.add(reply);
+function refusal(refusedEvent, reply) {
+  refusals.set(reply, refusedEvent);
   return reply;
 }
 
@@ -28,14 +29,14 @@ function readable(reason) {
 // Grok's hook guide (10-hooks.md): this reply denies, and so does exit code 2.
 // The hook gives both.
 function deny(reason) {
-  return refusal({ stdout: { decision: "deny", reason: readable(reason) }, exitCode: 2 });
+  return refusal("pre-tool-use", { stdout: { decision: "deny", reason: readable(reason) }, exitCode: 2 });
 }
 
 // Grok 0.2.38 ignored what this event prints; no Grok was tested with this reply (#1518).
 // The inspection records its own denials.
 function refusePrompt(reason) {
   const text = readable(reason);
-  return refusal({ stdout: { continue: false, stopReason: text, hookSpecificOutput: { hookEventName: "UserPromptSubmit", decision: "block", reason: text } } });
+  return refusal("prompt-submit", { stdout: { continue: false, stopReason: text, hookSpecificOutput: { hookEventName: "UserPromptSubmit", decision: "block", reason: text } } });
 }
 
 // A deny quotes this text, so it may not throw, whatever was thrown.
@@ -87,7 +88,7 @@ function wellFormed(_key, value) {
 
 // Everything that can throw happens here, so a bad reply still ends in a refusal.
 function render(reply) {
-  if (!refusals.has(reply) && !passes(reply)) throw new Error("the hook steps returned no usable reply");
+  if (refusals.get(reply) !== event && !passes(reply)) throw new Error("the hook steps returned no usable reply");
   const { stdout, exitCode = 0 } = reply;
   return { output: stdout ? JSON.stringify(stdout, wellFormed) : undefined, exitCode: Number(exitCode) };
 }
