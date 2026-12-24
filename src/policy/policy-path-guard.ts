@@ -197,11 +197,30 @@ function argumentsIn({ text }: NestedCommand): string[] {
   const { segments } = readShellCommand(text, { isNested: true, tokenize: commandTokens });
   return segments.flatMap(({ tokens, nested }) => {
     const { words } = commandLine(tokens, nested);
-    const args = words.slice(1).filter(({ token }) => !isFlag(token));
-    if (words.length === 0 || basename(words[0].token) !== "basename") return args.flatMap(({ paths }) => paths);
-    // It prints the name without the folder. What a `$(…)` in its argument prints is not known, so there the paths stay too.
-    return args.flatMap(({ paths }) => [...(paths.length > 1 ? paths : []), ...paths.map((path) => basename(path))]);
+    return words.slice(1).filter(({ token }) => !isFlag(token)).flatMap(({ paths }) => paths);
   });
+}
+
+/** One or two plain words after `basename`: no option, no glob, nothing the shell expands except a leading `~/`. */
+const PLAIN_BASENAME = /^[ \t]*basename[ \t]+(["']?)((?:~\/)?[\w./@%+:,][\w./@%+:,-]*)\1(?:[ \t]+(["']?)([\w./@%+:,][\w./@%+:,-]*)\3)?[ \t]*$/u;
+
+/** What `basename PATH [SUFFIX]` prints, or undefined when the text is anything more than that in plain words. `~` and `..` names count as not known. */
+function printedBasename(text: string): string | undefined {
+  const match = PLAIN_BASENAME.exec(text);
+  if (match === null) return undefined;
+  const path = match[2].replace(/\/+$/u, "") || "/";
+  const name = path === "/" ? path : path.slice(path.lastIndexOf("/") + 1);
+  if (name === "~" || name.startsWith("..")) return undefined;
+  const suffix = match.at(4) ?? "";
+  return name !== suffix && name.endsWith(suffix) ? name.slice(0, name.length - suffix.length) : name;
+}
+
+/** Puts each known name where its `$(…)` stands. The arguments of every other `$(…)` count as paths of the word. */
+function readWord(token: string, inner: readonly NestedCommand[]): Word {
+  const [start, ...rest] = token.split(FRAGMENT_PLACEHOLDER);
+  const names = rest.map((_, index) => (index < inner.length ? printedBasename(inner[index].text) : undefined));
+  const word = start + rest.map((text, index) => (names[index] ?? FRAGMENT_PLACEHOLDER) + text).join("");
+  return { token: word, paths: [word, ...inner.filter((_, index) => names[index] === undefined).flatMap(argumentsIn)] };
 }
 
 /** `nested` holds the text of each `$(…)` in the tokens, in their order. */
@@ -211,14 +230,14 @@ function commandLine(tokens: readonly string[], nested: readonly NestedCommand[]
   const writes: string[] = [];
   let redirect: string | undefined;
   for (const token of tokens) {
-    const paths = [token, ...inner.splice(0, token.split(FRAGMENT_PLACEHOLDER).length - 1).flatMap(argumentsIn)];
+    const word = readWord(token, inner.splice(0, token.split(FRAGMENT_PLACEHOLDER).length - 1));
     if (redirect !== undefined) {
-      if (redirect !== "<") writes.push(...paths);
+      if (redirect !== "<") writes.push(...word.paths);
       redirect = undefined;
     } else if (REDIRECTS.has(token)) {
       redirect = token;
     } else {
-      words.push({ token, paths });
+      words.push(word);
     }
   }
   return { words: words.slice(skipCommandPrefixes(words.map(({ token }) => token))), writes };

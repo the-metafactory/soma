@@ -398,6 +398,7 @@ test("puts the name a plain basename prints into its word, and counts every argu
     [`rm -rf ${above}/$(basename ${folder}/)`, everywhere],
     [`rm -rf "${above}/$(basename '${folder}')"`, everywhere],
     [`rm /tmp/$(basename ${folder}/*.bak)`, everywhere],
+    [`rm ${folder}/$(basename /tmp/..x)`, everywhere],
     [`rm /tmp/$(basename -a ${X} b)`, everywhere],
     [`rm /tmp/$(basename ${X} 2>/dev/null)`, everywhere],
     [`rm /tmp/$(basename ${X} | tr a b)`, everywhere],
