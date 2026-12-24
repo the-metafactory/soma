@@ -478,6 +478,7 @@ describe("a file the hook loads", () => {
     ["the reply that lets other events go on", "() => ({ stdout: { continue: true } })"],
     ["a decision it does not know", '() => ({ stdout: { decision: "maybe" } })'],
     ["a deny the launcher did not make", '() => ({ stdout: { decision: "deny" } })'],
+    ["the refusal of a prompt", '(adapter) => adapter.refusePrompt("no")'],
     ["an allow with a failed exit", '() => ({ stdout: { decision: "allow" }, exitCode: 1 })'],
     ["a reply that is no JSON", '() => ({ stdout: { decision: "allow", size: 1n } })'],
   ])("shared steps that return %s end in a deny", async (_name, answerHook) => {
@@ -489,6 +490,7 @@ describe("a file the hook loads", () => {
   test.each([
     ["nothing", "() => undefined"],
     ["an empty object to print", "() => ({ stdout: {} })"],
+    ["the refusal of a tool call", '(adapter) => adapter.deny("no")'],
     ["a tool call's allow", '() => ({ stdout: { decision: "allow" } })'],
   ])("shared steps that return %s end in a block for a prompt", async (_name, answerHook) => {
     const { output } = await damaged("soma-hook-steps.mjs", steps(answerHook), "prompt-submit");
