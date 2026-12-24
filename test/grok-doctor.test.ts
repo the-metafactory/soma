@@ -104,7 +104,7 @@ test("grok doctor flags a missing hook sibling as integrity drift", async () => 
     await writePatchedAgentsFile(homeDir);
     await writeSomaHookFiles(homeDir);
     // A partial reproject or stray delete leaves the hook in place but a
-    // file it loads gone; the hook then denies every tool call.
+    // file it loads gone.
     await rm(join(homeDir, ".grok/hooks/soma-hook-steps.mjs"));
 
     const findings = await diagnoseGrokProjectionDrift({
@@ -115,6 +115,28 @@ test("grok doctor flags a missing hook sibling as integrity drift", async () => 
     expect(findings.map((finding) => finding.id)).toEqual(["grok-hook-files-incomplete"]);
     expect(findings[0]?.severity).toBe("warning");
     expect(findings[0]?.message).toContain("soma-hook-steps.mjs is missing");
+    expect(findings[0]?.action).toBe("soma reproject grok");
+  });
+});
+
+test("grok doctor does not claim that calls are denied when the installed hook predates soma-hook-steps.mjs", async () => {
+  await withTempHome(async (homeDir) => {
+    await writePatchedAgentsFile(homeDir);
+    await writeSomaHookFiles(homeDir);
+    // Soma was updated, `soma reproject grok` has not run: the older hook has
+    // grok-hook-verbs.mjs and never had soma-hook-steps.mjs. It still works.
+    await rm(join(homeDir, ".grok/hooks/soma-hook-steps.mjs"));
+    await writeFile(join(homeDir, ".grok/hooks/grok-hook-verbs.mjs"), 'export const GROK_PRE_TOOL_USE_VERB = "pre-tool-use";\n', "utf8");
+
+    const findings = await diagnoseGrokProjectionDrift({
+      homeDir,
+      runInspect: async () => inspectFixture(homeDir),
+    });
+
+    expect(findings.map((finding) => finding.id)).toEqual(["grok-hook-files-incomplete"]);
+    expect(findings[0]?.message).toContain("soma-hook-steps.mjs is missing");
+    expect(findings[0]?.message).toContain("grok can run tool calls unchecked");
+    expect(findings[0]?.message).not.toContain("denies every tool call");
     expect(findings[0]?.action).toBe("soma reproject grok");
   });
 });

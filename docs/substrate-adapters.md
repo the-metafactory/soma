@@ -466,7 +466,8 @@ reject the field, such a call still runs; reproject after updating Grok. The hoo
 denies a tool call when a file that `soma-lifecycle.mjs` loads is missing or does
 not load, or when the loaded steps give no reply the launcher knows. It does not
 detect a file edited to let calls through, for example one that always answers
-`allow`. When `soma-lifecycle.mjs` itself is missing, calls are unguarded without
+`allow`. A hook installed by an earlier Soma crashes when a file it imports is
+missing, until `soma reproject grok` replaces it. When `soma-lifecycle.mjs` itself is missing, calls are unguarded without
 `failClosed`. `soma doctor` reports a missing hook file and `soma reproject grok`
 restores it. The hook makes one `soma policy guard --substrate grok` call per tool
 call and only translates: the payload in, the decision out. An `ask` becomes a
