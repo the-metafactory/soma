@@ -340,6 +340,9 @@ pin("#1521: the gate judges both readings where shells disagree on a redirect", 
   ["echo x <1-5> .env", "P-----"],
   // To bash `-c` is the file that `>` writes, and the shell runs the here-string.
   ["bash <1-5>-c <<< 'git push'", "P-----"],
+  ["bash <1-5>-c <<< 'git <1-5> .env push'", "P-----"],
+  ["bash 2> -c <<< 'git push'", "P-----"],
+  ["bash 2> -c <<< 'git push origin feat'", "------"],
   ["cat <1-5> <<< 'git push'", "------"],
 ]);
 

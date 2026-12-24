@@ -1023,7 +1023,8 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
       if (segment.moves) continue;
       classifySegment(run, segment, ranCommand);
       ranCommand = true;
-      const nested = shellStringArgument(segment.command);
+      // Also with the targets: in `bash 2> -c <<< '…'` the shell runs the here-string.
+      const nested = shellStringArgument(segment.command) ?? shellStringArgument(segment.tokens.filter((token) => !REDIRECTS.has(token)));
       if (nested) classifyShellCommand(run, nested, segment.state, { ...nestedContext, isShellCode: false, ranCommand });
     }
   }
