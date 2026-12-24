@@ -342,6 +342,7 @@ describe("a file the hook loads", () => {
     ["has a syntax error", (path) => writeFileSync(path, "export const broken = ;\n")],
     ["throws while it loads", (path) => writeFileSync(path, 'throw new Error("damaged");\n')],
     ["is empty", (path) => writeFileSync(path, "")],
+    ["exports the wrong types", (path) => writeFileSync(path, "export const answerHook = {}, codexHook = () => {}, runSomaFeedbackCapture = {};\n")],
     ["exports nulls", (path) => writeFileSync(path, "export const answerHook = null, codexHook = null, runSomaFeedbackCapture = null;\n")],
   ];
 
@@ -393,6 +394,10 @@ describe("a file the hook loads", () => {
     ["only stderr", '() => ({ stderr: "odd" })'],
     ["text to print", '() => ({ stdout: "allow" })'],
     ["a list to print", "() => ({ stdout: [] })"],
+    ["an empty object to print", "() => ({ stdout: {} })"],
+    ["`continue` as text", '() => ({ stdout: { continue: "true" } })'],
+    ["`continue` as false", "() => ({ stdout: { continue: false } })"],
+    ["a deny the launcher did not make", '() => ({ stdout: { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny" } } })'],
     ["a reply that is no JSON", "() => ({ stdout: { size: 1n } })"],
     ["an exit code that hides the reply", "() => ({ stdout: { continue: true }, exitCode: 1 })"],
   ])("shared steps that return %s block the tool call and the prompt", (_name, answerHook) => {
@@ -406,19 +411,6 @@ describe("a file the hook loads", () => {
 
   test.each(["post-tool-use", "session-start"])("an empty reply to %s prints nothing", (event) => {
     expect(runWithDamage("soma-hook-steps.mjs", steps("() => ({})"), event)).toEqual({ status: 0, stdout: "", stderr: "" });
-  });
-
-  test("a feedback export that is no function blocks the tool call", () => {
-    const damage = (path: string) => writeFileSync(path, "export const runSomaFeedbackCapture = {};\n");
-    const { stdout } = runWithDamage("soma-feedback-capture.mjs", damage, "pre-tool-use");
-    expect(denialReason(JSON.parse(stdout) as HookOutput)).toContain("cannot load");
-  });
-
-  test("shared steps of the wrong shape block the tool call and the prompt", () => {
-    const name = "soma-hook-steps.mjs";
-    const damage = (path: string) => writeFileSync(path, "export const answerHook = {};\n");
-    expect(denialReason(JSON.parse(runWithDamage(name, damage, "pre-tool-use").stdout) as HookOutput)).toContain("failed closed");
-    expect(JSON.parse(runWithDamage(name, damage, "prompt-submit").stdout)).toMatchObject({ continue: false, stopReason: expect.stringContaining("failed closed") });
   });
 
   test.each(rows)("%s: the session goes on when it %s", (name, _state, damage) => {
@@ -452,6 +444,14 @@ describe("an error while a prompt is handled", () => {
     ["comes on stderr only", { stderr: answer("allow").stdout }],
   ])("blocks a prompt when the inspection's decision %s", (_name, reply) => {
     expect(submitPrompt(reply)).toMatchObject(BLOCKED);
+  });
+
+  test("adds context to a prompt that may go on", () => {
+    // The stub gives the inspection and the classification the same reply.
+    expect(submitPrompt(answer("allow", { mode: "algorithm", effort: "E3" }))).toEqual({
+      continue: true,
+      hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: expect.stringContaining("Soma: ALGORITHM E3") },
+    });
   });
 
   test("inspects an empty prompt like any other", () => {
