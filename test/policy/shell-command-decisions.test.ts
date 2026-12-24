@@ -302,7 +302,12 @@ pin("#1521: the other readers of arguments take no redirect for one", [
   ["echo x 1<>.env", "P-----"],
   ["echo x >&'.env'", "P-----"],
   ["ls;>out.log git push", "P-----"],
-  ["timeout 2>&1 5 git push origin main", "P-----"],
+  // With a runner before the command.
+  ["timeout 60 git push 2>&1", "P-----"],
+  ["sudo -u me git push 2>/dev/null", "P-----"],
+  ["2>&1 timeout 60 git push origin main", "P-----"],
+  ["timeout 2>&1 60 git push origin main", "P-----"],
+  ["timeout 60 git push origin feat 2>&1", "------"],
   // An escaped `>` is no redirect, so the `&` after it ends the command.
   ["echo \\>& git push", "P-----"],
   ["echo \\\\>& git push", "------"],
