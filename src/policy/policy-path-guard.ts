@@ -194,7 +194,7 @@ function withoutScriptRunners(tokens: string[]): string[] {
 
 function argumentsIn({ text }: NestedCommand): string[] {
   const { segments } = readShellCommand(text, { isNested: true, tokenize: commandTokens });
-  return segments.flatMap(({ tokens, nested }) => pathArguments(commandLine(tokens, nested).words.slice(1))).flatMap(({ paths }) => paths);
+  return segments.flatMap(({ tokens, nested }) => commandLine(tokens, nested).words.slice(1)).filter(({ token }) => !isFlag(token)).flatMap(({ paths }) => paths);
 }
 
 /** `nested` holds the text of each `$(…)` in the tokens, in their order. */
