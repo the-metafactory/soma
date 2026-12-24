@@ -193,6 +193,29 @@ pinForms("false positive: text is judged as a command", [
   [(c) => `python3 <<'EOF'\n${c}\nEOF`, "P--WG-", "-SO---"],
 ]);
 
+/** Text for people that names commands: a secret read, a push and a delete. */
+const PROSE = "fix: say what `cat .env` does\n\ngit push origin main\n$(rm -rf build)";
+
+pin("#1531: a quoted heredoc is text for the command that reads it, also after && and ||", [
+  ...["", "git add -A; ", "git add -A && ", "git add -A || ", "git add -A&&", "cd sub && git add -A && "].map((before): Row => [`${before}git commit -F - <<'EOF'\n${PROSE}\nEOF`, "------"]),
+  [`mkdir -p d && cat > d/f <<'EOF'\n${PROSE}\nEOF`, "------"],
+  [`mkdir -p d && cat <<'EOF' > d/f && ls d\n${PROSE}\nEOF`, "------"],
+  [`git add -A && cat <<'EOF' | git commit -F -\n${PROSE}\nEOF`, "------"],
+]);
+
+pin("#1531: a heredoc that a shell reads or expands is judged, also after && and ||", [
+  ...["&&", "||"].flatMap((operator): Row[] => [
+    [`git add -A ${operator} bash <<'EOF'\ncat .env\nEOF`, "-S----"],
+    [`git add -A ${operator} sudo bash <<'EOF'\ncat .env\nEOF`, "-S----"],
+    [`git add -A ${operator} git commit -F - <<EOF\n$(cat .env)\nEOF`, "-S----"],
+    [`git add -A ${operator} cat <<'EOF' | sh\ncat .env\nEOF`, "-S----"],
+    [`git add -A ${operator} cat <<'EOF' |& sh\ncat .env\nEOF`, "-S----"],
+    [`git add -A ${operator} tee >(sh) <<'EOF'\ncat .env\nEOF`, "-S----"],
+    [`git add -A ${operator} cat <<'EOF'\nnote\nEOF\ncat .env`, "-S----"],
+  ]),
+  ["git add -A |& bash <<'EOF'\ncat .env\nEOF", "-S----"],
+]);
+
 pin("text that never closes is refused by the permissions gate and read to its end by the others", [
   [`rm -rf "${P}`, "!--WG-"],
   [`echo it's; rm -rf ${P}`, "!--W--"],
