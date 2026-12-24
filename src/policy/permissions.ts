@@ -1005,7 +1005,8 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
   const start = mayMoveShell ? { ...callerState, grantCwd: undefined } : callerState;
   const indirect = context.indirect || commandIsIndirect(commandTokens(source));
   // This check reads words wherever they stand, so it sees the text with its fragments, and without them, where their quotes pair with nothing.
-  for (const { tokens } of [...new Set([code, outer])].flatMap((text) => shellSegments(commandTokens(maskGhRepoWords(text))))) {
+  // It has read the words of a launched command in the call around it, where a found name is no variable after `soma`.
+  for (const { tokens } of (context.launches > 0 ? [] : [...new Set([code, outer])]).flatMap((text) => shellSegments(commandTokens(maskGhRepoWords(text))))) {
     // Also with the targets: `bash <<< '…'` runs the text.
     if ([withoutRedirects(tokens), tokens.filter((token) => !REDIRECTS.has(token))].some((words) => invokesTableWriteVerb(words, indirect))) run.matches.push({ action: "permissions-table-edit", detail: tokens.join(" ") });
   }

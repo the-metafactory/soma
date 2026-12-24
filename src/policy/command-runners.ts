@@ -58,11 +58,11 @@ const RUNNERS: ReadonlyMap<string, Runner> = new Map([
 ]);
 
 const XARGS_FLAGS = "0oprtx";
+const XARGS_LONG_FLAGS = ["--eof", "--exit", "--interactive", "--max-lines", "--no-run-if-empty", "--null", "--open-tty", "--show-limits", "--verbose"];
 /** From the manuals of macOS and GNU findutils 4.10. */
 const XARGS = runner({
   flags: XARGS_FLAGS,
   values: "adEIJLnPRSs",
-  longFlags: "exit|interactive|no-run-if-empty|null|open-tty|show-limits|verbose|(?:eof|max-lines|replace)(?:=.*)?",
   longValues: "arg-file|delimiter|max-args|max-chars|max-procs|process-slot-var",
 });
 /** `-e`, `-i` and `-l` take a value only in the same word. */
@@ -157,7 +157,8 @@ function xargsCommands(words: readonly string[]): LaunchedCommand[] {
     const replaces = XARGS_REPLACES.exec(option)?.groups;
     if (replaces !== undefined) replaced = replaces.word || (replaces.named ? words.at(index + 1) : "{}");
     const takesTwo = !XARGS_OPTIONAL_VALUE.test(option) && XARGS.twoWords.test(option);
-    afterUnknown = !takesTwo && replaces === undefined && !option.includes("=") && !XARGS_OPTIONAL_VALUE.test(option) && !XARGS.oneWord.test(option);
+    const isKnown = takesTwo || replaces !== undefined || XARGS_OPTIONAL_VALUE.test(option) || XARGS.oneWord.test(option) || XARGS_LONG_FLAGS.some((flag) => flag.startsWith(option));
+    afterUnknown = !isKnown && !option.includes("=");
     index += takesTwo ? 2 : 1;
   }
   if (words[index] === "--") index += 1;
