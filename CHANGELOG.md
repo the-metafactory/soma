@@ -27,8 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   prints none. Before, the hook answered with a block that Codex rejected, so
   the prompt went on without a word. Tool calls still fail closed. (#1518, #544)
 - The Grok hook runs the same steps as the Codex hook. When a file that
-  `soma-lifecycle.mjs` loads is missing or damaged, the hook now denies the tool
-  call. Before, it crashed, and Grok ran the call. The hook also denies a tool
+  `soma-lifecycle.mjs` loads is missing or does not load, the hook now denies the
+  tool call. Before, it crashed, and Grok ran the call. A file edited to answer
+  `allow` is not detected, on Codex or on Grok. The hook also denies a tool
   input of `""`, `false` or `0`. A prompt nobody could inspect gets the block
   reply that a refused prompt gets. Run `soma reproject grok` to update an
   installed hook. (#1499)

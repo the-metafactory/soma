@@ -458,13 +458,15 @@ limited to fields observed in `~/.grok/bundled/`; the unconfirmed agent
 `skills:` key is never emitted.
 
 Hooks live in `~/.grok/hooks/*.json`. Grok's hook platform is fail-open — a tool
-runs if its hook errors — so the `PreToolUse` hook, once loaded, turns every
-failure into a printed deny. When `~/.grok/version.json` names Grok 1.0.116 or
+runs if its hook errors — so the `PreToolUse` hook, once loaded, answers a
+failure it catches with a printed deny. When `~/.grok/version.json` names Grok 1.0.116 or
 later, the entry also sets `failClosed`, with which Grok denies the call when the
 hook crashes or runs into its timeout. On an older or unknown version, which might
-reject the field, such a call still runs; reproject after updating Grok. When a file
-that `soma-lifecycle.mjs` loads is missing or damaged, the hook denies every tool
-call; when `soma-lifecycle.mjs` itself is missing, calls are unguarded without
+reject the field, such a call still runs; reproject after updating Grok. The hook
+denies a tool call when a file that `soma-lifecycle.mjs` loads is missing or does
+not load, or when the loaded steps give no reply the launcher knows. It does not
+detect a file edited to let calls through, for example one that always answers
+`allow`. When `soma-lifecycle.mjs` itself is missing, calls are unguarded without
 `failClosed`. `soma doctor` reports a missing hook file and `soma reproject grok`
 restores it. The hook makes one `soma policy guard --substrate grok` call per tool
 call and only translates: the payload in, the decision out. An `ask` becomes a
