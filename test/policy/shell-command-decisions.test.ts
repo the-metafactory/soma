@@ -356,13 +356,11 @@ pin("a command that xargs starts is judged with the words the pipe adds as unkno
   ["echo main | xargs -i git push origin {}", "P-----"],
   ["echo main | xargs --replace=B git push origin B", "P-----"],
   ["echo main | xargs -I{} sh -c 'git push origin {}'", "P-----"],
-  ["echo x | xargs -I{} git push origin feat", "------"],
-  // GNU xargs drops `-I` for a later `-n` or `-L` and appends the words again.
+  // A command behind a replacement option is also judged as written with the input at its end.
+  ["echo x | xargs -I{} git push origin feat", "P-----"],
   ["echo main | xargs -I{} -n2 git push origin feat", "P-----"],
   ["echo main | xargs -I{} --max-args=2 git push origin feat", "P-----"],
-  ["echo x | xargs -n2 -I{} git push origin feat", "------"],
   ["echo main | xargs -I push -n2 git push origin", "P-----"],
-  // On macOS the replacement stays.
   ["echo main | xargs -I{} -n2 sh -c 'git push origin {}'", "P-----"],
   ["echo 1 | xargs gh pr merge", "T-----"],
   ["echo 1 | xargs -n1 -P 4 gh pr merge --squash", "T-----"],
@@ -379,8 +377,8 @@ pin("a command that xargs starts is judged with the words the pipe adds as unkno
   ["ls | xargs -I a cat .env", "-S----"],
   ["ls | xargs -I cat cat .env cat", "-S----"],
   ["ls | xargs -I .env -n2 cat .env", "-S----"],
-  // `-J` replaces one whole word, or adds the input at the end when no word matches.
   ["ls | xargs -J env cat .env env", "-S----"],
+  ["ls | xargs -I .env -R 1 cat .env .env", "-S----"],
   ["ls | xargs -J % cp % .env", "P-----"],
   ["echo main | xargs -J % git push origin", "P-----"],
   ["ls | xargs sh -c 'cat .env'", "-S----"],
@@ -412,10 +410,19 @@ pin("a command that find starts is judged with each found name as unknown", [
   ["find . -execdir echo {} + -exec git push origin feat \\;", "------"],
 ]);
 
-test("a long chain of nested find commands stays fast", async () => {
+pin("launched commands inside each other are judged four levels deep and refused beyond that", [
+  ["xargs ".repeat(4) + "cat .env", "-S----"],
+  ["xargs -I{} ".repeat(4) + "git push origin main", "P-----"],
+  ["xargs bash -c 'find . -exec bash -c \"xargs cat .env\" \\;'", "-S----"],
+  ["xargs ".repeat(5) + "ls", "!!!!--"],
+  ["find . -exec ".repeat(5) + "ls", "!!!!--"],
+  ["xargs sh -c 'xargs xargs xargs xargs ls'", "!!!!--"],
+]);
+
+test("many launched commands inside each other are refused quickly", async () => {
   const start = performance.now();
-  expect(await answers("find . -exec ".repeat(40) + "cat .env")).toBe("-S----");
-  expect(performance.now() - start).toBeLessThan(3_000);
+  for (const prefix of ["xargs -i -n2 ", "xargs --new xargs ", "find . -exec "]) expect(await answers(prefix.repeat(12) + "cat .env")).toBe("!!!!--");
+  expect(performance.now() - start).toBeLessThan(1_000);
 });
 
 pin("ordinary uses of xargs and find stay free", [
