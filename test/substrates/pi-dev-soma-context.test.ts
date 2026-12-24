@@ -438,6 +438,7 @@ describe("pi-dev soma_context algorithm_work_index", () => {
       '{"runs": [{"id": "a", "phase": "observe", "updatedAt": "2026-01-01T00:00:00.000Z"}, {"id": "b"}]}': "run 1 needs an id, a known phase and an updatedAt date",
       '{"runs": [{"id": "a", "phase": "bogus", "updatedAt": "2026-01-01T00:00:00.000Z"}]}': "run 0 needs",
       '{"runs": [{"id": "a", "phase": "observe", "updatedAt": "zzz"}]}': "run 0 needs",
+      '{"runs": [{"id": "a", "phase": "observe", "updatedAt": 2099}]}': "run 0 needs",
     };
     for (const [content, problem] of Object.entries(malformed)) {
       const path = await putIndex(content);

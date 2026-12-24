@@ -489,7 +489,7 @@ function renderHomeExtension(somaHome: string, homeDir: string): string {
     "\t}",
     '\tif (!Array.isArray(index?.runs)) throw new Error("the file has no runs list");',
     "\tfor (const [at, run] of index.runs.entries()) {",
-    '\t\tif (typeof run?.id !== "string" || !PHASES.includes(run.phase) || Number.isNaN(Date.parse(run.updatedAt))) throw new Error(`run ${at} needs an id, a known phase and an updatedAt date`);',
+    '\t\tif (typeof run?.id !== "string" || !PHASES.includes(run.phase) || typeof run.updatedAt !== "string" || Number.isNaN(Date.parse(run.updatedAt))) throw new Error(`run ${at} needs an id, a known phase and an updatedAt date`);',
     "\t}",
     "\treturn index.runs;",
     "}",
