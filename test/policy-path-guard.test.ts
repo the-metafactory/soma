@@ -365,6 +365,14 @@ test("blocks a delete whose path stands in a substitution, also in a text a shel
   expect(commands.filter((command) => !blocksOnCortexConfig(command))).toEqual([]);
 });
 
+test("takes a value for -t and -S only in the command that deletes, moves or copies", () => {
+  const X = CORTEX_CONFIG;
+  const blocked = [`rm $(ls -t ${X})`, `rm $(ls -t ${X}/*.bak | head -1)`, `rm $(ls -S ${X})`, `cp -t ${X} a b`];
+  const allowed = ["rm $(ls -t /tmp/x | head -1)", "mv -t /tmp a", `cp -t /tmp ${X}`];
+  expect(blocked.filter((command) => !blocksOnCortexConfig(command))).toEqual([]);
+  expect(allowed.filter(blocksOnCortexConfig)).toEqual([]);
+});
+
 test("refuses to judge commands nested too deeply, and reads nesting below that fast", () => {
   const nest = (levels: number) => "$(cat <<EOF\n".repeat(levels) + "rm x" + "\nEOF\n)".repeat(levels);
   expect(() => parseBashDestructivePaths("$(".repeat(40) + "rm x" + ")".repeat(40), "/srv")).toThrow("too deeply");
