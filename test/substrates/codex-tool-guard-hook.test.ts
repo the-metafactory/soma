@@ -162,6 +162,9 @@ describe("payload in", () => {
     ["string input for a tool that takes an object", { ...CALL, tool_input: "ls" }],
     ["list input", { ...CALL, tool_input: ["ls"] }],
     ["a patch object that poses as patch text", { ...CALL, tool_name: "apply_patch", tool_input: { raw: PATCH } }],
+    ["empty text input", { ...CALL, tool_input: "" }],
+    ["`false` as input", { ...CALL, tool_input: false }],
+    ["zero as input", { ...CALL, tool_input: 0 }],
     ["number input", { ...CALL, tool_name: "apply_patch", tool_input: 7 }],
     ["a tool name the system cannot pass on", { ...CALL, tool_name: "Ba\0sh" }],
   ])("%s is denied before the guard runs", (_name, payload) => {
@@ -357,20 +360,28 @@ describe("a file the hook loads", () => {
 
   const rows = neighbours.flatMap((name) => DAMAGE.map(([state, damage]) => [name, state, damage] as const));
 
-  test.each(rows)("%s: a tool call is denied when it %s", (name, state, damage) => {
+  test.each(rows)("%s: a tool call is denied when it %s", (name, _state, damage) => {
     const { status, stdout, stderr } = runWithDamage(name, damage, "pre-tool-use");
     expect({ status, stderr }).toEqual({ status: 0, stderr: "" });
-    const reason = denialReason(JSON.parse(stdout) as HookOutput);
-    expect(reason).toContain("failed closed");
-    // An empty file loads, so only its missing exports give it away.
-    if (state !== "is empty") expect(reason).toContain(`cannot load ${join(root, name)}`);
+    expect(denialReason(JSON.parse(stdout) as HookOutput)).toStartWith(`Soma policy guard failed closed: cannot load ${join(root, name)}: `);
     expect(existsSync(callLog)).toBe(false);
   });
 
+  test.each(rows)("%s: a prompt nobody could inspect is blocked when it %s", (name, _state, damage) => {
+    const { status, stdout, stderr } = runWithDamage(name, damage, "prompt-submit");
+    expect({ status, stderr }).toEqual({ status: 0, stderr: "" });
+    const reason = expect.stringContaining(`failed closed: cannot load ${join(root, name)}: `);
+    expect(JSON.parse(stdout)).toEqual({
+      continue: false,
+      stopReason: reason,
+      hookSpecificOutput: { hookEventName: "UserPromptSubmit", decision: "block", reason },
+    });
+  });
+
   test.each(rows)("%s: the session goes on when it %s", (name, _state, damage) => {
-    const prompt = runWithDamage(name, damage, "prompt-submit");
-    expect({ status: prompt.status, stderr: prompt.stderr }).toEqual({ status: 0, stderr: "" });
-    expect(JSON.parse(prompt.stdout)).toEqual({ continue: true, systemMessage: expect.stringContaining("Soma hook prompt-submit failed") });
+    const start = runWithDamage(name, damage, "session-start");
+    expect({ status: start.status, stderr: start.stderr }).toEqual({ status: 0, stderr: "" });
+    expect(JSON.parse(start.stdout)).toEqual({ continue: true, systemMessage: expect.stringContaining("Soma hook session-start failed") });
     const digest = runWithDamage(name, damage, "session-digest");
     expect({ status: digest.status, stdout: digest.stdout }).toEqual({ status: 1, stdout: "" });
     expect(digest.stderr).toStartWith("Soma hook session-digest failed");

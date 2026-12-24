@@ -93,9 +93,6 @@ test("builds codex home projection bundle for default availability", () => {
   expect(hookConfig.privateRoots).toEqual(
     [".codex/skills/soma", ".codex/memories", ".claude/memory", ".claude/memories", ".claude/PAI/MEMORY"].map((path) => join("/tmp/soma-test-home", path)),
   );
-  expect(projection.bundle.files.find((file) => file.path === "hooks/soma-lifecycle.mjs")?.content).toContain(
-    'load("soma-feedback-capture.mjs")',
-  );
   expect(projection.bundle.files.find((file) => file.path === "hooks/soma-feedback-capture.mjs")?.content).toContain("--stdin");
   expect(projection.bundle.files.find((file) => file.path === "hooks/soma-feedback-capture.mjs")?.content).not.toContain(
     "__SOMA_FEEDBACK_TRIGGER_PATTERN_SOURCE__",
@@ -469,9 +466,6 @@ test("installs codex home projection into a substrate home", async () => {
     }
     // soma#73: hookScript ships verbatim with bun shebang; runtime config in JSON.
     expect(hookScript).toContain("#!/usr/bin/env bun");
-    for (const neighbour of ["soma-hook-steps", "codex-hook-entry", "soma-feedback-capture"]) {
-      expect(hookScript).toContain(`load("${neighbour}.mjs")`);
-    }
     expect(hookScript).toContain("soma-lifecycle.config.json");
     expect(hookScript).not.toContain("bunPath");
     const hookConfig = JSON.parse(
