@@ -1010,7 +1010,7 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
   for (const segment of placeSegments(commandTokens(outer), start, homeDir).segments) {
     run.segments += 1;
     const { unknownOption } = findCommandStart(segment.command);
-    if (unknownOption !== undefined) run.matches.push({ action: "unknown-runner-option", detail: unknownOption });
+    if (unknownOption !== undefined) run.matches.push({ action: "unknown-runner-option", detail: withoutValue(unknownOption) });
     if (segment.moves) continue;
     classifySegment(run, segment, ranCommand);
     ranCommand = true;
@@ -1058,6 +1058,11 @@ function grantCovers(grant: PermissionGrant, match: PermissionMatch, homeDir: st
 
 const TABLE_EDIT_REASON =
   `Soma permissions table: no session may write, move or remove ${PERMISSIONS_TABLE_RELATIVE_PATH} or run \`soma policy grant\` or \`soma policy revoke\`; the principal runs those from a terminal outside the session, so no session can grant itself.`;
+
+/** `--split-string=…`, `-S…`: the value can hold a secret, and the reason is shown and recorded. */
+function withoutValue(option: string): string {
+  return option.replace(/^(-[^-]|[^=]*=).+$/su, "$1…");
+}
 
 function unknownOptionReason(option: string): string {
   return `Soma cannot tell which command runs behind ${option}, an option or assignment of a program that starts another one. Run the command without it.`;

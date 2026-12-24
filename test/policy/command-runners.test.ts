@@ -93,6 +93,13 @@ test("a program whose path holds an equals sign is refused, whatever its name", 
   await expectVerdict("refused", ["sudo /tmp/a=b/git push origin main", "env /tmp/a=b/git push origin main", "rtk proxy X=dir/git push origin main"]);
 });
 
+test("the refusal names the option without its value", async () => {
+  const reasons = await Promise.all(["env --split-string=hunter2 ls", "env -Shunter2 ls", "sudo /tmp/a=hunter2 ls", "nice TOKEN=hunter2 ls"].map(async (command) =>
+    (await evaluateToolCallPolicyGuard({ substrate: "claude-code", toolName: "Bash", toolInput: { command }, somaHome, homeDir, cwd, record: "none", env: {} })).reason));
+  expect(reasons.map((reason) => /behind (\S+),/u.exec(reason)?.[1])).toEqual(["--split-string=…", "-S…", "/tmp/a=…", "TOKEN=…"]);
+  expect(reasons.join("\n")).not.toContain("hunter2");
+});
+
 test("without a permissions table an unlisted option is refused too", async () => {
   const [call] = SHELL_CALLS;
   expect(await verdict("env -S 'cat .env'", call, join(base, "no-table"))).toBe("refused");
