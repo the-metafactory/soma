@@ -26,6 +26,7 @@ import { hasSomaPolicyPrivateMarker } from "./policy-marker";
 import { DESTRUCTIVE_COMMANDS } from "./policy-path-guard";
 import type { SomaPolicyTargetConfig } from "./policy-targets";
 import { readShellCommand, runsShell } from "./runtime-policy";
+import { skipCommandLeaders, splitShellFragments } from "./shell-fragments";
 import type { SomaPolicyBatchTarget } from "./types";
 
 /** One relative path prefix an adapter treats as private or protected. */
@@ -819,6 +820,36 @@ function commandWithNested(command: string): string[] {
   return commands;
 }
 
+/** A block's output leaves through what follows its end: `} > file`, `done < list | tee file`. */
+const REDIRECTED_BLOCK = /(?:^|[\s;)])(?:\}|done|fi|esac)(?!\w)[^;\n]*?(?:>|\|(?!\|))/u;
+
+/** Variables the shell or the programs it starts read on their own, so setting one is a use of its value. */
+const SELF_READ_NAME = /^(?:HOME|PATH|CDPATH|PWD|OLDPWD|IFS|ENV|ZDOTDIR|BASH_\w*|GIT_\w*|\w+_(?:PATH|OPTIONS))$/iu;
+
+/**
+ * The tokens without the reserved words before each command (`then`, `do`, `a)`)
+ * and without an assignment to a name that the text holds nowhere else. A
+ * function keeps its head: what its body prints goes wherever the call sends it.
+ */
+function withoutLeaders(tokens: readonly string[], names: ReadonlyMap<string, number>): string[] {
+  return shellSegmentsWithOperators(tokens).flatMap(({ tokens: segment, operatorAfter }) => {
+    const { tokens: words, definesFunction } = skipCommandLeaders(segment);
+    const unused = words.every((word) => {
+      const name = /^([A-Za-z_]\w*)=[^$`(]*$/u.exec(word)?.[1];
+      return name !== undefined && !SELF_READ_NAME.test(name) && names.get(name) === 1;
+    });
+    const kept = definesFunction ? segment : words;
+    return [...(unused ? [] : kept), ...(operatorAfter === undefined ? [] : [operatorAfter])];
+  });
+}
+
+/** How often each name stands in a text. */
+function countNames(text: string): Map<string, number> {
+  const names = new Map<string, number>();
+  for (const [name] of text.matchAll(/\w+/gu)) names.set(name, (names.get(name) ?? 0) + 1);
+  return names;
+}
+
 /**
  * An `ssh` command with its remote command in single quotes, not fed by a pipe
  * or a redirect: `ssh -o BatchMode=yes host 'ls ~/x'`. The quoted text runs on
@@ -1350,7 +1381,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
   function namesSkillPath(config: ShellPolicyTargetConfig, token: string, cwd: string): boolean {
     const separator = token.indexOf("=");
     const name = token.slice(0, Math.max(separator, 0));
-    if (!/^[A-Za-z_]\w*$/u.test(name) || /^(?:HOME|PATH|CDPATH|PWD|OLDPWD|IFS|ENV|ZDOTDIR|BASH_\w*|\w+_(?:PATH|OPTIONS))$/iu.test(name)) return false;
+    if (!/^[A-Za-z_]\w*$/u.test(name) || SELF_READ_NAME.test(name)) return false;
     return isUnderRoot(resolve(resolveShellPath(config, token.slice(separator + 1), cwd)), resolve(config.somaHome, "skills"));
   }
 
@@ -1478,11 +1509,29 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
     return targets;
   }
 
-  /** The targets of one command, read without the commands nested in it. */
-  function extractCommandTargets(config: ShellPolicyTargetConfig, context: ShellPolicyCommandContext): SomaPolicyBatchTarget[] {
+  /**
+   * The targets of each command of a text that newlines and `&` separate. The
+   * tokenizer reads such a text as one command unless it is literal. From a `cd`
+   * into the Soma home on, the rest is one text, as its paths are relative.
+   */
+  function extractStatementTargets(config: ShellPolicyTargetConfig, { command, cwd }: ShellPolicyCommandContext): SomaPolicyBatchTarget[] {
+    const written = splitShellFragments(command);
+    if (written.statements.length < 2) return [];
+    const expanded = withAssignmentsExpanded(written.code);
+    const { code, statements } = splitShellFragments(expanded);
+    const names = REDIRECTED_BLOCK.test(code) ? undefined : countNames(expanded);
+    const entry = statements.findIndex((text) =>
+      shellSegments(tokenizeShellCommand(text)).some((segment) => enteredSomaDirectory(config, skipCommandLeaders(segment).tokens, cwd) !== undefined));
+    const texts = entry === -1 ? statements : [...statements.slice(0, entry), statements.slice(entry).join("\n")];
+    return texts.flatMap((text) => extractCommandTargets(config, { command: text, cwd }, names));
+  }
+
+  /** The targets of one command, read without the commands nested in it. With `names`, counted in the text it is part of, reserved words are not read as commands. */
+  function extractCommandTargets(config: ShellPolicyTargetConfig, context: ShellPolicyCommandContext, names?: ReadonlyMap<string, number>): SomaPolicyBatchTarget[] {
     const command = withRemoteCommandsHidden(withAssignmentsExpanded(withLinesJoined(context.command)));
     const literal = isLiteralShellCommand(command);
-    const tokens = tokenizeShellCommand(command, literal);
+    const written = tokenizeShellCommand(command, literal);
+    const tokens = names === undefined ? written : withoutLeaders(written, names);
     // A `GIT_*` variable can name a program that git runs.
     const readersTrusted = literal && !tokens.some((token) => /^GIT_\w*=/u.test(token)) && keepsOutput(config, tokens, context.cwd);
     const destructiveTargets = extractDestructiveShellTargets(config, tokens, context.cwd);
@@ -1498,7 +1547,10 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
   }
 
   return function extractShellTarget(config: ShellPolicyTargetConfig, { command, cwd }: ShellPolicyCommandContext): SomaPolicyBatchTarget[] {
-    return commandWithNested(command).flatMap((text) => extractCommandTargets(config, { command: text, cwd }));
+    return commandWithNested(command).flatMap((text) => [
+      ...extractCommandTargets(config, { command: text, cwd }),
+      ...extractStatementTargets(config, { command: text, cwd }),
+    ]);
   };
 }
 
