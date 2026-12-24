@@ -23,9 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   most recently updated open runs with the counts instead of the raw index
   file; `limit` raises the number and `phases: all` adds finished runs. (#1072)
 - On Codex a prompt that the runtime policy refuses, or that the hook could not
-  inspect, goes on with a warning that Codex shows. Before, the hook answered
-  with a block that Codex rejected, so the prompt went on without a word. Tool
-  calls still fail closed. (#1518, #544)
+  inspect, goes on with a warning. The interactive screen shows it; `codex exec`
+  prints none. Before, the hook answered with a block that Codex rejected, so
+  the prompt went on without a word. Tool calls still fail closed. (#1518, #544)
 
 ## [0.36.0] - 2026-12-20
 

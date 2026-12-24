@@ -48,7 +48,8 @@ and `alert` continue. A refused prompt is only a warning: by the principal's
 decision of 2026-12-24 (#544) the hook shows the reason and Codex sends the prompt
 on, because the rule also flags text about security, such as a review prompt. The
 decision is still recorded. A prompt the hook could not inspect goes on with a
-warning as well. The one guard call covers runtime policy
+warning as well. Neither kind is classified. The interactive screen shows the
+warning; `codex exec` prints none. The one guard call covers runtime policy
 ([runtime-policy-inspection.md](./runtime-policy-inspection.md)), the
 permissions table, private-source paths, inbound content and the read-the-VSA
 gate. The hook only translates: it passes on the tool call, the directory, the

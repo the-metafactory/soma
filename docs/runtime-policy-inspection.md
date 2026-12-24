@@ -152,6 +152,7 @@ The Codex home projection extends the existing Soma lifecycle hook:
   prompt. The decision is still recorded.
 - malformed inspection output and CLI failures fail closed for the tool call. A
   prompt goes on with a warning that nothing inspected it.
+- The interactive screen shows these warnings; `codex exec` prints none.
 - `alert` and `allow` decisions continue; advisory surfacing can be improved in
   a later projection slice.
 
