@@ -279,11 +279,6 @@
       "count": 1
     }
   },
-  "src/substrates/adapters/codex/hooks/codex-hook-entry.mjs": {
-    "soma/no-discarded-error": {
-      "count": 3
-    }
-  },
   "src/substrates/adapters/codex/install.ts": {
     "soma/no-discarded-error": {
       "count": 1

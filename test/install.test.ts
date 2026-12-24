@@ -28,15 +28,15 @@ import { installSomaForAnthropicCowork, installSomaForClaudeCode, installSomaFor
 // maintainability finding).
 const SOMA_CANONICAL_MEMORY_DIRS = SOMA_MEMORY_CATEGORIES;
 const SOMA_PAI_BOUND_MEMORY_DIRS = SOMA_PAI_BOUND_MEMORY_CATEGORIES;
-// codex-hook-entry.mjs wird von hooks/assets.ts als Text eingebettet, damit die
+// soma-hook-steps.mjs wird von hooks/assets.ts als Text eingebettet, damit die
 // kompilierte Binary projizieren kann (soma#531). Ein zusaetzlicher Modul-Import
 // desselben Pfades kollidiert in bun's Modulregistry — der Text-Import gewinnt und
 // das Modul haette keine benannten Exporte. Darum aus einer Kopie laden: gleiche
 // Bytes, anderer aufgeloester Pfad. Testet zudem genau das, was ausgeliefert wird.
 const hookEntryDir = await mkdtemp(join(tmpdir(), "soma-hook-entry-"));
-await copyFile(new URL("../src/substrates/adapters/codex/hooks/codex-hook-entry.mjs", import.meta.url), join(hookEntryDir, "codex-hook-entry.mjs"));
+await copyFile(new URL("../src/substrates/adapters/shared/soma-hook-steps.mjs", import.meta.url), join(hookEntryDir, "soma-hook-steps.mjs"));
 const { renderStartupContextSummary } = (await import(
-  pathToFileURL(join(hookEntryDir, "codex-hook-entry.mjs")).href
+  pathToFileURL(join(hookEntryDir, "soma-hook-steps.mjs")).href
 )) as { renderStartupContextSummary: (context: string | undefined) => string };
 
 async function makeRuntimeArtifactsWritable(path: string): Promise<void> {
@@ -211,13 +211,13 @@ test("installs soma source home and codex home projection", async () => {
     expect(result.substrate).toBe("codex");
     expect(result.somaHome.somaHome).toBe(join(homeDir, ".soma"));
     expect(result.substrateHome.rootDir).toBe(join(homeDir, ".codex"));
-    expect(result.substrateHome.files).toHaveLength(90);
+    expect(result.substrateHome.files).toHaveLength(91);
 
     const telos = await readFile(join(homeDir, ".soma/profile/purpose.md"), "utf8");
     const rules = await readFile(join(homeDir, ".codex/rules/soma.rules"), "utf8");
     const config = await readFile(join(homeDir, ".codex/config.toml"), "utf8");
     const hooks = await readFile(join(homeDir, ".codex/hooks.json"), "utf8");
-    const hookEntry = await readFile(join(homeDir, ".codex/hooks/codex-hook-entry.mjs"), "utf8");
+    const hookEntry = await readFile(join(homeDir, ".codex/hooks/soma-lifecycle.mjs"), "utf8");
     const feedbackHook = await readFile(join(homeDir, ".codex/hooks/soma-feedback-capture.mjs"), "utf8");
     const somaRepo = await readFile(join(homeDir, ".codex/memories/soma/soma-repo.txt"), "utf8");
     const agents = await readFile(join(homeDir, ".codex/AGENTS.md"), "utf8");

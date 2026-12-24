@@ -333,8 +333,8 @@ describe("a file the hook loads", () => {
   const DAMAGE: [string, (path: string) => void][] = [
     ["is missing", (path) => rmSync(path)],
     ["has a syntax error", (path) => writeFileSync(path, "export const broken = ;\n")],
-    ["is empty", (path) => writeFileSync(path, "")],
     ["throws while it loads", (path) => writeFileSync(path, 'throw new Error("damaged");\n')],
+    ["is empty", (path) => writeFileSync(path, "")],
   ];
 
   function runWithDamage(name: string, damage: (path: string) => void, event: string) {
@@ -357,10 +357,13 @@ describe("a file the hook loads", () => {
 
   const rows = neighbours.flatMap((name) => DAMAGE.map(([state, damage]) => [name, state, damage] as const));
 
-  test.each(rows)("%s: a tool call is denied when it %s", (name, _state, damage) => {
+  test.each(rows)("%s: a tool call is denied when it %s", (name, state, damage) => {
     const { status, stdout, stderr } = runWithDamage(name, damage, "pre-tool-use");
     expect({ status, stderr }).toEqual({ status: 0, stderr: "" });
-    expect(denialReason(JSON.parse(stdout) as HookOutput)).toContain("failed closed");
+    const reason = denialReason(JSON.parse(stdout) as HookOutput);
+    expect(reason).toContain("failed closed");
+    // An empty file loads, so only its missing exports give it away.
+    if (state !== "is empty") expect(reason).toContain(`cannot load ${join(root, name)}`);
     expect(existsSync(callLog)).toBe(false);
   });
 

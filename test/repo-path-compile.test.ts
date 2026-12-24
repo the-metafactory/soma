@@ -237,6 +237,12 @@ test("compiled Codex home projection and doctor use the embedded inventory", () 
   expect(compiledProbe.report.driftFindings.some((finding) => finding.message.includes("skills/Memory/SKILL.md"))).toBe(true);
 });
 
+test("a compiled soma projects the same Codex hook files as the source", () => {
+  const hookFiles = (work: string) => new Map([...tree(join(work, "install-phase", ".codex", "hooks"))].filter(([path]) => path.endsWith(".mjs")));
+  expect([...hookFiles(compiledProbe.work).keys()]).toContain("soma-hook-steps.mjs");
+  expectSameTree(hookFiles(compiledProbe.work), hookFiles(sourceProbe.work));
+});
+
 test("compiled Grok home projection fails at its known hook asset boundary", () => {
   expect(sourceProbe.report.grokError).toBeNull();
   expect(sourceProbe.report.grokSkillPaths).toContain("skills/Memory/SKILL.md");

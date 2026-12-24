@@ -30,7 +30,7 @@ async function load(name: string, source: string): Promise<[string, Bind]> {
 }
 
 const COPIES = await Promise.all([
-  load("codex", resolverIn("codex/hooks/codex-hook-entry.mjs")),
+  load("shared", resolverIn("shared/soma-hook-steps.mjs")),
   load("grok", resolverIn("grok/hooks/grok-hook-entry.mjs")),
   load("antigravity", resolverIn("antigravity/hooks/soma-hook-entry.mjs")),
   load("generated", renderSomaEntrypointResolver("js")),

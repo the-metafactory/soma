@@ -16,33 +16,39 @@ import { dirname, join } from "node:path";
 const here = dirname(fileURLToPath(import.meta.url));
 const event = process.argv[2];
 
-function emitAndExit(payload) {
-  console.log(JSON.stringify(payload));
-  process.exit(0);
+function deny(reason) {
+  return { stdout: { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } } };
 }
 
-function reportHookFailure(error) {
-  const detail = error instanceof Error ? error.message : String(error);
-  if (event === "pre-tool-use") {
-    emitAndExit({
-      hookSpecificOutput: {
-        hookEventName: "PreToolUse",
-        permissionDecision: "deny",
-        permissionDecisionReason: `Soma policy guard failed closed: ${detail}`,
-      },
-    });
+function errorText(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function load(name) {
+  try {
+    return await import(`./${name}`);
+  } catch (error) {
+    throw new Error(`cannot load ${join(here, name)}: ${errorText(error)}`, { cause: error });
   }
+}
+
+async function answer() {
+  const { answerHook } = await load("soma-hook-steps.mjs");
+  const { codexHook } = await load("codex-hook-entry.mjs");
+  const { runSomaFeedbackCapture } = await load("soma-feedback-capture.mjs");
+  if (typeof runSomaFeedbackCapture !== "function") throw new Error("soma-feedback-capture.mjs is not usable");
+  return answerHook({ ...codexHook, deny, captureFeedback: runSomaFeedbackCapture }, join(here, "soma-lifecycle.config.json"), event);
+}
+
+function failureReply(error) {
+  const detail = errorText(error);
+  if (event === "pre-tool-use") return deny(`Soma policy guard failed closed: ${detail}`);
   // Codex reads no output from a SessionEnd hook; it reports a failed exit.
-  if (event === "session-digest") {
-    process.stderr.write(`Soma hook ${event} failed: ${detail}\n`);
-    process.exit(1);
-  }
-  emitAndExit({ continue: true, systemMessage: `Soma hook ${event} failed: ${detail}` });
+  if (event === "session-digest") return { stderr: `Soma hook ${event} failed: ${detail}\n`, exitCode: 1 };
+  return { stdout: { continue: true, systemMessage: `Soma hook ${event} failed: ${detail}` } };
 }
 
-try {
-  const { runCodexHook } = await import("./codex-hook-entry.mjs");
-  await runCodexHook(join(here, "soma-lifecycle.config.json"), event);
-} catch (error) {
-  reportHookFailure(error);
-}
+const { stdout, stderr, exitCode = 0 } = await answer().catch(failureReply);
+if (stderr) process.stderr.write(stderr);
+if (stdout) console.log(JSON.stringify(stdout));
+process.exit(exitCode);

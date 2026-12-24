@@ -69,6 +69,7 @@ test("builds codex home projection bundle for default availability", () => {
     "hooks/soma-lifecycle.mjs",
     "hooks/soma-lifecycle.config.json",
     "hooks/codex-hook-entry.mjs",
+    "hooks/soma-hook-steps.mjs",
     "hooks/soma-feedback-capture.mjs",
     "skills/soma/SKILL.md",
     "memories/soma/context.md",
@@ -92,8 +93,8 @@ test("builds codex home projection bundle for default availability", () => {
   expect(hookConfig.privateRoots).toEqual(
     [".codex/skills/soma", ".codex/memories", ".claude/memory", ".claude/memories", ".claude/PAI/MEMORY"].map((path) => join("/tmp/soma-test-home", path)),
   );
-  expect(projection.bundle.files.find((file) => file.path === "hooks/codex-hook-entry.mjs")?.content).toContain(
-    '"./soma-feedback-capture.mjs"',
+  expect(projection.bundle.files.find((file) => file.path === "hooks/soma-lifecycle.mjs")?.content).toContain(
+    'load("soma-feedback-capture.mjs")',
   );
   expect(projection.bundle.files.find((file) => file.path === "hooks/soma-feedback-capture.mjs")?.content).toContain("--stdin");
   expect(projection.bundle.files.find((file) => file.path === "hooks/soma-feedback-capture.mjs")?.content).not.toContain(
@@ -434,12 +435,11 @@ test("installs codex home projection into a substrate home", async () => {
     expect(result.substrate).toBe("codex");
     expect(result.rootDir).toBe(join(homeDir, ".codex"));
     // +1 for the working method (memories/soma/principles.md).
-    expect(result.files).toHaveLength(18);
+    expect(result.files).toHaveLength(19);
 
     const rules = await readFile(join(homeDir, ".codex/rules/soma.rules"), "utf8");
     const hooks = await readFile(join(homeDir, ".codex/hooks.json"), "utf8");
     const hookScript = await readFile(join(homeDir, ".codex/hooks/soma-lifecycle.mjs"), "utf8");
-    const hookEntry = await readFile(join(homeDir, ".codex/hooks/codex-hook-entry.mjs"), "utf8");
     const feedbackHook = await readFile(join(homeDir, ".codex/hooks/soma-feedback-capture.mjs"), "utf8");
     const skill = await readFile(join(homeDir, ".codex/skills/soma/SKILL.md"), "utf8");
     const algorithmSkill = await readFile(join(homeDir, ".codex/skills/the-algorithm/SKILL.md"), "utf8");
@@ -469,7 +469,9 @@ test("installs codex home projection into a substrate home", async () => {
     }
     // soma#73: hookScript ships verbatim with bun shebang; runtime config in JSON.
     expect(hookScript).toContain("#!/usr/bin/env bun");
-    expect(hookScript).toContain("runCodexHook");
+    for (const neighbour of ["soma-hook-steps", "codex-hook-entry", "soma-feedback-capture"]) {
+      expect(hookScript).toContain(`load("${neighbour}.mjs")`);
+    }
     expect(hookScript).toContain("soma-lifecycle.config.json");
     expect(hookScript).not.toContain("bunPath");
     const hookConfig = JSON.parse(
@@ -477,7 +479,6 @@ test("installs codex home projection into a substrate home", async () => {
     ) as Record<string, unknown>;
     expect(hookConfig.somaHome).toBe(join(homeDir, ".soma"));
     expect(Array.isArray(hookConfig.privateRoots)).toBe(true);
-    expect(hookEntry).toContain('"./soma-feedback-capture.mjs"');
     expect(feedbackHook).toContain("--stdin");
     expect(feedbackHook).not.toContain("__SOMA_FEEDBACK_TRIGGER_PATTERN_SOURCE__");
     expect(hookScript).not.toContain("function privateRoots");
