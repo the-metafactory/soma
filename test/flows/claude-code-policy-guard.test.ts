@@ -1,11 +1,9 @@
 /**
- * Claude Code runtime-policy enforcement guard (fail-closed).
+ * Claude Code runtime-policy enforcement guard.
  *
- * Wires the portable `soma policy inspect` engine into PreToolUse +
- * UserPromptSubmit so dangerous tool calls / prompts are denied on Claude
- * Code the same way they already are on codex/grok. The security invariant is
- * fail-CLOSED: any broken path denies rather than silently allowing an
- * un-inspected action.
+ * Wires the portable policy engine into PreToolUse + UserPromptSubmit. Tool
+ * calls are fail-CLOSED: any broken path denies rather than silently allowing
+ * an un-inspected action. A prompt only gets a warning (#1540).
  */
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
@@ -154,16 +152,15 @@ test("policy guard: uninstall removes the settings entry even if its bun path dr
   });
 });
 
-test("policy guard: a malformed prompt event is blocked, not allowed", async () => {
+test("policy guard: a prompt goes on with a warning when the config is damaged", async () => {
   await withTempHome(async (homeDir) => {
     await installSomaForClaudeCode({ homeDir, policyGuard: true });
-    // Empty/garbage config → fail closed on the prompt surface too.
     await writeFile(join(homeDir, GUARD_CONFIG_REL), "{}", "utf8");
 
     const out = runGuard(homeDir, { hook_event_name: "UserPromptSubmit", prompt: "hello" });
     expect(out.status).toBe(0);
     const parsed = JSON.parse(out.stdout);
-    expect(parsed.continue).toBe(false);
-    expect(parsed.hookSpecificOutput.decision).toBe("block");
+    expect(parsed.continue).toBe(true);
+    expect(parsed.systemMessage).toStartWith("Soma could not inspect this prompt and sent it on: invalid config");
   });
 });

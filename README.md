@@ -1333,9 +1333,9 @@ The Claude Code install includes two more hooks by default:
 - The mode classifier adds a short MODE context block to each prompt. It
   disables the PAI mode classifier entry while Soma owns that hook. Skip it
   with `--no-mode-classifier`.
-- The fail-closed policy guard checks each prompt and each `Bash`, `Read`,
-  `Grep`, `Edit`, `Write`, `MultiEdit`, and `NotebookEdit` call. Skip it with
-  `--no-policy-guard`.
+- The policy guard checks each prompt and each `Bash`, `Read`, `Grep`, `Edit`,
+  `Write`, `MultiEdit`, and `NotebookEdit` call. It fails closed for tool calls;
+  a refused prompt goes on with a warning. Skip it with `--no-policy-guard`.
 
 Both hooks run Soma in a Worker of their own process instead of a second
 `bun`. See

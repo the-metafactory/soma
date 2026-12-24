@@ -230,9 +230,9 @@ function somaPolicyGuardEntry(substrateHome: string, bunPath: string): JsonObjec
   };
 }
 
-// The fail-closed enforcement guard wires the same binary into two events:
-// PreToolUse (tool_call surface, matcher-scoped) and UserPromptSubmit (prompt
-// surface). Both share one command set for idempotent append + clean removal.
+// The enforcement guard wires the same binary into two events: PreToolUse
+// (tool_call surface, matcher-scoped, fail-closed) and UserPromptSubmit (prompt
+// surface, warns only). Both share one command set for idempotent append + clean removal.
 function appendSomaPolicyGuardHookGroups(settings: JsonObject, substrateHome: string, bunPath: string): boolean {
   const knownCommands = somaPolicyGuardCommands(substrateHome, bunPath);
   const preTool = appendCommandHookGroup(settings, {
@@ -245,7 +245,7 @@ function appendSomaPolicyGuardHookGroups(settings: JsonObject, substrateHome: st
   });
   const prompt = appendCommandHookGroup(settings, {
     event: "UserPromptSubmit",
-    description: "Soma: Enforce runtime policy on prompts (fail-closed)",
+    description: "Soma: Inspect prompts against runtime policy (warns only)",
     entry: somaPolicyGuardEntry(substrateHome, bunPath),
     knownCommands,
     scriptPath: resolve(substrateHome, SOMA_CLAUDE_POLICY_GUARD_RELATIVE_PATH),

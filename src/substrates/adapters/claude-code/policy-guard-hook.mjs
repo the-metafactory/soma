@@ -1,11 +1,12 @@
 #!/usr/bin/env bun
 // Soma runtime-policy enforcement guard for Claude Code.
 //
-// SECURITY INVARIANT: this hook is FAIL-CLOSED. Unlike the mode classifier
-// (advisory, fail-open), every error path here — missing config, spawn
-// failure, non-zero exit, malformed output — denies the tool call or blocks
-// the prompt. A broken enforcement path must never silently allow an
-// un-inspected action. This mirrors the codex `codex-hook-entry.mjs` contract.
+// SECURITY INVARIANT: this hook is FAIL-CLOSED for tool calls. Every error path
+// here — missing config, worker failure, malformed output — denies the tool
+// call. A broken enforcement path must never silently allow an un-inspected
+// action. A prompt that is refused or could not be inspected only warns: the
+// principal decided that on 2026-12-24 (#1540), because the rules also flag text
+// about security. What the prompt leads to is still checked at each tool call.
 //
 // It delegates the actual decision to the portable engine via the
 // `soma policy inspect` CLI (substrate-parameterized), so the rules stay in
@@ -48,13 +49,7 @@ function promptFromInput(input) {
   for (const key of ["prompt", "userPrompt", "message"]) {
     if (typeof input[key] === "string") return input[key];
   }
-  return "";
-}
-
-function eventName(input) {
-  const name = typeof input.hook_event_name === "string" ? input.hook_event_name : "";
-  if (name === "UserPromptSubmit" || promptFromInput(input)) return "UserPromptSubmit";
-  return "PreToolUse";
+  return undefined;
 }
 
 function emitAndExit(payload) {
@@ -72,28 +67,24 @@ function denyPreToolUse(reason) {
   });
 }
 
-function blockPromptSubmit(reason) {
-  emitAndExit({
-    continue: false,
-    stopReason: reason,
-    hookSpecificOutput: {
-      hookEventName: "UserPromptSubmit",
-      decision: "block",
-      reason,
-    },
-  });
+function sendPromptOn(systemMessage) {
+  emitAndExit({ continue: true, systemMessage });
 }
+
+const RECOVERY = "Recover with: soma install claude-code --apply, or soma runtime rollback --substrate claude-code.";
 
 // "A rule fired" and "the guard could not run" are different operator problems:
 // only the second has a recovery, and only the first is a judgement about the
-// action. Both still deny — fail-closed is unchanged — but an operator reading
-// the denial must be able to tell them apart without re-deriving it from the
-// error text. soma#640.
-const GUARD_UNAVAILABLE = "Soma policy guard UNAVAILABLE (fail-closed — this is not a policy denial)";
-
-function unavailable(detail) {
-  return `${GUARD_UNAVAILABLE}: ${detail} Recover with: soma install claude-code --apply, or soma runtime rollback --substrate claude-code.`;
-}
+// action. An operator reading the reply must be able to tell them apart without
+// re-deriving it from the error text. soma#640.
+const TOOL_CALL_REPLIES = {
+  refused: denyPreToolUse,
+  unavailable: (detail) => denyPreToolUse(`Soma policy guard UNAVAILABLE (fail-closed — this is not a policy denial): ${detail} ${RECOVERY}`),
+};
+const PROMPT_REPLIES = {
+  refused: (reason) => sendPromptOn(`Soma's policy flagged this prompt and sent it on: ${reason}`),
+  unavailable: (detail) => sendPromptOn(`Soma could not inspect this prompt and sent it on: ${detail} ${RECOVERY}`),
+};
 
 // The portable engine knows no tool's defaults: a search with no output_mode
 // is inspected as printing lines. Claude Code's Grep defaults to listing file
@@ -118,7 +109,7 @@ function grepListsOnly(input) {
 
 // The policy runs in a worker of this process, not a second `bun`: that cold
 // start cost about 100 ms on every tool call. The timer stays on this thread,
-// so a worker that hangs, even in a synchronous loop, still denies.
+// so a worker that hangs, even in a synchronous loop, still gets a reply.
 const INSPECT_TIMEOUT_MS = 25000;
 
 // Prompt surface → runtime-policy inspection (prompt injection, etc.).
@@ -129,7 +120,7 @@ function runInspect(config, surface, payload) {
   const env = {};
   let args;
   if (surface === "prompt") {
-    env.SOMA_RUNTIME_POLICY_PROMPT = payload.prompt || "";
+    env.SOMA_RUNTIME_POLICY_PROMPT = payload.prompt;
     args = [
       "policy", "inspect",
       "--soma-home", config.somaHome,
@@ -193,23 +184,28 @@ function isUsablePath(value) {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-async function guard(input, surfaceEvent, deny) {
+async function guard(input, isPrompt, reply) {
   const config = readConfig();
   if (config.error || !isUsablePath(config.bunPath) || !isUsablePath(config.trustedSomaRepo) || !isUsablePath(config.somaHome)) {
-    deny(unavailable(`invalid config (${config.error || "missing or empty fields"}).`));
+    reply.unavailable(`invalid config (${config.error || "missing or empty fields"}).`);
     return;
   }
   if (input.__somaParseError) {
-    deny(unavailable(`${input.__somaParseError}.`));
+    reply.unavailable(`${input.__somaParseError}.`);
     return;
   }
-  if (surfaceEvent !== "UserPromptSubmit" && grepListsOnly(input)) {
+  const prompt = promptFromInput(input);
+  if (isPrompt && prompt === undefined) {
+    reply.unavailable("the hook input carries no prompt text.");
+    return;
+  }
+  if (!isPrompt && grepListsOnly(input)) {
     emitAndExit({ continue: true });
     return;
   }
 
-  const result = await (surfaceEvent === "UserPromptSubmit"
-    ? runInspect(config, "prompt", { prompt: promptFromInput(input) })
+  const result = await (isPrompt
+    ? runInspect(config, "prompt", { prompt })
     : runInspect(config, "tool_call", {
         toolName: input.tool_name || input.toolName,
         input: input.tool_input || input.toolInput || {},
@@ -218,7 +214,7 @@ async function guard(input, surfaceEvent, deny) {
       }));
 
   if (result.error !== undefined) {
-    deny(unavailable(`runtime policy inspection failed: ${result.error || "unknown error"}.`));
+    reply.unavailable(`runtime policy inspection failed: ${result.error || "unknown error"}.`);
     return;
   }
   const output = result.output || "";
@@ -226,11 +222,11 @@ async function guard(input, surfaceEvent, deny) {
   try {
     inspection = parseInspection(output);
   } catch (error) {
-    deny(unavailable(`runtime policy inspection ${error instanceof Error ? error.message : String(error)}.`));
+    reply.unavailable(`runtime policy inspection ${error instanceof Error ? error.message : String(error)}.`);
     return;
   }
   if (shouldBlock(inspection.decision)) {
-    deny(inspection.reason || `Soma runtime policy ${inspection.decision}.`);
+    reply.refused(inspection.reason || `Soma runtime policy ${inspection.decision}.`);
     return;
   }
 
@@ -238,7 +234,7 @@ async function guard(input, surfaceEvent, deny) {
 }
 
 /**
- * Fail closed on ANY unexpected throw, not just the paths enumerated above.
+ * Answer ANY unexpected throw as a guard failure, not just the paths enumerated above.
  * Two exceptions were found by review after the fact — a config parsing to
  * `null`, and a `bunPath` of `""` that passes a typeof check and then throws
  * inside spawn. Both crashed the guard, which is the one outcome worse than
@@ -248,12 +244,13 @@ async function guard(input, surfaceEvent, deny) {
  */
 async function main() {
   const input = readHookInput();
-  const surfaceEvent = eventName(input);
-  const deny = surfaceEvent === "UserPromptSubmit" ? blockPromptSubmit : denyPreToolUse;
+  // Any other event is answered as a tool call, so an unreadable payload denies.
+  const isPrompt = input.hook_event_name === "UserPromptSubmit";
+  const reply = isPrompt ? PROMPT_REPLIES : TOOL_CALL_REPLIES;
   try {
-    await guard(input, surfaceEvent, deny);
+    await guard(input, isPrompt, reply);
   } catch (error) {
-    deny(unavailable(`guard failed unexpectedly: ${error instanceof Error ? error.message : String(error)}.`));
+    reply.unavailable(`guard failed unexpectedly: ${error instanceof Error ? error.message : String(error)}.`);
   }
 }
 

@@ -169,9 +169,16 @@ The Codex home projection extends the existing Soma lifecycle hook:
   scan.
 - A `Grep` that only lists files or counts matches skips inspection, because
   only `secret-read` inspects `Grep`, and it fires only on content output.
-- `deny` and `ask` decisions block the prompt or the tool call. Claude Code has
-  no portable "ask the principal" shape, so `ask` becomes a denial whose
-  reason asks for approval.
+- `deny` and `ask` decisions block the tool call. Claude Code has no portable
+  "ask the principal" shape, so `ask` becomes a denial whose reason asks for
+  approval.
+- A prompt they refuse goes on with a warning that gives the reason, as on Codex:
+  the principal decided this on 2026-12-24 (#1540). The decision is still
+  recorded. A prompt the guard could not inspect goes on with a warning that
+  nothing inspected it.
+- The interactive screen shows these warnings under the prompt. `claude -p`
+  prints none with `--output-format text` or `json`. With `stream-json` the
+  warning is a `system` message of subtype `informational`.
 
 The guard does not start the CLI as a second process. It loads
 `src/cli/policy-worker.ts` from `trustedSomaRepo` into a Worker and passes it
@@ -202,8 +209,9 @@ value without a known `decision`. The Codex prompt hook only warns. The Grok hoo
 shares these steps and denies a tool call in the same cases; what its reply to a
 prompt does is open ([substrate-adapters.md](./substrate-adapters.md#grok)).
 
-The Claude Code guard denies in the same cases. It also denies when its config
-is unusable or its input is malformed. It denies when the policy worker fails
+The Claude Code guard denies a tool call when the policy run fails, returns
+invalid JSON, or returns a JSON value without a `decision`. It also denies when
+its config is unusable or its input is malformed. It denies when the policy worker fails
 to load, throws, exits without a decision, or runs past 25 s. The timer runs on
 the hook's main thread, so a worker stuck in a synchronous loop still gets a
 denial. Claude Code treats a hook it has to kill as a non-blocking error and
@@ -212,7 +220,9 @@ These failure denials start with `Soma policy guard UNAVAILABLE (fail-closed —
 this is not a policy denial)` and name the recovery: `soma install claude-code
 --apply` or `soma runtime rollback --substrate claude-code`. A rule that fires
 gives its own reason, such as `credential-file-egress`. That is how the
-principal tells a broken guard from a policy decision.
+principal tells a broken guard from a policy decision. In all these cases a
+prompt goes on. Its warning starts with `Soma could not inspect this prompt and
+sent it on` and names the same recovery.
 
 Advisory, audit, and recovery surfaces must fail soft when they are implemented.
 That rule is surface-specific; inspectors do not hide fail-open behavior.
