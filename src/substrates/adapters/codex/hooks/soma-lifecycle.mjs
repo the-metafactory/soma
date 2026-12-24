@@ -33,14 +33,17 @@ function deny(reason) {
 
 // The principal decided on 2026-12-24 that a refused prompt only warns (#544): the rule
 // also flags text about security, such as a review prompt.
-function refusePrompt(reason, goOn) {
-  const { stdout } = goOn();
-  const warning = `Soma's policy flagged this prompt and sent it on: ${readable(reason)}`;
-  return { stdout: { ...stdout, systemMessage: stdout.systemMessage ? `${warning}\n${stdout.systemMessage}` : warning } };
+function refusePrompt(reason) {
+  return { stdout: { continue: true, systemMessage: `Soma's policy flagged this prompt and sent it on: ${readable(reason)}` } };
 }
 
+// A deny quotes this text, so it may not throw, whatever was thrown.
 function errorText(error) {
-  return error instanceof Error ? error.message : String(error);
+  try {
+    return String(error instanceof Error ? error.message : error);
+  } catch (unreadable) {
+    return `an error that cannot be shown (${typeof error}, ${typeof unreadable})`;
+  }
 }
 
 async function load(name, exported, type) {

@@ -48,7 +48,7 @@ import { isAbsolute, join } from "node:path";
  * @property {(toolName: string, native: unknown) => object} toolInput Throws on an input the guard cannot judge.
  * @property {(warning?: string) => HookReply} allow
  * @property {(reason: string) => HookReply} deny
- * @property {(reason: string, goOn: () => HookReply) => HookReply} refusePrompt `goOn` classifies the prompt, for a substrate that sends it on.
+ * @property {(reason: string) => HookReply} refusePrompt
  * @property {() => string} startupContextPath
  * @property {string} algorithmSkillPath
  * @property {(event: string, input: HookPayload, config: C) => string[]} lifecycleArgs
@@ -266,16 +266,13 @@ function answerPrompt(adapter, config, input) {
   const { prompt } = input;
   if (typeof prompt !== "string") throw new Error("the hook input carries no prompt text");
   const reason = promptDenyReason(adapter.substrate, config, prompt);
-  const goOn = () => {
-    try {
-      // What the policy refused does not become a memory candidate.
-      if (reason === undefined) adapter.captureFeedback(config, prompt);
-      return classifyPrompt(adapter, config, input, prompt);
-    } catch (error) {
-      return { stdout: { continue: true, systemMessage: `Soma hook prompt-submit failed: ${errorText(error)}` } };
-    }
-  };
-  return reason === undefined ? goOn() : adapter.refusePrompt(reason, goOn);
+  if (reason !== undefined) return adapter.refusePrompt(reason);
+  try {
+    adapter.captureFeedback(config, prompt);
+    return classifyPrompt(adapter, config, input, prompt);
+  } catch (error) {
+    return { stdout: { continue: true, systemMessage: `Soma hook prompt-submit failed: ${errorText(error)}` } };
+  }
 }
 
 /**
