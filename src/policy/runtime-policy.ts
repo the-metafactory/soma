@@ -986,7 +986,8 @@ function blockClosesAfter(lines: readonly string[], at: number, opener: HeredocO
     if (/^\s*(?:[)}]|(?:done|fi|esac)\b)/u.test(line)) return true;
     open = scanLine(line).opener;
   }
-  return false;
+  // A heredoc that never ends hides what follows.
+  return open !== null;
 }
 
 /**
