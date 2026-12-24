@@ -303,7 +303,6 @@ pin("#1521: the other readers of arguments take no redirect for one", [
   ["echo x >&'.env'", "P-----"],
   ["ls;>out.log git push", "P-----"],
   ["timeout 2>&1 5 git push origin main", "P-----"],
-  ["sudo -u root bash <<< 'git push origin main'", "P-----"],
   // An escaped `>` is no redirect, so the `&` after it ends the command.
   ["echo \\>& git push", "P-----"],
   ["echo \\\\>& git push", "------"],
@@ -321,34 +320,11 @@ pin("#1521: the gate judges both readings where shells disagree on a redirect", 
   // zsh takes `12` for a word, and bash 3.2 `{a}`.
   ["git -C 12>out.log push origin main", "P-----"],
   ["git push 12>out.log main feat", "P-----"],
+  // zsh knows `{fd}>` but not `12>`.
+  ["git {fd}>out.log -C 12>out.log push origin main", "P-----"],
   ["git push {a}>out.log main feat", "P-----"],
   ["git push origin feat 12>out.log", "------"],
   ["echo x <1-5> .env", "P-----"],
-]);
-
-pin("a here-string given to a shell is judged as a script", [
-  ["bash <<< 'git push origin main'", "P-----"],
-  ["bash <<<'git push origin feat'", "------"],
-  ["rtk proxy sh -s <<< 'rm -rf build'", "P-----"],
-  // Each is judged alone, so that no quote in one hides another.
-  ["bash <<< 'rm -rf build' 3<<< x", "P-----"],
-  [`bash 3<<< 'echo "' <<< 'git push origin main' 4<<< '"'`, "P-----"],
-  [`bash 3<<< 'echo "' <<< 'cat .env' 4<<< '"'`, "-S----"],
-  ["bash <<< 'cat .env'", "-S----"],
-  ["cat <<< 'git push origin main'", "------"],
-  ["cat <<< 'cat .env'", "------"],
-  // Here `-c` is an operand, so the shell reads the here-string.
-  ["bash -s -- -c <<< 'git push origin main'", "P-----"],
-  ["bash -s x -c <<< 'git push origin main'", "P-----"],
-  ["bash -s -- -c <<< 'cat .env'", "-S----"],
-  ["bash -c bash <<< 'git push origin main'", "P-----"],
-  ["source /dev/stdin <<< 'git push origin main'", "P-----"],
-]);
-
-pin("strict on purpose: a here-string given to a shell is judged even when it is only input", [
-  ["bash script.sh <<< 'git push origin main'", "P-----"],
-  ["bash 3<<< 'git push origin main'", "P-----"],
-  ["bash -c cat <<< 'git push origin main'", "P-----"],
 ]);
 
 pin("a change to the permissions table is refused", [

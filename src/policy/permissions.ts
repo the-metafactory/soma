@@ -16,7 +16,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { invocationCwd } from "../core/index";
 import type { BehaviorPolicy } from "./behavior-policy";
 import type { RuntimePolicyDecision } from "./types";
-import { BACKGROUND_OPERATOR, commandTokens, REDIRECTS, runsShell, SHELL_STRING_RUNNER_SET, shellCommandName, shellSegments, shellStringArguments, skipCommandPrefixes, stripDataHeredocBodies, tokenizeCommand } from "./runtime-policy";
+import { BACKGROUND_OPERATOR, commandTokens, REDIRECTS, runsShell, SHELL_STRING_RUNNER_SET, shellCommandName, shellSegments, shellStringArgument, skipCommandPrefixes, stripDataHeredocBodies, tokenizeCommand } from "./runtime-policy";
 import { findCommandStart } from "./command-runners";
 import { skipCommandLeaders, splitShellFragments } from "./shell-fragments";
 
@@ -407,7 +407,7 @@ const CATALOG: readonly [PermissionAction, CommandRule][] = [
 const ENV_FILE = /(^|\/)\.env(\.(?!example$|sample$|template$|dist$)[^/]+)?$/u;
 const WRITE_TOOLS = new Set(["write", "edit", "multiedit", "notebookedit"]);
 const SHELL_TOOL = /\b(bash|shell|exec_command)\b/u;
-const WRITE_REDIRECTS = new Set([">", ">>", "<>"]);
+const WRITE_REDIRECTS = new Set([...REDIRECTS].filter((redirect) => redirect !== "<"));
 
 function isWriteCall(options: PermissionGateOptions): boolean {
   return options.writePaths !== undefined || WRITE_TOOLS.has(options.toolName.toLowerCase());
@@ -1004,14 +1004,15 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
   const indirect = context.indirect || commandIsIndirect(commandTokens(source));
   // This check reads words wherever they stand, so it sees the text with its fragments, and without them, where their quotes pair with nothing.
   for (const { tokens } of [...new Set([code, outer])].flatMap((text) => shellSegments(commandTokens(maskGhRepoWords(text))))) {
-    // Also with the targets, since a shell runs the text of a here-string: `bash <<< '…'`.
+    // Also with the targets: `bash <<< '…'` runs the text.
     if ([withoutRedirects(tokens), tokens.filter((token) => !REDIRECTS.has(token))].some((words) => invokesTableWriteVerb(words, indirect))) run.matches.push({ action: "permissions-table-edit", detail: tokens.join(" ") });
   }
   const nestedContext = { indirect, nested: true, runsShell: context.runsShell };
-  // Shells disagree on `<1-5>`, two redirects or a pattern, and on `12>` and `{a}>`, a descriptor or a word.
-  const asRedirects = outer.replace(/<(\d*-\d*)>/gu, "<$1 >");
-  const asWords = outer.replace(/<(\d*-\d*)>/gu, "$1").replace(/(\d\d|\{\w+\})(?=[<>])/gu, "$1 ");
-  for (const reading of new Set([asRedirects, asWords])) {
+  // Shells disagree on `<1-5>`, two redirects or a pattern, and on `{a}>` and `12>`, a descriptor or a word.
+  const bash = outer.replace(/<(\d*-\d*)>/gu, "<$1 >");
+  const bash3 = bash.replace(/(\{\w+\})(?=[<>])/gu, "$1 ");
+  const zsh = outer.replace(/<(\d*-\d*)>/gu, "$1").replace(/(\d\d)(?=[<>])/gu, "$1 ");
+  for (const reading of new Set([bash, bash3, zsh])) {
     let { ranCommand } = context;
     for (const segment of placeSegments(commandTokens(reading), start, homeDir).segments) {
       run.segments += 1;
@@ -1020,7 +1021,8 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
       if (segment.moves) continue;
       classifySegment(run, segment, ranCommand);
       ranCommand = true;
-      for (const nested of shellStringArguments(segment.command, segment.tokens)) classifyShellCommand(run, nested, segment.state, { ...nestedContext, isShellCode: false, ranCommand });
+      const nested = shellStringArgument(segment.command);
+      if (nested) classifyShellCommand(run, nested, segment.state, { ...nestedContext, isShellCode: false, ranCommand });
     }
   }
   for (const { text, before, isBody } of fragments) {

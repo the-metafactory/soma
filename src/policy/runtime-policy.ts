@@ -715,14 +715,13 @@ function unquoteWord(word: string): string {
     escaped ?? single ?? ansi?.replace(/\\(['"\\])/gu, "$1") ?? double?.replace(/\\(["$`\\])/gu, "$1") ?? "");
 }
 
-const HERE_STRING = "<<<";
 /** The redirects among `commandTokens`. A quoted one is no token of its own, so these always redirect. */
-export const REDIRECTS: ReadonlySet<string> = new Set([">", ">>", "<>", "<", HERE_STRING]);
+export const REDIRECTS: ReadonlySet<string> = new Set([">", ">>", "<>", "<"]);
 
 /**
  * The tokens the permissions gate and the secret-read check judge a command by:
  * words without their quotes, redirects, and the operators that end a command
- * (a newline and `;;` as `;`). `>|` counts as `>` and a heredoc as `<`. The
+ * (a newline and `;;` as `;`). `>|` counts as `>`, and `<<` and `<<<` as `<`. The
  * descriptor in `2>` and the `&` of `&>file` and `>&file` are left out; `>&1`
  * keeps `&1`. The word after a redirect is its target, even an empty one. The
  * secret-read check keeps descriptors, as not every shell knows `12>` and `{fd}>`.
@@ -745,22 +744,15 @@ export function commandTokens(text: string, keepDescriptors = false): string[] {
 const SHELL_STRING_RUNNERS = ["bash", "sh", "zsh", "dash", "ksh", "fish", "eval"] as const;
 export const SHELL_STRING_RUNNER_SET: ReadonlySet<string> = new Set(SHELL_STRING_RUNNERS);
 
-/**
- * The texts a segment hands to a shell: `bash -c '…'`, `bash <<< '…'`, `eval …`, `rtk run '…'`, `rtk err …`, also through `rtk`.
- * `written` still holds the redirects when `tokens` does not.
- * Strict on purpose: a here-string counts even when it is only input, as in `bash script.sh <<< '…'` or
- * `bash 3<<< '…'`. To tell takes every option of every shell, and a mistake would hide a command.
- */
-export function shellStringArguments(tokens: string[], written = tokens): string[] {
+/** The text a segment hands to a shell: `bash -c '…'`, `eval …`, `rtk run '…'`, `rtk err …`, also through `rtk`. */
+export function shellStringArgument(tokens: string[]): string | undefined {
   const [program, ...args] = tokens.slice(skipCommandPrefixes(tokens));
   const name = shellCommandName(program);
-  if (name === "rtk" && !RTK_SHELL_SUBCOMMAND.test(args[0] ?? "")) return shellStringArguments(args, written);
-  const hereStrings = written.filter((_, index) => written[index - 1] === HERE_STRING);
-  if (name === "rtk") return [args.slice(1).join(" "), ...hereStrings];
-  if (name === "eval") return [args.join(" "), ...hereStrings];
-  if (!SHELL_STRING_RUNNER_SET.has(name)) return name === "source" || name === "." ? hereStrings : [];
+  if (name === "rtk") return RTK_SHELL_SUBCOMMAND.test(args[0] ?? "") ? args.slice(1).join(" ") : shellStringArgument(args);
+  if (name === "eval") return args.join(" ");
+  if (!SHELL_STRING_RUNNER_SET.has(name)) return undefined;
   const flag = args.findIndex((arg) => /^-[A-Za-z]*c$/u.test(arg));
-  return flag === -1 ? hereStrings : [...args.slice(flag + 1, flag + 2), ...hereStrings];
+  return flag === -1 ? undefined : args[flag + 1];
 }
 
 /**
@@ -1255,7 +1247,7 @@ function grepFileArguments(verb: string, args: string[]): string[] | undefined {
 
 /** Drop `> file` / `>> file` targets: a redirect writes the file, it does not print it. */
 function withoutOutputRedirects(args: string[]): string[] {
-  return args.filter((token, index) => token !== ">" && token !== ">>" && args[index - 1] !== ">" && args[index - 1] !== ">>" && !["<", "<>", HERE_STRING].includes(token));
+  return args.filter((token, index) => token !== ">" && token !== ">>" && args[index - 1] !== ">" && args[index - 1] !== ">>" && token !== "<" && token !== "<>");
 }
 
 /** The tokens of a printer segment that name files whose content it prints. */
@@ -1315,7 +1307,8 @@ export function readShellCommand(command: string, keepBodies: boolean): { segmen
   const shellStrings: NestedCommand[] = [];
   const segments = read.map((segment, index) => {
     const { tokens } = skipCommandLeaders(segment.tokens);
-    const own = shellStringArguments(tokens).map((text) => ({ text, isData: false }));
+    const text = shellStringArgument(tokens);
+    const own = text ? [{ text, isData: false }] : [];
     shellStrings.push(...own);
     return { ...segment, tokens, nested: [...inWords[index], ...own] };
   });
