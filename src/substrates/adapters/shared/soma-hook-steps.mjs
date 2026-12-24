@@ -157,7 +157,7 @@ function runLifecycle(adapter, config, event, input, timeoutMs) {
 
 /** @param {HookPayload} input @param {readonly string[]} keys */
 function firstSet(input, keys) {
-  return keys.map((key) => input[key]).find(Boolean);
+  return keys.map((key) => input[key]).find((value) => value !== undefined && value !== null);
 }
 
 /**

@@ -24,25 +24,35 @@ function errorText(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function load(name) {
+class LoadError extends Error {}
+
+async function load(name, exported) {
   try {
-    return await import(`./${name}`);
+    const value = (await import(`./${name}`))[exported];
+    if (value === undefined) throw new Error(`it does not export ${exported}`);
+    return value;
   } catch (error) {
-    throw new Error(`cannot load ${join(here, name)}: ${errorText(error)}`, { cause: error });
+    throw new LoadError(`cannot load ${join(here, name)}: ${errorText(error)}`, { cause: error });
   }
 }
 
 async function answer() {
-  const { answerHook } = await load("soma-hook-steps.mjs");
-  const { codexHook } = await load("codex-hook-entry.mjs");
-  const { runSomaFeedbackCapture } = await load("soma-feedback-capture.mjs");
-  if (typeof runSomaFeedbackCapture !== "function") throw new Error("soma-feedback-capture.mjs is not usable");
-  return answerHook({ ...codexHook, deny, captureFeedback: runSomaFeedbackCapture }, join(here, "soma-lifecycle.config.json"), event);
+  const [answerHook, codexHook, captureFeedback] = await Promise.all([
+    load("soma-hook-steps.mjs", "answerHook"),
+    load("codex-hook-entry.mjs", "codexHook"),
+    load("soma-feedback-capture.mjs", "runSomaFeedbackCapture"),
+  ]);
+  return answerHook({ ...codexHook, deny, captureFeedback }, join(here, "soma-lifecycle.config.json"), event);
 }
 
 function failureReply(error) {
   const detail = errorText(error);
   if (event === "pre-tool-use") return deny(`Soma policy guard failed closed: ${detail}`);
+  // Without its files the hook inspected nothing, so the prompt may not go on.
+  if (event === "prompt-submit" && error instanceof LoadError) {
+    const reason = `Soma runtime policy inspection failed closed: ${detail}`;
+    return { stdout: { continue: false, stopReason: reason, hookSpecificOutput: { hookEventName: "UserPromptSubmit", decision: "block", reason } } };
+  }
   // Codex reads no output from a SessionEnd hook; it reports a failed exit.
   if (event === "session-digest") return { stderr: `Soma hook ${event} failed: ${detail}\n`, exitCode: 1 };
   return { stdout: { continue: true, systemMessage: `Soma hook ${event} failed: ${detail}` } };
