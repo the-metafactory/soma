@@ -295,6 +295,8 @@ pin("#1521: the other readers of arguments take no redirect for one", [
   ["bash -c 2>/dev/null 'git push'", "P-----"],
   ["bash <<< 'soma policy grant send'", "T-----"],
   ["cp a .env 2>/dev/null", "P-----"],
+  // A quoted `>` is a file name.
+  ["cp '>' .env", "P-----"],
   ["echo x >| .env", "P-----"],
   ["echo x >& .env", "P-----"],
   ["echo x >&.env", "P-----"],
@@ -311,6 +313,9 @@ pin("#1521: zsh reads <1-5> as a pattern, bash as two redirects, and the gate ju
   ["rm <-> -rf build", "P-----"],
   ["ls <1-5>|git push origin main", "P-----"],
   ["git push <1-5> '>'", "P-----"],
+  ["git <1-5> out.log push origin main", "P-----"],
+  ["git <1-5>|out.log push origin main", "P-----"],
+  ["git push origin feat <1-5>", "------"],
   ["echo x <1-5> .env", "P-----"],
 ]);
 

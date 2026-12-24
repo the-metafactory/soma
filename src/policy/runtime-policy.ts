@@ -730,7 +730,9 @@ function unquoteWord(word: string): string {
     escaped ?? single ?? ansi?.replace(/\\(['"\\])/gu, "$1") ?? double?.replace(/\\(["$`\\])/gu, "$1") ?? "");
 }
 
-export const HERE_STRING = "<<<";
+const HERE_STRING = "<<<";
+/** The redirects among `commandTokens`. A quoted one is no token of its own, so these always redirect. */
+export const REDIRECTS: ReadonlySet<string> = new Set([">", ">>", "<>", "<", HERE_STRING]);
 
 /**
  * The tokens the permissions gate and the secret-read check judge a command by:
@@ -753,7 +755,7 @@ export function commandTokens(text: string, keepDescriptors = false): string[] {
       if (match[0].startsWith(">")) return match[0].startsWith(">>") ? ">>" : ">";
       return cleanShellToken(unquoteWord(match[0]));
     })
-    .filter((token, index, all) => token !== "" || /^(?:<>?|<<<|>>?)$/u.test(all[index - 1] ?? ""));
+    .filter((token, index, all) => token !== "" || REDIRECTS.has(all[index - 1]));
 }
 
 /** Commands that run a string argument as shell code. */
