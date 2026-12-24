@@ -266,10 +266,12 @@ pin("#1521: a push of a named feature branch passes with any redirect", [
 
 pin("#1521: a number is a descriptor only when it touches the redirect", [
   ["git push origin 2>&1", "P-----"],
-  // These push the branches `2` and `v2`.
+  ["git push origin > >(tee out.log)", "P-----"],
+  // These push the branches `2`, `v2` and `{1}`.
   ["git push origin 2 >&1", "------"],
   ["git push origin '2'>&1", "------"],
   ["git push origin v2>&1", "------"],
+  ["git push origin {1}>out.log", "------"],
 ]);
 
 pin("#1521: the other readers of arguments take no redirect for one", [
@@ -296,6 +298,9 @@ pin("#1521: the other readers of arguments take no redirect for one", [
   ["echo x >&.env", "P-----"],
   ["echo x >&'.env'", "P-----"],
   ["ls;>out.log git push", "P-----"],
+  // An escaped `>` is no redirect, so the `&` after it ends the command.
+  ["echo \\>& git push", "P-----"],
+  ["echo \\\\>& git push", "------"],
 ]);
 
 pin("a change to the permissions table is refused", [

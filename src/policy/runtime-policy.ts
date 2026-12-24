@@ -721,7 +721,7 @@ export function skipCommandPrefixes(tokens: string[]): number {
 }
 
 // A word runs on through its quoted parts (`x="a b"`). A quote that never closes is an ordinary character. `2>&1` and `&>file` start no command.
-const COMMAND_TOKEN = /(?<descriptor>(?:\d+|\{\w+\})(?=[<>]))|&&|\|\||;;|<<<|<<-?|<>|>>|>\||[|;<>]|\n|(?<background>(?<![<>])&(?![&>]))|(?:\\[\s\S]|\$?'(?:(?<=\$')(?:[^'\\]|\\[\s\S])*|(?<!\$')[^']*)'|"(?:[^"\\]|\\[\s\S])*"|[^\s|;<>&"'\\]|["'\\])+|&(?:(?:\d+-?|-)(?![^\s|;<>&]))?/gu;
+const COMMAND_TOKEN = /(?<descriptor>(?:\d+|\{[A-Za-z_]\w*\})(?=[<>]))|&&|\|\||;;|<<<|<<-?|<>|>>|>\||[|;<>]|\n|(?<background>(?<!(?<!\\)(?:\\\\)*[<>])&(?![&>]))|(?:\\[\s\S]|\$?'(?:(?<=\$')(?:[^'\\]|\\[\s\S])*|(?<!\$')[^']*)'|"(?:[^"\\]|\\[\s\S])*"|[^\s|;<>&"'\\]|["'\\])+|&(?:(?:\d+-?|-)(?![^\s|;<>&]))?/gu;
 const QUOTED_PART = /\\([\s\S])|\$'((?:[^'\\]|\\[\s\S])*)'|'([^']*)'|"((?:[^"\\]|\\[\s\S])*)"/gu;
 
 /** A word as the command receives it, without its quotes and escapes. */
