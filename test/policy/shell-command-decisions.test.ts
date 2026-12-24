@@ -134,40 +134,39 @@ pinForms("a command the shell runs is judged by every check that knows it", [
   [(c) => `command ${c}`, "P--WG-", "-SO---"],
 ]);
 
-// The guard still denies these on Pi.dev, through the write-target check.
-pinForms("gap: the path guard reads neither a lone &, reserved words, nesting nor every runner", [
-  [(c) => `ls & ${c}`, "P--W--", "-SO---"],
-  [(c) => `if true; then ${c}; fi`, "P--W--", "-SO---"],
-  [(c) => `case $X in a) ${c} ;; esac`, "P--W--", "-SO---"],
-  [(c) => `f() { ${c}; }; f`, "P--W--", "-SO---"],
-  [(c) => `{ ${c}; }`, "P--W--", "-SO---"],
-  [(c) => `! ${c}`, "P--W--", "-SO---"],
-  [(c) => `(${c})`, "P--W--", "-SO---"],
-  [(c) => `echo $(${c})`, "P--W--", "-SO---"],
-  [(c) => `echo "$(${c})"`, "P--W--", "-SO---"],
-  [(c) => `echo \`${c}\``, "P--W--", "-SO---"],
-  [(c) => `cat <(${c})`, "P--W--", "-SO---"],
-  [(c) => `echo "\${X:-$(${c})}"`, "P--W--", "-SO---"],
-  [(c) => `echo "\${ ${c}; }"`, "P--W--", "-SO---"],
-  [(c) => `echo "$(echo "$(${c})")"`, "P--W--", "-SO---"],
-  [(c) => `bash -ec '${c}'`, "P--W--", "-SO---"],
-  [(c) => `dash -c '${c}'`, "P--W--", "-SO---"],
-  [(c) => `rtk run '${c}'`, "P--W--", "-SO---"],
-  [(c) => `builtin ${c}`, "P--W--", "-SO---"],
-  [(c) => `time -p ${c}`, "P--W--", "-SO---"],
-  [(c) => `sudo -u root ${c}`, "P--W--", "-SO---"],
-  [(c) => `nice -n 5 ${c}`, "P--W--", "-SO---"],
-  [(c) => `timeout 5 ${c}`, "P--W--", "-SO---"],
+pinForms("every check sees a command after a lone &, in a block, in another command or behind a runner", [
+  [(c) => `ls & ${c}`, "P--WG-", "-SO---"],
+  [(c) => `if true; then ${c}; fi`, "P--WG-", "-SO---"],
+  [(c) => `case $X in a) ${c} ;; esac`, "P--WG-", "-SO---"],
+  [(c) => `f() { ${c}; }; f`, "P--WG-", "-SO---"],
+  [(c) => `{ ${c}; }`, "P--WG-", "-SO---"],
+  [(c) => `! ${c}`, "P--WG-", "-SO---"],
+  [(c) => `(${c})`, "P--WG-", "-SO---"],
+  [(c) => `echo $(${c})`, "P--WG-", "-SO---"],
+  [(c) => `echo "$(${c})"`, "P--WG-", "-SO---"],
+  [(c) => `echo \`${c}\``, "P--WG-", "-SO---"],
+  [(c) => `cat <(${c})`, "P--WG-", "-SO---"],
+  [(c) => `echo "\${X:-$(${c})}"`, "P--WG-", "-SO---"],
+  [(c) => `echo "\${ ${c}; }"`, "P--WG-", "-SO---"],
+  [(c) => `echo "$(echo "$(${c})")"`, "P--WG-", "-SO---"],
+  [(c) => `bash -ec '${c}'`, "P--WG-", "-SO---"],
+  [(c) => `dash -c '${c}'`, "P--WG-", "-SO---"],
+  [(c) => `rtk run '${c}'`, "P--WG-", "-SO---"],
+  [(c) => `builtin ${c}`, "P--WG-", "-SO---"],
+  [(c) => `time -p ${c}`, "P--WG-", "-SO---"],
+  [(c) => `sudo -u root ${c}`, "P--WG-", "-SO---"],
+  [(c) => `nice -n 5 ${c}`, "P--WG-", "-SO---"],
+  [(c) => `timeout 5 ${c}`, "P--WG-", "-SO---"],
 ]);
 
 pinForms("gap: a check other than the path guard misses the command", [
   // The secret-read check knows `rtk read`, not `rtk cat`.
-  [(c) => `rtk ${c}`, "P--W--", "--O---"],
+  [(c) => `rtk ${c}`, "P--WG-", "--O---"],
   // Only the write-target check reads PowerShell and cmd payloads.
   [(c) => `pwsh -Command "${c}"`, "---W--", "------"],
   [(c) => `cmd /c ${c}`, "---W--", "--O---"],
   // The outbound check never reads a quoted body that data sinks read, also when its text reaches a shell.
-  [(c) => `echo "$(cat <<'EOF'\n${c}\nEOF\n)" | bash`, "P--W--", "-S----"],
+  [(c) => `echo "$(cat <<'EOF'\n${c}\nEOF\n)" | bash`, "P--WG-", "-S----"],
 ]);
 
 pinForms("text no shell runs is not judged as a command", [
@@ -186,8 +185,8 @@ pinForms("false positive: text is judged as a command", [
   [(c) => `echo a \\\n${c}`, "------", "--O---"],
   [(c) => `git commit -m "fix: x\n\n${c}"`, "---W--", "------"],
   [(c) => `gh pr create --body "$(cat <<'EOF'\n${c}\nEOF\n)"`, "---W--", "------"],
-  [(c) => `cat <<'EOF'\n${c}\nEOF`, "----G-", "--O---"],
-  [(c) => `cat <<EOF\n${c}\nEOF`, "P---G-", "-SO---"],
+  [(c) => `cat <<'EOF'\n${c}\nEOF`, "------", "--O---"],
+  [(c) => `cat <<EOF\n${c}\nEOF`, "P-----", "-SO---"],
   [(c) => `bash check.sh\ngh pr create --body-file - <<'EOF'\n${c}\nEOF`, "---WG-", "--O---"],
   // Another language may call a shell, so its text counts as commands on purpose.
   [(c) => `python3 <<'EOF'\n${c}\nEOF`, "P--WG-", "-SO---"],
@@ -256,15 +255,15 @@ pin("#1531: after && a block around the heredoc can hand its text to a shell", [
 
 pin("text that never closes is refused by the permissions gate and read to its end by the others", [
   [`rm -rf "${P}`, "!--WG-"],
-  [`echo it's; rm -rf ${P}`, "!--W--"],
-  [`echo "$(rm -rf ${P}`, "!--W--"],
-  [`(rm -rf ${P}`, "!--W--"],
+  [`echo it's; rm -rf ${P}`, "!--WG-"],
+  [`echo "$(rm -rf ${P}`, "!--WG-"],
+  [`(rm -rf ${P}`, "!--WG-"],
   ["cat .env 'x", "!S----"],
   ['echo "$(cat .env', "!S----"],
   ["cat VSA.md 'x", "!----V"],
   // An open nested `case`, and a quote bash and zsh read differently, throw in every check that reads nested commands.
-  ["echo $(case x in a) cat .env", "!!!!--"],
-  [`echo "\${X:-it's}" '}"' x`, "!!!!--"],
+  ["echo $(case x in a) cat .env", "!!!!!-"],
+  [`echo "\${X:-it's}" '}"' x`, "!!!!!-"],
 ]);
 
 // ── The permissions gate ────────────────────────────────────────────────────
@@ -507,8 +506,8 @@ pin("only the path guard blocks a write into a private place", [
   [`cat <<EOF > ${P}/a.md\nx\nEOF`, "----G-"],
 ]);
 
-pin("gap: the path guard misses a write into a private place inside a substitution", [
-  [`echo "$(echo x > ${P}/a.md)"`, "------"],
+pin("the path guard sees a write into a private place inside a substitution", [
+  [`echo "$(echo x > ${P}/a.md)"`, "----G-"],
 ]);
 
 pin("a delete is found through quotes, variables, directories and find", [
@@ -549,8 +548,8 @@ pin("#1509 must keep these allowed: the nested read sends its output elsewhere, 
 ]);
 
 // The private read stays in the private place, so #1509 must keep the write-target check silent. The path guard misses the write to b.md.
-pin("gap: the path guard misses a private copy inside a substitution, which the write-target check rightly allows", [
-  [`echo "$(cat ${P}/a.md > ${P}/b.md; echo)" > public.md`, "------"],
+pin("the path guard sees a private copy inside a substitution, which the write-target check rightly allows", [
+  [`echo "$(cat ${P}/a.md > ${P}/b.md; echo)" > public.md`, "----G-"],
 ]);
 
 /**

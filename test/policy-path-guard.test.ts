@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "bun:test";
 import { execFile } from "node:child_process";
@@ -315,6 +315,162 @@ test("keeps glob directory specificity", () => {
 });
 
 // ── Path Guard Evaluation ──
+
+const CORTEX_CONFIG = "/srv/me/.config/cortex/cortex.yaml";
+
+function blocksOnCortexConfig(command: string, cwd = "/srv/me/repo"): boolean {
+  const { targetPaths } = parseBashDestructivePaths(command, cwd);
+  return evaluatePathGuard({ targetPaths, cwd, protectedPaths: [{ path: "/srv/me/.config/cortex", description: "Cortex config" }], action: "delete" }).blocked;
+}
+
+test("#1497: blocks a delete or a write in ordinary commands", () => {
+  const X = CORTEX_CONFIG;
+  const commands = [
+    `cp new.yaml ${X} 2>/dev/null`,
+    `for f in a b; do rm ${X}.$f; done`,
+    `if [ -f ${X} ]; then rm ${X}; fi`,
+    `cat <<'EOF' > note.txt\nit's\nEOF\nrm ${X}`,
+  ];
+  expect(commands.filter((command) => !blocksOnCortexConfig(command))).toEqual([]);
+});
+
+test("blocks a delete behind a JavaScript runner, and a write through <>", () => {
+  const X = CORTEX_CONFIG;
+  const commands = [
+    ...["bun", "node", "npx", "bunx", "sudo bunx", "bunx sudo", "A=b npx", "npx A=b"].map((runner) => `${runner} rm ${X}`),
+    `bunx bash -c 'rm ${X}'`,
+    `echo x <> ${X}`,
+    `echo x 1<>${X}`,
+  ];
+  expect(commands.filter((command) => !blocksOnCortexConfig(command))).toEqual([]);
+});
+
+test("blocks a delete whose path stands in a substitution, also in a text a shell runs", () => {
+  const X = CORTEX_CONFIG;
+  const commands = [
+    `eval rm $(echo ${X})`,
+    `bash <<EOF\nrm $(echo ${X})\nEOF`,
+    `bash <<EOF\necho '$(rm ${X})'\nEOF`,
+    `bash -c 'rm "$1"' _ ${X}`,
+    `x=$(rtk rm ${X})`,
+    `cp new "/srv/me/.config/cortex/$(basename /tmp/file)"`,
+    `cp new /srv/me/.config/cortex/$(basename /tmp/file)`,
+    `cp new $(dirname ${X})/b.yaml`,
+    `cp new "$(dirname ${X} 2>/dev/null)/b.yaml"`,
+    `rm /tmp/$(echo scratch ${X})`,
+    `rm -rf $(ls -d ../.config/cortex cache)`,
+    `rm $(dirname $(realpath ${X}))/b.yaml`,
+  ];
+  expect(commands.filter((command) => !blocksOnCortexConfig(command))).toEqual([]);
+});
+
+test("takes a value for -t and -S only in the command that deletes, moves or copies", () => {
+  const X = CORTEX_CONFIG;
+  const blocked = [`rm $(ls -t ${X})`, `rm $(ls -t ${X}/*.bak | head -1)`, `rm $(ls -S ${X})`, `cp -t ${X} a b`];
+  const allowed = ["rm $(ls -t /tmp/x | head -1)", "mv -t /tmp a", `cp -t /tmp ${X}`];
+  expect(blocked.filter((command) => !blocksOnCortexConfig(command))).toEqual([]);
+  expect(allowed.filter((command) => blocksOnCortexConfig(command))).toEqual([]);
+});
+
+test("counts every argument inside a substitution as a path of its word", () => {
+  const X = CORTEX_CONFIG;
+  const folder = dirname(X);
+  const blocked = [
+    `rm /tmp/$(ls -d ${folder}/*.bak)`,
+    `rm /tmp/$(echo ${folder}/*.bak)`,
+    `rm /tmp/$(echo scratch ${X})`,
+    `rm a$(echo ${X})`,
+    `echo x > "$(echo ${X})"`,
+    `echo x > "$(dirname ${X})/b.yaml"`,
+    `dd if=a of="$(echo ${X})"`,
+    `cp --target-directory="$(dirname ${X})" a`,
+  ];
+  expect(blocked.filter((command) => !blocksOnCortexConfig(command))).toEqual([]);
+});
+
+test("puts the name a plain basename prints into its word, and counts every argument of any other basename", () => {
+  const X = CORTEX_CONFIG;
+  const folder = dirname(X);
+  const above = dirname(folder);
+  const repo = "/srv/me/repo";
+  const everywhere = [repo, above, folder];
+  const blocked: [string, string[]][] = [
+    [`rm -rf ${above}/$(basename ${folder}/)`, everywhere],
+    [`rm -rf "${above}/$(basename '${folder}')"`, everywhere],
+    [`rm /tmp/$(basename ${folder}/*.bak)`, everywhere],
+    [`rm ${folder}/$(basename /tmp/..x)`, everywhere],
+    [`rm /tmp/$(basename -a ${X} b)`, everywhere],
+    [`rm /tmp/$(basename ${X} 2>/dev/null)`, everywhere],
+    [`rm /tmp/$(basename ${X} | tr a b)`, everywhere],
+    [`rm "/tmp/$(basename "${folder}/$name")"`, everywhere],
+    [`rm /tmp/$(basename a)$(ls ${X})`, everywhere],
+    [`rm -rf $(basename ${folder})`, [above]],
+    [`rm -rf "$(basename ${folder}/)"`, [above]],
+    [`rm -rf "$(basename /tmp/cortex.bak .bak)"`, [above]],
+    [`rm -rf $(basename ${folder}/cortex.bak .bak)`, [above]],
+    [`rm -rf $(basename $(dirname ${X}))`, [above]],
+    [`rm $(basename ${X})`, [folder]],
+  ];
+  const allowed: [string, string[]][] = [
+    [`cp ${X} "/tmp/$(basename ${X})"`, everywhere],
+    [`cat ${X} > "/tmp/$(basename ${X} .yaml).bak"`, everywhere],
+    [`rm /tmp/$(basename ${X})`, everywhere],
+    [`cp new "$(basename ${X})"`, [repo, above]],
+    [`rm -rf $(basename /tmp/cortex.bak)`, [above]],
+  ];
+  const wrong = (rows: [string, string[]][], expected: boolean) =>
+    rows.flatMap(([command, folders]) => folders.filter((cwd) => blocksOnCortexConfig(command, cwd) !== expected).map((cwd) => `${cwd}: ${command}`));
+  expect(wrong(blocked, true)).toEqual([]);
+  expect(wrong(allowed, false)).toEqual([]);
+});
+
+test("reads a written file as a script when the command runs it, not when bun or node does", () => {
+  const written = (name: string, run: string) => `cat > ${name} <<'EOF'\nrm ${CORTEX_CONFIG}\nEOF\n${run}`;
+  const blocked = [written("x.py", "./x.py"), written("x.ts", "./x.ts"), written("x", "./x"), written("x.py", "sudo ./x.py"), written("x.py", "npx ./x.py"), written("x.py", "rtk ./x.py"), written("x.sh", "bun x.sh")];
+  const allowed = [written("edit.ts", "bun edit.ts"), written("edit.ts", "bun ./edit.ts"), written("edit.mjs", "node edit.mjs"), written("edit.ts", "rtk bun edit.ts"), written("x.py", "python3 x.py")];
+  expect(blocked.filter((command) => !blocksOnCortexConfig(command))).toEqual([]);
+  expect(allowed.filter((command) => blocksOnCortexConfig(command))).toEqual([]);
+});
+
+test("reads a written file as a script when bun runs it as shell, however the call is written", () => {
+  const written = (name: string, run: string) => `cat > ${name} <<'EOF'\nrm ${CORTEX_CONFIG}\nEOF\n${run}`;
+  const runs = ["bun x.sh", "bun  x.sh", "bun\tx.sh", "bun \\\n  x.sh", 'bun "x.sh"', "bun './x.sh'", "bun run x.sh", "bun  run  x.sh", "bun run --silent x.sh", "bun --cwd . run x.sh a", "/opt/bun/bin/bun  x.sh", "timeout 5 bun  x.sh", "rtk proxy bun  x.sh", "x=$(bun  x.sh)", "if bun  x.sh; then ls; fi"];
+  expect(runs.filter((run) => !blocksOnCortexConfig(written("x.sh", run)))).toEqual([]);
+  expect(blocksOnCortexConfig(written('"my x.sh"', 'bun "my x.sh"'))).toBe(true);
+  const allowed = [written("x.sh.txt", "bun run  x.ts"), written("notes.md", "git commit -m 'bun  x.sh'")];
+  expect(allowed.filter((command) => blocksOnCortexConfig(command))).toEqual([]);
+});
+
+test("returns the command and its target paths, and nothing else", () => {
+  const results = ["rm a", "bun x.sh", "bash -c 'rm a'"].map((command) => parseBashDestructivePaths(command, "/srv"));
+  expect(results.map((result) => Object.keys(result).sort())).toEqual(results.map(() => ["command", "targetPaths"]));
+});
+
+test("refuses to judge commands nested too deeply, and reads nesting below that fast", () => {
+  const nest = (levels: number) => "$(cat <<EOF\n".repeat(levels) + "rm x" + "\nEOF\n)".repeat(levels);
+  expect(() => parseBashDestructivePaths("$(".repeat(40) + "rm x" + ")".repeat(40), "/srv")).toThrow("too deeply");
+  expect(parseBashDestructivePaths(`echo ${nest(12)}; bash y`, "/srv").targetPaths).toEqual(["/srv/x"]);
+});
+
+test("blocks a delete in a script the command writes and runs", () => {
+  const X = CORTEX_CONFIG;
+  const commands = [
+    `cat > x.sh <<'E'\n#!/bin/bash\nrm ${X}\nE\n./x.sh`,
+    `cat > x.sh <<'E'\nrm ${X}\nE\nchmod +x x.sh; timeout 5 ./x.sh`,
+    `cat > x.sh <<'E'\nrm ${X}\nE\nbash x.sh`,
+    `cat > ./x <<'E'\nrm ${X}\nE\n./x`,
+    `tee bin/x <<'E' && timeout 5 $PWD/bin/x\nrm ${X}\nE`,
+    `cat > x.sh <<'E'\nrm ${X}\nE\nsource x.sh`,
+    `cat > x.sh <<'E'\nrm ${X}\nE\n. ./x.sh`,
+  ];
+  expect(commands.filter((command) => !blocksOnCortexConfig(command))).toEqual([]);
+});
+
+test("allows a command that only reads or names a protected path", () => {
+  const X = CORTEX_CONFIG;
+  const commands = [`cp ${X} "/tmp/$(basename ${X})"`, `cat > notes.md <<'EOF'\nrm ${X}\nEOF\ngit add notes.md`, `cat > edit.ts <<'EOF'\nif (a > ${X}) b();\nEOF\nbun edit.ts`, `cat ${X} 2>/dev/null`, `cp ${X} copy.yaml 2>&1`, `git commit -F - <<'EOF'\nrm ${X}\nEOF`, `git commit -m "$(cat <<'EOF'\nrm ${X}\nEOF\n)"`];
+  expect(commands.filter((command) => blocksOnCortexConfig(command))).toEqual([]);
+});
 
 test("blocks rm -rf on Soma home", () => {
   const somaHome = join(process.env.HOME ?? "/tmp", ".soma");
