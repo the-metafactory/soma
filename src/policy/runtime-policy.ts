@@ -1245,6 +1245,16 @@ function grepFileArguments(verb: string, args: string[]): string[] | undefined {
   return patternGiven ? positional : positional.slice(1);
 }
 
+/** `2>/dev/null cat x` as `cat x 2>/dev/null`: the shell takes a redirect in either place. */
+function withRedirectsLast(tokens: string[]): string[] {
+  let start = 0;
+  for (;;) {
+    const operator = /^(?:\d+|\{\w+\})$/u.test(tokens[start]) ? start + 1 : start;
+    if (!REDIRECTS.has(tokens[operator])) return [...tokens.slice(start), ...tokens.slice(0, start)];
+    start = operator + 2;
+  }
+}
+
 /** Drop `> file` / `>> file` targets: a redirect writes the file, it does not print it. */
 function withoutOutputRedirects(args: string[]): string[] {
   return args.filter((token, index) => token !== ">" && token !== ">>" && args[index - 1] !== ">" && args[index - 1] !== ">>" && token !== "<" && token !== "<>");
@@ -1326,9 +1336,10 @@ function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandI
   const findings: RuntimePolicyFinding[] = [];
 
   segments.forEach((segment, position) => {
-    const { verb, argsFrom } = secretReadVerb(segment.tokens);
+    const tokens = withRedirectsLast(segment.tokens);
+    const { verb, argsFrom } = secretReadVerb(tokens);
     if (!SECRET_READ_PRINTERS.has(verb)) return;
-    const path = printedFileArguments(verb, withoutOutputRedirects(segment.tokens.slice(argsFrom))).find((token) => tokenMatchesAnyPattern(token, patterns));
+    const path = printedFileArguments(verb, withoutOutputRedirects(tokens.slice(argsFrom))).find((token) => tokenMatchesAnyPattern(token, patterns));
     if (!path || pipeChainEndsInRedactor(segments, position)) return;
     findings.push(secretReadFinding(normalizePathLikeToken(path), "Command"));
   });
