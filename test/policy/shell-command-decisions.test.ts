@@ -222,7 +222,12 @@ pin("#1531: after && a block around the heredoc can hand its text to a shell", [
   ["if ls; then\nls && cat <<'EOF'\ncat .env\nEOF\nfi | sh", "-S----"],
   ["x=$(ls && cat <<'EOF'\ncat .env\nEOF\n); eval \"$x\"", "-S----"],
   ["{ ls && cat <<'EOF'; } | sh\ncat .env\nEOF", "-S----"],
-  // A later heredoc's text closes no block.
+  ["{ ls || cat <<'EOF'\ncat .env\nEOF\n:; } | sh", "-S----"],
+  ["(ls && cat <<'EOF'\ncat .env\nEOF\n:) | sh", "-S----"],
+  ["(ls && cat <<'EOF'\ncat .env\nEOF\nif ls; then :; fi) | sh", "-S----"],
+  ["case x in x) ls && cat <<'EOF' ;; esac | sh\ncat .env\nEOF", "-S----"],
+  // Neither a block of its own nor a later heredoc's text closes one around it.
+  ["ls && cat > a <<'A'\nsay `cat .env`\nA\nif ls; then\n:\nfi\nfor f in $(ls); do (ls); done; f() { ls; }; case x in x) ls ;; esac", "------"],
   ["ls && cat > a.ts <<'A'\nsay `cat .env`\nA\ncat > b.ts <<'B'\nf(() => {\n})\nB", "------"],
 ]);
 

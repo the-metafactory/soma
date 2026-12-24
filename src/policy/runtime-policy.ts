@@ -974,20 +974,19 @@ function followsAndOr(scan: LineScan, opener: HeredocOpener): boolean {
   return scan.operators.filter(({ index }) => index < opener.index).at(-1)?.isAndOr ?? false;
 }
 
-/** Whether a block or `$(…)` closes after the heredoc opened on `lines[at]`, which can hand the body to a shell: `{ ls && cat <<'EOF' … } | sh`. */
-function blockClosesAfter(lines: readonly string[], at: number, opener: HeredocOpener): boolean {
-  if (/\)|;\s*\}/u.test(lines[at].slice(opener.index))) return true;
-  let open: HeredocOpener | null = opener;
-  for (const line of lines.slice(at + 1)) {
-    if (open) {
-      if (isHeredocTerminator(line, open)) open = null;
-      continue;
-    }
-    if (/^\s*(?:[)}]|(?:done|fi|esac)\b)/u.test(line)) return true;
-    open = scanLine(line).opener;
-  }
-  // A heredoc that never ends hides what follows.
-  return open !== null;
+/**
+ * Whether `rest`, the text from a heredoc's `<<` on, closes a block or `$(…)`
+ * that opened before it. What stands around the block can then hand the body to
+ * a shell: `{ ls && cat <<'EOF' … } | sh`.
+ */
+function closesOuterBlock(rest: string): boolean {
+  const outer = splitShellFragments(rest).outer.replaceAll(FRAGMENT_PLACEHOLDER, "x").replace(/\(\)|\)/gu, " $& ");
+  let depth = 0;
+  return shellSegments(commandTokens(outer)).some(({ tokens }) => {
+    depth += skipCommandLeaders(tokens).blocks;
+    // Inside a `case` a lone `)` ends a pattern.
+    return depth < 0 || (depth === 0 && tokens.includes(")"));
+  });
 }
 
 /**
@@ -1041,7 +1040,7 @@ export function stripDataHeredocBodies(command: string): string {
     out.push(line);
     const scan = scanLine(line);
     const { opener } = scan;
-    if (opener && heredocBodyIsData(line, scan, opener) && !(followsAndOr(scan, opener) && blockClosesAfter(lines, at, opener))) open = opener;
+    if (opener && heredocBodyIsData(line, scan, opener) && !(followsAndOr(scan, opener) && closesOuterBlock([line.slice(opener.index), ...lines.slice(at + 1)].join("\n")))) open = opener;
   }
 
   return out.join("\n");
