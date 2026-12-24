@@ -357,9 +357,13 @@ pin("gap #1509: a nested private read leaves through the redirect around it", [
 
 pin("#1509 must keep these allowed: the nested read sends its output elsewhere, or is only text", [
   [`echo "$(cat ${P}/a.md >&2; echo)" > public.md`, "------"],
-  [`echo "$(cat ${P}/a.md > ${P}/b.md; echo)" > public.md`, "------"],
   [`echo "$(cat <<'EOF'\ncat ${P}/a.md\nEOF\n)" > public.md`, "------"],
   [`cat <<'A' > public.md; cat <<B\nx\nA\n$(cat ${P}/a.md)\nB`, "------"],
+]);
+
+// The private read stays in the private place, so #1509 must keep the write-target check silent. The path guard misses the write to b.md.
+pin("gap: the path guard misses a private copy inside a substitution, which the write-target check rightly allows", [
+  [`echo "$(cat ${P}/a.md > ${P}/b.md; echo)" > public.md`, "------"],
 ]);
 
 /**
