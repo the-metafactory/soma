@@ -16,7 +16,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { invocationCwd } from "../core/index";
 import type { BehaviorPolicy } from "./behavior-policy";
 import type { RuntimePolicyDecision } from "./types";
-import { BACKGROUND_OPERATOR, commandTokens, REDIRECTS, runsShell, SHELL_STRING_RUNNER_SET, shellCommandName, shellSegments, shellStringArgument, skipCommandPrefixes, stripDataHeredocBodies, tokenizeCommand } from "./runtime-policy";
+import { BACKGROUND_OPERATOR, commandTokens, REDIRECTS, runsShell, SHELL_STRING_RUNNER_SET, shellCommandName, shellSegments, shellStringArgument, skipCommandPrefixes, stripDataHeredocBodies, tokenizeCommand, withZshClobber } from "./runtime-policy";
 import { findCommandStart } from "./command-runners";
 import { skipCommandLeaders, splitShellFragments } from "./shell-fragments";
 
@@ -1011,7 +1011,7 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
   // Shells disagree on `<1-5>`, two redirects or a pattern, on `{a}>` and `12>`, a descriptor or a word, and on `>! file`, where `!` is a file to bash.
   const bash = outer.replace(/<(\d*-\d*)>/gu, "<$1 >");
   const bash3 = bash.replace(/(\{\w+\})(?=[<>])/gu, "$1 ");
-  const zsh = outer.replace(/<(\d*-\d*)>/gu, "$1").replace(/(\d\d)(?=[<>])/gu, "$1 ").replace(/(>&?)!/gu, "$1");
+  const zsh = withZshClobber(outer.replace(/<(\d*-\d*)>/gu, "$1").replace(/(\d\d)(?=[<>])/gu, "$1 "));
   for (const reading of new Set([bash, bash3, zsh])) {
     let { ranCommand } = context;
     for (const segment of placeSegments(commandTokens(reading), start, homeDir).segments) {

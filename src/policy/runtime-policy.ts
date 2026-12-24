@@ -718,6 +718,11 @@ function unquoteWord(word: string): string {
 /** The redirects among `commandTokens`. A quoted one is no token of its own, so these always redirect. */
 export const REDIRECTS: ReadonlySet<string> = new Set([">", ">>", "<>", "<"]);
 
+/** zsh writes `file` for `>! file`, where bash writes `!`. A caller judges this text next to the one as written. */
+export function withZshClobber(text: string): string {
+  return text.replace(/(>&?)!/gu, "$1");
+}
+
 /**
  * The tokens the permissions gate and the secret-read check judge a command by:
  * words without their quotes, redirects, and the operators that end a command
@@ -1460,7 +1465,8 @@ function inspectToolCall(options: RuntimePolicyInspectOptions): RuntimePolicyFin
 
   findings.push(...inspectConfiguredPatternRules(command, config));
   findings.push(...inspectEgressCommand(command, options, somaHome, config));
-  findings.push(...inspectSecretReadCommand(command, config));
+  const secretReads = inspectSecretReadCommand(command, config);
+  findings.push(...(secretReads.length > 0 ? secretReads : inspectSecretReadCommand(withZshClobber(command), config)));
   const hasCredentialFileEgress = findings.some((item) => item.kind === "credential-file-egress");
 
   if (hasEnvDump && hasOutboundIntent && !hasCredentialFileEgress) {
