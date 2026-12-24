@@ -99,14 +99,13 @@ test("grok doctor stays silent on a complete, Soma-owned hook file set", async (
   });
 });
 
-test("grok doctor flags a missing hook sibling as fail-open integrity drift", async () => {
+test("grok doctor flags a missing hook sibling as integrity drift", async () => {
   await withTempHome(async (homeDir) => {
     await writePatchedAgentsFile(homeDir);
     await writeSomaHookFiles(homeDir);
-    // The dispatcher's import: a partial reproject or stray delete
-    // leaves the importer in place but the import target gone — grok
-    // would crash the hook at module load and fail open.
-    await rm(join(homeDir, ".grok/hooks/grok-hook-verbs.mjs"));
+    // A partial reproject or stray delete leaves the hook in place but a
+    // file it loads gone; the hook then denies every tool call.
+    await rm(join(homeDir, ".grok/hooks/soma-hook-steps.mjs"));
 
     const findings = await diagnoseGrokProjectionDrift({
       homeDir,
@@ -115,7 +114,7 @@ test("grok doctor flags a missing hook sibling as fail-open integrity drift", as
 
     expect(findings.map((finding) => finding.id)).toEqual(["grok-hook-files-incomplete"]);
     expect(findings[0]?.severity).toBe("warning");
-    expect(findings[0]?.message).toContain("grok-hook-verbs.mjs is missing");
+    expect(findings[0]?.message).toContain("soma-hook-steps.mjs is missing");
     expect(findings[0]?.action).toBe("soma reproject grok");
   });
 });
@@ -391,7 +390,7 @@ test("every grok doctor finding action is an executable soma command", async () 
 
     // Hook-file integrity finding: partial Soma hook set on disk.
     await writeSomaHookFiles(homeDir);
-    await rm(join(homeDir, ".grok/hooks/grok-hook-verbs.mjs"));
+    await rm(join(homeDir, ".grok/hooks/soma-hook-steps.mjs"));
     scenarios.push(diagnoseGrokProjectionDrift({ homeDir, runInspect: async () => inspectFixture(homeDir) }));
 
     const actions = (await Promise.all(scenarios))

@@ -175,7 +175,7 @@ describe("what the hook sends to the guard", () => {
     const withoutSession = shellCall({ sessionId: undefined });
     const fromGrok = await runHook(withoutSession, { env: { GROK_SESSION_ID: SESSION, SOMA_SESSION_ID: OTHER_SESSION } });
     const inherited = await runHook(withoutSession, { env: { SOMA_SESSION_ID: OTHER_SESSION } });
-    expect([fromGrok.calls[0].sessionId, inherited.calls[0].sessionId]).toEqual([SESSION, null]);
+    expect([fromGrok.calls[0].sessionId, inherited.calls[0].sessionId]).toEqual([SESSION, ""]);
   }, ROW_TIMEOUT_MS);
 
   test("a relative cwd is passed on as it is; a payload without one uses the hook's own", async () => {
@@ -273,7 +273,7 @@ describe("a hook that cannot ask the guard denies", () => {
     for (const toolName of [undefined, null, "", "  ", 7, { name: "Shell" }]) {
       const { calls, output } = await expectDeny(shellCall({ toolName }));
       expect(calls).toHaveLength(0);
-      expect(output.reason).toContain("tool name");
+      expect(output.reason).toContain("names no tool");
     }
   }, ROW_TIMEOUT_MS);
 

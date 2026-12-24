@@ -24,7 +24,6 @@ import { renderAlgorithmRenderingContract } from "../shared/algorithm-rendering-
 import { SELF_HEALING_DOCTRINE_ADVISORY } from "../../../policy/self-healing-doctrine";
 import { withProvenance } from "../shared/provenance";
 import { readGrokHookAsset } from "./hooks/assets";
-import { GROK_PRE_TOOL_USE_VERB } from "./hooks/grok-hook-verbs.mjs";
 
 export function isGrokSkillProjectionPath(path: string): boolean {
   return path.startsWith("skills/");
@@ -259,7 +258,7 @@ function renderGrokHooksJson(grokHome: string, bunPath: string, readsFailClosed:
         // Fail-closed policy enforcement — the only blocking event grok
         // has. Deny shape {"decision":"deny"} on stdout is honored
         // regardless of exit code; --yolo does not bypass it.
-        PreToolUse: [{ matcher: GROK_PRE_TOOL_USE_MATCHER, hooks: [{ ...hook(GROK_PRE_TOOL_USE_VERB), ...(readsFailClosed ? { failClosed: true } : {}) }] }],
+        PreToolUse: [{ matcher: GROK_PRE_TOOL_USE_MATCHER, hooks: [{ ...hook("pre-tool-use"), ...(readsFailClosed ? { failClosed: true } : {}) }] }],
         PostToolUse: [{ matcher: GROK_ALGORITHM_UPDATED_MATCHER, hooks: [hook("algorithm-updated")] }],
         // Compaction refresh — persist Algorithm state before the context
         // cut, re-point the model at the projected startup context after
@@ -292,41 +291,6 @@ function renderGrokFeedbackHook(): string {
     source: "prompt-submit",
     failureComment: "Feedback capture is best-effort and must never break prompt classification.",
   });
-}
-
-interface GrokHookEntryExtension {
-  importLine: string;
-  fallbackStartMarker: string;
-  fallbackEndMarker: string;
-}
-
-function applyGrokHookEntryExtensions(source: string, extensions: GrokHookEntryExtension[]): string {
-  const importMarker = "// __SOMA_HOOK_MODULE_IMPORTS__";
-  if (!source.includes(importMarker)) {
-    throw new Error("Grok hook entry is missing the Soma hook module import marker.");
-  }
-
-  const imports = extensions.map((extension) => extension.importLine).join("\n");
-  let rendered = source.replace(importMarker, imports);
-  for (const extension of extensions) {
-    const fallbackStart = rendered.indexOf(extension.fallbackStartMarker);
-    const fallbackEnd = rendered.indexOf(extension.fallbackEndMarker);
-    if (fallbackStart === -1 || fallbackEnd === -1 || fallbackEnd < fallbackStart) {
-      throw new Error("Grok hook entry is missing a Soma hook extension fallback marker.");
-    }
-    rendered = `${rendered.slice(0, fallbackStart)}${rendered.slice(fallbackEnd + extension.fallbackEndMarker.length)}`;
-  }
-  return rendered;
-}
-
-function renderGrokHookEntry(): string {
-  return applyGrokHookEntryExtensions(readGrokHookAsset("grok-hook-entry.mjs"), [
-    {
-      importLine: 'import { runSomaFeedbackCapture } from "./soma-feedback-capture.mjs";',
-      fallbackStartMarker: "// __SOMA_PROMPT_SUBMIT_EXTENSION_START__",
-      fallbackEndMarker: "// __SOMA_PROMPT_SUBMIT_EXTENSION_END__",
-    },
-  ]);
 }
 
 function renderInstructions(input: ProjectionInput): string {
@@ -621,10 +585,8 @@ export function projectGrokHome(input: ProjectionInput, somaHome: string, option
         path: GROK_LIFECYCLE_CONFIG_PATH,
         content: `${JSON.stringify(grokLifecycleConfig(somaHome, grokHome, options.homeDir, somaRepoPath, bunPath), null, 2)}\n`,
       },
-      { path: "hooks/grok-hook-entry.mjs", content: renderGrokHookEntry() },
-      // The shared verb constant imported by the dispatcher and the
-      // lifecycle bootstrap so a PreToolUse rename stays atomic.
-      { path: "hooks/grok-hook-verbs.mjs", content: readGrokHookAsset("grok-hook-verbs.mjs") },
+      { path: "hooks/grok-hook-entry.mjs", content: readGrokHookAsset("grok-hook-entry.mjs") },
+      { path: "hooks/soma-hook-steps.mjs", content: readGrokHookAsset("soma-hook-steps.mjs") },
       { path: "hooks/soma-feedback-capture.mjs", content: renderGrokFeedbackHook() },
       // Native Grok subagent surfaces — a Soma persona, an Algorithm
       // role, and a Soma-aware read-only exploration agent. Static (no

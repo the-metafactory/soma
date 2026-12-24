@@ -198,7 +198,9 @@ would repair it (soma#640).
 
 Enforceable pre-action gates fail closed. That includes the Codex tool hook when
 the runtime policy CLI exits non-zero, returns invalid JSON, or returns a JSON
-value without a known `decision`. The Codex prompt hook only warns.
+value without a known `decision`. The Codex prompt hook only warns. The Grok hook
+shares these steps and denies a tool call in the same cases; what its reply to a
+prompt does is open ([substrate-adapters.md](./substrate-adapters.md#grok)).
 
 The Claude Code guard denies in the same cases. It also denies when its config
 is unusable or its input is malformed. It denies when the policy worker fails

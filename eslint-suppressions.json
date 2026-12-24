@@ -309,11 +309,6 @@
       "count": 1
     }
   },
-  "src/substrates/adapters/grok/hooks/grok-hook-entry.mjs": {
-    "soma/no-discarded-error": {
-      "count": 5
-    }
-  },
   "src/substrates/adapters/grok/version.ts": {
     "soma/no-discarded-error": {
       "count": 1

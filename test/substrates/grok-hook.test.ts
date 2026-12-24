@@ -18,7 +18,6 @@ import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 setDefaultTimeout(30_000);
 import { somaWorkRegistryPaths } from "../../src/home/index";
 import { GROK_ALGORITHM_UPDATED_MATCHER, GROK_PRE_TOOL_USE_MATCHER } from "../../src/substrates/adapters/grok/adapter";
-import { renderStartupContextSummary } from "../../src/substrates/adapters/grok/hooks/grok-hook-entry.mjs";
 import { createShellPolicyExtractor } from "../../src/policy/shell-policy-core";
 import { GROK_SHELL_POLICY_DESCRIPTOR } from "../../src/policy/grok-tool-dialect";
 import { installSomaForGrok } from "../fixtures/shared-runtime";
@@ -234,14 +233,6 @@ test("grok install renders a Windows-safe bare-exec hook surface", async () => {
     const lifecycle = await readFile(join(homeDir, ".grok/hooks/soma-lifecycle.mjs"), "utf8");
     expect(lifecycle).toContain("#!/usr/bin/env bun");
     expect(lifecycle).toContain("soma-lifecycle.config.json");
-
-    const entry = await readFile(join(homeDir, ".grok/hooks/grok-hook-entry.mjs"), "utf8");
-    expect(entry).toContain("runGrokHook");
-    // The Algorithm priming points at the projected grok skill surface.
-    expect(entry).toContain("skills/the-algorithm/SKILL.md");
-    // The feedback extension replaced the inert fallback stub.
-    expect(entry).toContain('import { runSomaFeedbackCapture } from "./soma-feedback-capture.mjs";');
-    expect(entry).not.toContain("__SOMA_PROMPT_SUBMIT_EXTENSION_START__");
 
     const feedback = await readFile(join(homeDir, ".grok/hooks/soma-feedback-capture.mjs"), "utf8");
     expect(feedback).toContain('"grok"');
@@ -906,35 +897,6 @@ test("grok pre-tool-use fails closed on malformed hook input", async () => {
   });
 });
 
-// The security-critical PreToolUse verb must be ONE shared
-// constant across the three sites that have to agree — the hooks.json
-// registration, the dispatcher, and the fail-closed config bootstrap — or a
-// rename in one silently disables the gate on grok's fail-open platform.
-test("grok hook PreToolUse verb is a single shared constant across registration, dispatch, and bootstrap", async () => {
-  await withTempHome(async (homeDir) => {
-    await installSomaForGrok({ homeDir });
-    const hooksDir = join(homeDir, ".grok/hooks");
-
-    // The shared module is projected and is the sole definition of the verb.
-    const verbs = await readFile(join(hooksDir, "grok-hook-verbs.mjs"), "utf8");
-    expect(verbs).toContain('GROK_PRE_TOOL_USE_VERB = "pre-tool-use"');
-
-    // Registration: the PreToolUse hook command's verb arg is that value.
-    const hooksJson = JSON.parse(await readFile(join(hooksDir, "soma-lifecycle.json"), "utf8"));
-    const preToolUseCommand: string = hooksJson.hooks.PreToolUse[0].hooks[0].command;
-    expect(preToolUseCommand.split(" ").at(-1)).toBe("pre-tool-use");
-
-    // Dispatch (grok-hook-entry) and bootstrap (soma-lifecycle) import the
-    // constant and carry NO drifting hard-coded literal.
-    for (const file of ["grok-hook-entry.mjs", "soma-lifecycle.mjs"]) {
-      const src = await readFile(join(hooksDir, file), "utf8");
-      expect(src).toContain('from "./grok-hook-verbs.mjs"');
-      expect(src).toContain("GROK_PRE_TOOL_USE_VERB");
-      expect(src).not.toContain('"pre-tool-use"');
-    }
-  });
-});
-
 // `soma policy guard` is the one producer of tool-call decisions (#1460).
 
 test("grok hook files retain no policy extraction or check order (single producer)", async () => {
@@ -942,7 +904,7 @@ test("grok hook files retain no policy extraction or check order (single produce
     await installSomaForGrok({ homeDir });
     const hooksDir = join(homeDir, ".grok/hooks");
     const files = (await readdir(hooksDir)).filter((file) => file.endsWith(".mjs"));
-    expect(files.sort()).toEqual(["grok-hook-entry.mjs", "grok-hook-verbs.mjs", "soma-feedback-capture.mjs", "soma-lifecycle.mjs"]);
+    expect(files.sort()).toEqual(["grok-hook-entry.mjs", "soma-feedback-capture.mjs", "soma-hook-steps.mjs", "soma-lifecycle.mjs"]);
 
     // Any of these in a shipped hook file means policy logic, or a second check
     // beside the guard call, grew back outside the core.
@@ -1195,7 +1157,7 @@ test("grok pre-tool-use fails closed when the hook config is ABSENT", async () =
     });
 
     expect(result.output.decision).toBe("deny");
-    expect(result.output.reason).toContain("failing closed");
+    expect(result.output.reason).toContain("failed closed");
     expect(result.status).toBe(2);
   });
 });
@@ -1212,7 +1174,7 @@ test("grok pre-tool-use fails closed when the hook config is CORRUPT JSON", asyn
     });
 
     expect(result.output.decision).toBe("deny");
-    expect(result.output.reason).toContain("failing closed");
+    expect(result.output.reason).toContain("failed closed");
     expect(result.status).toBe(2);
   });
 });
@@ -1235,7 +1197,7 @@ test("grok pre-tool-use fails closed when the hook config parses but carries no 
     });
 
     expect(result.output.decision).toBe("deny");
-    expect(result.output.reason).toContain("failing closed");
+    expect(result.output.reason).toContain("failed closed");
     expect(result.status).toBe(2);
   });
 });
@@ -1339,25 +1301,4 @@ test("installed grok prompt hook blocks security-disable prompts before classifi
     expect(result.output.continue).toBe(false);
     expect(result.output.hookSpecificOutput?.decision).toBe("block");
   });
-});
-
-test("grok session-start summary only counts active Algorithm runs", () => {
-  const summary = renderStartupContextSummary(
-    [
-      "# Soma Startup Context",
-      "Assistant: Ivy",
-      "Principal: Jens-Christian",
-      "",
-      "## Active Algorithm Runs",
-      "- 20260610_one: OBSERVE 1/1 E1 - One active run.",
-      "",
-      "## Recent Learning",
-      "- A learning note, not an active run.",
-      "",
-    ].join("\n"),
-  );
-
-  expect(summary).toContain("Ivy for Jens-Christian");
-  expect(summary).toContain("1 active run");
-  expect(renderStartupContextSummary(undefined)).toContain("startup context unavailable");
 });
