@@ -826,8 +826,9 @@ interface HeredocOpener {
   quoted: boolean;
 }
 
-/** One shell operator found outside any quote span, with its offset in the line. */
+/** One shell operator found outside any quote span. */
 interface LineOperator {
+  /** Offset of its last character, so the next command starts right after it. */
   index: number;
   /** `|` alone. Only a pipe carries a heredoc body to another command. */
   isPipe: boolean;
@@ -900,8 +901,8 @@ function scanLine(line: string): LineScan {
     }
     if (char === "|" || char === ";" || char === "&") {
       const doubled = line[index + 1] === char;
-      operators.push({ index, isPipe: char === "|" && !doubled });
       if (doubled) index += 1;
+      operators.push({ index, isPipe: char === "|" && !doubled });
       continue;
     }
     if (char !== "<" || line[index + 1] !== "<") continue;
