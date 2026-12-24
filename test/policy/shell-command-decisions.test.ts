@@ -361,6 +361,9 @@ pin("a command that xargs starts is judged with the words the pipe adds as unkno
   ["echo main | xargs -I{} -n2 git push origin feat", "P-----"],
   ["echo main | xargs -I{} --max-args=2 git push origin feat", "P-----"],
   ["echo x | xargs -n2 -I{} git push origin feat", "------"],
+  ["echo main | xargs -I push -n2 git push origin", "P-----"],
+  // On macOS the replacement stays.
+  ["echo main | xargs -I{} -n2 sh -c 'git push origin {}'", "P-----"],
   ["echo 1 | xargs gh pr merge", "T-----"],
   ["echo 1 | xargs -n1 -P 4 gh pr merge --squash", "T-----"],
   ["echo 1 | /usr/bin/xargs -0 -r --max-args=1 -- gh pr merge", "T-----"],
@@ -375,6 +378,7 @@ pin("a command that xargs starts is judged with the words the pipe adds as unkno
   // The name of the program is never replaced.
   ["ls | xargs -I a cat .env", "-S----"],
   ["ls | xargs -I cat cat .env cat", "-S----"],
+  ["ls | xargs -I .env -n2 cat .env", "-S----"],
   ["ls | xargs sh -c 'cat .env'", "-S----"],
   ["ls | xargs -n 1 -- cat .env 2>/dev/null", "-S----"],
 ]);
@@ -395,8 +399,19 @@ pin("a command that find starts is judged with each found name as unknown", [
   ["find . -name x -exec cat .env \\;", "-S----"],
   ["find . -exec echo {} \\; -exec cat {}/.env \\;", "-S----"],
   ["find . -exec sh -c 'cat .env' \\;", "-S----"],
+  // The words after every `-exec` are judged, also when it is a pattern or an argument.
   ["find . -name '-exec' -exec cat .env \\;", "-S----"],
+  ["find . -name '-name' -exec cat .env \\;", "-S----"],
+  ["find . -exec grep -e -exec .env \\;", "-S----"],
+  ["find . -exec find {} -exec cat .env \\; \\;", "-S----"],
+  ["find . -execdir find . -exec git push origin feat \\; \\;", "P-----"],
 ]);
+
+test("a long chain of nested find commands stays fast", async () => {
+  const start = performance.now();
+  expect(await answers("find . -exec ".repeat(40) + "cat .env")).toBe("-S----");
+  expect(performance.now() - start).toBeLessThan(3_000);
+});
 
 pin("ordinary uses of xargs and find stay free", [
   ["find . -name '*.ts' -exec grep -n foo {} +", "------"],
