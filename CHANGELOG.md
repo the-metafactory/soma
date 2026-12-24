@@ -26,6 +26,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   inspect, goes on with a warning. The interactive screen shows it; `codex exec`
   prints none. Before, the hook answered with a block that Codex rejected, so
   the prompt went on without a word. Tool calls still fail closed. (#1518, #544)
+- On Claude Code too, a prompt that the runtime policy refuses, or that the
+  guard could not inspect, goes on with a warning. Before, the guard stopped it.
+  The interactive screen shows the warning; `claude -p` prints it only with
+  `--output-format stream-json`. The refusal is still recorded, and tool calls
+  still fail closed. Run `soma install claude-code --apply` to update an
+  installed hook. (#1540, #544)
 - The Grok hook runs the same steps as the Codex hook. When a file that
   `soma-lifecycle.mjs` loads is missing or does not load, the hook now denies the
   tool call. Before, it crashed, and Grok ran the call. A file edited to answer
