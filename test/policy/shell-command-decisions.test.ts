@@ -379,6 +379,10 @@ pin("a command that xargs starts is judged with the words the pipe adds as unkno
   ["ls | xargs -I a cat .env", "-S----"],
   ["ls | xargs -I cat cat .env cat", "-S----"],
   ["ls | xargs -I .env -n2 cat .env", "-S----"],
+  // `-J` replaces one whole word, or adds the input at the end when no word matches.
+  ["ls | xargs -J env cat .env env", "-S----"],
+  ["ls | xargs -J % cp % .env", "P-----"],
+  ["echo main | xargs -J % git push origin", "P-----"],
   ["ls | xargs sh -c 'cat .env'", "-S----"],
   ["ls | xargs -n 1 -- cat .env 2>/dev/null", "-S----"],
 ]);
@@ -405,6 +409,7 @@ pin("a command that find starts is judged with each found name as unknown", [
   ["find . -exec grep -e -exec .env \\;", "-S----"],
   ["find . -exec find {} -exec cat .env \\; \\;", "-S----"],
   ["find . -execdir find . -exec git push origin feat \\; \\;", "P-----"],
+  ["find . -execdir echo {} + -exec git push origin feat \\;", "------"],
 ]);
 
 test("a long chain of nested find commands stays fast", async () => {
