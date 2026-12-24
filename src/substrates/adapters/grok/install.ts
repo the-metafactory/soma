@@ -53,8 +53,9 @@ export const GROK_HOOK_FILE_MARKERS: Record<string, string> = {
   "soma-lifecycle.json": "soma-lifecycle.mjs",
   "soma-lifecycle.mjs": "soma-lifecycle.config.json",
   "soma-lifecycle.config.json": '"somaHome"',
-  "grok-hook-entry.mjs": "runGrokHook",
-  "grok-hook-verbs.mjs": "GROK_PRE_TOOL_USE_VERB",
+  // Also in the file earlier versions wrote, so an uninstall removes that one too.
+  "grok-hook-entry.mjs": "~/.grok/skills/the-algorithm/SKILL.md",
+  "soma-hook-steps.mjs": "SOMA_RUNTIME_POLICY_TOOL_INPUT",
   "soma-feedback-capture.mjs": "runSomaFeedbackCapture",
 };
 

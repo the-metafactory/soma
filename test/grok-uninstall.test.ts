@@ -50,7 +50,7 @@ test("grok uninstall round-trips a real install", async () => {
       "hooks/soma-lifecycle.mjs",
       "hooks/soma-lifecycle.config.json",
       "hooks/grok-hook-entry.mjs",
-      "hooks/grok-hook-verbs.mjs",
+      "hooks/soma-hook-steps.mjs",
       "hooks/soma-feedback-capture.mjs",
       // native subagent surfaces (shared dirs, marker-guarded files).
       "personas/soma.toml",
@@ -65,7 +65,7 @@ test("grok uninstall round-trips a real install", async () => {
       "skills/VSA",
       "hooks/soma-lifecycle.json",
       "hooks/soma-lifecycle.mjs",
-      "hooks/grok-hook-verbs.mjs",
+      "hooks/soma-hook-steps.mjs",
       "personas/soma.toml",
       "roles/soma-algorithm.toml",
       "agents/soma-explore.md",

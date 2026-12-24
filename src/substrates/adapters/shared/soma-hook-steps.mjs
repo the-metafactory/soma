@@ -36,7 +36,8 @@ import { isAbsolute, join } from "node:path";
  * @typedef {object} HookEvent
  * @property {C} config
  * @property {HookPayload} input
- * @property {(timeoutMs?: number) => LifecycleRun} runLifecycle Runs `soma lifecycle` for this event.
+ * @property {(command: string, timeoutMs?: number) => LifecycleRun} runLifecycle Runs `soma lifecycle <command>`.
+ * @property {() => string} startupSummary What the projected startup context says, in one line.
  */
 /**
  * @template {HookConfig} C
@@ -44,14 +45,17 @@ import { isAbsolute, join } from "node:path";
  * @property {string} substrate
  * @property {readonly string[]} toolNameKeys Payload keys; the first one that is set wins.
  * @property {readonly string[]} toolInputKeys
+ * @property {readonly string[]} guardLists Config lists that a tool call needs filled.
  * @property {(input: HookPayload) => string} sessionId Empty when the payload has none.
  * @property {(toolName: string, native: unknown) => object} toolInput Throws on an input the guard cannot judge.
  * @property {(warning?: string) => HookReply} allow
  * @property {(reason: string) => HookReply} deny
  * @property {(reason: string) => HookReply} refusePrompt
- * @property {() => string} startupContextPath
+ * @property {boolean} recordsClassification Whether a prompt's classification goes into the `soma judge` ledger.
+ * @property {(config: C) => string} startupContextPath
  * @property {string} algorithmSkillPath
  * @property {(event: string, input: HookPayload, config: C) => string[]} lifecycleArgs
+ * @property {(event: string, input: HookPayload, config: C) => HookReply | undefined} [skipLifecycle] The reply to an event that needs no run.
  * @property {(config: C, prompt: string) => void} captureFeedback
  * @property {Record<string, (event: HookEvent<C>) => HookReply | Promise<HookReply>>} extraEvents
  */
@@ -96,12 +100,14 @@ function readHookConfig(path) {
 
 /**
  * Only a tool call needs every field: without its private roots the guard protects fewer folders.
- * @param {Record<string, unknown>} config @param {string} path
+ * @param {Record<string, unknown>} config @param {string} path @param {readonly string[]} lists
  */
-function requireGuardConfig(config, path) {
+function requireGuardConfig(config, path, lists) {
   const missing = ["somaHome", "trustedSomaRepo", "bunPath"].filter((field) => !isNonBlank(config[field]));
-  const { privateRoots } = config;
-  if (!Array.isArray(privateRoots) || privateRoots.length === 0 || !privateRoots.every(isNonBlank)) missing.push("privateRoots");
+  for (const field of lists) {
+    const list = config[field];
+    if (!Array.isArray(list) || list.length === 0 || !list.every(isNonBlank)) missing.push(field);
+  }
   if (missing.length > 0) throw new Error(`${path} has no usable ${missing.join(", ")}`);
 }
 
@@ -282,13 +288,16 @@ function answerPrompt(adapter, config, input) {
  * @returns {HookReply}
  */
 function classifyPrompt(adapter, config, input, prompt) {
-  // `--record` appends one `soma judge` ledger line (a prompt hash, never the
-  // prompt). The CLI swallows a failed write, so it never changes the
-  // classification; a write that stalls delays it until the timeout.
-  const args = ["algorithm", "classify", "--prompt", prompt, "--json", "--record", "--substrate", adapter.substrate];
-  if (isNonBlank(config.somaHome)) args.push("--soma-home", config.somaHome);
-  const sessionId = adapter.sessionId(input);
-  if (isNonBlank(sessionId)) args.push("--session", sessionId);
+  const args = ["algorithm", "classify", "--prompt", prompt, "--json"];
+  if (adapter.recordsClassification) {
+    // `--record` appends one `soma judge` ledger line (a prompt hash, never the
+    // prompt). The CLI swallows a failed write, so it never changes the
+    // classification; a write that stalls delays it until the timeout.
+    args.push("--record", "--substrate", adapter.substrate);
+    if (isNonBlank(config.somaHome)) args.push("--soma-home", config.somaHome);
+    const sessionId = adapter.sessionId(input);
+    if (isNonBlank(sessionId)) args.push("--session", sessionId);
+  }
   const run = runSoma(config, args);
   if (run.status !== 0) {
     const advice = "Soma prompt classification failed; if this prompt is substantial, use the-algorithm manually.";
@@ -346,9 +355,11 @@ export function renderStartupContextSummary(context) {
  * @returns {HookReply}
  */
 function answerLifecycle(adapter, config, event, input) {
+  const skipped = adapter.skipLifecycle?.(event, input, config);
+  if (skipped) return skipped;
   const { stdout, failure } = runLifecycle(adapter, config, event, input);
   if (event === "session-start") {
-    const path = adapter.startupContextPath();
+    const path = adapter.startupContextPath(config);
     if (failure === undefined) {
       return contextReply("SessionStart", renderStartupContextSummary(writeStartupContext(path, stdout) || readStartupContext(path) || stdout));
     }
@@ -368,14 +379,19 @@ function answerLifecycle(adapter, config, event, input) {
  */
 export async function answerHook(adapter, configPath, event) {
   const loaded = readHookConfig(configPath);
-  if (event === "pre-tool-use") requireGuardConfig(loaded, configPath);
+  if (event === "pre-tool-use") requireGuardConfig(loaded, configPath, adapter.guardLists);
   const config = /** @type {C} */ (/** @type {unknown} */ (loaded));
   const input = readHookInput();
   if (event === "pre-tool-use") return answerToolCall(adapter, config, input);
   if (event === "prompt-submit") return answerPrompt(adapter, config, input);
   if (LIFECYCLE_EVENTS.includes(event)) return answerLifecycle(adapter, config, event, input);
   if (Object.hasOwn(adapter.extraEvents, event)) {
-    return adapter.extraEvents[event]({ config, input, runLifecycle: (timeoutMs) => runLifecycle(adapter, config, event, input, timeoutMs) });
+    return adapter.extraEvents[event]({
+      config,
+      input,
+      runLifecycle: (command, timeoutMs) => runLifecycle(adapter, config, command, input, timeoutMs),
+      startupSummary: () => renderStartupContextSummary(readStartupContext(adapter.startupContextPath(config))),
+    });
   }
   return { stdout: { continue: true } };
 }

@@ -458,12 +458,18 @@ limited to fields observed in `~/.grok/bundled/`; the unconfirmed agent
 `skills:` key is never emitted.
 
 Hooks live in `~/.grok/hooks/*.json`. Grok's hook platform is fail-open — a tool
-runs if its hook errors — so the `PreToolUse` hook, once loaded, turns every
-failure into a printed deny. When `~/.grok/version.json` names Grok 1.0.116 or
+runs if its hook errors — so the `PreToolUse` hook, once loaded, answers a
+failure it catches with a printed deny. When `~/.grok/version.json` names Grok 1.0.116 or
 later, the entry also sets `failClosed`, with which Grok denies the call when the
 hook crashes or runs into its timeout. On an older or unknown version, which might
-reject the field, such a call still runs; reproject after updating Grok. A hook
-file that is missing leaves calls unguarded; `soma doctor` reports it. It makes one `soma policy guard --substrate grok` call per tool
+reject the field, such a call still runs; reproject after updating Grok. The hook
+denies a tool call when a file that `soma-lifecycle.mjs` loads is missing or does
+not load, or when the loaded steps give no reply the launcher knows. It does not
+detect a file edited to let calls through, for example one that always answers
+`allow`. A hook installed by an earlier Soma crashes when a file it imports is
+missing, until `soma reproject grok` replaces it. When `soma-lifecycle.mjs` itself is missing, calls are unguarded without
+`failClosed`. `soma doctor` reports a missing hook file and `soma reproject grok`
+restores it. The hook makes one `soma policy guard --substrate grok` call per tool
 call and only translates: the payload in, the decision out. An `ask` becomes a
 deny, and a payload without a tool name or with a tool input that is not an
 object is denied unasked. An edit in a project with a `VSA.md` whose payload has
@@ -474,7 +480,17 @@ back further, run `soma install grok --apply` from the older Soma version. A `Pr
 proved fail-closed denial of a shell command), but passive lifecycle hooks'
 stdout is ignored, so `SessionStart`/`SessionEnd` only run side effects. Those
 lifecycle hooks fire per-session, not per-leader, which is why per-session
-refresh lives there. On Windows the hook runner is bare-exec'd against the
+refresh lives there.
+
+For a prompt the policy refuses, or that the hook could not inspect, the hook
+prints a block reply with `continue: false` and `decision` inside
+`hookSpecificOutput`. The inspection records a refusal; a prompt nobody could
+inspect leaves no record. Whether the reply stops the prompt is unknown (#1518). Grok 0.2.38 ignored the output of this event.
+xAI's [hook documentation](https://docs.x.ai/build/features/hooks), read on
+2026-12-24 and not tested, says that exit code 2 or a top-level
+`"decision": "block"` stops the prompt; the hook sends neither.
+
+On Windows the hook runner is bare-exec'd against the
 resolved Bun runtime with absolute paths and explicit `"utf8"` on every read and
 write — NTFS ignores `chmod`, Windows ignores shebangs, and cp1252 default
 decoding would otherwise corrupt non-ASCII bytes.

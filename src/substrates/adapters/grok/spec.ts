@@ -22,7 +22,7 @@ export const GROK_STATIC_PROJECTION_FILES = [
   "hooks/soma-lifecycle.mjs",
   GROK_LIFECYCLE_CONFIG_PATH,
   "hooks/grok-hook-entry.mjs",
-  "hooks/grok-hook-verbs.mjs",
+  "hooks/soma-hook-steps.mjs",
   "hooks/soma-feedback-capture.mjs",
   "skills/the-algorithm/SKILL.md",
   // native Grok subagent surfaces (shared dirs, like hooks/).
@@ -32,14 +32,15 @@ export const GROK_STATIC_PROJECTION_FILES = [
 ] as const;
 
 /**
- * Hook files earlier versions projected, before `soma policy guard` took over
- * their checks, each with the string that marks it as Soma's. An install
- * removes them after it writes the current files; an uninstall removes them too.
+ * Hook files earlier versions projected, each with the string that marks it as
+ * Soma's. An install removes them after it writes the current files; an uninstall
+ * removes them too.
  */
 export const GROK_RETIRED_HOOK_FILE_MARKERS: Record<string, string> = {
   "hooks/grok-policy-targets.mjs": "extractWriteTargets",
   "hooks/shell-policy-core.mjs": "soma:grok:shell-policy-core",
   "hooks/policy-marker.mjs": "hasSomaPolicyPrivateMarker",
+  "hooks/grok-hook-verbs.mjs": "GROK_PRE_TOOL_USE_VERB",
 };
 
 export const GROK_RETIRED_HOOK_FILES: readonly string[] = Object.keys(GROK_RETIRED_HOOK_FILE_MARKERS);
