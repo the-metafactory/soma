@@ -428,3 +428,118 @@ describe("what the other events print", () => {
     }
   }, ROW_TIMEOUT_MS);
 });
+
+/** Grok runs a tool call whose hook crashes, so a file beside the hook that does not load must still end in a printed deny. */
+describe("a file the hook loads", () => {
+  const damaged = (name: string, content: string | null, event: string, setup: HookSetup = {}) =>
+    runHook(shellCall({ prompt: "hello" }), {
+      ...setup,
+      event,
+      prepare: (caseDir) => (content === null ? rm(join(caseDir, "hooks", name)) : writeFile(join(caseDir, "hooks", name), content)),
+    });
+
+  const DAMAGE: [string, string | null][] = [
+    ["is missing", null],
+    ["has a syntax error", "export const broken = ;\n"],
+    ["throws while it loads", 'throw new Error("damaged");\n'],
+    ["throws a value without text", "throw Object.create(null);\n"],
+    ["is empty", ""],
+    ["exports the wrong types", "export const answerHook = {}, grokHook = () => {}, runSomaFeedbackCapture = {};\n"],
+    ["exports nulls", "export const answerHook = null, grokHook = null, runSomaFeedbackCapture = null;\n"],
+  ];
+
+  describe.each(["soma-hook-steps.mjs", "grok-hook-entry.mjs", "soma-feedback-capture.mjs"])("%s", (name) => {
+    test.each(DAMAGE)("ends in a deny, a block or a message when it %s", async (_state, content) => {
+      const call = await damaged(name, content, "pre-tool-use");
+      expect({ ...call, output: { ...call.output, reason: "" } }).toEqual({ status: 2, output: { decision: "deny", reason: "" }, calls: [] });
+      expect(call.output.reason).toStartWith("Soma policy guard failed closed: cannot load ");
+      expect(call.output.reason).toContain(name);
+
+      const prompt = await damaged(name, content, "prompt-submit");
+      expect({ status: prompt.status, calls: prompt.calls }).toEqual({ status: 0, calls: [] });
+      expect(blockReason(prompt.output)).toStartWith("Soma runtime policy inspection failed closed: cannot load ");
+
+      const start = await damaged(name, content, "session-start");
+      expect(start).toEqual({
+        status: 0,
+        output: { continue: true, systemMessage: expect.stringContaining("Soma hook session-start failed: cannot load ") },
+        calls: [],
+      });
+    }, ROW_TIMEOUT_MS);
+  });
+
+  const steps = (answerHook: string) => `export const answerHook = ${answerHook};\n`;
+
+  test.each([
+    ["nothing", "() => undefined"],
+    ["text", '() => "allow"'],
+    ["an empty reply", "() => ({})"],
+    ["an empty object to print", "() => ({ stdout: {} })"],
+    ["the reply that lets other events go on", "() => ({ stdout: { continue: true } })"],
+    ["a decision it does not know", '() => ({ stdout: { decision: "maybe" } })'],
+    ["a deny the launcher did not make", '() => ({ stdout: { decision: "deny" } })'],
+    ["an allow with a failed exit", '() => ({ stdout: { decision: "allow" }, exitCode: 1 })'],
+    ["a reply that is no JSON", '() => ({ stdout: { decision: "allow", size: 1n } })'],
+  ])("shared steps that return %s end in a deny", async (_name, answerHook) => {
+    const { status, output } = await damaged("soma-hook-steps.mjs", steps(answerHook), "pre-tool-use");
+    expect({ status, decision: output.decision }).toEqual({ status: 2, decision: "deny" });
+    expect(output.reason).toStartWith("Soma policy guard failed closed: ");
+  }, ROW_TIMEOUT_MS);
+
+  test.each([
+    ["nothing", "() => undefined"],
+    ["an empty object to print", "() => ({ stdout: {} })"],
+    ["a tool call's allow", '() => ({ stdout: { decision: "allow" } })'],
+  ])("shared steps that return %s end in a block for a prompt", async (_name, answerHook) => {
+    const { output } = await damaged("soma-hook-steps.mjs", steps(answerHook), "prompt-submit");
+    expect(blockReason(output)).toStartWith("Soma runtime policy inspection failed closed: ");
+  }, ROW_TIMEOUT_MS);
+});
+
+/** A check that did not happen may not count as passed. */
+describe("what nobody could check", () => {
+  test("a falsy tool input is refused, not judged as an empty one", async () => {
+    for (const toolInput of ["", false, 0]) {
+      const { calls, output } = await expectDeny(shellCall({ toolInput }));
+      expect(calls).toHaveLength(0);
+      expect(output.reason).toContain("tool input");
+    }
+    // A call without arguments is the guard's to judge.
+    expect(JSON.parse((await runHook(shellCall({ toolInput: null }))).calls[0].toolInput ?? "")).toEqual({});
+  }, ROW_TIMEOUT_MS);
+
+  test("a prompt whose payload has no text to inspect is answered with a block", async () => {
+    for (const stdin of ["{", "[]", "{}", JSON.stringify({ prompt: { text: "hello" } })]) {
+      const { output, calls } = await runHook(undefined, { event: "prompt-submit", stdin });
+      expect(blockReason(output)).toStartWith("Soma runtime policy inspection failed closed: ");
+      expect(calls).toEqual([]);
+    }
+  }, ROW_TIMEOUT_MS);
+
+  test("a prompt is answered with a block when the inspection's decision is unknown or comes on stderr only", async () => {
+    for (const cli of [`console.log('{"decision":"maybe"}');`, `console.error('{"decision":"allow"}');`]) {
+      const { output, calls } = await runHook({ prompt: "hello" }, { event: "prompt-submit", cli });
+      expect(blockReason(output)).toStartWith("Soma runtime policy inspection failed closed: ");
+      expect(calls).toHaveLength(1);
+    }
+  }, ROW_TIMEOUT_MS);
+
+  test("a config nobody can read ends in a block for a prompt and a message for the other events", async () => {
+    const prompt = await runHook({ prompt: "hello" }, { event: "prompt-submit", rawConfig: "{" });
+    expect(blockReason(prompt.output)).toContain("soma-lifecycle.config.json");
+    const end = await runHook({}, { event: "session-end", rawConfig: null });
+    expect(end.output).toEqual({ continue: true, systemMessage: expect.stringContaining("soma-lifecycle.config.json") });
+  }, ROW_TIMEOUT_MS);
+
+  test("a refusal always carries text", async () => {
+    for (const reason of [{}, 7, " \n", "\u0000"]) {
+      const cli = `console.log(${JSON.stringify(JSON.stringify({ decision: "deny", reason }))});`;
+      const texts = [(await expectDeny(shellCall(), { cli })).output.reason, blockReason((await runHook({ prompt: "hello" }, { event: "prompt-submit", cli })).output)];
+      expect(texts).toEqual(Array(2).fill("Soma refused this and gave no readable reason."));
+    }
+    const half = `console.log(${JSON.stringify('{"decision":"deny","reason":"cut \\ud83d"}')});`;
+    const reason = (await expectDeny(shellCall(), { cli: half })).output.reason ?? "";
+    // Compared as a number: Bun's text matchers take half a pair for U+FFFD.
+    expect(reason.charCodeAt(reason.length - 1)).toBe(0xfffd);
+  }, ROW_TIMEOUT_MS);
+});
