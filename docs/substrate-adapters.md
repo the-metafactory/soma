@@ -481,8 +481,8 @@ refresh lives there.
 
 For a prompt the policy refuses, or that the hook could not inspect, the hook
 prints a block reply with `continue: false` and `decision` inside
-`hookSpecificOutput`, and the inspection records its denial. Whether that stops
-the prompt is unknown (#1518). Grok 0.2.38 ignored the output of this event.
+`hookSpecificOutput`. The inspection records a refusal; a prompt nobody could
+inspect leaves no record. Whether the reply stops the prompt is unknown (#1518). Grok 0.2.38 ignored the output of this event.
 xAI's [hook documentation](https://docs.x.ai/build/features/hooks), read on
 2026-12-24 and not tested, says that exit code 2 or a top-level
 `"decision": "block"` stops the prompt; the hook sends neither.

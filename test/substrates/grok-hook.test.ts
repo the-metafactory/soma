@@ -191,8 +191,8 @@ test("grok install renders a Windows-safe bare-exec hook surface", async () => {
     // Any other character would make Grok read the list as an unanchored regex.
     expect(GROK_PRE_TOOL_USE_MATCHER).toMatch(/^[A-Za-z_|]+$/);
 
-    const verbs = new Set<string>();
-    for (const entries of Object.values(hooksJson.hooks)) {
+    const verbs: Record<string, string[]> = {};
+    for (const [event, entries] of Object.entries(hooksJson.hooks)) {
       for (const entry of entries) {
         for (const hook of entry.hooks) {
           // bare-exec command — explicit runtime, absolute paths,
@@ -207,19 +207,21 @@ test("grok install renders a Windows-safe bare-exec hook surface", async () => {
           // lifecycle shell-outs, so every hook pins its own.
           expect(hook.timeout).toBe(30);
           expect(hook.command.replace(/\\/g, "/")).toContain(".grok/hooks/soma-lifecycle.mjs");
-          verbs.add(hook.command.split(" ").at(-1)!);
+          (verbs[event] ??= []).push(hook.command.split(" ").at(-1) ?? "");
         }
       }
     }
-    expect([...verbs].sort()).toEqual([
-      "algorithm-updated",
-      "post-compact",
-      "pre-compact",
-      "pre-tool-use",
-      "prompt-submit",
-      "session-end",
-      "session-start",
-    ]);
+    // The launcher refuses a tool call only under this exact event name.
+    expect(verbs).toEqual({
+      SessionStart: ["session-start"],
+      UserPromptSubmit: ["prompt-submit"],
+      PreToolUse: ["pre-tool-use"],
+      PostToolUse: ["algorithm-updated"],
+      PreCompact: ["pre-compact"],
+      PostCompact: ["post-compact"],
+      Stop: ["session-end"],
+      SessionEnd: ["session-end"],
+    });
 
     const config = JSON.parse(await readFile(join(homeDir, ".grok/hooks/soma-lifecycle.config.json"), "utf8"));
     expect(config.somaHome.replace(/\\/g, "/")).toContain(".soma");
