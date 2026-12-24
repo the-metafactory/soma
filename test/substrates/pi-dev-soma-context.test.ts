@@ -273,15 +273,23 @@ describe("pi-dev soma_context result size", () => {
       { action: "skill_body", skill: "long" },
       ...Object.keys(projected).map((action) => ({ action })),
     ];
-    const read = requests.map(() => "");
-    for (let part = 0; part < 4; part += 1) {
-      const texts = world.read(...requests.map((request, index) => ({ ...request, offset: read[index].length })));
-      for (const [index, text] of texts.entries()) {
+    let pending = requests.map((request) => ({ request, offset: 0, read: "" }));
+    let finished = 0;
+    for (let part = 0; part < 10 && pending.length > 0; part += 1) {
+      const texts = world.read(...pending.map(({ request, offset }) => ({ ...request, offset })));
+      pending = pending.flatMap(({ request, read }, index) => {
+        const text = texts[index];
         expect(text.length).toBeLessThanOrEqual(CAP);
-        read[index] += part === 3 ? text : splitNote(text).body;
-      }
+        if (text.includes("[soma_context cut")) {
+          const { body, note } = splitNote(text);
+          return [{ request, offset: nextOffset(note), read: read + body }];
+        }
+        expect(read + text === long).toBe(true);
+        finished += 1;
+        return [];
+      });
     }
-    for (const text of read) expect(text === long).toBe(true);
+    expect(finished).toBe(requests.length);
   });
 
   test("a surrogate pair is never split, at the cut or at the offset", async () => {
@@ -426,8 +434,10 @@ describe("pi-dev soma_context algorithm_work_index", () => {
       "null": "no runs list",
       "{}": "no runs list",
       '{"runs": {}}': "no runs list",
-      '{"runs": [null]}': "run 0 has no id, phase or updatedAt",
-      '{"runs": [{"id": "a", "phase": "observe", "updatedAt": "x"}, {"id": "b"}]}': "run 1 has no id, phase or updatedAt",
+      '{"runs": [null]}': "run 0 needs an id, a known phase and an updatedAt date",
+      '{"runs": [{"id": "a", "phase": "observe", "updatedAt": "2026-01-01T00:00:00.000Z"}, {"id": "b"}]}': "run 1 needs an id, a known phase and an updatedAt date",
+      '{"runs": [{"id": "a", "phase": "bogus", "updatedAt": "2026-01-01T00:00:00.000Z"}]}': "run 0 needs",
+      '{"runs": [{"id": "a", "phase": "observe", "updatedAt": "zzz"}]}': "run 0 needs",
     };
     for (const [content, problem] of Object.entries(malformed)) {
       const path = await putIndex(content);

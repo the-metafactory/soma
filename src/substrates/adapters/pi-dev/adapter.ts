@@ -2,7 +2,7 @@ import { PI_DEV_ALGORITHM_EXTENSION_PATH, PI_DEV_HOME_EXTENSION_PATH, PI_DEV_ROU
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import type { SomaAdapter, Projection } from "../../types";
-import type { AlgorithmPhase } from "../../../core/types";
+import { ALGORITHM_PHASES, type AlgorithmPhase } from "../../../core/types";
 import type { ProjectionInput } from "../../../home/types";
 import { renderAlgorithmClassifierSource } from "../shared/algorithm-classifier-source";
 import { renderFeedbackHookHelper } from "../shared/feedback-helper";
@@ -470,6 +470,7 @@ function renderHomeExtension(somaHome: string, homeDir: string): string {
     "",
     "const WORK_INDEX_PATH = `${SOMA_HOME}/memory/STATE/algorithm-work-index.json`;",
     "const WORK_INDEX_LIMIT = 20;",
+    `const PHASES = ${JSON.stringify(ALGORITHM_PHASES)};`,
     `const FINISHED_PHASES = ${JSON.stringify(FINISHED_PHASES)};`,
     "",
     "interface IndexedRun {",
@@ -488,7 +489,7 @@ function renderHomeExtension(somaHome: string, homeDir: string): string {
     "\t}",
     '\tif (!Array.isArray(index?.runs)) throw new Error("the file has no runs list");',
     "\tfor (const [at, run] of index.runs.entries()) {",
-    '\t\tif ([run?.id, run?.phase, run?.updatedAt].some((field) => typeof field !== "string")) throw new Error(`run ${at} has no id, phase or updatedAt`);',
+    '\t\tif (typeof run?.id !== "string" || !PHASES.includes(run.phase) || Number.isNaN(Date.parse(run.updatedAt))) throw new Error(`run ${at} needs an id, a known phase and an updatedAt date`);',
     "\t}",
     "\treturn index.runs;",
     "}",
@@ -499,7 +500,7 @@ function renderHomeExtension(somaHome: string, homeDir: string): string {
     "\ttry {",
     "\t\tconst runs = readIndexedRuns();",
     "\t\tconst open = runs.filter((run) => !FINISHED_PHASES.includes(run.phase));",
-    '\t\tconst listed = (phases === "all" ? [...runs] : open).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, limit);',
+    '\t\tconst listed = (phases === "all" ? [...runs] : open).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, limit);',
     '\t\tconst heading = `Algorithm work index: ${runs.length} runs, ${open.length} open. Below: ${listed.length} ${phases === "all" ? "runs of any phase" : "open runs"}, most recently updated first. Raise limit for more; phases=all adds finished runs.`;',
     "\t\treturn {",
     '\t\t\ttext: [heading, "", ...listed.map((run) => JSON.stringify(run))].join("\\n"),',
