@@ -205,17 +205,27 @@ test("a policy worker that exits without a decision denies", async () => {
   });
 });
 
-test("a policy worker stuck in a synchronous loop denies on the guard's timeout", async () => {
+test("a worker that never answers denies the tool call and sends the prompt on, on the guard's timeout", async () => {
   await withTempHome(async (homeDir) => {
     await installSomaForClaudeCode({ homeDir, policyGuard: true });
     const config = await readGuardConfig(homeDir);
-    const repo = await workerSomaRepo(homeDir, "stuck-worker", "self.onmessage = () => { for (;;) {} };\n");
+    // The tool call gets a synchronous loop, the harder case; the prompt's worker only stays silent.
+    const repo = await workerSomaRepo(homeDir, "stuck-worker", 'self.onmessage = ({ data }) => { while (data.args.includes("guard")) {} };\n');
     await writeGuardConfig(homeDir, { ...config, trustedSomaRepo: repo });
 
-    const out = runGuard(homeDir, BENIGN);
+    const start = async (input: object) => {
+      const guard = Bun.spawn([process.execPath, join(homeDir, GUARD_REL)], { stdin: new Blob([JSON.stringify(input)]), stdout: "pipe" });
+      return { stdout: await new Response(guard.stdout).text(), status: await guard.exited };
+    };
+    const [out, prompt] = await Promise.all([start(BENIGN), start({ hook_event_name: "UserPromptSubmit", prompt: "hello" })]);
     expect(out.status).toBe(0);
     expect(decisionOf(out.stdout)).toBe("deny");
     expect(reasonOf(out.stdout)).toContain("timed out");
+    expect(prompt.status).toBe(0);
+    expect(JSON.parse(prompt.stdout)).toEqual({
+      continue: true,
+      systemMessage: expect.stringMatching(/^Soma could not inspect this prompt and sent it on: .*timed out/),
+    });
   });
 }, 60_000);
 
