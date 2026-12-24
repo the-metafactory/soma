@@ -1,7 +1,7 @@
 /**
  * The commands a shell runs inside another command: `$( )`, backticks,
  * `<( )`, `>( )`, `( )` and heredoc bodies. The tokenizer in
- * `runtime-policy.ts` keeps a quoted string as one token, so a command inside
+ * `shell-reader.ts` keeps a quoted string as one token, so a command inside
  * `"$( )"` is not a segment there.
  *
  * Only the outermost ones are returned; the caller reads each the same way. One
