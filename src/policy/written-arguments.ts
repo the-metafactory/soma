@@ -204,7 +204,10 @@ const WRITERS: ReadonlyMap<string, (words: readonly Word[]) => string[]> = new M
   ["git", git],
 ]);
 
-/** The paths a command writes, by its arguments, or undefined when `name` is none of the commands known here. `gsed` and `gtar` are GNU's from Homebrew. */
+/** GNU's own from Homebrew: `gsed`, `gtar`. Not `gunzip`. */
+const GNU_NAME = /^g(?=(?:sed|tar|chmod|touch|mkdir|truncate|ln|install)$)/u;
+
+/** The paths a command writes, by its arguments, or undefined when `name` is none of the commands known here. */
 export function writtenArguments(name: string, words: readonly Word[]): string[] | undefined {
-  return (WRITERS.get(name) ?? (name.startsWith("g") ? WRITERS.get(name.slice(1)) : undefined))?.(words);
+  return WRITERS.get(name.replace(GNU_NAME, ""))?.(words);
 }

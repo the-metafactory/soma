@@ -105,6 +105,10 @@ ROWS["inline code"] = {
   ],
 };
 
+test("#1542: `gunzip` is not `unzip`", () => {
+  expect(blocks("gunzip /tmp/a.gz", P)).toBe(false);
+});
+
 for (const [name, { refused, allowed, refusedInside = [] }] of Object.entries(ROWS)) {
   test(`#1542: ${name} is judged by the argument it writes`, () => {
     expect(refused.filter((command) => !blocks(command))).toEqual([]);
