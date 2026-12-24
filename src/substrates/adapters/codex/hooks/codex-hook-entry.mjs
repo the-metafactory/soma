@@ -74,6 +74,8 @@ export const codexHook = {
   substrate: "codex",
   toolNameKeys: ["tool_name", "toolName"],
   toolInputKeys: ["tool_input", "toolInput"],
+  guardLists: ["privateRoots"],
+  recordsClassification: true,
   algorithmSkillPath: "~/.codex/skills/the-algorithm/SKILL.md",
   sessionId,
   startupContextPath: () => `${process.env.HOME}/.codex/memories/soma/startup-context.md`,
@@ -100,7 +102,7 @@ export const codexHook = {
   extraEvents: {
     // Codex reads no output from a SessionEnd hook; it reports a failed exit.
     "session-digest"({ config, runLifecycle }) {
-      const { failure } = runLifecycle(config.sessionDigestTimeoutMs ?? SESSION_DIGEST_TIMEOUT_MS);
+      const { failure } = runLifecycle("session-digest", config.sessionDigestTimeoutMs ?? SESSION_DIGEST_TIMEOUT_MS);
       if (failure !== undefined) return { stderr: `Soma session digest failed (${failure})\n`, exitCode: 1 };
       return { stdout: { continue: true, systemMessage: "Soma lifecycle session-digest handled." } };
     },

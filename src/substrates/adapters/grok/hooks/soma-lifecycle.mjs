@@ -1,66 +1,98 @@
 #!/usr/bin/env bun
-// Grok lifecycle hook entry, shipped verbatim — no install-time
-// string templating. The install-time facts live in the colocated
-// soma-lifecycle.config.json (somaHome, trustedSomaRepo, bunPath,
-// grokHome, startupContextPath, privateRoots, policyMarkers).
+// Grok lifecycle hook entry, shipped verbatim. The install-time facts are in
+// soma-lifecycle.config.json beside it.
 //
-// Runtime contract: Grok spawns this file bare-exec as
-// `<bunPath> <abs path to this file> <verb>` — explicit runtime and
-// absolute paths, because Windows ignores shebangs and NTFS ignores the
-// executable bit. The shebang stays for POSIX manual runs.
-import { readFileSync } from "node:fs";
+// Grok starts this file as `<bunPath> <absolute path> <event>`, without a shell:
+// Windows ignores the shebang, which stays for manual runs on POSIX.
+//
+// It imports only Node built-ins up front. Grok runs a tool call whose hook crashes
+// (unless the registration sets `failClosed`), and a static import that fails
+// crashes the hook before any code runs.
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { runGrokHook } from "./grok-hook-entry.mjs";
-import { GROK_PRE_TOOL_USE_VERB } from "./grok-hook-verbs.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
+const event = process.argv[2];
 
-// The config load is the hook's bootstrap, and it runs
-// BEFORE runGrokHook's deny backstop. Grok's platform fails OPEN, so a bare
-// throw here (missing / unreadable / corrupt config) crashes the process
-// and the tool call is ALLOWED. For the enforcing pre-tool-use verb that is
-// an egress hole — and self-inducible, since the config lives in
-// unprotected ~/.grok/hooks/, so a misaligned model could delete it to
-// disable the gate and then egress freely. A config-load failure on
-// pre-tool-use must therefore fail CLOSED with the documented deny shape
-// (deny payload + exit 2; deny is honored regardless of exit code).
-// Non-enforcing verbs keep today's behavior — a config problem there is not
-// a security boundary.
-// A config that PARSES but is missing its enforcement inputs was truncated
-// or damaged, and without its private roots the guard protects fewer
-// folders. It is equally self-inducible — the config lives in unprotected
-// ~/.grok/hooks/, so a misaligned model could truncate the arrays instead of
-// deleting the file. `policyMarkers` serves only this check: the guard derives
-// its own. On the enforcing verb the security inputs must be
-// present and non-empty.
-function hasEnforceablePolicyConfig(value) {
-  return (
-    value !== null &&
-    typeof value === "object" &&
-    typeof value.somaHome === "string" &&
-    value.somaHome.length > 0 &&
-    Array.isArray(value.policyMarkers) &&
-    value.policyMarkers.length > 0 &&
-    Array.isArray(value.privateRoots) &&
-    value.privateRoots.length > 0
-  );
+/** The refusals made here, each with the event it answers. */
+const refusals = new Map();
+
+function refusal(refusedEvent, reply) {
+  refusals.set(reply, refusedEvent);
+  return reply;
 }
 
-let config;
-try {
-  config = JSON.parse(readFileSync(join(here, "soma-lifecycle.config.json"), "utf8"));
-} catch (error) {
-  if (process.argv[2] === GROK_PRE_TOOL_USE_VERB) {
-    console.log(JSON.stringify({ decision: "deny", reason: "Soma policy hook config unavailable — failing closed" }));
-    process.exit(2);
+function readable(reason) {
+  return typeof reason === "string" && /[^\p{White_Space}\p{C}]/u.test(reason) ? reason : "Soma refused this and gave no readable reason.";
+}
+
+// Grok's hook guide (10-hooks.md): this reply denies, and so does exit code 2.
+// The hook gives both.
+function deny(reason) {
+  return refusal("pre-tool-use", { stdout: { decision: "deny", reason: readable(reason) }, exitCode: 2 });
+}
+
+// Grok 0.2.38 ignored what this event prints; no Grok was tested with this reply (#1518).
+// The inspection records its own denials.
+function refusePrompt(reason) {
+  const text = readable(reason);
+  return refusal("prompt-submit", { stdout: { continue: false, stopReason: text, hookSpecificOutput: { hookEventName: "UserPromptSubmit", decision: "block", reason: text } } });
+}
+
+// A deny quotes this text, so it may not throw, whatever was thrown.
+function errorText(error) {
+  try {
+    return String(error instanceof Error ? error.message : error);
+  } catch (unreadable) {
+    return `an error that cannot be shown (${typeof error}, ${typeof unreadable})`;
   }
-  throw error;
 }
 
-if (process.argv[2] === GROK_PRE_TOOL_USE_VERB && !hasEnforceablePolicyConfig(config)) {
-  console.log(JSON.stringify({ decision: "deny", reason: "Soma policy hook config is incomplete — failing closed" }));
-  process.exit(2);
+async function load(name, exported, type) {
+  try {
+    const value = (await import(`./${name}`))[exported];
+    if (!value || typeof value !== type) throw new Error(`it does not export ${exported}`);
+    return value;
+  } catch (error) {
+    throw new Error(`cannot load ${join(here, name)}: ${errorText(error)}`, { cause: error });
+  }
 }
 
-runGrokHook(config);
+async function answer() {
+  const [answerHook, grokHook, captureFeedback] = await Promise.all([
+    load("soma-hook-steps.mjs", "answerHook", "function"),
+    load("grok-hook-entry.mjs", "grokHook", "object"),
+    load("soma-feedback-capture.mjs", "runSomaFeedbackCapture", "function"),
+  ]);
+  return answerHook({ ...grokHook, deny, refusePrompt, captureFeedback }, join(here, "soma-lifecycle.config.json"), event);
+}
+
+function failureReply(error) {
+  const detail = errorText(error);
+  if (event === "pre-tool-use") return deny(`Soma policy guard failed closed: ${detail}`);
+  if (event === "prompt-submit") return refusePrompt(`Soma runtime policy inspection failed closed: ${detail}`);
+  return { stdout: { continue: true, systemMessage: `Soma hook ${event} failed: ${detail}` } };
+}
+
+/** Whether the reply lets a tool call or a prompt go on. Other events may print anything. */
+function passes({ stdout, exitCode = 0 }) {
+  if (event === "pre-tool-use") return stdout?.decision === "allow" && exitCode === 0;
+  if (event === "prompt-submit") return stdout?.continue === true && exitCode === 0;
+  return true;
+}
+
+// JSON allows no half surrogate pair, which an emoji cut in two leaves behind.
+function wellFormed(_key, value) {
+  return typeof value === "string" ? value.toWellFormed() : value;
+}
+
+// Everything that can throw happens here, so a bad reply still ends in a refusal.
+function render(reply) {
+  if (refusals.get(reply) !== event && !passes(reply)) throw new Error("the hook steps returned no usable reply");
+  const { stdout, exitCode = 0 } = reply;
+  return { output: stdout ? JSON.stringify(stdout, wellFormed) : undefined, exitCode: Number(exitCode) };
+}
+
+const { output, exitCode } = await answer().then(render).catch((error) => render(failureReply(error)));
+if (output) console.log(output);
+process.exit(exitCode);

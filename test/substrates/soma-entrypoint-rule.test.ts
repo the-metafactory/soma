@@ -1,7 +1,7 @@
 /**
  * The entrypoint rule on Windows paths (#1506). The hooks are standalone files,
- * so each has its own copy of the rule, and the Grok hook runs on Windows, which
- * CI does not. Each row runs a copy's own source over Node's Windows or POSIX paths.
+ * so there are several copies of the rule. The Grok hook uses the shared one on
+ * Windows, where CI does not run. Each row runs a copy's own source over Node's Windows or POSIX paths.
  */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -31,7 +31,6 @@ async function load(name: string, source: string): Promise<[string, Bind]> {
 
 const COPIES = await Promise.all([
   load("shared", resolverIn("shared/soma-hook-steps.mjs")),
-  load("grok", resolverIn("grok/hooks/grok-hook-entry.mjs")),
   load("antigravity", resolverIn("antigravity/hooks/soma-hook-entry.mjs")),
   load("generated", renderSomaEntrypointResolver("js")),
 ]);

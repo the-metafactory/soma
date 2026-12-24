@@ -10,9 +10,9 @@
  * `with { type: "text" }` makes bun inline the bytes at bundle time and still
  * read from disk in dev, so both paths get the same content. TypeScript has no
  * notion of text imports and resolves `.mjs` as a module, hence the
- * suppressions — a blanket `declare module "*.mjs"` is NOT an option: grok
- * imports `grok-hook-verbs.mjs` as a real module elsewhere, and a global text
- * declaration would break that.
+ * suppressions — a blanket `declare module "*.mjs"` is NOT an option: tests
+ * import `.mjs` files as real modules, and a global text declaration would
+ * break that.
  */
 // @ts-expect-error text import: inlined by bun, unknown to tsc
 import codexHookEntry from "./codex-hook-entry.mjs" with { type: "text" };

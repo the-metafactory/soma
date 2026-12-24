@@ -110,10 +110,11 @@ async function readFileOrNull(path: string): Promise<string | null> {
 }
 
 /**
- * Hook-file integrity (fail-open mitigation): the soma-lifecycle hook is a
- * static ESM import graph under `~/.grok/hooks/` — a missing or
- * foreign-owned sibling crashes module load before the entry's deny
- * backstop can run, and grok then fails OPEN (the tool call is allowed).
+ * Hook-file integrity: without soma-lifecycle.mjs grok fails OPEN (the tool
+ * call is allowed), unless the registration sets `failClosed`. Without one of
+ * the files it loads, the current launcher denies every tool call. A launcher
+ * installed by an earlier Soma crashes without a file it imports, until
+ * `soma reproject grok` replaces it.
  * Whenever any Soma hook file is present on disk, the full set must be
  * present and carry its Soma ownership marker. A hooks directory with no
  * Soma files at all means "not installed" and stays silent — the
@@ -138,7 +139,7 @@ async function diagnoseGrokHookFileIntegrity(homeDir: string): Promise<SomaDocto
   return [{
     id: "grok-hook-files-incomplete",
     severity: "warning",
-    message: `Soma hook files under ~/.grok/hooks are incomplete or not Soma-owned: ${problems.join("; ")}. A missing or foreign hook sibling crashes the hook's import graph before its deny backstop runs, so grok FAILS OPEN (tool calls execute unchecked).`,
+    message: `Soma hook files under ~/.grok/hooks are incomplete, from an earlier Soma, or not Soma-owned: ${problems.join("; ")}. A complete set from an earlier Soma still works. With a file missing from its own set, grok can run tool calls unchecked or have all of them denied.`,
     action: "soma reproject grok",
   }];
 }
