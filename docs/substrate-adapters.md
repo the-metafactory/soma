@@ -267,9 +267,9 @@ Current home install behavior:
   `UserPromptSubmit` and on `PreToolUse` for `Bash`, `Read`, `Grep`, `Edit`,
   `Write`, `MultiEdit`, and `NotebookEdit`. It fails closed for tool calls. A
   prompt that the policy refuses, or that the guard could not inspect, goes on
-  with a warning: the principal's decision of 2026-12-24 (#1540). An edit in a project with a
-  `VSA.md` whose payload has no session id goes through with a `systemMessage`
-  that says the read-the-VSA gate is off. See
+  with a warning: the principal's decision of 2026-12-24 (#1540). An edit in a
+  project with a `VSA.md` whose payload has no session id goes through with a
+  `systemMessage` that says the read-the-VSA gate is off. See
   [runtime-policy-inspection.md](./runtime-policy-inspection.md#claude-code-projection).
   Pass `--no-policy-guard` to skip it.
 - Both hooks run Soma inside their own process. Each hook loads a Worker from
@@ -280,8 +280,8 @@ Current home install behavior:
   cannot hold the hook. The classifier waits 3 s, and the guard waits 25 s.
   When the worker fails to load, throws, exits without an answer, or times
   out, the two hooks react in opposite ways. The classifier fails open: the
-  prompt continues with no MODE block. The guard fails closed: it denies the tool call. A prompt
-  goes on with a warning that nothing inspected it.
+  prompt continues with no MODE block. The guard fails closed: it denies the
+  tool call. A prompt goes on with a warning that nothing inspected it.
 - Lifecycle hooks call Soma lifecycle APIs with `--substrate claude-code` and a
   1 s work-registry lock timeout, as the Codex adapter's session-end does. They
   start nothing for an SDK-driven session (`CLAUDE_CODE_ENTRYPOINT` of `sdk-cli`,

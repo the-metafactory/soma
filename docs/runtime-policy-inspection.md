@@ -211,8 +211,8 @@ prompt does is open ([substrate-adapters.md](./substrate-adapters.md#grok)).
 
 The Claude Code guard denies a tool call when the policy run fails, returns
 invalid JSON, or returns a JSON value without a `decision`. It also denies when
-its config is unusable or its input is malformed. It denies when the policy worker fails
-to load, throws, exits without a decision, or runs past 25 s. The timer runs on
+its config is unusable or its input is malformed, and when the policy worker
+fails to load, throws, exits without a decision, or runs past 25 s. The timer runs on
 the hook's main thread, so a worker stuck in a synchronous loop still gets a
 denial. Claude Code treats a hook it has to kill as a non-blocking error and
 runs the tool, so the guard must not rely on Claude Code's own hook timeout.
@@ -220,9 +220,12 @@ These failure denials start with `Soma policy guard UNAVAILABLE (fail-closed —
 this is not a policy denial)` and name the recovery: `soma install claude-code
 --apply` or `soma runtime rollback --substrate claude-code`. A rule that fires
 gives its own reason, such as `credential-file-egress`. That is how the
-principal tells a broken guard from a policy decision. In all these cases a
-prompt goes on. Its warning starts with `Soma could not inspect this prompt and
-sent it on` and names the same recovery.
+principal tells a broken guard from a policy decision.
+
+In the same cases a prompt goes on. Its warning starts with `Soma could not
+inspect this prompt and sent it on` and names the same recovery. Input that is
+not a JSON object names no event, so the guard answers it as a tool call: it
+denies.
 
 Advisory, audit, and recovery surfaces must fail soft when they are implemented.
 That rule is surface-specific; inspectors do not hide fail-open behavior.
