@@ -146,9 +146,12 @@ The Codex home projection extends the existing Soma lifecycle hook:
 - `UserPromptSubmit` calls `soma policy inspect --surface prompt`.
 - `PreToolUse` calls `soma policy guard`, which runs the tool-call inspection
   first, then the path/private-root guard and the DD-7 inbound-content scanner.
-- `deny` and `ask` decisions block the prompt/tool call.
-- malformed inspection output and CLI failures fail closed for these
-  enforceable pre-action gates.
+- `deny` and `ask` decisions block the tool call. A prompt they refuse goes on
+  with a warning that gives the reason: the principal decided this on 2026-12-24
+  (#544), because the rule also flags text about security, such as a review
+  prompt. The decision is still recorded.
+- malformed inspection output and CLI failures fail closed for the tool call. A
+  prompt goes on with a warning that nothing inspected it.
 - `alert` and `allow` decisions continue; advisory surfacing can be improved in
   a later projection slice.
 
@@ -192,9 +195,9 @@ would repair it (soma#640).
 
 ## Failure Semantics
 
-Enforceable pre-action gates fail closed. That includes Codex prompt and tool
-hooks when the runtime policy CLI exits non-zero, returns invalid JSON, or
-returns a JSON value without a string `decision`.
+Enforceable pre-action gates fail closed. That includes the Codex tool hook when
+the runtime policy CLI exits non-zero, returns invalid JSON, or returns a JSON
+value without a known `decision`. The Codex prompt hook only warns.
 
 The Claude Code guard denies in the same cases. It also denies when its config
 is unusable or its input is malformed. It denies when the policy worker fails
