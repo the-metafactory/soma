@@ -238,6 +238,64 @@ pin("the permissions gate asks when the directory or the branch of a push is not
   ["git push origin main", "P-----"],
 ]);
 
+/** Neither the target of a redirect nor its descriptor is an argument of the command. */
+const REDIRECTS = ["2>&1", "> out.log", ">out.log", ">> out.log", "2>/dev/null", "2> /dev/null", "&> out.log", "&>>out.log", ">& out.log", ">| out.log", "< in.txt", "<in.txt", "<> io.txt", "<<< text", '<<< ""', "> '>'", "2>&-", "{fd}> out.log"];
+
+/** The command with each redirect before it and after each of its words. */
+function redirected(command: string, answer: string, after = ""): Row[] {
+  const words = command.split(" ");
+  return REDIRECTS.flatMap((redirect) =>
+    Array.from({ length: words.length + 1 }, (_, at): Row => [[...words.slice(0, at), redirect, ...words.slice(at)].join(" ") + after, answer]));
+}
+
+pin("#1521: a push that names no branch, or the trunk, asks with any redirect", [
+  ...redirected("git push", "P-----"),
+  ...redirected("git push origin", "P-----"),
+  ...redirected("git push -u origin", "P-----"),
+  ...redirected("git push --force", "P-----"),
+  ...redirected("git push origin main", "P-----"),
+]);
+
+pin("#1521: a push of a named feature branch passes with any redirect", [
+  ...redirected("git push origin feat", "------"),
+  ...redirected("git -C sub push origin feat", "------"),
+  ["git push origin feat > out.log 2>&1", "------"],
+  ["git push origin feat 2>&1 | tail -3", "------"],
+  ["git push origin feat > >(tee out.log)", "------"],
+]);
+
+pin("#1521: a number is a descriptor only when it touches the redirect", [
+  ["git push origin 2>&1", "P-----"],
+  // These push the branches `2` and `v2`.
+  ["git push origin 2 >&1", "------"],
+  ["git push origin '2'>&1", "------"],
+  ["git push origin v2>&1", "------"],
+]);
+
+pin("#1521: the other readers of arguments take no redirect for one", [
+  ...redirected("cd sub", "------", " && git push origin feat"),
+  ...redirected("cd ../other", "P-----", " && git push origin feat"),
+  // It goes home, where the grant does not apply.
+  ["cd 2>/dev/null && git push origin feat", "P-----"],
+  ...redirected("git -C ../other push origin feat", "P-----"),
+  ...redirected("git branch -D feat", "P-----"),
+  // A raw merge is refused whatever the grants say.
+  ...redirected("gh pr merge 1", "T-----"),
+  ...redirected("gh pr -R o/r comment 1", "P-----"),
+  ...redirected("gh release delete v1", "P-----"),
+  ...redirected("npm publish", "P-----"),
+  ...redirected("bunx wrangler deploy", "P-----"),
+  ...redirected("rm -r build", "P-----"),
+  ...redirected("rtk proxy git push", "P-----"),
+  ...redirected("soma policy grant send", "T-----"),
+  ["bash -c 2>/dev/null 'git push'", "P-----"],
+  ["bash <<< 'soma policy grant send'", "T-----"],
+  ["cp a .env 2>/dev/null", "P-----"],
+  ["echo x >| .env", "P-----"],
+  ["echo x >& .env", "P-----"],
+  ["ls;>out.log git push", "P-----"],
+]);
+
 pin("a change to the permissions table is refused", [
   ["soma policy grant send", "T-----"],
   ["bunx soma policy grant send", "T-----"],
