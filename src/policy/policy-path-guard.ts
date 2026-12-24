@@ -6,6 +6,7 @@ import { RTK_SHELL_SUBCOMMAND } from "./command-runners";
 import { FRAGMENT_PLACEHOLDER } from "./shell-fragments";
 import { commandTokens, readShellCommand, REDIRECTS, runsShell, shellStringArgument, skipCommandPrefixes, type NestedCommand } from "./shell-reader";
 import type { SomaProtectedPath } from "./types";
+import { isFlag, writtenArguments, type Word } from "./written-arguments";
 
 // ── Default Protected Paths ──
 // Paths that should never be destructively modified or deleted by an LLM tool.
@@ -64,10 +65,6 @@ const PROGRAM_RUNNERS = new Set(["npx", "bunx"]);
 const SCRIPT_RUNNERS = new Set([...PROGRAM_RUNNERS, "bun", "node"]);
 
 const XARGS_COMMANDS = new Set(["xargs"]);
-
-function isFlag(token: string): boolean {
-  return token.startsWith("-") && token.length > 1;
-}
 
 function expandHomeVariables(path: string): string {
   const home = homedir();
@@ -172,12 +169,6 @@ function realScopePath(path: string, realScopeCache: Map<string, string>): strin
 export interface SomaBashCommandParseResult {
   command: string;
   targetPaths: string[];
-}
-
-interface Word {
-  token: string;
-  /** What the word may name: itself, and every argument inside its `$(…)`. `rm $(ls dir/x)` deletes what they name. */
-  paths: string[];
 }
 
 interface CommandLine {
@@ -294,13 +285,15 @@ function argumentTargets([command, ...args]: readonly Word[], cwd: string): stri
     const firstFlag = paths.findIndex(({ token }) => isFlag(token));
     return paths.slice(0, firstFlag).flatMap((word) => word.paths).map((path) => resolvePath(path, cwd));
   }
+  const written = writtenArguments(name, args);
+  if (written !== undefined) return written.map((path) => resolvePath(path, cwd));
   if (!isDestructive(name)) return [];
   if (name === "dd") return args.filter(({ token }) => token.startsWith("of=")).flatMap(({ token, paths }) => [token.slice("of=".length), ...paths.slice(1)]).map((path) => resolvePath(path, cwd));
 
   const paths = pathArguments(args);
   if (DESTRUCTIVE_COMMANDS.has(name)) return paths.flatMap((word) => word.paths).map((path) => resolveGlobPath(path, cwd));
-  const written = name === "cp" ? targetDirectoryArg(args) ?? paths.slice(-1).flatMap((word) => word.paths) : paths.flatMap((word) => word.paths);
-  return written.map((path) => resolvePath(path, cwd));
+  const copied = name === "cp" ? targetDirectoryArg(args) ?? paths.slice(-1).flatMap((word) => word.paths) : paths.flatMap((word) => word.paths);
+  return copied.map((path) => resolvePath(path, cwd));
 }
 
 /** How deep commands may stand inside each other. Deeper throws, so the guard refuses the call. */
