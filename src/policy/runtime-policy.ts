@@ -1286,11 +1286,12 @@ function bodyIsData({ before, isBody }: ShellFragment): boolean {
   return !line.includes(FRAGMENT_PLACEHOLDER, readerStart) && feedsDataSinks(line, scan, opener);
 }
 
-/** The nested commands standing in each segment's words, by their place in `outer`. A quoted `$(…)` in the source is text, not a stand-in. */
+/** The fragments standing in each segment's words, by their place in `outer`. A quoted `$(…)` in the source is text, not a stand-in. */
 function nestedBySegment(outer: string, segments: readonly ShellSegment[], fragments: readonly ShellFragment[], nested: readonly NestedCommand[]): NestedCommand[][] {
-  const standIns = [...outer.matchAll(new RegExp(escapeRegExp(FRAGMENT_PLACEHOLDER), "gu"))].map(({ index }) =>
-    nested.filter((_, position) => fragments[position].before.length === index));
-  return segments.map(({ tokens }) => standIns.splice(0, tokens.join(" ").split(FRAGMENT_PLACEHOLDER).length - 1).flat());
+  const byPlace = new Map(fragments.map(({ before }, position) => [before.length, nested[position]]));
+  const standIns = [...outer.matchAll(new RegExp(escapeRegExp(FRAGMENT_PLACEHOLDER), "gu"))].map(({ index }) => byPlace.get(index));
+  let next = 0;
+  return segments.map(({ tokens }) => standIns.slice(next, (next += tokens.join(" ").split(FRAGMENT_PLACEHOLDER).length - 1)).flatMap((inner) => inner ?? []));
 }
 
 /**
@@ -1308,12 +1309,15 @@ export function readShellCommand(command: string, keepBodies: boolean): { segmen
   const read = shellSegments(commandTokens(outer));
   const inFragments = fragments.map((fragment) => ({ text: fragment.text, isData: bodyIsData(fragment) }));
   const inWords = nestedBySegment(outer, read, fragments, inFragments);
-  const segments = read.map((segment, index) => ({ ...segment, tokens: skipCommandLeaders(segment.tokens).tokens, nested: inWords[index] }));
-  const shellStrings = segments.flatMap(({ tokens }) => shellStringArgument(tokens) ?? []).filter((text) => text !== "");
-  return {
-    segments,
-    nested: [...inFragments, ...shellStrings.map((text) => ({ text, isData: false }))],
-  };
+  const shellStrings: NestedCommand[] = [];
+  const segments = read.map((segment, index) => {
+    const { tokens } = skipCommandLeaders(segment.tokens);
+    const text = shellStringArgument(tokens);
+    const own = text ? [{ text, isData: false }] : [];
+    shellStrings.push(...own);
+    return { ...segment, tokens, nested: [...inWords[index], ...own] };
+  });
+  return { segments, nested: [...inFragments, ...shellStrings] };
 }
 
 /**
