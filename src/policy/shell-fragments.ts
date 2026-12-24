@@ -119,6 +119,8 @@ function casePatternLength(tokens: string[], index: number): number {
 }
 
 function reservedWordLength(tokens: string[], index: number): number {
+  // `time` is a reserved word with no option but `-p`. With any other it is a runner, which `findCommandStart` reads.
+  if (tokens[index] === "time" && tokens.at(tokens.at(index + 1) === "-p" ? index + 2 : index + 1)?.startsWith("-")) return 0;
   return isCommandLeader(tokens[index], tokens.at(index - 1)) ? 1 : 0;
 }
 
