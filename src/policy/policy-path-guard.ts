@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join, normalize, resolve } from "node:pa
 import { isInsidePath } from "../core/index";
 import { RTK_SHELL_SUBCOMMAND } from "./command-runners";
 import { FRAGMENT_PLACEHOLDER } from "./shell-fragments";
-import { commandTokens, readShellCommand, REDIRECTS, runsShell, shellSegments, shellStringArgument, skipCommandPrefixes, type NestedCommand } from "./shell-reader";
+import { commandTokens, readShellCommand, REDIRECTS, runsShell, shellStringArgument, skipCommandPrefixes, type NestedCommand } from "./shell-reader";
 import type { SomaProtectedPath } from "./types";
 
 // ── Default Protected Paths ──
@@ -173,9 +173,15 @@ export interface SomaBashCommandParseResult {
   targetPaths: string[];
 }
 
+interface Word {
+  token: string;
+  /** What the word may name: itself, and the arguments inside its `$(…)`. `rm $(ls dir/x)` deletes what they name. */
+  paths: string[];
+}
+
 interface CommandLine {
-  /** The command and its arguments. After an argument that starts with a `$(…)` stand the paths named in there: `rm $(ls dir/x)` deletes what they name. */
-  words: string[];
+  /** The command and its arguments. */
+  words: Word[];
   /** The files its redirects write. */
   writes: string[];
 }
@@ -186,30 +192,30 @@ function withoutScriptRunners(tokens: string[]): string[] {
   return isRunner ? withoutScriptRunners(tokens.filter((_, index) => index !== start)) : tokens;
 }
 
-function pathsNamedIn({ text }: NestedCommand): string[] {
-  return shellSegments(commandTokens(text)).flatMap(({ tokens }) => tokens).filter((token) => /[/~]|\$\{?HOME\b/u.test(token));
+function argumentsIn({ text }: NestedCommand): string[] {
+  const { segments } = readShellCommand(text, { isNested: true, tokenize: commandTokens });
+  return segments.flatMap(({ tokens, nested }) => pathArguments(commandLine(tokens, nested).words.slice(1))).flatMap(({ paths }) => paths);
 }
 
 /** `nested` holds the text of each `$(…)` in the tokens, in their order. */
 function commandLine(tokens: readonly string[], nested: readonly NestedCommand[]): CommandLine {
   const inner = [...nested];
-  const words: { token: string; named: string[] }[] = [];
+  const words: Word[] = [];
   const writes: string[] = [];
   let redirect: string | undefined;
   for (const token of tokens) {
-    const inToken = inner.splice(0, token.split(FRAGMENT_PLACEHOLDER).length - 1);
-    const named = token.startsWith(FRAGMENT_PLACEHOLDER) ? inToken.flatMap(pathsNamedIn) : [];
+    const named = inner.splice(0, token.split(FRAGMENT_PLACEHOLDER).length - 1).flatMap(argumentsIn);
     if (redirect !== undefined) {
       if (redirect !== "<") writes.push(token);
       redirect = undefined;
     } else if (REDIRECTS.has(token)) {
       redirect = token;
     } else {
-      words.push({ token, named });
+      // In `/tmp/$(echo a b)` the first word belongs to `/tmp/`. The shell makes the next ones arguments of their own.
+      words.push({ token, paths: [token, ...(token.startsWith(FRAGMENT_PLACEHOLDER) ? named : named.slice(1))] });
     }
   }
-  const fromCommand = words.slice(skipCommandPrefixes(words.map(({ token }) => token)));
-  return { words: fromCommand.flatMap(({ token, named }, index) => (index === 0 ? [token] : [token, ...named])), writes };
+  return { words: words.slice(skipCommandPrefixes(words.map(({ token }) => token))), writes };
 }
 
 function resolveGlobPath(token: string, cwd: string): string {
@@ -220,28 +226,28 @@ function resolveGlobPath(token: string, cwd: string): string {
 
 const VALUE_TAKING_FLAGS = new Set(["-t", "--target-directory", "-S", "--suffix", "--trash-dir"]);
 
-function targetDirectoryArg(args: string[]): string | undefined {
-  for (const [index, arg] of args.entries()) {
-    if (arg === "-t" || arg === "--target-directory") return args[index + 1];
-    if (arg.startsWith("--target-directory=")) return arg.slice("--target-directory=".length);
+function targetDirectoryArg(args: readonly Word[]): string[] | undefined {
+  for (const [index, { token }] of args.entries()) {
+    if (token === "-t" || token === "--target-directory") return args.at(index + 1)?.paths;
+    if (token.startsWith("--target-directory=")) return [token.slice("--target-directory=".length)];
   }
   return undefined;
 }
 
-function pathArguments(args: string[]): string[] {
-  const paths: string[] = [];
+function pathArguments(args: readonly Word[]): Word[] {
+  const paths: Word[] = [];
   let parseFlags = true;
   for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (parseFlags && arg === "--") {
+    const { token } = args[i];
+    if (parseFlags && token === "--") {
       parseFlags = false;
       continue;
     }
-    if (parseFlags && isFlag(arg)) {
-      if (VALUE_TAKING_FLAGS.has(arg)) i++;
+    if (parseFlags && isFlag(token)) {
+      if (VALUE_TAKING_FLAGS.has(token)) i++;
       continue;
     }
-    paths.push(arg);
+    paths.push(args[i]);
   }
   return paths;
 }
@@ -251,26 +257,25 @@ function isDestructive(name: string): boolean {
 }
 
 /** The paths a command deletes, moves or writes by its arguments. */
-function argumentTargets([command, ...args]: string[], cwd: string): string[] {
-  const name = basename(command);
+function argumentTargets([command, ...args]: readonly Word[], cwd: string): string[] {
+  const name = basename(command.token);
   if (XARGS_COMMANDS.has(name)) {
-    const start = args.findIndex((arg) => isDestructive(basename(arg)));
+    const start = args.findIndex(({ token }) => isDestructive(basename(token)));
     return start === -1 ? [] : argumentTargets(args.slice(start), cwd);
   }
   if (name === "find") {
-    if (!args.some((arg) => arg === "-delete" || arg === "-exec")) return [];
-    const paths = args.filter((arg) => arg !== "-H" && arg !== "-L" && arg !== "-P");
-    const firstFlag = paths.findIndex(isFlag);
-    return paths.slice(0, firstFlag).map((path) => resolvePath(path, cwd));
+    if (!args.some(({ token }) => token === "-delete" || token === "-exec")) return [];
+    const paths = args.filter(({ token }) => token !== "-H" && token !== "-L" && token !== "-P");
+    const firstFlag = paths.findIndex(({ token }) => isFlag(token));
+    return paths.slice(0, firstFlag).flatMap((word) => word.paths).map((path) => resolvePath(path, cwd));
   }
   if (!isDestructive(name)) return [];
-  if (name === "dd") return args.filter((arg) => arg.startsWith("of=")).map((arg) => resolvePath(arg.slice("of=".length), cwd));
+  if (name === "dd") return args.filter(({ token }) => token.startsWith("of=")).map(({ token }) => resolvePath(token.slice("of=".length), cwd));
 
   const paths = pathArguments(args);
-  if (DESTRUCTIVE_COMMANDS.has(name)) return paths.map((path) => resolveGlobPath(path, cwd));
-  if (name !== "cp") return paths.map((path) => resolvePath(path, cwd));
-  const directory = targetDirectoryArg(args);
-  return (directory === undefined ? paths.slice(-1) : [directory]).map((path) => resolvePath(path, cwd));
+  if (DESTRUCTIVE_COMMANDS.has(name)) return paths.flatMap((word) => word.paths).map((path) => resolveGlobPath(path, cwd));
+  const written = name === "cp" ? targetDirectoryArg(args) ?? paths.slice(-1).flatMap((word) => word.paths) : paths.flatMap((word) => word.paths);
+  return written.map((path) => resolvePath(path, cwd));
 }
 
 /** How deep commands may stand inside each other. Deeper throws, so the guard refuses the call. */
@@ -302,12 +307,13 @@ function parsePaths(command: string, cwd: string, reachesShell: boolean): SomaBa
     const payloads: string[] = [];
     for (const segment of segments) {
       const { words, writes } = commandLine(segment.tokens, segment.nested);
-      const payload = shellStringArgument(words);
+      const texts = words.flatMap(({ paths }) => paths);
+      const payload = shellStringArgument(texts);
       if (payload !== undefined) {
         // `bash -c 'rm "$1"' _ x` hands `x` to the payload. In `nested` it stands without its arguments.
-        payloads.push(words.includes(payload) ? words.slice(words.indexOf(payload)).join(" ") : payload);
+        payloads.push(texts.includes(payload) ? texts.slice(texts.indexOf(payload)).join(" ") : payload);
       } else if (words.length > 0) {
-        names.push(basename(words[0]));
+        names.push(basename(words[0].token));
         for (const path of argumentTargets(words, cwd)) targetPaths.add(path);
       }
       for (const path of writes) targetPaths.add(resolvePath(path, cwd));

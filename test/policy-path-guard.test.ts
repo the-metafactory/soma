@@ -357,6 +357,10 @@ test("blocks a delete whose path stands in a substitution, also in a text a shel
     `cp new "/srv/me/.config/cortex/$(basename /tmp/file)"`,
     `cp new /srv/me/.config/cortex/$(basename /tmp/file)`,
     `cp new $(dirname ${X})/b.yaml`,
+    `cp new "$(dirname ${X} 2>/dev/null)/b.yaml"`,
+    `rm /tmp/$(echo scratch ${X})`,
+    `rm -rf $(ls -d ../.config/cortex cache)`,
+    `rm $(dirname $(realpath ${X}))/b.yaml`,
   ];
   expect(commands.filter((command) => !blocksOnCortexConfig(command))).toEqual([]);
 });
