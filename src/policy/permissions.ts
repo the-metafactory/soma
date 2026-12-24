@@ -16,8 +16,8 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { invocationCwd } from "../core/index";
 import type { BehaviorPolicy } from "./behavior-policy";
 import type { RuntimePolicyDecision } from "./types";
-import { BACKGROUND_OPERATOR, commandTokens, runsShell, SHELL_STRING_RUNNER_SET, shellCommandName, shellSegments, shellStringArgument, stripDataHeredocBodies, tokenizeCommand } from "./runtime-policy";
-import { findCommand } from "./command-runners";
+import { BACKGROUND_OPERATOR, commandTokens, runsShell, SHELL_STRING_RUNNER_SET, shellCommandName, shellSegments, shellStringArgument, skipCommandPrefixes, stripDataHeredocBodies, tokenizeCommand } from "./runtime-policy";
+import { findCommandStart } from "./command-runners";
 import { skipCommandLeaders, splitShellFragments } from "./shell-fragments";
 
 export const PERMISSIONS_TABLE_RELATIVE_PATH = "policy/permissions.json";
@@ -69,7 +69,7 @@ export type PermissionsTableLoad =
   | { status: "ok"; path: string; table: PermissionsTable };
 
 export interface PermissionMatch {
-  action: PermissionAction | "permissions-table-edit";
+  action: PermissionAction | "permissions-table-edit" | "unknown-runner-option";
   detail: string;
   /** A raw forge merge (`gh pr merge`, `glab mr merge`). A loaded table refuses it whatever its grants say: `soma ship merge` is the agent's path to a merge. */
   rawMerge?: true;
@@ -451,33 +451,18 @@ function isRawMerge(verb: string, args: string[]): boolean {
   return (verb === "gh" && args[0] === "pr" && args[1] === "merge") || (verb === "glab" && args[0] === "mr" && args[1] === "merge");
 }
 
-interface SegmentCommand {
-  verb: string;
-  args: string[];
-  /** The words before the command: assignments, runners and their options. */
-  prefix: string[];
-  /** Files that a runner before the command writes. */
-  runnerWrites: string[];
-  /** Directories the runners move to. */
-  runnerDirectories: string[];
-  /** A runner may start the command in another directory, or has an option the guard does not know. */
-  mayMove: boolean;
-}
-
-/** What a segment runs, looking through runners (`sudo`, `rtk`) and package runners (`npx`, `pnpm dlx`). More than one when a runner's option leaves the start of the command open. */
-function segmentCommands(tokens: string[]): SegmentCommand[] {
-  const { starts, certain, writes, directories } = findCommand(tokens);
-  return starts.map((start) => {
-    let index = start;
-    const name = shellCommandName(tokens[index]);
-    if (PACKAGE_RUNNERS.has(name) || ((name === "pnpm" || name === "yarn") && tokens[index + 1] === "dlx")) {
-      index += PACKAGE_RUNNERS.has(name) ? 1 : 2;
-      while (index < tokens.length && tokens[index].startsWith("-")) index += 1;
-    }
-    const verb = shellCommandName(tokens[index]);
-    const args = tokens.slice(index + 1);
-    return { verb, args: FORGE_CLIS.has(verb) ? dropForgeRepoFlag(args) : args, prefix: tokens.slice(0, start), runnerWrites: writes, runnerDirectories: directories, mayMove: certain !== start };
-  });
+/** Resolve the verb a segment runs and its arguments, looking through runners (`sudo`, `rtk`) and package runners (`npx`, `pnpm dlx`). */
+function segmentCommand(tokens: string[]): { verb: string; args: string[] } {
+  let index = skipCommandPrefixes(tokens);
+  if (shellCommandName(tokens[index]) === "rtk") index += 1;
+  const name = shellCommandName(tokens[index]);
+  if (PACKAGE_RUNNERS.has(name) || ((name === "pnpm" || name === "yarn") && tokens[index + 1] === "dlx")) {
+    index += PACKAGE_RUNNERS.has(name) ? 1 : 2;
+    while (index < tokens.length && tokens[index].startsWith("-")) index += 1;
+  }
+  const verb = shellCommandName(tokens[index]);
+  const args = tokens.slice(index + 1);
+  return { verb, args: FORGE_CLIS.has(verb) ? dropForgeRepoFlag(args) : args };
 }
 
 function gitMatches(args: string[]): { actions: PermissionAction[]; dir?: string; elsewhere: boolean; push?: string[] } {
@@ -631,12 +616,13 @@ interface ShellWriteTarget {
   removes: boolean;
 }
 
-/** The files one segment writes, moves or removes: redirects, `time -o`, `tee`, `cp`, `mv`, `install`, `ln`, `sed -i`, `perl -i`, `rm`, `truncate`. */
-function shellWriteTargets(tokens: string[], { verb, args, runnerWrites }: SegmentCommand): ShellWriteTarget[] {
-  const targets: ShellWriteTarget[] = runnerWrites.map((path) => ({ path, removes: false }));
+/** The files one segment writes, moves or removes: redirects, `tee`, `cp`, `mv`, `install`, `ln`, `sed -i`, `perl -i`, `rm`, `truncate`. */
+function shellWriteTargets(tokens: string[]): ShellWriteTarget[] {
+  const targets: ShellWriteTarget[] = [];
   tokens.forEach((token, index) => {
     if ((token === ">" || token === ">>") && tokens[index + 1]) targets.push({ path: tokens[index + 1], removes: false });
   });
+  const { verb, args } = segmentCommand(skipCommandLeaders(stripRedirectTokens(tokens)).tokens);
   const operands = args.filter((arg) => !arg.startsWith("-"));
   const add = (paths: string[], removes = false): void => {
     targets.push(...paths.map((path) => ({ path, removes })));
@@ -675,9 +661,9 @@ function isDynamicPath(path: string): boolean {
 const GIT_LOCATION_ENV = /^GIT_(?:DIR|WORK_TREE)=/u;
 
 /** The directory a git segment's grant is checked against, or undefined when git may run somewhere the guard cannot resolve. */
-function gitGrantCwd(git: { dir?: string; elsewhere: boolean }, prefix: string[], grantCwd: string | undefined, homeDir: string | undefined): string | undefined {
+function gitGrantCwd(git: { dir?: string; elsewhere: boolean }, tokens: string[], grantCwd: string | undefined, homeDir: string | undefined): string | undefined {
   if (grantCwd === undefined || git.elsewhere) return undefined;
-  if (prefix.some((token) => GIT_LOCATION_ENV.test(token))) return undefined;
+  if (tokens.slice(0, skipCommandPrefixes(tokens)).some((token) => GIT_LOCATION_ENV.test(token))) return undefined;
   if (git.dir === undefined) return grantCwd;
   return isDynamicPath(git.dir) ? undefined : absolutePath(git.dir, grantCwd, homeDir);
 }
@@ -940,11 +926,14 @@ interface ShellContext {
 interface PlacedSegment {
   /** The words as written, redirects included. */
   tokens: string[];
-  /** The segment's own words, from the first that is not a reserved word. */
-  words: string[];
-  commands: SegmentCommand[];
+  /** The command's own words, from the first that is not a reserved word. */
+  command: string[];
+  verb: string;
+  args: string[];
   /** The directories the segment runs in. */
   state: CwdState;
+  /** The segment is a `cd`, `chdir`, `pushd` or `popd`. */
+  moves: boolean;
 }
 
 /** Text that `eval` or a `${ …; }` runs in this shell and that changes its directory or git's, or may: it holds a value known only at run time. */
@@ -977,12 +966,11 @@ function placeSegments(tokens: string[], start: CwdState, homeDir: string | unde
     const words = skipCommandLeaders(stripRedirectTokens(written));
     openBlocks = Math.max(0, openBlocks + words.blocks);
     definesFunction ||= words.definesFunction;
-    const commands = segmentCommands(words.tokens);
-    const { verb, args, prefix } = commands.find((command) => DIRECTORY_VERBS.has(command.verb)) ?? commands[0];
+    const { verb, args } = segmentCommand(words.tokens);
     const moved = nextCwd(verb, args, state, homeDir);
     // Any GIT_DIR= or GIT_WORK_TREE= outside a command prefix (`export`, `declare -x`, a bare assignment) points this and every later git elsewhere.
-    if (moved === undefined && words.tokens.slice(verb === "" ? 0 : prefix.length).some((token) => GIT_LOCATION_ENV.test(token))) state = { ...state, grantCwd: undefined };
-    segments.push({ tokens: written, words: words.tokens, commands, state });
+    if (moved === undefined && setsGitLocation(words.tokens, verb)) state = { ...state, grantCwd: undefined };
+    segments.push({ tokens: written, command: words.tokens, verb, args, state, moves: moved !== undefined });
     if (moved !== undefined) {
       state = cdMayNotApply(operatorBefore, operatorAfter, openBlocks > 0 || definesFunction || !SHELL_CD.has(words.tokens[0])) ? { ...moved, grantCwd: undefined } : moved;
       movedInAndChain ||= operatorBefore === "&&";
@@ -1000,11 +988,8 @@ function placeSegments(tokens: string[], start: CwdState, homeDir: string | unde
   return { segments, end: state };
 }
 
-/** The directories a command runs in, after the runners before it. */
-function runnerState(state: CwdState, { runnerDirectories, mayMove }: SegmentCommand, homeDir: string | undefined): CwdState {
-  if (!mayMove) return state;
-  const pathCwd = runnerDirectories.reduce((from, directory) => absolutePath(directory, from, homeDir), state.pathCwd);
-  return { pathCwd, pathCwdWithoutChdir: state.pathCwd, grantCwd: undefined };
+function setsGitLocation(tokens: string[], verb: string): boolean {
+  return tokens.slice(verb === "" ? 0 : skipCommandPrefixes(tokens)).some((token) => GIT_LOCATION_ENV.test(token));
 }
 
 /** Classify a command and, with the same rules, every command the shell runs inside it. */
@@ -1024,41 +1009,28 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
   let { ranCommand } = context;
   for (const segment of placeSegments(commandTokens(outer), start, homeDir).segments) {
     run.segments += 1;
-    for (const command of segment.commands) classifyWrites(run, segment, command);
-    const commands = segment.commands.filter(({ verb }) => !DIRECTORY_VERBS.has(verb));
-    if (commands.length === 0) continue;
-    for (const command of commands) classifySegment(run, segment, command, ranCommand);
+    const { unknownOption } = findCommandStart(segment.command);
+    if (unknownOption !== undefined) run.matches.push({ action: "unknown-runner-option", detail: unknownOption });
+    if (segment.moves) continue;
+    classifySegment(run, segment, ranCommand);
     ranCommand = true;
-    const nested = shellStringArgument(segment.words);
-    if (!nested) continue;
-    classifyShellCommand(run, nested, runnerState(segment.state, commands[0], homeDir), { ...nestedContext, isShellCode: false, ranCommand });
+    const nested = shellStringArgument(segment.command);
+    if (nested) classifyShellCommand(run, nested, segment.state, { ...nestedContext, isShellCode: false, ranCommand });
   }
   for (const { text, before, isBody } of fragments) {
     classifyShellCommand(run, text, placeSegments(commandTokens(before), start, homeDir).end, { ...nestedContext, isShellCode: context.isShellCode && !isBody, ranCommand: context.ranCommand || /[^\s;&|{]/u.test(before) });
   }
 }
 
-/** The writes to the table or an `.env` file. A segment that changes directory can write too: `cd x > .env`. */
-function classifyWrites({ matches, options, tablePath }: ShellRun, { tokens, state }: PlacedSegment, command: SegmentCommand): void {
-  const moved = runnerState(state, command, options.homeDir);
-  const { grantCwd } = moved;
-  const found = { detail: tokens.join(" "), ...(grantCwd === undefined ? {} : { cwd: grantCwd }) };
-  for (const target of shellWriteTargets(tokens, command)) {
-    if ([state.pathCwd, state.pathCwdWithoutChdir, moved.pathCwd].some((cwd) => touchesTable(target, tablePath, cwd, options.homeDir))) matches.push({ action: "permissions-table-edit", ...found });
-    if (ENV_FILE.test(target.path)) matches.push({ action: "env-edit", ...found });
-  }
-}
-
-function classifySegment(run: ShellRun, segment: PlacedSegment, command: SegmentCommand, ranCommand: boolean): void {
+function classifySegment(run: ShellRun, segment: PlacedSegment, ranCommand: boolean): void {
   const { matches, options, table } = run;
-  const { state } = segment;
-  const { verb, args, prefix, mayMove } = command;
-  const grantCwd = mayMove ? undefined : state.grantCwd;
+  const { command, verb, args, state } = segment;
+  const { grantCwd } = state;
   const text = segment.tokens.join(" ");
   const at = (cwd: string | undefined): { cwd?: string } => (cwd === undefined ? {} : { cwd });
   if (verb === "git") {
     const git = gitMatches(args);
-    const gitCwd = gitGrantCwd(git, prefix, grantCwd, options.homeDir);
+    const gitCwd = gitGrantCwd(git, command, grantCwd, options.homeDir);
     if (git.push !== undefined) {
       const trunk = pushesDefaultBranch(git.push, gitCwd, ranCommand);
       if (trunk === "yes") matches.push({ action: "push-trunk", detail: text, segment: run.segments, ...at(gitCwd) });
@@ -1068,6 +1040,10 @@ function classifySegment(run: ShellRun, segment: PlacedSegment, command: Segment
   }
   if (isRawMerge(verb, args)) matches.push({ action: "merge", detail: text, rawMerge: true, ...at(grantCwd) });
   for (const [action, rule] of CATALOG) if (rule(verb, args)) matches.push({ action, detail: text, ...at(grantCwd) });
+  for (const target of shellWriteTargets(segment.tokens)) {
+    if ([state.pathCwd, state.pathCwdWithoutChdir].some((cwd) => touchesTable(target, run.tablePath, cwd, options.homeDir))) matches.push({ action: "permissions-table-edit", detail: text, ...at(grantCwd) });
+    if (ENV_FILE.test(target.path)) matches.push({ action: "env-edit", detail: text, ...at(grantCwd) });
+  }
   for (const [action, list] of Object.entries(table?.patterns ?? {}) as [PermissionAction, string[]][]) {
     if (list.some((pattern) => new RegExp(pattern, "iu").test(text))) matches.push({ action, detail: text, ...at(grantCwd) });
   }
@@ -1083,13 +1059,17 @@ function grantCovers(grant: PermissionGrant, match: PermissionMatch, homeDir: st
 const TABLE_EDIT_REASON =
   `Soma permissions table: no session may write, move or remove ${PERMISSIONS_TABLE_RELATIVE_PATH} or run \`soma policy grant\` or \`soma policy revoke\`; the principal runs those from a terminal outside the session, so no session can grant itself.`;
 
+function unknownOptionReason(option: string): string {
+  return `Soma cannot tell which command runs behind the option ${option} of a program that starts another one. Run the command without that option.`;
+}
+
 function rawMergeReason(detail: string): string {
   return `Soma permissions table: a raw merge is refused while a table is loaded, whatever its grants say (${detail}). Merge with \`soma ship merge <pr-number>\`, which checks the grant, the review on the head and CI before it merges.`;
 }
 
 /**
- * The gate. No table: the gate is off and only the table file itself is
- * protected. An invalid table: every action the catalog matches is denied
+ * The gate. No table: the gate is off, except that the table file itself is
+ * protected and a runner option outside the list is refused. An invalid table: every action the catalog matches is denied
  * (fail closed). A valid table: a raw `gh pr merge` or `glab mr merge` is
  * denied whatever the grants say, and each other matched action takes its decision; "ask"
  * passes only under a grant that covers the directory the command runs in and
@@ -1104,6 +1084,8 @@ export async function evaluatePermissionGate(options: PermissionGateOptions): Pr
   if (matches.length === 0) return { decision: "allow", reason: "No gated action.", matches };
 
   if (matches.some((match) => match.action === "permissions-table-edit")) return { decision: "deny", reason: TABLE_EDIT_REASON, matches };
+  const unknownOption = matches.find((match) => match.action === "unknown-runner-option");
+  if (unknownOption !== undefined) return { decision: "deny", reason: unknownOptionReason(unknownOption.detail), matches };
   if (loaded.status === "absent") return { decision: "allow", reason: `No permissions table at ${loaded.path}; the gate is off.`, matches };
   if (loaded.status === "invalid") {
     const actions = [...new Set(matches.map((match) => match.action))].join(", ");

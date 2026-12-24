@@ -26,7 +26,6 @@ import { hasSomaPolicyPrivateMarker } from "./policy-marker";
 import { DESTRUCTIVE_COMMANDS } from "./policy-path-guard";
 import type { SomaPolicyTargetConfig } from "./policy-targets";
 import { readShellCommand, runsShell } from "./runtime-policy";
-import { findCommand } from "./command-runners";
 import { skipCommandLeaders, splitShellFragments } from "./shell-fragments";
 import type { SomaPolicyBatchTarget } from "./types";
 
@@ -442,6 +441,56 @@ function shellSegmentsWithOperators(tokens: readonly string[]): { tokens: string
 
 function shellCommandName(token: string | undefined): string {
   return normalizeSeparators(token ?? "").split("/").pop() ?? "";
+}
+
+function skipShellPrefixes(tokens: readonly string[]): number {
+  let index = 0;
+  while (index < tokens.length) {
+    const token = tokens[index];
+    if (/^[A-Za-z_][A-Za-z0-9_]*=.*$/u.test(token) || ["command", "exec", "time", "nice", "nohup"].includes(token)) {
+      index += 1;
+      continue;
+    }
+    if (token === "rtk") {
+      index += tokens[index + 1] === "proxy" ? 2 : 1;
+      continue;
+    }
+    if (token === "sudo") {
+      index += 1;
+      while (index < tokens.length && tokens[index].startsWith("-")) {
+        const option = tokens[index];
+        index += 1;
+        if (
+          [
+            "-u",
+            "--user",
+            "-g",
+            "--group",
+            "-h",
+            "--host",
+            "-p",
+            "--prompt",
+            "-C",
+            "--close-from",
+            "-T",
+            "--command-timeout",
+          ].includes(option)
+        ) {
+          index += 1;
+        }
+      }
+      continue;
+    }
+    if (token === "env") {
+      index += 1;
+      while (index < tokens.length && (tokens[index].startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=.*$/u.test(tokens[index]))) {
+        index += 1;
+      }
+      continue;
+    }
+    break;
+  }
+  return index;
 }
 
 function shellPathArguments(tokens: readonly string[], startIndex: number): string[] {
@@ -943,7 +992,7 @@ const CONDITIONAL_READERS: Readonly<Record<string, (args: readonly string[]) => 
 };
 
 function isReaderVerb(segment: readonly string[]): boolean {
-  const verb = dialectVerb(segment[findCommand(segment).certain]);
+  const verb = dialectVerb(segment[skipShellPrefixes(segment)]);
   return READ_ONLY_VERBS.has(verb) || Object.hasOwn(CONDITIONAL_READERS, verb);
 }
 
@@ -1034,8 +1083,8 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
 
   function extractDestructiveShellTargets(config: ShellPolicyTargetConfig, tokens: readonly string[], cwd: string, depth = 0): SomaPolicyBatchTarget[] {
     const destructiveTargets: SomaPolicyBatchTarget[] = [];
-    const commands = shellSegments(tokens).flatMap((segment) => findCommand(segment).starts.map((commandIndex) => ({ segment, commandIndex })));
-    for (const { segment, commandIndex } of commands) {
+    for (const segment of shellSegments(tokens)) {
+      const commandIndex = skipShellPrefixes(segment);
       const command = shellCommandName(segment[commandIndex]);
 
       const nested = depth < MAX_NESTING_DEPTH ? nestedPosixTokens(segment, commandIndex, command) : undefined;
@@ -1083,7 +1132,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
   function extractPrivateShellTransferTargets(config: ShellPolicyTargetConfig, tokens: readonly string[], cwd: string, depth = 0): SomaPolicyBatchTarget[] {
     const transferTargets: SomaPolicyBatchTarget[] = [];
     for (const segment of shellSegments(tokens)) {
-      const commandIndex = findCommand(segment).certain;
+      const commandIndex = skipShellPrefixes(segment);
       const command = shellCommandName(segment[commandIndex]);
 
       const nested = depth < MAX_NESTING_DEPTH ? nestedPosixTokens(segment, commandIndex, command) : undefined;
@@ -1125,7 +1174,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
     let pipedPrivateSource: string | undefined;
 
     for (const { tokens: segment, operatorAfter } of shellSegmentsWithOperators(tokens)) {
-      const commandIndex = findCommand(segment).certain;
+      const commandIndex = skipShellPrefixes(segment);
       const command = shellCommandName(segment[commandIndex]);
 
       const nested = depth < MAX_NESTING_DEPTH ? nestedPosixTokens(segment, commandIndex, command) : undefined;
@@ -1253,7 +1302,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
   function extractDialectShellTargets(config: ShellPolicyTargetConfig, tokens: readonly string[], cwd: string, readersTrusted: boolean, depth = 0): SomaPolicyBatchTarget[] {
     const targets: SomaPolicyBatchTarget[] = [];
     for (const segment of shellSegments(tokens)) {
-      const commandIndex = findCommand(segment).certain;
+      const commandIndex = skipShellPrefixes(segment);
       const verb = dialectVerb(segment[commandIndex]);
 
       // Nesting first: a wrapped command is parsed, not treated as one opaque
@@ -1349,7 +1398,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
 
   /** Whether a segment of a literal command only reads, or only runs a skill's own script. */
   function isReadingSegment(config: ShellPolicyTargetConfig, segment: readonly string[], cwd: string, readersTrusted: boolean): boolean {
-    const commandIndex = findCommand(segment).certain;
+    const commandIndex = skipShellPrefixes(segment);
     const verb = dialectVerb(segment[commandIndex]);
     if (READ_ONLY_VERBS.has(verb)) return true;
     const args = withoutDiscardedOutput(segment.slice(commandIndex + 1));
@@ -1440,7 +1489,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
     const targets: SomaPolicyBatchTarget[] = [];
     for (const segment of shellSegments(tokens)) {
       if (segment.length === 0) continue;
-      const commandIndex = findCommand(segment).certain;
+      const commandIndex = skipShellPrefixes(segment);
       const verb = dialectVerb(segment[commandIndex]);
       if (WRITE_SINK_VERBS.has(verb) || isReadingSegment(config, segment, cwd, readersTrusted)) continue;
       const sourcePath = matchedPrivateMarkerSource(config, segment, cwd);

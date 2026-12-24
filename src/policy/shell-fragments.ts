@@ -118,11 +118,10 @@ function casePatternLength(tokens: string[], index: number): number {
   return CASE_PATTERN.test(tokens[index].replaceAll(FRAGMENT_PLACEHOLDER, "x")) ? 1 : 0;
 }
 
-/** `time` is a reserved word with no option but `-p`. With any other it is the program, which `findCommand` knows. */
 function reservedWordLength(tokens: string[], index: number): number {
-  if (tokens[index] !== "time") return COMMAND_LEADERS.includes(tokens[index]) ? 1 : 0;
-  const length = tokens.at(index + 1) === "-p" ? 2 : 1;
-  return tokens.at(index + length)?.startsWith("-") ? 0 : length;
+  // `time` is a reserved word with no option but `-p`. With any other it is a runner, which `findCommandStart` reads.
+  if (tokens[index] === "time" && tokens.at(tokens.at(index + 1) === "-p" ? index + 2 : index + 1)?.startsWith("-")) return 0;
+  return isCommandLeader(tokens[index], tokens.at(index - 1)) ? 1 : 0;
 }
 
 function isCommandLeader(word: string, previous: string | undefined): boolean {
