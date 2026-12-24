@@ -316,6 +316,42 @@ test("keeps glob directory specificity", () => {
 
 // ── Path Guard Evaluation ──
 
+const CORTEX_CONFIG = "/home/me/.config/cortex/cortex.yaml";
+
+function blocksOnCortexConfig(command: string): boolean {
+  const cwd = "/home/me/repo";
+  const { targetPaths } = parseBashDestructivePaths(command, cwd);
+  return evaluatePathGuard({ targetPaths, cwd, protectedPaths: [{ path: "/home/me/.config/cortex" }], action: "delete" }).blocked;
+}
+
+test("#1497: blocks a delete or a write in ordinary commands", () => {
+  const X = CORTEX_CONFIG;
+  const commands = [
+    `cp new.yaml ${X} 2>/dev/null`,
+    `for f in a b; do rm ${X}.$f; done`,
+    `if [ -f ${X} ]; then rm ${X}; fi`,
+    `cat <<'EOF' > note.txt\nit's\nEOF\nrm ${X}`,
+  ];
+  expect(commands.filter((command) => !blocksOnCortexConfig(command))).toEqual([]);
+});
+
+test("blocks a delete behind a JavaScript runner, and a write through <>", () => {
+  const X = CORTEX_CONFIG;
+  const commands = [
+    ...["bun", "node", "npx", "bunx", "sudo bunx", "bunx sudo", "A=b npx", "npx A=b"].map((runner) => `${runner} rm ${X}`),
+    `bunx bash -c 'rm ${X}'`,
+    `echo x <> ${X}`,
+    `echo x 1<>${X}`,
+  ];
+  expect(commands.filter((command) => !blocksOnCortexConfig(command))).toEqual([]);
+});
+
+test("allows a command that only reads or names a protected path", () => {
+  const X = CORTEX_CONFIG;
+  const commands = [`cat ${X} 2>/dev/null`, `cp ${X} copy.yaml 2>&1`, `git commit -F - <<'EOF'\nrm ${X}\nEOF`, `git commit -m "$(cat <<'EOF'\nrm ${X}\nEOF\n)"`];
+  expect(commands.filter(blocksOnCortexConfig)).toEqual([]);
+});
+
 test("blocks rm -rf on Soma home", () => {
   const somaHome = join(process.env.HOME ?? "/tmp", ".soma");
   const result = evaluatePathGuard({
