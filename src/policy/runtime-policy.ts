@@ -739,9 +739,8 @@ export const REDIRECTS: ReadonlySet<string> = new Set([">", ">>", "<>", "<", HER
  * words without their quotes, redirects, and the operators that end a command
  * (a newline and `;;` as `;`). `>|` counts as `>` and a heredoc as `<`. The
  * descriptor in `2>` and the `&` of `&>file` and `>&file` are left out; `>&1`
- * keeps `&1`. The word after a redirect is always its target, even an empty one.
- * Not every shell knows `12>` and `{fd}>`, so the secret-read check keeps
- * descriptors as words.
+ * keeps `&1`. The word after a redirect is its target, even an empty one. The
+ * secret-read check keeps descriptors, as not every shell knows `12>` and `{fd}>`.
  */
 export function commandTokens(text: string, keepDescriptors = false): string[] {
   const joined = text.replace(/\\([\s\S])/gu, (pair, char: string) => (char === "\n" ? "" : pair));
@@ -750,9 +749,8 @@ export function commandTokens(text: string, keepDescriptors = false): string[] {
     .map((match) => {
       if (match[0] === "\n" || match[0] === ";;") return ";";
       if (match.groups?.background !== undefined) return BACKGROUND_OPERATOR;
-      if (match[0] === "<>" || match[0] === HERE_STRING) return match[0];
-      if (match[0].startsWith("<")) return "<";
-      if (match[0].startsWith(">")) return match[0].startsWith(">>") ? ">>" : ">";
+      if (REDIRECTS.has(match[0])) return match[0];
+      if (/^[<>]/u.test(match[0])) return match[0].startsWith(">>") ? ">>" : match[0][0];
       return cleanShellToken(unquoteWord(match[0]));
     })
     .filter((token, index, all) => token !== "" || REDIRECTS.has(all[index - 1]));
@@ -765,15 +763,19 @@ export const SHELL_STRING_RUNNER_SET: ReadonlySet<string> = new Set(SHELL_STRING
 /**
  * The texts a segment hands to a shell: `bash -c '…'`, `bash <<< '…'`, `eval …`, `rtk run '…'`, also through `rtk` or `rtk proxy`.
  * `written` still holds the redirects when `tokens` does not.
+ * Strict on purpose: a here-string counts even when it is only input, as in `bash script.sh <<< '…'` or
+ * `bash 3<<< '…'`. To tell takes every option of every shell, and a mistake would hide a command.
  */
 export function shellStringArguments(tokens: string[], written = tokens): string[] {
   const [program, ...args] = tokens.slice(skipCommandPrefixes(tokens));
   const name = shellCommandName(program);
-  if (name === "rtk") return args[0] === "run" ? args.slice(1, 2) : shellStringArguments(args[0] === "proxy" ? args.slice(1) : args, written);
-  if (name === "eval") return [args.join(" ")];
-  if (!SHELL_STRING_RUNNER_SET.has(name)) return [];
+  if (name === "rtk" && args[0] !== "run") return shellStringArguments(args[0] === "proxy" ? args.slice(1) : args, written);
+  const hereStrings = written.filter((_, index) => written[index - 1] === HERE_STRING);
+  if (name === "rtk") return [...args.slice(1, 2), ...hereStrings];
+  if (name === "eval") return [args.join(" "), ...hereStrings];
+  if (!SHELL_STRING_RUNNER_SET.has(name)) return name === "source" || name === "." ? hereStrings : [];
   const flag = args.findIndex((arg) => /^-[A-Za-z]*c$/u.test(arg));
-  return flag === -1 ? written.filter((_, index) => written[index - 1] === HERE_STRING) : args.slice(flag + 1, flag + 2);
+  return flag === -1 ? hereStrings : [...args.slice(flag + 1, flag + 2), ...hereStrings];
 }
 
 /**

@@ -325,7 +325,7 @@ pin("#1521: the gate judges both readings where shells disagree on a redirect", 
   ["echo x <1-5> .env", "P-----"],
 ]);
 
-pin("a here-string is judged as a script when a shell reads it", [
+pin("a here-string given to a shell is judged as a script", [
   ["bash <<< 'git push origin main'", "P-----"],
   ["bash <<<'git push origin feat'", "------"],
   ["rtk proxy sh -s <<< 'rm -rf build'", "P-----"],
@@ -336,8 +336,18 @@ pin("a here-string is judged as a script when a shell reads it", [
   ["bash <<< 'cat .env'", "-S----"],
   ["cat <<< 'git push origin main'", "------"],
   ["cat <<< 'cat .env'", "------"],
-  // With `-c` the here-string is only input.
-  ["bash -c cat <<< 'git push origin main'", "------"],
+  // Here `-c` is an operand, so the shell reads the here-string.
+  ["bash -s -- -c <<< 'git push origin main'", "P-----"],
+  ["bash -s x -c <<< 'git push origin main'", "P-----"],
+  ["bash -s -- -c <<< 'cat .env'", "-S----"],
+  ["bash -c bash <<< 'git push origin main'", "P-----"],
+  ["source /dev/stdin <<< 'git push origin main'", "P-----"],
+]);
+
+pin("strict on purpose: a here-string given to a shell is judged even when it is only input", [
+  ["bash script.sh <<< 'git push origin main'", "P-----"],
+  ["bash 3<<< 'git push origin main'", "P-----"],
+  ["bash -c cat <<< 'git push origin main'", "P-----"],
 ]);
 
 pin("a change to the permissions table is refused", [
