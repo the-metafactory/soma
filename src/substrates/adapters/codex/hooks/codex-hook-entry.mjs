@@ -453,26 +453,11 @@ function requireGuardConfig(config, path) {
   if (missing.length > 0) throw new Error(`${path} has no usable ${missing.join(", ")}`);
 }
 
-// Codex runs a tool call whose hook crashes, so an error on a tool call must end in a printed deny.
-function reportHookFailure(event, error) {
-  const detail = error instanceof Error ? error.message : String(error);
-  if (event === "pre-tool-use") denyPreToolUse(`Soma policy guard failed closed: ${detail}`);
-  // Codex reads no output from a SessionEnd hook; it reports a failed exit.
-  if (event === "session-digest") {
-    process.stderr.write(`Soma hook ${event} failed: ${detail}\n`);
-    process.exit(1);
-  }
-  emitAndExit({ continue: true, systemMessage: `Soma hook ${event} failed: ${detail}` });
-}
-
-export function runCodexHook(configPath, event = process.argv[2]) {
-  try {
-    const config = readHookConfig(configPath);
-    if (event === "pre-tool-use") requireGuardConfig(config, configPath);
-    return dispatchCodexEvent(config, event, readHookInput());
-  } catch (error) {
-    return reportHookFailure(event, error);
-  }
+/** A throw here is `soma-lifecycle.mjs`'s to report; on a tool call it prints a deny. */
+export function runCodexHook(configPath, event) {
+  const config = readHookConfig(configPath);
+  if (event === "pre-tool-use") requireGuardConfig(config, configPath);
+  return dispatchCodexEvent(config, event, readHookInput());
 }
 
 function dispatchCodexEvent(config, event, input) {
