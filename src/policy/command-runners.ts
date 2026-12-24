@@ -57,17 +57,22 @@ const RUNNERS: ReadonlyMap<string, Runner> = new Map([
   ["timeout", runner({ flags: "fpv", values: "ks", longFlags: "foreground|preserve-status|verbose", longValues: "kill-after|signal", operand: "duration" })],
 ]);
 
+const XARGS_FLAGS = "0oprtx";
 /** From the manuals of macOS and GNU findutils 4.10. */
 const XARGS = runner({
-  flags: "0oprtx",
+  flags: XARGS_FLAGS,
   values: "adEIJLnPRSs",
   longFlags: "exit|interactive|no-run-if-empty|null|open-tty|show-limits|verbose|(?:eof|max-lines|replace)(?:=.*)?",
   longValues: "arg-file|delimiter|max-args|max-chars|max-procs|process-slot-var",
 });
 /** `-e`, `-i` and `-l` take a value only in the same word. */
-const XARGS_OPTIONAL_VALUE = /^-[0oprtx]*[eil]/u;
+const XARGS_OPTIONAL_VALUE = new RegExp(`^-[${XARGS_FLAGS}]*[eil]`, "u");
 /** The options that name the word which the input replaces: `-I %`, `-i`, `--replace=%`. */
-const XARGS_REPLACES = /^(?:-[0oprtx]*(?:(?<named>[IJ])|i)|--replace(?:=|$))(?<word>.*)$/su;
+const XARGS_REPLACES = new RegExp(`^(?:-[${XARGS_FLAGS}]*(?:(?<named>[IJ])|i)|--replace(?:=|$))(?<word>.*)$`, "su");
+/** After one of these GNU `xargs` no longer replaces a word but adds the input at the end. */
+const XARGS_APPENDS = new RegExp(`^(?:-[${XARGS_FLAGS}]*[nLl]|--max-(?:args|lines))`, "u");
+/** The word after one of these is a pattern, whatever it looks like. */
+const FIND_PATTERN = /^-i?(?:name|path|regex|lname|wholename)$/u;
 const FIND_EXEC = /^-(?:exec|ok)(?<inFileDirectory>dir)?$/u;
 /** Stands for words known only at run time, so the checks read it like any variable. */
 const UNKNOWN_ARGUMENT = "$ARG";
@@ -143,11 +148,13 @@ function launched(words: readonly string[], inFileDirectory = false): LaunchedCo
 function xargsCommands(words: readonly string[]): LaunchedCommand[] {
   let index = 0;
   let replaced: string | undefined;
+  let appends = true;
   let afterUnknown = false;
   while (words.at(index)?.startsWith("-") && words[index] !== "--") {
     const option = words[index];
     const replaces = XARGS_REPLACES.exec(option)?.groups;
     if (replaces !== undefined) replaced = replaces.word || (replaces.named ? words.at(index + 1) : "{}");
+    if (replaces !== undefined || XARGS_APPENDS.test(option)) appends = replaces === undefined;
     const takesTwo = !XARGS_OPTIONAL_VALUE.test(option) && XARGS.twoWords.test(option);
     afterUnknown = !takesTwo && !XARGS_OPTIONAL_VALUE.test(option) && !XARGS.oneWord.test(option);
     index += takesTwo ? 2 : 1;
@@ -155,9 +162,9 @@ function xargsCommands(words: readonly string[]): LaunchedCommand[] {
   if (words[index] === "--") index += 1;
   // The word after an unknown option is its value or the command, so both are judged.
   return (afterUnknown ? [index, index + 1] : [index]).flatMap((start) => {
-    const command = words.slice(start);
-    if (command.length === 0) return [];
-    return launched(replaced ? command.map((word) => word.replaceAll(replaced, UNKNOWN_ARGUMENT)) : [...command, UNKNOWN_ARGUMENT]);
+    const [program, ...args] = words.slice(start);
+    if (start >= words.length) return [];
+    return launched([program, ...args.map((word) => (replaced ? word.replaceAll(replaced, UNKNOWN_ARGUMENT) : word)), ...(appends ? [UNKNOWN_ARGUMENT] : [])]);
   });
 }
 
@@ -165,7 +172,7 @@ function findCommands(words: readonly string[]): LaunchedCommand[] {
   const commands: LaunchedCommand[] = [];
   for (let index = 0; index < words.length; index += 1) {
     const exec = FIND_EXEC.exec(words[index]);
-    if (exec === null) continue;
+    if (exec === null || FIND_PATTERN.test(words[index - 1])) continue;
     const start = index + 1;
     index = start;
     while (index < words.length && !(words[index] === "+" && words[index - 1] === "{}")) index += 1;
