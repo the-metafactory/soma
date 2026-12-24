@@ -832,6 +832,8 @@ interface LineOperator {
   index: number;
   /** `|` alone. Only a pipe carries a heredoc body to another command. */
   isPipe: boolean;
+  /** `&&` or `||`. */
+  isAndOr: boolean;
 }
 
 /** What a single quote-aware pass over one line yields. */
@@ -902,7 +904,7 @@ function scanLine(line: string): LineScan {
     if (char === "|" || char === ";" || char === "&") {
       const doubled = line[index + 1] === char;
       if (doubled) index += 1;
-      operators.push({ index, isPipe: char === "|" && !doubled });
+      operators.push({ index, isPipe: char === "|" && !doubled, isAndOr: char !== ";" && doubled });
       continue;
     }
     if (char !== "<" || line[index + 1] !== "<") continue;
@@ -968,6 +970,25 @@ function feedsDataSinks(line: string, scan: LineScan, opener: HeredocOpener): bo
   });
 }
 
+function followsAndOr(scan: LineScan, opener: HeredocOpener): boolean {
+  return scan.operators.filter(({ index }) => index < opener.index).at(-1)?.isAndOr ?? false;
+}
+
+/** Whether a block or `$(…)` closes after the heredoc opened on `lines[at]`, which can hand the body to a shell: `{ ls && cat <<'EOF' … } | sh`. */
+function blockClosesAfter(lines: readonly string[], at: number, opener: HeredocOpener): boolean {
+  if (/\)|;\s*\}/u.test(lines[at].slice(opener.index))) return true;
+  let open: HeredocOpener | null = opener;
+  for (const line of lines.slice(at + 1)) {
+    if (open) {
+      if (isHeredocTerminator(line, open)) open = null;
+      continue;
+    }
+    if (/^\s*(?:[)}]|(?:done|fi|esac)\b)/u.test(line)) return true;
+    open = scanLine(line).opener;
+  }
+  return false;
+}
+
 /**
  * True when `line` terminates `open`.
  *
@@ -1008,7 +1029,7 @@ export function stripDataHeredocBodies(command: string): string {
   const out: string[] = [];
   let open: HeredocOpener | null = null;
 
-  for (const line of lines) {
+  for (const [at, line] of lines.entries()) {
     if (open) {
       const terminates = isHeredocTerminator(line, open);
       out.push(terminates ? line : "");
@@ -1018,7 +1039,8 @@ export function stripDataHeredocBodies(command: string): string {
 
     out.push(line);
     const scan = scanLine(line);
-    if (scan.opener && heredocBodyIsData(line, scan, scan.opener)) open = scan.opener;
+    const { opener } = scan;
+    if (opener && heredocBodyIsData(line, scan, opener) && !(followsAndOr(scan, opener) && blockClosesAfter(lines, at, opener))) open = opener;
   }
 
   return out.join("\n");
@@ -1305,8 +1327,8 @@ interface NestedCommand {
 
 /**
  * Whether a heredoc body, given the text before it, feeds data sinks only. A
- * second heredoc on the line, or a nested command from the body's reader on
- * (`cat <<EOF > >(sh)`), counts as unknown.
+ * second heredoc on the line, a reader after `&&` or `||`, or a nested command
+ * from the body's reader on (`cat <<EOF > >(sh)`), counts as unknown.
  */
 function bodyIsData({ before, isBody }: ShellFragment): boolean {
   if (!isBody) return false;
@@ -1314,7 +1336,7 @@ function bodyIsData({ before, isBody }: ShellFragment): boolean {
   const line = before.slice(before.lastIndexOf("\n", lineEnd - 1) + 1, lineEnd);
   const scan = scanLine(line);
   const { opener } = scan;
-  if (opener === null || line.split("<<").length !== 2) return false;
+  if (opener === null || line.split("<<").length !== 2 || followsAndOr(scan, opener)) return false;
   const readerStart = scan.operators.filter(({ index }) => index < opener.index).at(-1)?.index ?? 0;
   return !line.includes(FRAGMENT_PLACEHOLDER, readerStart) && feedsDataSinks(line, scan, opener);
 }

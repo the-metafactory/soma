@@ -216,6 +216,16 @@ pin("#1531: a heredoc that a shell reads or expands is judged, also after && and
   ["git add -A |& bash <<'EOF'\ncat .env\nEOF", "-S----"],
 ]);
 
+pin("#1531: after && a block around the heredoc can hand its text to a shell", [
+  ["{ ls && cat <<'EOF'\ncat .env\nEOF\n} | sh", "-S----"],
+  ["(ls && cat <<'EOF'\ncat .env\nEOF\n) | sh", "-S----"],
+  ["if ls; then\nls && cat <<'EOF'\ncat .env\nEOF\nfi | sh", "-S----"],
+  ["x=$(ls && cat <<'EOF'\ncat .env\nEOF\n); eval \"$x\"", "-S----"],
+  ["{ ls && cat <<'EOF'; } | sh\ncat .env\nEOF", "-S----"],
+  // A later heredoc's text closes no block.
+  ["ls && cat > a.ts <<'A'\nsay `cat .env`\nA\ncat > b.ts <<'B'\nf(() => {\n})\nB", "------"],
+]);
+
 pin("text that never closes is refused by the permissions gate and read to its end by the others", [
   [`rm -rf "${P}`, "!--WG-"],
   [`echo it's; rm -rf ${P}`, "!--W--"],
