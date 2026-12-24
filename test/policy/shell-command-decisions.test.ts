@@ -325,6 +325,14 @@ pin("#1521: the gate judges both readings where shells disagree on a redirect", 
   // zsh takes `12` for a word, and bash 3.2 `{a}`.
   ["git -C 12>out.log push origin main", "P-----"],
   ["git push 12>out.log main feat", "P-----"],
+  // zsh reads `>!` as `>`, bash as a redirect to the file `!`.
+  ["git push >! out.log", "P-----"],
+  ["git push origin >! out.log", "P-----"],
+  ["git push origin >>! out.log", "P-----"],
+  ["git push origin >&! out.log", "P-----"],
+  ["git push origin &>! out.log", "P-----"],
+  ["git push origin feat >! out.log", "------"],
+  ["echo x >! .env", "P-----"],
   // zsh knows `{fd}>` but not `12>`.
   ["git {fd}>out.log -C 12>out.log push origin main", "P-----"],
   ["git push {a}>out.log main feat", "P-----"],

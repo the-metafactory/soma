@@ -1008,10 +1008,10 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
     if ([withoutRedirects(tokens), tokens.filter((token) => !REDIRECTS.has(token))].some((words) => invokesTableWriteVerb(words, indirect))) run.matches.push({ action: "permissions-table-edit", detail: tokens.join(" ") });
   }
   const nestedContext = { indirect, nested: true, runsShell: context.runsShell };
-  // Shells disagree on `<1-5>`, two redirects or a pattern, and on `{a}>` and `12>`, a descriptor or a word.
+  // Shells disagree on `<1-5>`, two redirects or a pattern, on `{a}>` and `12>`, a descriptor or a word, and on `>! file`, where `!` is a file to bash.
   const bash = outer.replace(/<(\d*-\d*)>/gu, "<$1 >");
   const bash3 = bash.replace(/(\{\w+\})(?=[<>])/gu, "$1 ");
-  const zsh = outer.replace(/<(\d*-\d*)>/gu, "$1").replace(/(\d\d)(?=[<>])/gu, "$1 ");
+  const zsh = outer.replace(/<(\d*-\d*)>/gu, "$1").replace(/(\d\d)(?=[<>])/gu, "$1 ").replace(/(>&?)!/gu, "$1");
   for (const reading of new Set([bash, bash3, zsh])) {
     let { ranCommand } = context;
     for (const segment of placeSegments(commandTokens(reading), start, homeDir).segments) {
