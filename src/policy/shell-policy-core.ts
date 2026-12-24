@@ -25,7 +25,7 @@ import { dirname, isAbsolute, resolve } from "node:path";
 import { hasSomaPolicyPrivateMarker } from "./policy-marker";
 import { DESTRUCTIVE_COMMANDS } from "./policy-path-guard";
 import type { SomaPolicyTargetConfig } from "./policy-targets";
-import { readShellCommand, runsShell } from "./runtime-policy";
+import { readShellCommand, runsShell } from "./shell-reader";
 import { skipCommandLeaders, splitShellFragments } from "./shell-fragments";
 import type { SomaPolicyBatchTarget } from "./types";
 

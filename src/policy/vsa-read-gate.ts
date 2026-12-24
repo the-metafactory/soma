@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 import { mkdir, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isEnoent } from "../core/index";
-import { shellSegments, tokenizeCommand } from "./runtime-policy";
+import { shellSegments, tokenizeCommand } from "./shell-reader";
 
 export const VSA_FILE_NAME = "VSA.md";
 export const SOMA_SESSION_ENV = "SOMA_SESSION_ID";
