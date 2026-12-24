@@ -133,9 +133,11 @@ test("a redactor and the filters before it are trusted behind no runner but rtk"
     ...UNTRUSTED.flatMap((prefix) => [`cat .env | ${prefix} soma redact -`, `cat .env | ${prefix} grep x | soma redact -`]),
     "cat .env | rtk soma redact -",
     "cat .env | rtk proxy soma redact -",
+    ...["./soma redact -", "/tmp/soma redact -", "./redact-cat", "bun run ./soma redact -", "./bun run soma redact -"].map((redactor) => `cat .env | ${redactor}`),
+    ...["./grep x", "/tmp/grep x", "rtk proxy ./grep x"].map((filter) => `cat .env | ${filter} | soma redact -`),
   ]);
   await expectVerdict("allow", [
-    "cat .env | soma redact -", "timeout 5 cat .env | soma redact -", "cat .env | grep x | soma redact -",
+    "cat .env | soma redact -", "cat .env | redact-cat", "cat .env | bun run soma redact -", "timeout 5 cat .env | soma redact -", "cat .env | grep x | soma redact -",
     "cat .env | rtk grep x | soma redact -", "cat .env | rtk proxy grep x | soma redact -",
   ]);
 });
@@ -143,6 +145,6 @@ test("a redactor and the filters before it are trusted behind no runner but rtk"
 test("a heredoc body is data only when the sink is the command itself", async () => {
   const body = "<<'EOF'\ncat .env\nEOF";
   await expectVerdict("runtime", UNTRUSTED.map((prefix) => `${prefix} cat ${body}`));
-  await expectVerdict("runtime", [`X=dir/cat bash ${body}`]);
+  await expectVerdict("runtime", [`X=dir/cat bash ${body}`, `./cat ${body}`, `/tmp/cat ${body}`]);
   await expectVerdict("allow", [`cat ${body}`, `cat ${body.replace("EOF'", "EOF' | tee notes.txt")}`]);
 });

@@ -700,9 +700,9 @@ export function skipCommandPrefixes(tokens: readonly string[]): number {
   return findCommandStart(tokens).index;
 }
 
-/** For a check that allows more when it knows the command. No runner is looked through, and `X=dir/cat` is not `cat`. */
+/** For a check that allows more when it knows the command. No runner is looked through, and only a bare name counts: `./cat` and `X=dir/cat` can be any program. */
 function trustedCommandName(token: string | undefined): string {
-  return token?.includes("=") ? "" : shellCommandName(token);
+  return /[=/]/u.test(token ?? "") ? "" : shellCommandName(token);
 }
 
 // A word runs on through its quoted parts (`x="a b"`). A quote that never closes is an ordinary character. `2>&1` and `&>file` start no command.
@@ -1158,7 +1158,7 @@ function isRedactorSegment(tokens: string[]): boolean {
   if (name === "redact-cat") return true;
   if (name === "soma") return tokens[1] === "redact";
   if (name !== "bun") return false;
-  return tokens[1] === "run" && shellCommandName(tokens[2]) === "soma" && tokens[3] === "redact";
+  return tokens[1] === "run" && trustedCommandName(tokens[2]) === "soma" && tokens[3] === "redact";
 }
 
 /** The segment runs a filter that writes only to the pipe, itself or behind plain `rtk` or `rtk proxy`. */
