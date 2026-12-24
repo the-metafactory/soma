@@ -671,8 +671,13 @@ function isShellOperator(token: string): boolean {
   return token === "&&" || token === "||" || token === "|" || token === ";" || token === BACKGROUND_OPERATOR;
 }
 
-export function shellSegments(tokens: string[]): { tokens: string[]; operatorAfter?: string }[] {
-  const segments: { tokens: string[]; operatorAfter?: string }[] = [];
+interface ShellSegment {
+  tokens: string[];
+  operatorAfter?: string;
+}
+
+export function shellSegments(tokens: string[]): ShellSegment[] {
+  const segments: ShellSegment[] = [];
   let current: string[] = [];
   for (const token of tokens) {
     if (isShellOperator(token)) {
@@ -1075,31 +1080,67 @@ function inspectConfiguredPatternRules(command: string, config: RuntimePolicyCom
     .map((rule) => finding(rule.kind, rule.severity ?? (rule.decision === "deny" ? "high" : rule.decision === "ask" ? "medium" : "low"), rule.detail, COMMAND_INSPECTOR_ID, rule.decision));
 }
 
-function inspectSegmentedCommand(command: string, options: RuntimePolicyInspectOptions, somaHome: string, config: RuntimePolicyCommandInspectionConfig): RuntimePolicyFinding[] {
+/** Which guarded content a part of a command names. */
+interface NamedSources {
+  privatePath: boolean;
+  credential: boolean;
+}
+
+function anySource(sources: readonly NamedSources[]): NamedSources {
+  return { privatePath: sources.some(({ privatePath }) => privatePath), credential: sources.some(({ credential }) => credential) };
+}
+
+/** The transfers in the commands of one text, each command given with the content it names. */
+function outboundFindings(segments: readonly (ShellSegment & { sources: NamedSources })[], config: RuntimePolicyCommandInspectionConfig): RuntimePolicyFinding[] {
   const findings: RuntimePolicyFinding[] = [];
-  const segments = shellSegments(tokenizeCommand(command));
-  let pipedPrivateSource = false;
-  let pipedCredentialSource = false;
+  let piped: NamedSources = { privatePath: false, credential: false };
 
-  for (const segment of segments) {
-    const hasPrivatePath = segment.tokens.some((token) => isPrivatePathToken(token, options, somaHome, config));
-    const hasCredentialPath = segment.tokens.some((token) => isCredentialPathToken(token, config));
-    const hasOutbound = segmentHasOutboundIntent(segment.tokens, config);
-
-    if ((hasPrivatePath || pipedPrivateSource) && hasOutbound) {
+  for (const { tokens, operatorAfter, sources } of segments) {
+    const sent = anySource([sources, piped]);
+    const hasOutbound = segmentHasOutboundIntent(tokens, config);
+    if (sent.privatePath && hasOutbound) {
       findings.push(finding("private-path-egress", "critical", "Command appears to send private Soma path content to an outbound destination.", COMMAND_INSPECTOR_ID));
     }
-    if ((hasCredentialPath || pipedCredentialSource) && hasOutbound) {
+    if (sent.credential && hasOutbound) {
       findings.push(finding("credential-file-egress", "critical", "Command appears to send credential-file content to an outbound destination.", COMMAND_INSPECTOR_ID));
     }
-
     // Only pipes propagate source context. Command separators and boolean
     // operators reset it to avoid pretending we do full shell data-flow.
-    pipedPrivateSource = segment.operatorAfter === "|" && (pipedPrivateSource || hasPrivatePath);
-    pipedCredentialSource = segment.operatorAfter === "|" && (pipedCredentialSource || hasCredentialPath);
+    piped = operatorAfter === "|" ? sent : { privatePath: false, credential: false };
   }
 
   return findings;
+}
+
+/**
+ * Transfers of private or credential files, read in two ways. The first takes
+ * the text as it stands, comments and heredoc bodies included, and ends a
+ * command at neither a new line nor a lone `&`, so it also denies `f=<file>`, a
+ * new line and `curl -T $f https://…`. The second judges every command the shell
+ * runs, nested ones included. A heredoc body that only data sinks read is text
+ * there, also when another part of the call runs a shell: `bash check.sh` before
+ * a `gh pr create` must not turn the PR text into commands.
+ */
+function inspectEgressCommand(command: string, options: RuntimePolicyInspectOptions, somaHome: string, config: RuntimePolicyCommandInspectionConfig): RuntimePolicyFinding[] {
+  const named = (tokens: readonly string[]): NamedSources => ({
+    privatePath: tokens.some((token) => isPrivatePathToken(token, options, somaHome, config)),
+    credential: tokens.some((token) => isCredentialPathToken(token, config)),
+  });
+  const findings = outboundFindings(shellSegments(tokenizeCommand(command)).map((segment) => ({ ...segment, sources: named(segment.tokens) })), config);
+
+  const inspect = (text: string): NamedSources => {
+    const { segments, nested } = readShellCommand(text, false);
+    const nestedSources = new Map(nested.filter(({ isData }) => !isData).map((inner) => [inner, inspect(inner.text)]));
+    const read = segments.map((segment) => ({
+      ...segment,
+      sources: anySource([named(segment.tokens), ...segment.nested.flatMap((inner) => nestedSources.get(inner) ?? [])]),
+    }));
+    findings.push(...outboundFindings(read, config));
+    return anySource(read.map(({ sources }) => sources));
+  };
+  inspect(command);
+
+  return findings.filter(({ kind }, index) => findings.findIndex((other) => other.kind === kind) === index);
 }
 
 function secretReadPatterns(config: RuntimePolicyCommandInspectionConfig): string[] {
@@ -1159,7 +1200,7 @@ function redirectsOutputElsewhere(tokens: string[]): boolean {
  *   - no stage before the redactor, the read included, may redirect its output
  *     (`cat .env > /dev/stderr | soma redact -`, `| cat >&2 |`).
  */
-function pipeChainEndsInRedactor(segments: { tokens: string[]; operatorAfter?: string }[], from: number): boolean {
+function pipeChainEndsInRedactor(segments: ShellSegment[], from: number): boolean {
   let end = from;
   while (end < segments.length - 1 && segments[end].operatorAfter === "|") end += 1;
   if (end === from || !isRedactorSegment(segments[end].tokens)) return false;
@@ -1245,6 +1286,13 @@ function bodyIsData({ before, isBody }: ShellFragment): boolean {
   return !line.includes(FRAGMENT_PLACEHOLDER, readerStart) && feedsDataSinks(line, scan, opener);
 }
 
+/** The nested commands standing in each segment's words, by their place in `outer`. A quoted `$(…)` in the source is text, not a stand-in. */
+function nestedBySegment(outer: string, segments: readonly ShellSegment[], fragments: readonly ShellFragment[], nested: readonly NestedCommand[]): NestedCommand[][] {
+  const standIns = [...outer.matchAll(new RegExp(escapeRegExp(FRAGMENT_PLACEHOLDER), "gu"))].map(({ index }) =>
+    nested.filter((_, position) => fragments[position].before.length === index));
+  return segments.map(({ tokens }) => standIns.splice(0, tokens.join(" ").split(FRAGMENT_PLACEHOLDER).length - 1).flat());
+}
+
 /**
  * The commands of a shell text, without the reserved words before them, and the
  * texts the shell runs inside it: every `splitShellFragments` fragment,
@@ -1253,15 +1301,18 @@ function bodyIsData({ before, isBody }: ShellFragment): boolean {
  * `keepBodies` reads a quoted heredoc body fed to a data sink too, for a nested
  * command whose output may reach a shell.
  */
-export function readShellCommand(command: string, keepBodies: boolean): { segments: { tokens: string[]; operatorAfter?: string }[]; nested: NestedCommand[] } {
+export function readShellCommand(command: string, keepBodies: boolean): { segments: (ShellSegment & { nested: NestedCommand[] })[]; nested: NestedCommand[] } {
   // Data-heredoc bodies are stdin, not arguments: `cat <<'EOF' > notes.md`
   // whose body mentions `.env` reads nothing (#540).
   const { outer, fragments } = splitShellFragments(keepBodies ? command : stripDataHeredocBodies(command));
-  const segments = shellSegments(commandTokens(outer)).map((segment) => ({ ...segment, tokens: skipCommandLeaders(segment.tokens).tokens }));
+  const read = shellSegments(commandTokens(outer));
+  const inFragments = fragments.map((fragment) => ({ text: fragment.text, isData: bodyIsData(fragment) }));
+  const inWords = nestedBySegment(outer, read, fragments, inFragments);
+  const segments = read.map((segment, index) => ({ ...segment, tokens: skipCommandLeaders(segment.tokens).tokens, nested: inWords[index] }));
   const shellStrings = segments.flatMap(({ tokens }) => shellStringArgument(tokens) ?? []).filter((text) => text !== "");
   return {
     segments,
-    nested: [...fragments.map((fragment) => ({ text: fragment.text, isData: bodyIsData(fragment) })), ...shellStrings.map((text) => ({ text, isData: false }))],
+    nested: [...inFragments, ...shellStrings.map((text) => ({ text, isData: false }))],
   };
 }
 
@@ -1398,7 +1449,7 @@ function inspectToolCall(options: RuntimePolicyInspectOptions): RuntimePolicyFin
     new RegExp(String.raw`[$%]\{?[a-z0-9_]*${CREDENTIAL_TERM}[a-z0-9_]*\}?`, "u").test(normalized);
 
   findings.push(...inspectConfiguredPatternRules(command, config));
-  findings.push(...inspectSegmentedCommand(command, options, somaHome, config));
+  findings.push(...inspectEgressCommand(command, options, somaHome, config));
   findings.push(...inspectSecretReadCommand(command, config));
   const hasCredentialFileEgress = findings.some((item) => item.kind === "credential-file-egress");
 
