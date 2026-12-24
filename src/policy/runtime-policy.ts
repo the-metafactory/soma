@@ -774,9 +774,9 @@ export function shellStringArgument(tokens: string[]): string | undefined {
  * reach that shell (`bash <(cat <<EOF …)`, `x=$(cat <<EOF …); eval "$x"`), so
  * its body is not plain text.
  */
-export function runsShell(command: string): boolean {
-  const { outer, fragments } = splitShellFragments(stripDataHeredocBodies(command));
-  if (fragments.some(({ text }) => runsShell(text))) return true;
+export function runsShell(command: string, isNested = false): boolean {
+  const { outer, fragments } = splitShellFragments(stripDataHeredocBodies(command, isNested));
+  if (fragments.some(({ text }) => runsShell(text, true))) return true;
   return shellSegments(secretReadTokens(outer)).some(({ tokens }) => {
     const words = skipCommandLeaders(tokens).tokens;
     const first = words.at(skipCommandPrefixes(words));
@@ -1019,11 +1019,15 @@ function isHeredocTerminator(line: string, open: HeredocOpener): boolean {
  * case-sensitive, and comparing lowercased text let a body line `msg` terminate a
  * `<<'MSG'` heredoc, putting the prose after it back into command-position scanning.
  *
+ * After `&&` or `||` only a heredoc at the top level counts as data. In a block,
+ * or in a nested command (`isNested`), a shell further out may run the text:
+ * `bash -c "$(ls && cat <<'EOF' … )"`.
+ *
  * Only the FIRST redirect on a line is tracked. `cat <<'A' > /tmp/a <<'B'` leaves
  * the second body scanned, which costs a false positive and never a missed
  * command — the same direction every other unmodelled case here fails in.
  */
-export function stripDataHeredocBodies(command: string): string {
+export function stripDataHeredocBodies(command: string, isNested = false): string {
   if (!command.includes("<<")) return command;
   const lines = command.split("\n");
   const out: string[] = [];
@@ -1040,7 +1044,7 @@ export function stripDataHeredocBodies(command: string): string {
     out.push(line);
     const scan = scanLine(line);
     const { opener } = scan;
-    if (opener && heredocBodyIsData(line, scan, opener) && !(followsAndOr(scan, opener) && closesOuterBlock([line.slice(opener.index), ...lines.slice(at + 1)].join("\n")))) open = opener;
+    if (opener && heredocBodyIsData(line, scan, opener) && !(followsAndOr(scan, opener) && (isNested || closesOuterBlock([line.slice(opener.index), ...lines.slice(at + 1)].join("\n"))))) open = opener;
   }
 
   return out.join("\n");
@@ -1155,9 +1159,9 @@ function inspectEgressCommand(command: string, options: RuntimePolicyInspectOpti
   });
   const findings = outboundFindings(shellSegments(tokenizeCommand(command)).map((segment) => ({ ...segment, sources: named(segment.tokens) })), config);
 
-  const inspect = (text: string): NamedSources => {
-    const { segments, nested } = readShellCommand(text, false);
-    const nestedSources = new Map(nested.filter(({ isData }) => !isData).map((inner) => [inner, inspect(inner.text)]));
+  const inspect = (text: string, isNested = false): NamedSources => {
+    const { segments, nested } = readShellCommand(text, isNested, false);
+    const nestedSources = new Map(nested.filter(({ isData }) => !isData).map((inner) => [inner, inspect(inner.text, true)]));
     const read = segments.map((segment) => ({
       ...segment,
       sources: anySource([named(segment.tokens), ...segment.nested.flatMap((inner) => nestedSources.get(inner) ?? [])]),
@@ -1354,13 +1358,14 @@ function nestedBySegment(outer: string, segments: readonly ShellSegment[], fragm
  * texts the shell runs inside it: every `splitShellFragments` fragment,
  * `sh -c "…"`, `rtk run "…"`, `eval …`. A caller reads each of those the same way.
  *
+ * `isNested` says the text comes from another command's `nested`.
  * `keepBodies` reads a quoted heredoc body fed to a data sink too, for a nested
  * command whose output may reach a shell. `arrange` reorders each command's words.
  */
-export function readShellCommand(command: string, keepBodies: boolean, arrange = (tokens: string[]): string[] => tokens): { segments: (ShellSegment & { nested: NestedCommand[] })[]; nested: NestedCommand[] } {
+export function readShellCommand(command: string, isNested: boolean, keepBodies: boolean, arrange = (tokens: string[]): string[] => tokens): { segments: (ShellSegment & { nested: NestedCommand[] })[]; nested: NestedCommand[] } {
   // Data-heredoc bodies are stdin, not arguments: `cat <<'EOF' > notes.md`
   // whose body mentions `.env` reads nothing (#540).
-  const { outer, fragments } = splitShellFragments(keepBodies ? command : stripDataHeredocBodies(command));
+  const { outer, fragments } = splitShellFragments(keepBodies ? command : stripDataHeredocBodies(command, isNested));
   const read = shellSegments(secretReadTokens(outer));
   const inFragments = fragments.map((fragment) => ({ text: fragment.text, isData: bodyIsData(fragment) }));
   const inWords = nestedBySegment(outer, read, fragments, inFragments);
@@ -1381,7 +1386,7 @@ export function readShellCommand(command: string, keepBodies: boolean, arrange =
  * Non-printing verbs (`cp`, `tar`, `source`, `nats-server -t`) never fire.
  */
 function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandInspectionConfig, arrange?: (tokens: string[]) => string[], depth = 0, reachesShell = runsShell(command)): RuntimePolicyFinding[] {
-  const { segments, nested } = readShellCommand(command, depth > 0 && reachesShell, arrange);
+  const { segments, nested } = readShellCommand(command, depth > 0, depth > 0 && reachesShell, arrange);
   const patterns = secretReadPatterns(config);
   const findings: RuntimePolicyFinding[] = [];
 
