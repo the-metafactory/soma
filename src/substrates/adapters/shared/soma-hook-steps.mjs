@@ -52,10 +52,11 @@ import { isAbsolute, join } from "node:path";
  * @property {() => string} startupContextPath
  * @property {string} algorithmSkillPath
  * @property {(event: string, input: HookPayload, config: C) => string[]} lifecycleArgs
- * @property {(config: C, prompt: unknown) => void} captureFeedback
+ * @property {(config: C, prompt: string) => void} captureFeedback
  * @property {Record<string, (event: HookEvent<C>) => HookReply | Promise<HookReply>>} extraEvents
  */
 
+const DECISIONS = ["allow", "alert", "ask", "deny"];
 const LIFECYCLE_EVENTS = ["session-start", "algorithm-updated", "session-end"];
 
 /** @param {unknown} error */
@@ -157,6 +158,11 @@ function runLifecycle(adapter, config, event, input, timeoutMs) {
   return { stdout: run.stdout, failure: run.status === 0 ? undefined : runFailure(run) };
 }
 
+/** @param {HookPayload} input */
+function requirePayload(input) {
+  if (input.__somaParseError) throw new Error(`malformed hook input (${input.__somaParseError})`);
+}
+
 /** @param {HookPayload} input @param {readonly string[]} keys */
 function firstSet(input, keys) {
   return keys.map((key) => input[key]).find((value) => value !== undefined && value !== null);
@@ -168,7 +174,7 @@ function firstSet(input, keys) {
  * @param {HookAdapter<C>} adapter @param {C} config @param {HookPayload} input
  */
 function askPolicyGuard(adapter, config, input) {
-  if (input.__somaParseError) throw new Error(`malformed hook input (${input.__somaParseError})`);
+  requirePayload(input);
   const toolName = firstSet(input, adapter.toolNameKeys);
   if (!isNonBlank(toolName)) throw new Error("the hook input names no tool");
   const toolInput = adapter.toolInput(toolName, firstSet(input, adapter.toolInputKeys) ?? {});
@@ -188,7 +194,7 @@ function askPolicyGuard(adapter, config, input) {
     throw new Error([run.error?.message, run.stderr, run.stdout].filter(Boolean).join("\n") || runFailure(run));
   }
   const answer = JSON.parse(run.stdout);
-  if (!["allow", "alert", "ask", "deny"].includes(answer?.decision)) throw new Error(`unexpected answer: ${run.stdout}`);
+  if (!DECISIONS.includes(answer?.decision)) throw new Error(`unexpected answer: ${run.stdout}`);
   return answer;
 }
 
@@ -218,18 +224,15 @@ function promptDenyReason(substrate, config, prompt) {
   const args = ["policy", "inspect", "--soma-home", config.somaHome, "--substrate", substrate, "--surface", "prompt"];
   args.push("--record", "deny", "--json", "--prompt-env", "SOMA_RUNTIME_POLICY_PROMPT");
   const run = runSoma(config, args, { SOMA_RUNTIME_POLICY_PROMPT: prompt });
-  const output = run.stdout || run.stderr || "";
-  if (run.status !== 0) return `Soma runtime policy inspection failed closed: ${output || "unknown error"}`;
+  if (run.status !== 0) return `Soma runtime policy inspection failed closed: ${run.stdout || run.stderr || "unknown error"}`;
   let inspection;
   try {
-    inspection = JSON.parse(output);
+    inspection = JSON.parse(run.stdout);
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
-    return `Soma runtime policy inspection returned invalid JSON: ${output || "empty output"}`;
+    return `Soma runtime policy inspection returned invalid JSON: ${run.stdout || "empty output"}`;
   }
-  if (typeof inspection?.decision !== "string") {
-    return `Soma runtime policy inspection returned unexpected structure: ${output || "empty output"}`;
-  }
+  if (!DECISIONS.includes(inspection?.decision)) return `Soma runtime policy inspection returned unexpected structure: ${run.stdout}`;
   return blocks(inspection.decision) ? inspection.reason || `Soma runtime policy ${inspection.decision}.` : undefined;
 }
 
@@ -261,11 +264,13 @@ function contextReply(hookEventName, additionalContext) {
  * @returns {HookReply}
  */
 function answerPrompt(adapter, config, input) {
-  const prompt = /** @type {string} */ (input.prompt || "");
+  requirePayload(input);
+  const { prompt } = input;
+  if (typeof prompt !== "string") throw new Error("the hook input carries no prompt text");
   const reason = promptDenyReason(adapter.substrate, config, prompt);
   if (reason !== undefined) return adapter.blockPrompt(reason);
   try {
-    adapter.captureFeedback(config, input.prompt);
+    adapter.captureFeedback(config, prompt);
     return classifyPrompt(adapter, config, input, prompt);
   } catch (error) {
     return promptGoesOn(error);
