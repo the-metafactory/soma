@@ -354,6 +354,9 @@ test("blocks a delete whose path stands in a substitution, also in a text a shel
     `bash <<EOF\necho '$(rm ${X})'\nEOF`,
     `bash -c 'rm "$1"' _ ${X}`,
     `x=$(rtk rm ${X})`,
+    `cp new "/srv/me/.config/cortex/$(basename /tmp/file)"`,
+    `cp new /srv/me/.config/cortex/$(basename /tmp/file)`,
+    `cp new $(dirname ${X})/b.yaml`,
   ];
   expect(commands.filter((command) => !blocksOnCortexConfig(command))).toEqual([]);
 });
@@ -370,6 +373,8 @@ test("blocks a delete in a script the command writes and runs", () => {
     `cat > x.sh <<'E'\n#!/bin/bash\nrm ${X}\nE\n./x.sh`,
     `cat > x.sh <<'E'\nrm ${X}\nE\nchmod +x x.sh; timeout 5 ./x.sh`,
     `cat > x.sh <<'E'\nrm ${X}\nE\nbash x.sh`,
+    `cat > ./x <<'E'\nrm ${X}\nE\n./x`,
+    `tee bin/x <<'E' && timeout 5 $PWD/bin/x\nrm ${X}\nE`,
     `cat > x.sh <<'E'\nrm ${X}\nE\nsource x.sh`,
     `cat > x.sh <<'E'\nrm ${X}\nE\n. ./x.sh`,
   ];
@@ -378,7 +383,7 @@ test("blocks a delete in a script the command writes and runs", () => {
 
 test("allows a command that only reads or names a protected path", () => {
   const X = CORTEX_CONFIG;
-  const commands = [`cat ${X} 2>/dev/null`, `cp ${X} copy.yaml 2>&1`, `git commit -F - <<'EOF'\nrm ${X}\nEOF`, `git commit -m "$(cat <<'EOF'\nrm ${X}\nEOF\n)"`];
+  const commands = [`cp ${X} "/tmp/$(basename ${X})"`, `cat > notes.md <<'EOF'\nrm ${X}\nEOF\ngit add notes.md`, `cat ${X} 2>/dev/null`, `cp ${X} copy.yaml 2>&1`, `git commit -F - <<'EOF'\nrm ${X}\nEOF`, `git commit -m "$(cat <<'EOF'\nrm ${X}\nEOF\n)"`];
   expect(commands.filter(blocksOnCortexConfig)).toEqual([]);
 });
 

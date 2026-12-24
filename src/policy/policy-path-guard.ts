@@ -174,7 +174,7 @@ export interface SomaBashCommandParseResult {
 }
 
 interface CommandLine {
-  /** The command and its arguments. After an argument with a `$(…)` stand the paths named in there: `rm $(ls dir/x)` deletes what they name. */
+  /** The command and its arguments. After an argument that starts with a `$(…)` stand the paths named in there: `rm $(ls dir/x)` deletes what they name. */
   words: string[];
   /** The files its redirects write. */
   writes: string[];
@@ -197,7 +197,8 @@ function commandLine(tokens: readonly string[], nested: readonly NestedCommand[]
   const writes: string[] = [];
   let redirect: string | undefined;
   for (const token of tokens) {
-    const named = inner.splice(0, token.split(FRAGMENT_PLACEHOLDER).length - 1).flatMap(pathsNamedIn);
+    const inToken = inner.splice(0, token.split(FRAGMENT_PLACEHOLDER).length - 1);
+    const named = token.startsWith(FRAGMENT_PLACEHOLDER) ? inToken.flatMap(pathsNamedIn) : [];
     if (redirect !== undefined) {
       if (redirect !== "<") writes.push(token);
       redirect = undefined;
@@ -275,12 +276,19 @@ function argumentTargets([command, ...args]: string[], cwd: string): string[] {
 /** How deep commands may stand inside each other. Deeper throws, so the guard refuses the call. */
 const MAX_NESTED_COMMANDS = 32;
 
-/** A script the command writes, to run it by its path: `cat <<'E' > x.sh … chmod +x x.sh; ./x.sh`. */
+/** The command makes a script: `cat <<'E' > x.sh … chmod +x x.sh`. */
 const WRITES_SCRIPT = /^#!.*sh\b|\bchmod\b/mu;
 
 export function parseBashDestructivePaths(command: string, cwd: string): SomaBashCommandParseResult {
-  // A shell or a script in the command may run any heredoc's text.
-  const reachesShell = runsShell(command) || WRITES_SCRIPT.test(command);
+  if (runsShell(command) || WRITES_SCRIPT.test(command)) return parsePaths(command, cwd, true);
+  const parsed = parsePaths(command, cwd, false);
+  const written = new Set(parsed.targetPaths.map((path) => basename(path)));
+  // `cat <<'E' > x … ./x` runs the text too, when `x` was executable before.
+  return parsed.names.some((name) => written.has(name)) ? parsePaths(command, cwd, true) : parsed;
+}
+
+/** With `reachesShell`, a shell or a script in the command may run any heredoc's text. */
+function parsePaths(command: string, cwd: string, reachesShell: boolean): SomaBashCommandParseResult & { names: string[] } {
   const names: string[] = [];
   const targetPaths = new Set<string>();
   const seen = new Set<string>();
@@ -311,7 +319,7 @@ export function parseBashDestructivePaths(command: string, cwd: string): SomaBas
     for (const payload of payloads) visit(payload, depth + 1);
   };
   visit(command, 0);
-  return { command: names.at(0) ?? "", targetPaths: [...targetPaths] };
+  return { command: names.at(0) ?? "", names, targetPaths: [...targetPaths] };
 }
 
 export interface SomaPathGuardOptions {
