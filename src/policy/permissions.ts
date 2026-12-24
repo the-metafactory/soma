@@ -16,7 +16,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { invocationCwd } from "../core/index";
 import type { BehaviorPolicy } from "./behavior-policy";
 import type { RuntimePolicyDecision } from "./types";
-import { BACKGROUND_OPERATOR, commandTokens, runsShell, SHELL_STRING_RUNNER_SET, shellCommandName, shellSegments, shellStringArgument, skipCommandPrefixes, stripDataHeredocBodies, tokenizeCommand } from "./runtime-policy";
+import { BACKGROUND_OPERATOR, commandTokens, HERE_STRING, runsShell, SHELL_STRING_RUNNER_SET, shellCommandName, shellSegments, shellStringArgument, skipCommandPrefixes, stripDataHeredocBodies, tokenizeCommand } from "./runtime-policy";
 import { skipCommandLeaders, splitShellFragments } from "./shell-fragments";
 
 export const PERMISSIONS_TABLE_RELATIVE_PATH = "policy/permissions.json";
@@ -407,15 +407,16 @@ const ENV_FILE = /(^|\/)\.env(\.(?!example$|sample$|template$|dist$)[^/]+)?$/u;
 const WRITE_TOOLS = new Set(["write", "edit", "multiedit", "notebookedit"]);
 const SHELL_TOOL = /\b(bash|shell|exec_command)\b/u;
 const WRITE_REDIRECTS = new Set([">", ">>", "<>"]);
-const REDIRECTS = new Set([...WRITE_REDIRECTS, "<"]);
+const REDIRECTS = new Set([...WRITE_REDIRECTS, "<", HERE_STRING]);
 
 function isWriteCall(options: PermissionGateOptions): boolean {
   return options.writePaths !== undefined || WRITE_TOOLS.has(options.toolName.toLowerCase());
 }
 
-/** A command's own words: `commandTokens` without each redirect and its target, which the command never receives. */
+/** A command's own words: `commandTokens` without each redirect and its target, which the command never receives. The targets stay beside a `<1-5>`, which is a pattern to zsh. */
 function withoutRedirects(tokens: string[]): string[] {
-  return tokens.filter((token, index) => !REDIRECTS.has(token) && !REDIRECTS.has(tokens[index - 1]));
+  const hasPattern = tokens.some((token, index) => token === "<" && /^\d*-\d* >/u.test(tokens.slice(index + 1, index + 3).join(" ")));
+  return tokens.filter((token, index) => token !== "" && !REDIRECTS.has(token) && (hasPattern || !REDIRECTS.has(tokens[index - 1])));
 }
 
 /**
@@ -1014,7 +1015,7 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
     if (segment.moves) continue;
     classifySegment(run, segment, ranCommand);
     ranCommand = true;
-    const nested = shellStringArgument(segment.command);
+    const nested = shellStringArgument(segment.command, segment.tokens);
     if (nested) classifyShellCommand(run, nested, segment.state, { ...nestedContext, isShellCode: false, ranCommand });
   }
   for (const { text, before, isBody } of fragments) {

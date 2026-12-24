@@ -272,6 +272,8 @@ pin("#1521: a number is a descriptor only when it touches the redirect", [
   ["git push origin '2'>&1", "------"],
   ["git push origin v2>&1", "------"],
   ["git push origin {1}>out.log", "------"],
+  // To zsh this names the branch `12`; to bash it names none.
+  ["git push origin 12>out.log", "P-----"],
 ]);
 
 pin("#1521: the other readers of arguments take no redirect for one", [
@@ -302,6 +304,27 @@ pin("#1521: the other readers of arguments take no redirect for one", [
   // An escaped `>` is no redirect, so the `&` after it ends the command.
   ["echo \\>& git push", "P-----"],
   ["echo \\\\>& git push", "------"],
+]);
+
+pin("#1521: zsh reads <1-5> as a pattern, bash as two redirects, and the gate judges both", [
+  ["rm <1-5> -rf build", "P-----"],
+  ["rm <-> -rf build", "P-----"],
+  ["ls <1-5>|git push origin main", "P-----"],
+  ["git push <1-5> '>'", "P-----"],
+  ["echo x <1-5> .env", "P-----"],
+]);
+
+pin("a here-string is judged as a script when a shell reads it", [
+  ["bash <<< 'git push origin main'", "P-----"],
+  ["bash <<<'git push origin feat'", "------"],
+  ["rtk proxy sh -s <<< 'rm -rf build'", "P-----"],
+  // The last one goes to another descriptor.
+  ["bash <<< 'rm -rf build' 3<<< x", "P-----"],
+  ["bash <<< 'cat .env'", "-S----"],
+  ["cat <<< 'git push origin main'", "------"],
+  ["cat <<< 'cat .env'", "------"],
+  // With `-c` the here-string is only input.
+  ["bash -c cat <<< 'git push origin main'", "------"],
 ]);
 
 pin("a change to the permissions table is refused", [
@@ -336,6 +359,9 @@ pin("the secret-read check denies a print of a secret file unless a redactor rea
   ["rtk proxy cat .env", "-S----"],
   ["cat .env > copy", "-S----"],
   ["cat < .env", "-S----"],
+  // zsh searches for `12`, and bash 3.2 for `{a}`.
+  ["grep 12>x .env", "-S----"],
+  ["grep {a}>x .env", "-S----"],
   // The shell opens the file for writing too.
   ["cat <> .env", "PS----"],
   ["cat .env > /dev/stderr | soma redact -", "-S----"],

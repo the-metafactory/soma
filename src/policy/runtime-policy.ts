@@ -721,7 +721,7 @@ export function skipCommandPrefixes(tokens: string[]): number {
 }
 
 // A word runs on through its quoted parts (`x="a b"`). A quote that never closes is an ordinary character. `2>&1` and `&>file` start no command.
-const COMMAND_TOKEN = /(?<descriptor>(?:\d+|\{[A-Za-z_]\w*\})(?=[<>]))|&&|\|\||;;|<<<|<<-?|<>|>>?&?\||>>|[|;<>]|\n|(?<background>(?<!(?<!\\)(?:\\\\)*[<>])&(?![&>]))|(?:\\[\s\S]|\$?'(?:(?<=\$')(?:[^'\\]|\\[\s\S])*|(?<!\$')[^']*)'|"(?:[^"\\]|\\[\s\S])*"|[^\s|;<>&"'\\]|["'\\])+|&(?:(?:\d+-?|-)(?![^\s|;<>&]))?/gu;
+const COMMAND_TOKEN = /(?<descriptor>(?:\d+|\{[A-Za-z_]\w*\})(?=[<>]))|&&|\|\||;;|<<<|<<-?|<>|(?<!<\d*-\d*)>>?&?\||>>|[|;<>]|\n|(?<background>(?<!(?<!\\)(?:\\\\)*[<>])&(?![&>]))|(?:\\[\s\S]|\$?'(?:(?<=\$')(?:[^'\\]|\\[\s\S])*|(?<!\$')[^']*)'|"(?:[^"\\]|\\[\s\S])*"|[^\s|;<>&"'\\]|["'\\])+|&(?:(?:\d+-?|-)(?![^\s|;<>&]))?/gu;
 const QUOTED_PART = /\\([\s\S])|\$'((?:[^'\\]|\\[\s\S])*)'|'([^']*)'|"((?:[^"\\]|\\[\s\S])*)"/gu;
 
 /** A word as the command receives it, without its quotes and escapes. */
@@ -730,42 +730,48 @@ function unquoteWord(word: string): string {
     escaped ?? single ?? ansi?.replace(/\\(['"\\])/gu, "$1") ?? double?.replace(/\\(["$`\\])/gu, "$1") ?? "");
 }
 
+export const HERE_STRING = "<<<";
+
 /**
  * The tokens the permissions gate and the secret-read check judge a command by:
  * words without their quotes, redirects, and the operators that end a command
- * (a newline and `;;` as `;`). `>|` counts as `>`, and a heredoc and a
- * here-string as `<`. The descriptor in `2>` and the `&` of `&>file` and `>&file` are left out;
- * `>&1` keeps `&1`. The word after a redirect is always its target, even an
- * empty one.
+ * (a newline and `;;` as `;`). `>|` counts as `>` and a heredoc as `<`. The
+ * descriptor in `2>` and the `&` of `&>file` and `>&file` are left out; `>&1`
+ * keeps `&1`. The word after a redirect is always its target, even an empty one.
+ * Not every shell knows `12>` and `{fd}>`, so the secret-read check keeps
+ * descriptors as words.
  */
-export function commandTokens(text: string): string[] {
+export function commandTokens(text: string, keepDescriptors = false): string[] {
   const joined = text.replace(/\\([\s\S])/gu, (pair, char: string) => (char === "\n" ? "" : pair));
   return [...joined.matchAll(COMMAND_TOKEN)]
-    .filter((match) => match.groups?.descriptor === undefined && (match[0] !== "&" || match.groups?.background !== undefined))
+    .filter((match) => (keepDescriptors || match.groups?.descriptor === undefined) && (match[0] !== "&" || match.groups?.background !== undefined))
     .map((match) => {
       if (match[0] === "\n" || match[0] === ";;") return ";";
       if (match.groups?.background !== undefined) return BACKGROUND_OPERATOR;
-      if (match[0] === "<>") return "<>";
+      if (match[0] === "<>" || match[0] === HERE_STRING) return match[0];
       if (match[0].startsWith("<")) return "<";
       if (match[0].startsWith(">")) return match[0].startsWith(">>") ? ">>" : ">";
       return cleanShellToken(unquoteWord(match[0]));
     })
-    .filter((token, index, all) => token !== "" || /^(?:<>?|>>?)$/u.test(all[index - 1] ?? ""));
+    .filter((token, index, all) => token !== "" || /^(?:<>?|<<<|>>?)$/u.test(all[index - 1] ?? ""));
 }
 
 /** Commands that run a string argument as shell code. */
 const SHELL_STRING_RUNNERS = ["bash", "sh", "zsh", "dash", "ksh", "fish", "eval"] as const;
 export const SHELL_STRING_RUNNER_SET: ReadonlySet<string> = new Set(SHELL_STRING_RUNNERS);
 
-/** The text a segment hands to a shell: `bash -c '…'`, `eval …`, `rtk run '…'`, also through `rtk` or `rtk proxy`. */
-export function shellStringArgument(tokens: string[]): string | undefined {
+/**
+ * The text a segment hands to a shell: `bash -c '…'`, `bash <<< '…'`, `eval …`, `rtk run '…'`, also through `rtk` or `rtk proxy`.
+ * `written` still holds the redirects when `tokens` does not.
+ */
+export function shellStringArgument(tokens: string[], written = tokens): string | undefined {
   const [program, ...args] = tokens.slice(skipCommandPrefixes(tokens));
   const name = shellCommandName(program);
-  if (name === "rtk") return args[0] === "run" ? args[1] : shellStringArgument(args[0] === "proxy" ? args.slice(1) : args);
+  if (name === "rtk") return args[0] === "run" ? args[1] : shellStringArgument(args[0] === "proxy" ? args.slice(1) : args, written);
   if (name === "eval") return args.join(" ");
   if (!SHELL_STRING_RUNNER_SET.has(name)) return undefined;
   const flag = args.findIndex((arg) => /^-[A-Za-z]*c$/u.test(arg));
-  return flag === -1 ? undefined : args[flag + 1];
+  return flag === -1 ? written.filter((_, index) => written[index - 1] === HERE_STRING).join("\n") : args[flag + 1];
 }
 
 /**
@@ -1258,7 +1264,7 @@ function grepFileArguments(verb: string, args: string[]): string[] | undefined {
 
 /** Drop `> file` / `>> file` targets: a redirect writes the file, it does not print it. */
 function withoutOutputRedirects(args: string[]): string[] {
-  return args.filter((token, index) => token !== ">" && token !== ">>" && args[index - 1] !== ">" && args[index - 1] !== ">>" && token !== "<" && token !== "<>");
+  return args.filter((token, index) => token !== ">" && token !== ">>" && args[index - 1] !== ">" && args[index - 1] !== ">>" && !["<", "<>", HERE_STRING].includes(token));
 }
 
 /** The tokens of a printer segment that name files whose content it prints. */
@@ -1312,7 +1318,7 @@ export function readShellCommand(command: string, keepBodies: boolean): { segmen
   // Data-heredoc bodies are stdin, not arguments: `cat <<'EOF' > notes.md`
   // whose body mentions `.env` reads nothing (#540).
   const { outer, fragments } = splitShellFragments(keepBodies ? command : stripDataHeredocBodies(command));
-  const read = shellSegments(commandTokens(outer));
+  const read = shellSegments(commandTokens(outer, true));
   const inFragments = fragments.map((fragment) => ({ text: fragment.text, isData: bodyIsData(fragment) }));
   const inWords = nestedBySegment(outer, read, fragments, inFragments);
   const shellStrings: NestedCommand[] = [];
