@@ -102,11 +102,13 @@ function denialReason(output: HookOutput): string {
   return output.hookSpecificOutput?.permissionDecisionReason ?? "";
 }
 
-/** The whole block reply: Codex 0.179 rejects one with a key it does not know and sends the prompt on. */
-function blockReason(output: unknown): string {
-  const { stopReason } = output as { stopReason: string };
-  expect(output).toEqual({ continue: false, stopReason: expect.any(String) });
-  return stopReason;
+const FLAGGED = "Soma's policy flagged this prompt and sent it on: ";
+const NOT_INSPECTED = "Soma could not inspect this prompt and sent it on: ";
+
+/** The whole reply: Codex 0.179 rejects one with a key it does not know, and then nobody sees the warning. */
+function promptWarning(output: unknown): string {
+  expect(output).toEqual({ continue: true, systemMessage: expect.any(String) });
+  return (output as { systemMessage: string }).systemMessage;
 }
 
 const optionValues = (args: readonly string[], name: string): string[] =>
@@ -250,7 +252,7 @@ describe("another soma on PATH never answers for the trusted repo", () => {
   const listingRepo = allowingRepo("listing-repo", ["bun allow.ts"]);
   allowingRepo("session-project", "bun allow.ts");
 
-  function runWithOtherSoma(event: string, payload: unknown, trustedSomaRepo: string): HookOutput & { stopReason?: string } {
+  function runWithOtherSoma(event: string, payload: unknown, trustedSomaRepo: string): HookOutput {
     rmSync(ran, { force: true });
     writeFileSync(join(root, "soma-lifecycle.config.json"), JSON.stringify({ ...CONFIG, bunPath: process.execPath, trustedSomaRepo }));
     const run = spawnSync(process.execPath, [join(root, "soma-lifecycle.mjs"), event], {
@@ -260,7 +262,7 @@ describe("another soma on PATH never answers for the trusted repo", () => {
       encoding: "utf8",
     });
     expect({ status: run.status, stderr: run.stderr, otherSomaRan: existsSync(ran) }).toEqual({ status: 0, stderr: "", otherSomaRan: false });
-    return JSON.parse(run.stdout) as HookOutput & { stopReason?: string };
+    return JSON.parse(run.stdout) as HookOutput;
   }
 
   test.each([
@@ -271,9 +273,9 @@ describe("another soma on PATH never answers for the trusted repo", () => {
     ["names another script before its own", preloadingRepo],
     ["declares its script as a list", listingRepo],
     ["is a path relative to the session's directory", "session-project"],
-  ])("a trusted repo that %s denies the tool call and blocks the prompt", (_name, repo) => {
+  ])("a trusted repo that %s denies the tool call and lets the prompt go on with a warning", (_name, repo) => {
     expect(denialReason(runWithOtherSoma("pre-tool-use", CALL, repo))).toContain("failed closed");
-    expect(blockReason(runWithOtherSoma("prompt-submit", { prompt: "hello" }, repo))).toContain("failed closed");
+    expect(promptWarning(runWithOtherSoma("prompt-submit", { prompt: "hello" }, repo))).toStartWith(NOT_INSPECTED);
   });
 });
 
@@ -377,10 +379,10 @@ describe("a file the hook loads", () => {
     expect(existsSync(callLog)).toBe(false);
   });
 
-  test.each(rows)("%s: a prompt nobody could inspect is blocked when it %s", (name, _state, damage) => {
+  test.each(rows)("%s: a prompt nobody could inspect goes on with a warning when it %s", (name, _state, damage) => {
     const { status, stdout, stderr } = runWithDamage(name, damage, "prompt-submit");
     expect({ status, stderr }).toEqual({ status: 0, stderr: "" });
-    expect(blockReason(JSON.parse(stdout))).toContain(`failed closed: cannot load ${join(root, name)}: `);
+    expect(promptWarning(JSON.parse(stdout))).toStartWith(`${NOT_INSPECTED}cannot load ${join(root, name)}: `);
   });
 
   const steps = (answerHook: string) => (path: string) => writeFileSync(path, `export const answerHook = ${answerHook};\n`);
@@ -401,13 +403,13 @@ describe("a file the hook loads", () => {
     ["a deny the launcher did not make", '() => ({ stdout: { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny" } } })'],
     ["a reply that is no JSON", "() => ({ stdout: { size: 1n } })"],
     ["an exit code that hides the reply", "() => ({ stdout: { continue: true }, exitCode: 1 })"],
-  ])("shared steps that return %s block the tool call and the prompt", (_name, answerHook) => {
+  ])("shared steps that return %s block the tool call and warn about the prompt", (_name, answerHook) => {
     const call = runWithDamage("soma-hook-steps.mjs", steps(answerHook), "pre-tool-use");
     expect({ status: call.status, stderr: call.stderr }).toEqual({ status: 0, stderr: "" });
     expect(denialReason(JSON.parse(call.stdout) as HookOutput)).toContain("failed closed");
     const prompt = runWithDamage("soma-hook-steps.mjs", steps(answerHook), "prompt-submit");
     expect({ status: prompt.status, stderr: prompt.stderr }).toEqual({ status: 0, stderr: "" });
-    expect(blockReason(JSON.parse(prompt.stdout))).toContain("failed closed");
+    expect(promptWarning(JSON.parse(prompt.stdout))).toStartWith(NOT_INSPECTED);
   });
 
   test.each(["post-tool-use", "session-start"])("an empty reply to %s prints nothing", (event) => {
@@ -428,23 +430,22 @@ describe("an error while a prompt is handled", () => {
   function submitPrompt(reply: StubReply, config: Record<string, unknown> = {}, payload: unknown = { ...CALL, prompt: "hello" }) {
     return runHookEvent("prompt-submit", payload, reply, config).output;
   }
-  const INSPECTION = "Soma runtime policy inspection";
 
   test.each([
     ["is not JSON", "{"],
     ["is a list", "[]"],
     ["has no prompt", { ...CALL }],
     ["has a prompt that is not text", { ...CALL, prompt: { text: "hello" } }],
-  ])("blocks a prompt whose payload %s", (_name, payload) => {
-    expect(blockReason(submitPrompt(answer("allow"), {}, payload))).toContain(INSPECTION);
+  ])("warns about a prompt whose payload %s", (_name, payload) => {
+    expect(promptWarning(submitPrompt(answer("allow"), {}, payload))).toStartWith(NOT_INSPECTED);
   });
 
   test.each<[string, StubReply]>([
     ["is unknown", answer("maybe")],
     ["is empty", answer("")],
     ["comes on stderr only", { stderr: answer("allow").stdout }],
-  ])("blocks a prompt when the inspection's decision %s", (_name, reply) => {
-    expect(blockReason(submitPrompt(reply))).toContain(INSPECTION);
+  ])("warns about a prompt when the inspection's decision %s", (_name, reply) => {
+    expect(promptWarning(submitPrompt(reply))).toStartWith(NOT_INSPECTED);
   });
 
   test("adds context to a prompt that may go on", () => {
@@ -456,12 +457,41 @@ describe("an error while a prompt is handled", () => {
     });
   });
 
-  test("inspects an empty prompt like any other", () => {
-    expect(blockReason(submitPrompt(answer("deny"), {}, { ...CALL, prompt: "" }))).toBe("guard says deny");
+  test.each(["deny", "ask"])("classifies a prompt the policy answers with %s like any other, and adds the warning", (decision) => {
+    const output: unknown = submitPrompt(answer(decision, { mode: "algorithm", effort: "E3" }));
+    expect(output).toEqual({
+      continue: true,
+      systemMessage: `${FLAGGED}guard says ${decision}`,
+      hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: expect.stringContaining("Soma: ALGORITHM E3") },
+    });
   });
 
-  test("blocks the prompt before the inspection answered", () => {
-    expect(blockReason(submitPrompt(answer("allow"), { bunPath: undefined }))).toContain("failed closed");
+  test("keeps both messages when a flagged prompt cannot be classified", () => {
+    expect(promptWarning(submitPrompt(answer("deny", { mode: 7 })))).toMatch(/^Soma's policy flagged .*: guard says deny\nSoma hook prompt-submit failed: /);
+  });
+
+  test("inspects an empty prompt like any other", () => {
+    expect(promptWarning(submitPrompt(answer("deny"), {}, { ...CALL, prompt: "" }))).toBe(`${FLAGGED}guard says deny`);
+  });
+
+  test("warns when the inspection never answered", () => {
+    expect(promptWarning(submitPrompt(answer("allow"), { bunPath: undefined }))).toStartWith(NOT_INSPECTED);
+  });
+
+  test.each([
+    ["allow", true],
+    ["deny", false],
+  ])("a prompt the policy answers with %s is captured as feedback: %p", (decision, expected) => {
+    const marker = join(root, "captured");
+    const capture = join(root, "soma-feedback-capture.mjs");
+    writeFileSync(capture, `import { writeFileSync } from "node:fs";\nexport const runSomaFeedbackCapture = () => writeFileSync(${JSON.stringify(marker)}, "");\n`);
+    try {
+      submitPrompt(answer(decision));
+      expect(existsSync(marker)).toBe(expected);
+    } finally {
+      rmSync(marker, { force: true });
+      writeFileSync(capture, HOOK_FILES.get("soma-feedback-capture.mjs") ?? "");
+    }
   });
 
   test("lets the prompt go on once the inspection passed", () => {
@@ -473,13 +503,14 @@ describe("an error while a prompt is handled", () => {
 /**
  * Codex 0.179 runs a call whose deny it rejects. It rejects a reason that is not text, is only
  * white space, or holds half a surrogate pair, so none of these may reach the printed refusal.
+ * A prompt's warning quotes the same reason.
  */
 describe("the reason of a refusal", () => {
   const refuse = (reason: unknown) => {
     const reply = answer("deny", { reason });
     return [
       denialReason(runHook(CALL, reply).output),
-      blockReason(runHookEvent("prompt-submit", { ...CALL, prompt: "hello" }, reply, {}).output),
+      promptWarning(runHookEvent("prompt-submit", { ...CALL, prompt: "hello" }, reply, {}).output).replace(FLAGGED, ""),
     ];
   };
 
@@ -512,6 +543,6 @@ describe("the reason of a refusal", () => {
   test("is text when the command fails with a long error", () => {
     const reply = { status: 1, stderr: "x".repeat(400_000) };
     expect(denialReason(runHook(CALL, reply).output)).toHaveLength("Soma policy guard failed closed: ".length + 400_000);
-    expect(blockReason(runHookEvent("prompt-submit", { ...CALL, prompt: "hello" }, reply, {}).output)).toContain("failed closed: xxx");
+    expect(promptWarning(runHookEvent("prompt-submit", { ...CALL, prompt: "hello" }, reply, {}).output)).toHaveLength(NOT_INSPECTED.length + 400_000);
   });
 });

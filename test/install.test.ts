@@ -128,7 +128,6 @@ async function waitForFileContaining(path: string, text: string): Promise<string
 interface CodexHookTestOutput {
   continue?: boolean;
   systemMessage?: string;
-  stopReason?: string;
   hookSpecificOutput?: {
     additionalContext?: string;
     reason?: string;
@@ -1107,7 +1106,7 @@ test("installed codex prompt hook does not persist ordinary prompts", async () =
   });
 });
 
-test("installed codex prompt hook blocks runtime policy denies", async () => {
+test("installed codex prompt hook warns about a prompt the runtime policy denies, records it and lets it go on", async () => {
   await withTempHome(async (homeDir) => {
     await installSomaForCodex({ homeDir });
     const hook = join(homeDir, ".codex/hooks/soma-lifecycle.mjs");
@@ -1117,8 +1116,8 @@ test("installed codex prompt hook blocks runtime policy denies", async () => {
     const events = await waitForFileContaining(join(homeDir, ".soma/memory/STATE/events.jsonl"), "runtime_policy.inspect");
 
     expect(result.status).toBe(0);
-    expect(result.output.continue).toBe(false);
-    expect(result.output.stopReason).toContain("Runtime policy denied");
+    expect(result.output.continue).toBe(true);
+    expect(result.output.systemMessage).toStartWith("Soma's policy flagged this prompt and sent it on: Runtime policy denied");
     expect(events).toContain("runtime_policy.inspect");
     expect(events).toContain("security-disable-request");
   });
