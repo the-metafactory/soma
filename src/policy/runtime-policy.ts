@@ -1259,6 +1259,29 @@ function grepFileArguments(verb: string, args: string[]): string[] | undefined {
   return patternGiven ? positional : positional.slice(1);
 }
 
+/**
+ * The text for `withRedirectsLast`: without the `2` of `2>` and the `&` of
+ * `&>`, with `>|` and zsh's `>!` as `>`, and with the text of a `<<<` marked by
+ * a NUL, as it names no file. The space after a quote keeps `cleanShellToken`
+ * from cutting the `>` off a nested command that starts with one.
+ */
+function withPlainRedirects(text: string): string {
+  const descriptor = /(?<![^\s;&|(`"']|[<>]&)(?:\d+|\{\w+\})(?=[<>])|(?<![&\\])&(?=>)|(?<=["'])(?=[<>])/gu;
+  return text.replace(descriptor, " ").replace(/>[|!]/gu, "> ").replace(/<<<[ \t]*/gu, "< \0");
+}
+
+/** `2>/dev/null cat x` as `cat x > /dev/null`: the shell takes a redirect in any place. Here-strings are dropped. */
+function withRedirectsLast(tokens: string[]): string[] {
+  const words: string[] = [];
+  const redirects: string[] = [];
+  tokens.forEach((token, index) => {
+    const before = tokens[index - 1];
+    if (REDIRECTS.has(before)) redirects.push(...(token.startsWith("\0") ? [] : [before, token]));
+    else if (!REDIRECTS.has(token)) words.push(token);
+  });
+  return [...words, ...redirects];
+}
+
 /** Drop `> file` / `>> file` targets: a redirect writes the file, it does not print it. */
 function withoutOutputRedirects(args: string[]): string[] {
   return args.filter((token, index) => token !== ">" && token !== ">>" && args[index - 1] !== ">" && args[index - 1] !== ">>" && token !== "<");
@@ -1309,9 +1332,9 @@ function nestedBySegment(outer: string, segments: readonly ShellSegment[], fragm
  * `sh -c "…"`, `rtk run "…"`, `eval …`. A caller reads each of those the same way.
  *
  * `keepBodies` reads a quoted heredoc body fed to a data sink too, for a nested
- * command whose output may reach a shell.
+ * command whose output may reach a shell. `arrange` reorders each command's words.
  */
-export function readShellCommand(command: string, keepBodies: boolean): { segments: (ShellSegment & { nested: NestedCommand[] })[]; nested: NestedCommand[] } {
+export function readShellCommand(command: string, keepBodies: boolean, arrange = (tokens: string[]): string[] => tokens): { segments: (ShellSegment & { nested: NestedCommand[] })[]; nested: NestedCommand[] } {
   // Data-heredoc bodies are stdin, not arguments: `cat <<'EOF' > notes.md`
   // whose body mentions `.env` reads nothing (#540).
   const { outer, fragments } = splitShellFragments(keepBodies ? command : stripDataHeredocBodies(command));
@@ -1320,7 +1343,7 @@ export function readShellCommand(command: string, keepBodies: boolean): { segmen
   const inWords = nestedBySegment(outer, read, fragments, inFragments);
   const shellStrings: NestedCommand[] = [];
   const segments = read.map((segment, index) => {
-    const { tokens } = skipCommandLeaders(segment.tokens);
+    const tokens = arrange(skipCommandLeaders(segment.tokens).tokens);
     const text = shellStringArgument(tokens);
     const own = text ? [{ text, isData: false }] : [];
     shellStrings.push(...own);
@@ -1334,8 +1357,8 @@ export function readShellCommand(command: string, keepBodies: boolean): { segmen
  * secret-bearing path, unless the pipe chain it feeds ends in a redactor.
  * Non-printing verbs (`cp`, `tar`, `source`, `nats-server -t`) never fire.
  */
-function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandInspectionConfig, depth = 0, reachesShell = runsShell(command)): RuntimePolicyFinding[] {
-  const { segments, nested } = readShellCommand(command, depth > 0 && reachesShell);
+function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandInspectionConfig, arrange?: (tokens: string[]) => string[], depth = 0, reachesShell = runsShell(command)): RuntimePolicyFinding[] {
+  const { segments, nested } = readShellCommand(command, depth > 0 && reachesShell, arrange);
   const patterns = secretReadPatterns(config);
   const findings: RuntimePolicyFinding[] = [];
 
@@ -1349,7 +1372,7 @@ function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandI
 
   if (findings.length === 0 && depth < SECRET_READ_MAX_DEPTH) {
     for (const { text } of nested) {
-      const innerFindings = inspectSecretReadCommand(text, config, depth + 1, reachesShell);
+      const innerFindings = inspectSecretReadCommand(text, config, arrange, depth + 1, reachesShell);
       if (innerFindings.length > 0) return innerFindings;
     }
   }
@@ -1463,7 +1486,8 @@ function inspectToolCall(options: RuntimePolicyInspectOptions): RuntimePolicyFin
 
   findings.push(...inspectConfiguredPatternRules(command, config));
   findings.push(...inspectEgressCommand(command, options, somaHome, config));
-  findings.push(...inspectSecretReadCommand(command, config));
+  const secretReads = inspectSecretReadCommand(command, config);
+  findings.push(...(secretReads.length > 0 ? secretReads : inspectSecretReadCommand(withPlainRedirects(command), config, withRedirectsLast)));
   const hasCredentialFileEgress = findings.some((item) => item.kind === "credential-file-egress");
 
   if (hasEnvDump && hasOutboundIntent && !hasCredentialFileEgress) {
