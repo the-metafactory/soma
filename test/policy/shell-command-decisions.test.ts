@@ -237,6 +237,115 @@ pin("the permissions gate asks when the directory or the branch of a push is not
   ["git push origin main", "P-----"],
 ]);
 
+/** Neither the target of a redirect nor its descriptor is an argument of the command. */
+const REDIRECTS = ["2>&1", "> out.log", ">out.log", ">> out.log", "2>/dev/null", "2> /dev/null", "&> out.log", "&>>out.log", ">& out.log", ">&out.log", ">&'out log'", '&>"out log"', ">| out.log", ">>| out.log", "< in.txt", "<in.txt", "<> io.txt", "<<< text", '<<< ""', "> '>'", "2>&-", "{fd}> out.log"];
+
+/** The command with each redirect before it and after each of its words. */
+function redirected(command: string, answer: string, after = ""): Row[] {
+  const words = command.split(" ");
+  return REDIRECTS.flatMap((redirect) =>
+    Array.from({ length: words.length + 1 }, (_, at): Row => [[...words.slice(0, at), redirect, ...words.slice(at)].join(" ") + after, answer]));
+}
+
+pin("#1521: a push that names no branch, or the trunk, asks with any redirect", [
+  ...redirected("git push", "P-----"),
+  ...redirected("git push origin", "P-----"),
+  ...redirected("git push -u origin", "P-----"),
+  ...redirected("git push --force", "P-----"),
+  ...redirected("git push origin main", "P-----"),
+]);
+
+pin("#1521: a push of a named feature branch passes with any redirect", [
+  ...redirected("git push origin feat", "------"),
+  ...redirected("git -C sub push origin feat", "------"),
+  ["git push origin feat > out.log 2>&1", "------"],
+  ["git push origin feat 2>&1 | tail -3", "------"],
+  ["git push origin feat > >(tee out.log)", "------"],
+]);
+
+pin("#1521: a number is a descriptor only when it touches the redirect", [
+  ["git push origin 2>&1", "P-----"],
+  ["git push origin > >(tee out.log)", "P-----"],
+  // These push the branches `2`, `v2` and `{1}`.
+  ["git push origin 2 >&1", "------"],
+  ["git push origin '2'>&1", "------"],
+  ["git push origin v2>&1", "------"],
+  ["git push origin {1}>out.log", "------"],
+  // To zsh this names the branch `12`; to bash it names none.
+  ["git push origin 12>out.log", "P-----"],
+]);
+
+pin("#1521: the other readers of arguments take no redirect for one", [
+  ...redirected("cd sub", "------", " && git push origin feat"),
+  ...redirected("cd ../other", "P-----", " && git push origin feat"),
+  // It goes home, where the grant does not apply.
+  ["cd 2>/dev/null && git push origin feat", "P-----"],
+  ...redirected("git -C ../other push origin feat", "P-----"),
+  ...redirected("git branch -D feat", "P-----"),
+  // A raw merge is refused whatever the grants say.
+  ...redirected("gh pr merge 1", "T-----"),
+  ...redirected("gh pr -R o/r comment 1", "P-----"),
+  ...redirected("gh release delete v1", "P-----"),
+  ...redirected("npm publish", "P-----"),
+  ...redirected("bunx wrangler deploy", "P-----"),
+  ...redirected("rm -r build", "P-----"),
+  ...redirected("rtk proxy git push", "P-----"),
+  ...redirected("soma policy grant send", "T-----"),
+  ["bash -c 2>/dev/null 'git push'", "P-----"],
+  ["bash <<< 'soma policy grant send'", "T-----"],
+  ["cp a .env 2>/dev/null", "P-----"],
+  // A quoted `>` is a file name.
+  ["cp '>' .env", "P-----"],
+  ["echo x >| .env", "P-----"],
+  ["echo x >& .env", "P-----"],
+  ["echo x >&.env", "P-----"],
+  ["echo x 1<>.env", "P-----"],
+  ["echo x >&'.env'", "P-----"],
+  ["ls;>out.log git push", "P-----"],
+  // With a runner before the command.
+  ["timeout 60 git push 2>&1", "P-----"],
+  ["sudo -u me git push 2>/dev/null", "P-----"],
+  ["2>&1 timeout 60 git push origin main", "P-----"],
+  ["timeout 2>&1 60 git push origin main", "P-----"],
+  ["timeout 60 git push origin feat 2>&1", "------"],
+  // An escaped `>` is no redirect, so the `&` after it ends the command.
+  ["echo \\>& git push", "P-----"],
+  ["echo \\\\>& git push", "------"],
+]);
+
+pin("#1521: the gate judges both readings where shells disagree on a redirect", [
+  // zsh reads `<1-5>` as a pattern, bash as two redirects.
+  ["rm <1-5> -rf build", "P-----"],
+  ["rm <-> -rf build", "P-----"],
+  ["ls <1-5>|git push origin main", "P-----"],
+  ["git push <1-5> '>'", "P-----"],
+  ["git <1-5> out.log push origin main", "P-----"],
+  ["git <1-5>|out.log push origin main", "P-----"],
+  ["git push origin feat <1-5>", "------"],
+  // zsh takes `12` for a word, and bash 3.2 `{a}`.
+  ["git -C 12>out.log push origin main", "P-----"],
+  ["git push 12>out.log main feat", "P-----"],
+  // zsh reads `>!` as `>`, bash as a redirect to the file `!`.
+  ["git push >! out.log", "P-----"],
+  ["git push origin >! out.log", "P-----"],
+  ["git push origin >>! out.log", "P-----"],
+  ["git push origin >&! out.log", "P-----"],
+  ["git push origin &>! out.log", "P-----"],
+  ["git push origin feat >! out.log", "------"],
+  ["echo x >! .env", "P-----"],
+  // zsh knows `{fd}>` but not `12>`.
+  ["git {fd}>out.log -C 12>out.log push origin main", "P-----"],
+  ["git push {a}>out.log main feat", "P-----"],
+  ["git push origin feat 12>out.log", "------"],
+  ["echo x <1-5> .env", "P-----"],
+  // To bash `-c` is the file that `>` writes, and the shell runs the here-string.
+  ["bash <1-5>-c <<< 'git push'", "P-----"],
+  ["bash <1-5>-c <<< 'git <1-5> .env push'", "P-----"],
+  ["bash 2> -c <<< 'git push'", "P-----"],
+  ["bash 2> -c <<< 'git push origin feat'", "------"],
+  ["cat <1-5> <<< 'git push'", "------"],
+]);
+
 pin("a change to the permissions table is refused", [
   ["soma policy grant send", "T-----"],
   ["bunx soma policy grant send", "T-----"],
@@ -268,6 +377,12 @@ pin("the secret-read check denies a print of a secret file unless a redactor rea
   ["rtk read .env", "-S----"],
   ["rtk proxy cat .env", "-S----"],
   ["cat .env > copy", "-S----"],
+  ["cat < .env", "-S----"],
+  // zsh searches for `12`, and bash 3.2 for `{a}`.
+  ["grep 12>x .env", "-S----"],
+  ["grep {a}>x .env", "-S----"],
+  // The shell opens the file for writing too.
+  ["cat <> .env", "PS----"],
   ["cat .env > /dev/stderr | soma redact -", "-S----"],
   ["cat .env | tee /dev/stderr | soma redact -", "-S----"],
   ["cat .env\nsoma redact -", "-S----"],

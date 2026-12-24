@@ -82,7 +82,8 @@ It fires on:
 - a shell command whose printing verb (`cat`, `head`, `tail`, `sed`, `awk`,
   `grep`, `rg`, `jq`, `xxd`, `base64`, … and rtk's `read`/`grep`/`proxy`) takes
   a secret-bearing path as a file argument, including on a later script line,
-  after `&&`/`;`, inside `$(…)` or backticks, and inside `sh -c`/`rtk run`;
+  after `&&`/`;`, inside `$(…)` or backticks, inside `sh -c`/`rtk run`, and with
+  a redirect before the verb or among its arguments (`2>/dev/null cat .env`);
 - a file-reading tool (`Read`, `read`, `view`, `read_file`) on such a path;
 - a content-search tool on such a path, or whose `glob` selects such files
   (`.env*`, `**/*.creds`), unless its input names a list or count

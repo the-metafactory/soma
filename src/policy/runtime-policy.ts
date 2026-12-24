@@ -706,7 +706,9 @@ function trustedCommandName(token: string | undefined): string {
 }
 
 // A word runs on through its quoted parts (`x="a b"`). A quote that never closes is an ordinary character. `2>&1` and `&>file` start no command.
-const COMMAND_TOKEN = /&&|\|\||[|;<>]{1,2}|\n|(?<background>(?<![<>])&(?![&>]))|(?:\\[\s\S]|\$?'(?:(?<=\$')(?:[^'\\]|\\[\s\S])*|(?<!\$')[^']*)'|"(?:[^"\\]|\\[\s\S])*"|[^\s|;<>&"'\\]|["'\\])+|&[^\s|;<>&]*/gu;
+const COMMAND_TOKEN = /(?<descriptor>(?:\d+|\{[A-Za-z_]\w*\})(?=[<>]))|&&|\|\||;;|<<<|<<-?|<>|(?<!<\d*-\d*)>>?&?\||>>|[|;<>]|\n|(?<background>(?<!(?<!\\)(?:\\\\)*[<>])&(?![&>]))|(?:\\[\s\S]|\$?'(?:(?<=\$')(?:[^'\\]|\\[\s\S])*|(?<!\$')[^']*)'|"(?:[^"\\]|\\[\s\S])*"|[^\s|;<>&"'\\]|["'\\])+|&(?:(?:\d+-?|-)(?![^\s|;<>&]))?/gu;
+// Temporary: the secret-read check still reads by the older pattern, which takes `>|` for a pipe, until #1525 moves it to `COMMAND_TOKEN`.
+const SECRET_READ_TOKEN = /&&|\|\||[|;<>]{1,2}|\n|(?<background>(?<![<>])&(?![&>]))|(?:\\[\s\S]|\$?'(?:(?<=\$')(?:[^'\\]|\\[\s\S])*|(?<!\$')[^']*)'|"(?:[^"\\]|\\[\s\S])*"|[^\s|;<>&"'\\]|["'\\])+|&[^\s|;<>&]*/gu;
 const QUOTED_PART = /\\([\s\S])|\$'((?:[^'\\]|\\[\s\S])*)'|'([^']*)'|"((?:[^"\\]|\\[\s\S])*)"/gu;
 
 /** A word as the command receives it, without its quotes and escapes. */
@@ -715,14 +717,34 @@ function unquoteWord(word: string): string {
     escaped ?? single ?? ansi?.replace(/\\(['"\\])/gu, "$1") ?? double?.replace(/\\(["$`\\])/gu, "$1") ?? "");
 }
 
+/** The redirects among `commandTokens`. A quoted one is no token of its own, so these always redirect. */
+export const REDIRECTS: ReadonlySet<string> = new Set([">", ">>", "<>", "<"]);
+
 /**
- * The tokens the permissions gate and the secret-read check judge a command by:
+ * The tokens the permissions gate judges a command by:
  * words without their quotes, redirects, and the operators that end a command
- * (a newline and `;;` as `;`).
+ * (a newline and `;;` as `;`). `>|` counts as `>`, and `<<` and `<<<` as `<`. The
+ * descriptor in `2>` and the `&` of `&>file` and `>&file` are left out; `>&1`
+ * keeps `&1`. The word after a redirect is its target, even an empty one.
  */
 export function commandTokens(text: string): string[] {
   const joined = text.replace(/\\([\s\S])/gu, (pair, char: string) => (char === "\n" ? "" : pair));
   return [...joined.matchAll(COMMAND_TOKEN)]
+    .filter((match) => match.groups?.descriptor === undefined && (match[0] !== "&" || match.groups?.background !== undefined))
+    .map((match) => {
+      if (match[0] === "\n" || match[0] === ";;") return ";";
+      if (match.groups?.background !== undefined) return BACKGROUND_OPERATOR;
+      if (REDIRECTS.has(match[0])) return match[0];
+      if (/^[<>]/u.test(match[0])) return match[0].startsWith(">>") ? ">>" : match[0][0];
+      return cleanShellToken(unquoteWord(match[0]));
+    })
+    .filter((token, index, all) => token !== "" || REDIRECTS.has(all[index - 1]));
+}
+
+/** The tokens the secret-read check judges a command by. Temporary, like `SECRET_READ_TOKEN` (#1525). */
+function secretReadTokens(text: string): string[] {
+  const joined = text.replace(/\\([\s\S])/gu, (pair, char: string) => (char === "\n" ? "" : pair));
+  return [...joined.matchAll(SECRET_READ_TOKEN)]
     .map((match) => {
       if (match[0] === "\n" || match[0] === ";;") return ";";
       if (match.groups?.background !== undefined) return BACKGROUND_OPERATOR;
@@ -755,7 +777,7 @@ export function shellStringArgument(tokens: string[]): string | undefined {
 export function runsShell(command: string): boolean {
   const { outer, fragments } = splitShellFragments(stripDataHeredocBodies(command));
   if (fragments.some(({ text }) => runsShell(text))) return true;
-  return shellSegments(commandTokens(outer)).some(({ tokens }) => {
+  return shellSegments(secretReadTokens(outer)).some(({ tokens }) => {
     const words = skipCommandLeaders(tokens).tokens;
     const first = words.at(skipCommandPrefixes(words));
     if (first === "." || first === "source") return true;
@@ -1237,6 +1259,29 @@ function grepFileArguments(verb: string, args: string[]): string[] | undefined {
   return patternGiven ? positional : positional.slice(1);
 }
 
+/**
+ * The text for `withRedirectsLast`: without the `2` of `2>` and the `&` of
+ * `&>`, with `>|` and zsh's `>!` as `>`, and with the text of a `<<<` marked by
+ * a NUL, as it names no file. The space after a quote keeps `cleanShellToken`
+ * from cutting the `>` off a nested command that starts with one.
+ */
+function withPlainRedirects(text: string): string {
+  const descriptor = /(?<![^\s;&|(`"']|[<>]&)(?:\d+|\{\w+\})(?=[<>])|(?<![&\\])&(?=>)|(?<=["'])(?=[<>])/gu;
+  return text.replace(descriptor, " ").replace(/>[|!]/gu, "> ").replace(/<<<[ \t]*/gu, "< \0");
+}
+
+/** `2>/dev/null cat x` as `cat x > /dev/null`: the shell takes a redirect in any place. Here-strings are dropped. */
+function withRedirectsLast(tokens: string[]): string[] {
+  const words: string[] = [];
+  const redirects: string[] = [];
+  tokens.forEach((token, index) => {
+    const before = tokens[index - 1];
+    if (REDIRECTS.has(before)) redirects.push(...(token.startsWith("\0") ? [] : [before, token]));
+    else if (!REDIRECTS.has(token)) words.push(token);
+  });
+  return [...words, ...redirects];
+}
+
 /** Drop `> file` / `>> file` targets: a redirect writes the file, it does not print it. */
 function withoutOutputRedirects(args: string[]): string[] {
   return args.filter((token, index) => token !== ">" && token !== ">>" && args[index - 1] !== ">" && args[index - 1] !== ">>" && token !== "<");
@@ -1287,18 +1332,18 @@ function nestedBySegment(outer: string, segments: readonly ShellSegment[], fragm
  * `sh -c "…"`, `rtk run "…"`, `eval …`. A caller reads each of those the same way.
  *
  * `keepBodies` reads a quoted heredoc body fed to a data sink too, for a nested
- * command whose output may reach a shell.
+ * command whose output may reach a shell. `arrange` reorders each command's words.
  */
-export function readShellCommand(command: string, keepBodies: boolean): { segments: (ShellSegment & { nested: NestedCommand[] })[]; nested: NestedCommand[] } {
+export function readShellCommand(command: string, keepBodies: boolean, arrange = (tokens: string[]): string[] => tokens): { segments: (ShellSegment & { nested: NestedCommand[] })[]; nested: NestedCommand[] } {
   // Data-heredoc bodies are stdin, not arguments: `cat <<'EOF' > notes.md`
   // whose body mentions `.env` reads nothing (#540).
   const { outer, fragments } = splitShellFragments(keepBodies ? command : stripDataHeredocBodies(command));
-  const read = shellSegments(commandTokens(outer));
+  const read = shellSegments(secretReadTokens(outer));
   const inFragments = fragments.map((fragment) => ({ text: fragment.text, isData: bodyIsData(fragment) }));
   const inWords = nestedBySegment(outer, read, fragments, inFragments);
   const shellStrings: NestedCommand[] = [];
   const segments = read.map((segment, index) => {
-    const { tokens } = skipCommandLeaders(segment.tokens);
+    const tokens = arrange(skipCommandLeaders(segment.tokens).tokens);
     const text = shellStringArgument(tokens);
     const own = text ? [{ text, isData: false }] : [];
     shellStrings.push(...own);
@@ -1312,8 +1357,8 @@ export function readShellCommand(command: string, keepBodies: boolean): { segmen
  * secret-bearing path, unless the pipe chain it feeds ends in a redactor.
  * Non-printing verbs (`cp`, `tar`, `source`, `nats-server -t`) never fire.
  */
-function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandInspectionConfig, depth = 0, reachesShell = runsShell(command)): RuntimePolicyFinding[] {
-  const { segments, nested } = readShellCommand(command, depth > 0 && reachesShell);
+function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandInspectionConfig, arrange?: (tokens: string[]) => string[], depth = 0, reachesShell = runsShell(command)): RuntimePolicyFinding[] {
+  const { segments, nested } = readShellCommand(command, depth > 0 && reachesShell, arrange);
   const patterns = secretReadPatterns(config);
   const findings: RuntimePolicyFinding[] = [];
 
@@ -1327,7 +1372,7 @@ function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandI
 
   if (findings.length === 0 && depth < SECRET_READ_MAX_DEPTH) {
     for (const { text } of nested) {
-      const innerFindings = inspectSecretReadCommand(text, config, depth + 1, reachesShell);
+      const innerFindings = inspectSecretReadCommand(text, config, arrange, depth + 1, reachesShell);
       if (innerFindings.length > 0) return innerFindings;
     }
   }
@@ -1441,7 +1486,8 @@ function inspectToolCall(options: RuntimePolicyInspectOptions): RuntimePolicyFin
 
   findings.push(...inspectConfiguredPatternRules(command, config));
   findings.push(...inspectEgressCommand(command, options, somaHome, config));
-  findings.push(...inspectSecretReadCommand(command, config));
+  const secretReads = inspectSecretReadCommand(command, config);
+  findings.push(...(secretReads.length > 0 ? secretReads : inspectSecretReadCommand(withPlainRedirects(command), config, withRedirectsLast)));
   const hasCredentialFileEgress = findings.some((item) => item.kind === "credential-file-egress");
 
   if (hasEnvDump && hasOutboundIntent && !hasCredentialFileEgress) {
