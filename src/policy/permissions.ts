@@ -412,8 +412,9 @@ function isWriteCall(options: PermissionGateOptions): boolean {
   return options.writePaths !== undefined || WRITE_TOOLS.has(options.toolName.toLowerCase());
 }
 
-function stripRedirectTokens(tokens: string[]): string[] {
-  return tokens.filter((token) => !REDIRECTS.has(token));
+/** A command's own words: `commandTokens` without each redirect and its target, which the command never receives. */
+function withoutRedirects(tokens: string[]): string[] {
+  return tokens.filter((token, index) => !REDIRECTS.has(token) && !REDIRECTS.has(tokens[index - 1]));
 }
 
 /**
@@ -621,7 +622,7 @@ function shellWriteTargets(tokens: string[]): ShellWriteTarget[] {
   tokens.forEach((token, index) => {
     if ((token === ">" || token === ">>") && tokens[index + 1]) targets.push({ path: tokens[index + 1], removes: false });
   });
-  const { verb, args } = segmentCommand(skipCommandLeaders(stripRedirectTokens(tokens)).tokens);
+  const { verb, args } = segmentCommand(skipCommandLeaders(withoutRedirects(tokens)).tokens);
   const operands = args.filter((arg) => !arg.startsWith("-"));
   const add = (paths: string[], removes = false): void => {
     targets.push(...paths.map((path) => ({ path, removes })));
@@ -962,7 +963,7 @@ function placeSegments(tokens: string[], start: CwdState, homeDir: string | unde
   let operatorBefore: string | undefined;
   let movedInAndChain = false;
   for (const { tokens: written, operatorAfter } of shellSegments(tokens)) {
-    const words = skipCommandLeaders(stripRedirectTokens(written));
+    const words = skipCommandLeaders(withoutRedirects(written));
     openBlocks = Math.max(0, openBlocks + words.blocks);
     definesFunction ||= words.definesFunction;
     const { verb, args } = segmentCommand(words.tokens);
@@ -1002,7 +1003,8 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
   const indirect = context.indirect || commandIsIndirect(commandTokens(source));
   // This check reads words wherever they stand, so it sees the text with its fragments, and without them, where their quotes pair with nothing.
   for (const { tokens } of [...new Set([code, outer])].flatMap((text) => shellSegments(commandTokens(maskGhRepoWords(text))))) {
-    if (invokesTableWriteVerb(stripRedirectTokens(tokens), indirect)) run.matches.push({ action: "permissions-table-edit", detail: tokens.join(" ") });
+    // Also with the targets, since a shell runs the text of a here-string: `bash <<< '…'`.
+    if ([withoutRedirects(tokens), tokens.filter((token) => !REDIRECTS.has(token))].some((words) => invokesTableWriteVerb(words, indirect))) run.matches.push({ action: "permissions-table-edit", detail: tokens.join(" ") });
   }
   const nestedContext = { indirect, nested: true, runsShell: context.runsShell };
   let { ranCommand } = context;

@@ -721,7 +721,7 @@ export function skipCommandPrefixes(tokens: string[]): number {
 }
 
 // A word runs on through its quoted parts (`x="a b"`). A quote that never closes is an ordinary character. `2>&1` and `&>file` start no command.
-const COMMAND_TOKEN = /&&|\|\||[|;<>]{1,2}|\n|(?<background>(?<![<>])&(?![&>]))|(?:\\[\s\S]|\$?'(?:(?<=\$')(?:[^'\\]|\\[\s\S])*|(?<!\$')[^']*)'|"(?:[^"\\]|\\[\s\S])*"|[^\s|;<>&"'\\]|["'\\])+|&[^\s|;<>&]*/gu;
+const COMMAND_TOKEN = /(?<descriptor>(?:\d+|\{\w+\})(?=[<>]))|&&|\|\||;;|<<<|<<-?|<>|>>|>\||[|;<>]|\n|(?<background>(?<![<>])&(?![&>]))|(?:\\[\s\S]|\$?'(?:(?<=\$')(?:[^'\\]|\\[\s\S])*|(?<!\$')[^']*)'|"(?:[^"\\]|\\[\s\S])*"|[^\s|;<>&"'\\]|["'\\])+|&[^\s|;<>&]*/gu;
 const QUOTED_PART = /\\([\s\S])|\$'((?:[^'\\]|\\[\s\S])*)'|'([^']*)'|"((?:[^"\\]|\\[\s\S])*)"/gu;
 
 /** A word as the command receives it, without its quotes and escapes. */
@@ -733,18 +733,22 @@ function unquoteWord(word: string): string {
 /**
  * The tokens the permissions gate and the secret-read check judge a command by:
  * words without their quotes, redirects, and the operators that end a command
- * (a newline and `;;` as `;`).
+ * (a newline and `;;` as `;`). `>|` counts as `>` and every input redirect as
+ * `<`. The descriptor in `2>` and the `&` in `&>` are left out, and the word
+ * after a redirect is always its target, even an empty one.
  */
 export function commandTokens(text: string): string[] {
   const joined = text.replace(/\\([\s\S])/gu, (pair, char: string) => (char === "\n" ? "" : pair));
   return [...joined.matchAll(COMMAND_TOKEN)]
+    .filter((match) => match.groups?.descriptor === undefined && (match[0] !== "&" || match.groups?.background !== undefined))
     .map((match) => {
       if (match[0] === "\n" || match[0] === ";;") return ";";
       if (match.groups?.background !== undefined) return BACKGROUND_OPERATOR;
-      if (/^(?:<|>|>>)$/u.test(match[0])) return match[0];
+      if (match[0].startsWith("<")) return "<";
+      if (match[0].startsWith(">")) return match[0] === ">>" ? ">>" : ">";
       return cleanShellToken(unquoteWord(match[0]));
     })
-    .filter(Boolean);
+    .filter((token, index, all) => token !== "" || /^(?:<|>>?)$/u.test(all[index - 1] ?? ""));
 }
 
 /** Commands that run a string argument as shell code. */
