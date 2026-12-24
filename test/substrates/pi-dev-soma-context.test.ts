@@ -408,14 +408,27 @@ describe("pi-dev soma_context algorithm_work_index", () => {
     expect(rows(all)).toEqual(newest.slice(0, 25));
   });
 
-  test("the whole index is still cut, is not JSON, and names the file to read in parts", async () => {
-    const path = await putRuns(indexRuns(1_900));
-    const [text] = world.read({ action: "algorithm_work_index", phases: "all", limit: 5_000 });
-    expect(text.length).toBeLessThanOrEqual(CAP);
-    expect(() => JSON.parse(text) as unknown).toThrow();
-    const { note } = splitNote(text);
-    expect(note).toContain("limit");
-    expect(note).toContain(`path=${path}`);
+  test("the heading counts the rows shown, and every row is whole, whether or not the list fits", async () => {
+    const runs = indexRuns(1_900);
+    const path = await putRuns(runs);
+    const [cut, whole] = world.read({ action: "algorithm_work_index", phases: "all", limit: 1_900 }, { action: "algorithm_work_index", phases: "all", limit: 50 });
+    const newest = [...runs].reverse();
+    const shownIn = (text: string) => Number(/Below: (\d+) /.exec(text)?.[1]);
+    const rowLines = (text: string) => text.split("\n").filter((line) => line.startsWith("{"));
+
+    const shown = rowLines(cut).length;
+    expect(shownIn(cut)).toBe(shown);
+    expect(rows(cut)).toEqual(newest.slice(0, shown));
+    expect(cut.length).toBeLessThanOrEqual(CAP);
+    // The next row would not have fitted.
+    expect(cut.length + JSON.stringify(newest[shown]).length + 200).toBeGreaterThan(CAP);
+    expect(cut).toContain(`${String(1_900 - shown)} more did not fit`);
+    expect(cut).toContain(`path=${path}`);
+
+    expect(shownIn(whole)).toBe(50);
+    expect(rows(whole)).toEqual(newest.slice(0, 50));
+    expect(whole).not.toContain("did not fit");
+    for (const text of [cut, whole]) expect(() => JSON.parse(text) as unknown).toThrow();
   });
 
   test("a limit that is not a positive whole number is an error", async () => {
