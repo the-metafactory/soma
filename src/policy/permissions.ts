@@ -997,7 +997,7 @@ function setsGitLocation(tokens: string[], verb: string): boolean {
 function classifyShellCommand(run: ShellRun, command: string, callerState: CwdState, context: ShellContext): void {
   const { homeDir } = run.options;
   // A heredoc body fed to a data sink (`cat <<EOF > notes.md`) is text, not commands, unless a shell may read the command around it.
-  const source = context.nested && context.runsShell ? command : stripDataHeredocBodies(command);
+  const source = context.nested && context.runsShell ? command : stripDataHeredocBodies(command, context.nested);
   const { code, outer, fragments } = splitShellFragments(source, context.isShellCode);
   const mayMoveShell = fragments.some(({ text, inShell }) => inShell && MAY_CHANGE_DIRECTORY.test(text));
   const start = mayMoveShell ? { ...callerState, grantCwd: undefined } : callerState;
