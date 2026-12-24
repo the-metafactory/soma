@@ -434,6 +434,16 @@ describe("a file the hook loads", () => {
     expectGateFailure("codex-hook-entry.mjs", (path) => writeFileSync(path, `throw ${thrown};\n`), "cannot load ");
   });
 
+  /** Codex rejects a whole reply for half a surrogate pair in any of its texts. */
+  test.each(["pre-tool-use", "prompt-submit", "session-start", "post-tool-use", "algorithm-updated", "session-end", "session-digest"])(
+    "half a surrogate pair is replaced in every text a reply to %s carries",
+    (event) => {
+      const reply = '() => ({ stdout: { continue: true, systemMessage: "a \\ud83d", hookSpecificOutput: { additionalContext: "\\udc00 b" } } })';
+      const { stdout } = runWithDamage("soma-hook-steps.mjs", steps(reply), event);
+      expect(JSON.parse(stdout)).toEqual({ continue: true, systemMessage: "a \ufffd", hookSpecificOutput: { additionalContext: "\ufffd b" } });
+    },
+  );
+
   test.each(["post-tool-use", "session-start"])("an empty reply to %s prints nothing", (event) => {
     expect(runWithDamage("soma-hook-steps.mjs", steps("() => ({})"), event)).toEqual({ status: 0, stdout: "", stderr: "" });
   });
@@ -468,6 +478,14 @@ describe("an error while a prompt is handled", () => {
     ["comes on stderr only", { stderr: answer("allow").stdout }],
   ])("warns about a prompt when the inspection's decision %s", (_name, reply) => {
     expect(promptWarning(submitPrompt(reply))).toStartWith(NOT_INSPECTED);
+  });
+
+  test("keeps the warning and the deny readable when the command prints an emoji before its answer", () => {
+    // The JSON error quotes the first half of the emoji.
+    const reply = { stdout: `\u{1f600} a new version\n${answer("allow").stdout ?? ""}` };
+    const texts = [promptWarning(submitPrompt(reply)), denialReason(runHook(CALL, reply).output)];
+    // Compared as numbers: Bun's text matchers take half a pair for U+FFFD.
+    expect(texts.map((text) => text.charCodeAt(text.length - 2))).toEqual([0xfffd, 0xfffd]);
   });
 
   test("adds context to a prompt that may go on", () => {
