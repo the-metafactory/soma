@@ -31,7 +31,7 @@ const SHELL_CALLS = [
 async function verdict(command: string, { substrate, toolName, key }: (typeof SHELL_CALLS)[number] = SHELL_CALLS[0], home = somaHome): Promise<string> {
   const { decision, stage, reason } = await evaluateToolCallPolicyGuard({ substrate, toolName, toolInput: { [key]: command }, somaHome: home, homeDir, cwd, record: "none", env: {} });
   if (decision === "allow") return "allow";
-  if (decision === "deny" && reason.includes("Run the command without that option")) return "refused";
+  if (decision === "deny" && reason.includes("Run the command without it")) return "refused";
   return stage === "permissions" ? `${stage}: ${decision}` : stage;
 }
 
@@ -54,8 +54,9 @@ const LISTED = [
 /** Options that change the command, its directory or a file, and options the list does not know. */
 const UNLISTED = [
   "env -S 'git status'", "env -iS 'git status'", "env --split-string='git status'", "env --split='git status'", "env -C /tmp", "env --chdir=/tmp", "env -P /tmp",
-  "sudo -D /tmp", "sudo A=b -D /tmp", "sudo -i", "sudo -s", "sudo -R /tmp", "sudo -nZ", "sudo --us me", "doas -s", "time -o out.txt", "time -p -o out.txt", "/usr/bin/time --out=out.txt",
+  "sudo -D /tmp", "sudo A=b -D /tmp", "sudo -i", "sudo -s", "sudo -R /tmp", "sudo -nZ", "sudo -p git", "sudo --us me", "doas -s", "time -o out.txt", "time -p -o out.txt", "/usr/bin/time --out=out.txt",
   "timeout --new 5", "nice -Z 5", "caffeinate -Z", "nohup -Z", "rtk -v", "rtk proxy -v", "rtk run -c", "nice -n 5 env -C /tmp", "rtk env -C /tmp",
+  "sudo /tmp/a=b", "sudo -- /tmp/a=b", "env A=b /tmp/a=b", "nice X=dir/file", "timeout 5 A=b", "rtk proxy X=dir/file", "env --help", "sudo --version",
 ];
 
 describe("on every substrate", () => {
@@ -86,6 +87,10 @@ test("an unlisted option is refused wherever the command stands", async () => {
     "timeout 5 bash -c 'time -o x ls'",
     "if true; then time -o x ls; fi",
   ]);
+});
+
+test("a program whose path holds an equals sign is refused, whatever its name", async () => {
+  await expectVerdict("refused", ["sudo /tmp/a=b/git push origin main", "env /tmp/a=b/git push origin main", "rtk proxy X=dir/git push origin main"]);
 });
 
 test("without a permissions table an unlisted option is refused too", async () => {

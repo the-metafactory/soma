@@ -52,7 +52,7 @@ const RUNNERS: ReadonlyMap<string, Runner> = new Map([
   ["rtk", RTK],
   ["setsid", runner({ flags: "cfw", longFlags: "ctty|fork|wait" })],
   ["stdbuf", runner({ values: "ioe", longValues: "input|output|error" })],
-  ["sudo", runner({ flags: "AbBEHknPS", values: "CgpTu", longFlags: "non-interactive|preserve-env(?:=.*)?|set-home|stdin", longValues: "user|group|prompt", operand: "assignments" })],
+  ["sudo", runner({ flags: "AbBEHknPS", values: "CgTu", longFlags: "non-interactive|preserve-env(?:=.*)?|set-home|stdin", longValues: "user|group", operand: "assignments" })],
   ["time", runner({ flags: "hlpv" })],
   ["timeout", runner({ flags: "fpv", values: "ks", longFlags: "foreground|preserve-status|verbose", longValues: "kill-after|signal", operand: "duration" })],
 ]);
@@ -70,7 +70,7 @@ function runnerNamed(word: string): Runner | undefined {
 export interface CommandStart {
   /** Where the command stands behind assignments and runners. A subcommand of `rtk` other than `proxy` stays behind its `rtk`. */
   index: number;
-  /** The option before the command that is not in the list. `index` then points at it. */
+  /** The option before the command that is not in the list, or a word with `=` that may be a program. `index` then points at it. */
   unknownOption?: string;
 }
 
@@ -81,8 +81,8 @@ export interface CommandStart {
  */
 export function findCommandStart(words: readonly string[]): CommandStart {
   let index = 0;
+  while (index < words.length && ASSIGNMENT.test(words[index])) index += 1;
   for (;;) {
-    while (index < words.length && ASSIGNMENT.test(words[index])) index += 1;
     const runnerIndex = index;
     const current = runnerNamed(words.at(index) ?? "");
     if (current === undefined) return { index };
@@ -91,13 +91,13 @@ export function findCommandStart(words: readonly string[]): CommandStart {
     const isShell = current === RTK && RTK_SHELL_SUBCOMMAND.test(words.at(index) ?? "");
     if (isProxy || isShell) index += 1;
     // sudo takes options after an assignment too.
-    const isAssignment = (word: string | undefined): boolean => current.operand === "assignments" && word?.includes("=") === true;
+    const isAssignment = (word: string | undefined): boolean => current.operand === "assignments" && /^[^/=]+=/u.test(word ?? "");
     while (isAssignment(words.at(index)) || (words.at(index)?.startsWith("-") && (words[index] !== "--" || current === RTK))) {
       if (!words[index].startsWith("-")) {
         index += 1;
         continue;
       }
-      if (ONLY_DESCRIBES.test(words[index]) || (current === COMMAND && /^-[pvV]*[vV][pvV]*$/u.test(words[index]))) return { index };
+      if ((ONLY_DESCRIBES.test(words[index]) && index === words.length - 1) || (current === COMMAND && /^-p*[vV][pvV]*$/u.test(words[index]))) return { index };
       const takesTwo = current.twoWords.test(words[index]);
       if (!takesTwo && !current.oneWord.test(words[index])) return { index, unknownOption: words[index] };
       index += takesTwo ? 2 : 1;
@@ -106,5 +106,7 @@ export function findCommandStart(words: readonly string[]): CommandStart {
     while (isAssignment(words.at(index))) index += 1;
     if (current.operand === "duration") index += 1;
     if (current === RTK && !isProxy && (isShell || runnerNamed(words.at(index) ?? "") === undefined)) return { index: runnerIndex };
+    // `sudo /tmp/a=b/git` and `nice X=dir/git` run a program of that name.
+    if (words.at(index)?.includes("=")) return { index, unknownOption: words[index] };
   }
 }

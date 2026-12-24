@@ -34,7 +34,8 @@ A command behind a program that only starts it is judged like the command alone:
 `sudo -u me …`, `timeout 60 …`, `nice -n 5 …`, `env -u X …`. The programs and
 the options that leave the command as written are listed in
 `src/policy/command-runners.ts`. Any other option before the command, such as
-`env -S`, `env -C`, `sudo -i` or `time -o`, makes the guard refuse the call,
+`env -S`, `env -C`, `sudo -i` or `time -o`, and a word with `=` that may be a
+program, such as `sudo /tmp/a=b/git`, makes the guard refuse the call,
 also without a permissions table. A command that `xargs` starts is not judged.
 
 The verb check also catches options before either word (`soma --soma-home x

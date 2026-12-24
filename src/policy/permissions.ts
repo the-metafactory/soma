@@ -1060,7 +1060,7 @@ const TABLE_EDIT_REASON =
   `Soma permissions table: no session may write, move or remove ${PERMISSIONS_TABLE_RELATIVE_PATH} or run \`soma policy grant\` or \`soma policy revoke\`; the principal runs those from a terminal outside the session, so no session can grant itself.`;
 
 function unknownOptionReason(option: string): string {
-  return `Soma cannot tell which command runs behind the option ${option} of a program that starts another one. Run the command without that option.`;
+  return `Soma cannot tell which command runs behind ${option}, an option or assignment of a program that starts another one. Run the command without it.`;
 }
 
 function rawMergeReason(detail: string): string {
