@@ -7,6 +7,7 @@ import { FRAGMENT_PLACEHOLDER } from "./shell-fragments";
 import { commandTokens, readShellCommand, REDIRECTS, runsShell, shellStringArgument, skipCommandPrefixes, type NestedCommand } from "./shell-reader";
 import type { SomaProtectedPath } from "./types";
 import { isFlag, writtenArguments, type Word } from "./written-arguments";
+import { codeArguments, pathsWrittenByCode, runsInterpreter } from "./written-by-code";
 
 // ── Default Protected Paths ──
 // Paths that should never be destructively modified or deleted by an LLM tool.
@@ -327,6 +328,7 @@ function parsePaths(command: string, cwd: string, reachesShell: boolean): { resu
     commands.push(tokens);
     return withoutRunners(tokens, SCRIPT_RUNNERS);
   };
+  const texts: string[] = [];
   const targetPaths = new Set<string>();
   const seen = new Set<string>();
   const visit = (text: string, depth: number): void => {
@@ -334,14 +336,15 @@ function parsePaths(command: string, cwd: string, reachesShell: boolean): { resu
     if (seen.has(text)) return;
     seen.add(text);
     const { segments, nested } = readShellCommand(text, { isNested: depth > 0 || reachesShell, reachesShell, tokenize: commandTokens, arrange });
+    texts.push(...nested.map((inner) => inner.text));
     const payloads: string[] = [];
     for (const segment of segments) {
       const { words, writes } = commandLine(segment.tokens, segment.nested);
-      const texts = words.flatMap(({ paths }) => paths);
-      const payload = shellStringArgument(texts);
+      const args = words.flatMap(({ paths }) => paths);
+      const payload = shellStringArgument(args);
       if (payload !== undefined) {
         // `bash -c 'rm "$1"' _ x` hands `x` to the payload. In `nested` it stands without its arguments.
-        payloads.push(texts.includes(payload) ? texts.slice(texts.indexOf(payload)).join(" ") : payload);
+        payloads.push(args.includes(payload) ? args.slice(args.indexOf(payload)).join(" ") : payload);
       } else if (words.length > 0) {
         names.push(basename(words[0].token));
         for (const path of argumentTargets(words, cwd)) targetPaths.add(path);
@@ -358,6 +361,9 @@ function parsePaths(command: string, cwd: string, reachesShell: boolean): { resu
     for (const payload of payloads) visit(payload, depth + 1);
   };
   visit(command, 0);
+  // `python3 - <<'E' … E` runs the text of the heredoc.
+  const code = commands.some(runsInterpreter) ? [...commands.flatMap(codeArguments), ...texts] : [];
+  for (const path of code.flatMap(pathsWrittenByCode)) targetPaths.add(resolvePath(path, cwd));
   // `cat <<'E' > x … ./x` runs the text too, when `x` was executable before.
   const written = new Set([...targetPaths].map((path) => basename(path)));
   return {
