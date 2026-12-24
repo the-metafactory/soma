@@ -316,12 +316,12 @@ test("keeps glob directory specificity", () => {
 
 // ── Path Guard Evaluation ──
 
-const CORTEX_CONFIG = "/home/me/.config/cortex/cortex.yaml";
+const CORTEX_CONFIG = "/srv/me/.config/cortex/cortex.yaml";
 
 function blocksOnCortexConfig(command: string): boolean {
-  const cwd = "/home/me/repo";
+  const cwd = "/srv/me/repo";
   const { targetPaths } = parseBashDestructivePaths(command, cwd);
-  return evaluatePathGuard({ targetPaths, cwd, protectedPaths: [{ path: "/home/me/.config/cortex" }], action: "delete" }).blocked;
+  return evaluatePathGuard({ targetPaths, cwd, protectedPaths: [{ path: "/srv/me/.config/cortex", description: "Cortex config" }], action: "delete" }).blocked;
 }
 
 test("#1497: blocks a delete or a write in ordinary commands", () => {
@@ -342,6 +342,36 @@ test("blocks a delete behind a JavaScript runner, and a write through <>", () =>
     `bunx bash -c 'rm ${X}'`,
     `echo x <> ${X}`,
     `echo x 1<>${X}`,
+  ];
+  expect(commands.filter((command) => !blocksOnCortexConfig(command))).toEqual([]);
+});
+
+test("blocks a delete whose path stands in a substitution, also in a text a shell runs", () => {
+  const X = CORTEX_CONFIG;
+  const commands = [
+    `eval rm $(echo ${X})`,
+    `bash <<EOF\nrm $(echo ${X})\nEOF`,
+    `bash <<EOF\necho '$(rm ${X})'\nEOF`,
+    `bash -c 'rm "$1"' _ ${X}`,
+    `x=$(rtk rm ${X})`,
+  ];
+  expect(commands.filter((command) => !blocksOnCortexConfig(command))).toEqual([]);
+});
+
+test("refuses to judge commands nested too deeply, and reads nesting below that fast", () => {
+  const nest = (levels: number) => "$(cat <<EOF\n".repeat(levels) + "rm x" + "\nEOF\n)".repeat(levels);
+  expect(() => parseBashDestructivePaths("$(".repeat(40) + "rm x" + ")".repeat(40), "/srv")).toThrow("too deeply");
+  expect(parseBashDestructivePaths(`echo ${nest(12)}; bash y`, "/srv").targetPaths).toEqual(["/srv/x"]);
+});
+
+test("blocks a delete in a script the command writes and runs", () => {
+  const X = CORTEX_CONFIG;
+  const commands = [
+    `cat > x.sh <<'E'\n#!/bin/bash\nrm ${X}\nE\n./x.sh`,
+    `cat > x.sh <<'E'\nrm ${X}\nE\nchmod +x x.sh; timeout 5 ./x.sh`,
+    `cat > x.sh <<'E'\nrm ${X}\nE\nbash x.sh`,
+    `cat > x.sh <<'E'\nrm ${X}\nE\nsource x.sh`,
+    `cat > x.sh <<'E'\nrm ${X}\nE\n. ./x.sh`,
   ];
   expect(commands.filter((command) => !blocksOnCortexConfig(command))).toEqual([]);
 });
