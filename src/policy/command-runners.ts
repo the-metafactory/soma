@@ -58,6 +58,8 @@ const RUNNERS: ReadonlyMap<string, Runner> = new Map([
 ]);
 
 const XARGS_FLAGS = "0oprtx";
+/** On macOS `-J %` puts the input in place of the first word that is `%`. */
+const XARGS_MOVES = new RegExp(`^-[${XARGS_FLAGS}]*J(?<word>.*)$`, "su");
 /** From the manuals of macOS and GNU findutils 4.10. */
 const XARGS = runner({
   flags: XARGS_FLAGS,
@@ -68,7 +70,7 @@ const XARGS = runner({
 /** `-e`, `-i` and `-l` take a value only in the same word. */
 const XARGS_OPTIONAL_VALUE = new RegExp(`^-[${XARGS_FLAGS}]*[eil]`, "u");
 /** The options that name the word which the input replaces: `-I %`, `-i`, `--replace=%`. */
-const XARGS_REPLACES = new RegExp(`^(?:-[${XARGS_FLAGS}]*(?:(?<named>[IJ])|i)|--replace(?:=|$))(?<word>.*)$`, "su");
+const XARGS_REPLACES = new RegExp(`^(?:-[${XARGS_FLAGS}]*(?:(?<named>I)|i)|--replace(?:=|$))(?<word>.*)$`, "su");
 /** After one of these GNU `xargs` no longer replaces a word but adds the input at the end. On macOS it still replaces. */
 const XARGS_APPENDS = new RegExp(`^(?:-[${XARGS_FLAGS}]*[nLl]|--max-(?:args|lines))`, "u");
 const FIND_EXEC = /^-(?:exec|ok)(?<inFileDirectory>dir)?$/u;
@@ -146,10 +148,13 @@ function launched(words: readonly string[], inFileDirectory = false): LaunchedCo
 function xargsCommands(words: readonly string[]): LaunchedCommand[] {
   let index = 0;
   let replaced: string | undefined;
+  let moved: string | undefined;
   let appends = true;
   let afterUnknown = false;
   while (words.at(index)?.startsWith("-") && words[index] !== "--") {
     const option = words[index];
+    const moves = XARGS_MOVES.exec(option)?.groups;
+    if (moves !== undefined) moved = moves.word || words.at(index + 1);
     const replaces = XARGS_REPLACES.exec(option)?.groups;
     if (replaces !== undefined) replaced = replaces.word || (replaces.named ? words.at(index + 1) : "{}");
     if (replaces !== undefined || XARGS_APPENDS.test(option)) appends = replaces === undefined;
@@ -162,6 +167,8 @@ function xargsCommands(words: readonly string[]): LaunchedCommand[] {
   return (afterUnknown ? [index, index + 1] : [index]).flatMap((start) => {
     const [program, ...args] = words.slice(start);
     if (start >= words.length) return [];
+    const place = args.findIndex((word) => word === moved);
+    if (place !== -1) return launched([program, ...args.map((word, at) => (at === place ? UNKNOWN_ARGUMENT : word))]);
     return [
       ...(appends ? launched([program, ...args, UNKNOWN_ARGUMENT]) : []),
       ...(replaced ? launched([program, ...args.map((word) => word.replaceAll(replaced, UNKNOWN_ARGUMENT))]) : []),
@@ -173,6 +180,7 @@ function xargsCommands(words: readonly string[]): LaunchedCommand[] {
 function findCommands(words: readonly string[]): LaunchedCommand[] {
   let inFileDirectory = false;
   return words.flatMap((word, index) => {
+    if (word === "+" && words[index - 1] === "{}") inFileDirectory = false;
     const exec = FIND_EXEC.exec(word);
     if (exec === null) return [];
     inFileDirectory ||= exec.groups?.inFileDirectory !== undefined;
