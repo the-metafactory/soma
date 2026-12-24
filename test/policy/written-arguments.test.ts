@@ -77,6 +77,34 @@ const ROWS: Record<string, Row> = {
   },
 };
 
+const body = (code: string, run = "python3 -") => `${run} <<'EOF'\n${code}\nEOF`;
+
+// The two `python3` forms of #1542, and the same in `bun` and `node`.
+ROWS["inline code"] = {
+  refused: [
+    `python3 -c 'open("${X}","w")'`,
+    `python3 -c "open('${X}', mode='a').write('x')"`,
+    body(`open("${X}","w")`),
+    body(`import json\np = "${X}"\nd = json.load(open(p))\njson.dump(d, open(p, "w"), indent=2)`),
+    body(`from pathlib import Path\nPath("${X}").write_text("x")`),
+    body(`from pathlib import Path\np = Path("${X}")\np.unlink()`, "/usr/bin/python3.12"),
+    body(`import os\nos.remove("${X}")`, "python3"),
+    body(`import shutil\nshutil.copy("/tmp/y", "${X}")`),
+    `cd /tmp && python3 -c 'open("${X}","w")' 2>&1`,
+    `bun -e 'await Bun.write("${X}", "x")'`,
+    `node -e 'require("fs").writeFileSync("${X}", "x")'`,
+  ],
+  allowed: [
+    `python3 -c 'print(open("${X}").read())'`,
+    `python3 -c 'open("/tmp/y","w").write(open("${X}").read())'`,
+    body(`p = "${X}"\ns = open(p).read()\nopen("/tmp/y", "w").write(s.replace("a", "${X}"))`),
+    body(`import shutil\nshutil.copy("${X}", "/tmp/y")`),
+    `cat ${X} && python3 -c 'open("/tmp/y","w")'`,
+    `git commit -m 'open("${X}","w")'`,
+    `bun -e 'await Bun.write("/tmp/y", await Bun.file("${X}").text())'`,
+  ],
+};
+
 for (const [name, { refused, allowed, refusedInside = [] }] of Object.entries(ROWS)) {
   test(`#1542: ${name} is judged by the argument it writes`, () => {
     expect(refused.filter((command) => !blocks(command))).toEqual([]);
