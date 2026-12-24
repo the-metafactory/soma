@@ -210,6 +210,7 @@ pin("#1531: a heredoc that a shell reads or expands is judged, also after && and
     [`git add -A ${operator} git commit -F - <<EOF\n$(cat .env)\nEOF`, "-S----"],
     [`git add -A ${operator} cat <<'EOF' | sh\ncat .env\nEOF`, "-S----"],
     [`git add -A ${operator} cat <<'EOF' |& sh\ncat .env\nEOF`, "-S----"],
+    [`git add -A ${operator} cat <<'EOF' \\\n | sh\ncat .env\nEOF`, "-S----"],
     [`git add -A ${operator} tee >(sh) <<'EOF'\ncat .env\nEOF`, "-S----"],
     [`git add -A ${operator} cat <<'EOF'\nnote\nEOF\ncat .env`, "-S----"],
   ]),
