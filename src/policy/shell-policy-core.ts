@@ -809,14 +809,14 @@ const MAX_NESTED_COMMANDS = 32;
 function commandWithNested(command: string): string[] {
   const reachesShell = runsShell(command);
   const commands: string[] = [];
-  const visit = (text: string, depth: number): void => {
+  const visit = (text: string, depth: number, launches: number): void => {
     if (depth > MAX_NESTED_COMMANDS) throw new Error("The command nests other commands too deeply to be judged.");
     commands.push(text);
-    for (const inner of readShellCommand(withAssignmentsExpanded(text), depth > 0 && reachesShell).nested) {
-      if (reachesShell || !inner.isData) visit(inner.text, depth + 1);
+    for (const inner of readShellCommand(withAssignmentsExpanded(text), depth > 0 && reachesShell, launches).nested) {
+      if (reachesShell || !inner.isData) visit(inner.text, depth + 1, inner.launches);
     }
   };
-  visit(command, 0);
+  visit(command, 0, 0);
   return commands;
 }
 

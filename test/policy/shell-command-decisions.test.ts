@@ -346,6 +346,127 @@ pin("#1521: the gate judges both readings where shells disagree on a redirect", 
   ["cat <1-5> <<< 'git push'", "------"],
 ]);
 
+pin("a command that xargs starts is judged with the words the pipe adds as unknown", [
+  ["echo x | xargs git push origin main", "P-----"],
+  ["echo main | xargs git push origin", "P-----"],
+  ["echo main | xargs git push origin feat", "P-----"],
+  ["echo main | xargs -I{} git push origin {}", "P-----"],
+  ["echo main | xargs -I % git push origin %", "P-----"],
+  ["echo main | xargs -J % git push origin %", "P-----"],
+  ["echo main | xargs -i git push origin {}", "P-----"],
+  ["echo main | xargs --replace=B git push origin B", "P-----"],
+  ["echo main | xargs --rep=feat sh -c 'git push origin feat'", "P-----"],
+  ["echo main | xargs --r sh -c 'git push origin {}'", "P-----"],
+  ["echo main | xargs -I{} sh -c 'git push origin {}'", "P-----"],
+  // A command behind a replacement option is also judged as written with the input at its end.
+  ["echo x | xargs -I{} git push origin feat", "P-----"],
+  ["echo main | xargs -I{} -n2 git push origin feat", "P-----"],
+  ["echo main | xargs -I{} --max-args=2 git push origin feat", "P-----"],
+  ["echo main | xargs -I push -n2 git push origin", "P-----"],
+  ["echo main | xargs -I{} -n2 sh -c 'git push origin {}'", "P-----"],
+  ["echo 1 | xargs gh pr merge", "T-----"],
+  ["echo 1 | xargs -n1 -P 4 gh pr merge --squash", "T-----"],
+  ["echo 1 | /usr/bin/xargs -0 -r --max-args=1 -- gh pr merge", "T-----"],
+  ["echo 1 | sudo -u me xargs timeout 5 gh pr merge", "T-----"],
+  ["echo 1 | rtk xargs gh pr merge", "T-----"],
+  ["echo 1 | xargs --unknown gh pr merge", "T-----"],
+  ["echo 1 | xargs --unknown 5 gh pr merge", "T-----"],
+  ["echo x | xargs env -S y", "T-----"],
+  ["echo x | xargs tee .env", "P-----"],
+  ["ls | xargs cat .env", "-S----"],
+  ["ls | xargs -I{} cat {}/.env", "-S----"],
+  // The name of the program is never replaced.
+  ["ls | xargs -I a cat .env", "-S----"],
+  ["ls | xargs -I cat cat .env cat", "-S----"],
+  ["ls | xargs -I .env -n2 cat .env", "-S----"],
+  ["ls | xargs -J env cat .env env", "-S----"],
+  ["ls | xargs -I .env -R 1 cat .env .env", "-S----"],
+  ["ls | xargs -J % cp % .env", "P-----"],
+  ["echo main | xargs -J % git push origin", "P-----"],
+  ["ls | xargs sh -c 'cat .env'", "-S----"],
+  ["ls | xargs -n 1 -- cat .env 2>/dev/null", "-S----"],
+]);
+
+pin("a command that find starts is judged with each found name as unknown", [
+  ["find . -name x -exec git push origin main \\;", "P-----"],
+  ["find . -name x -exec git push origin {} ';'", "P-----"],
+  ["find . -name x -exec git push origin feat \\;", "------"],
+  // These run in the directory of each found file.
+  ["find . -name x -execdir git push origin feat \\;", "P-----"],
+  ["find . -name x -okdir git push origin feat \\;", "P-----"],
+  ["find . -name x -ok gh pr merge 1 \\;", "T-----"],
+  ["find . -exec echo {} \\; -exec gh pr merge 1 \\;", "T-----"],
+  ["find . \\( -name x -exec echo {} \\; \\) -o -exec gh pr merge 1 \\;", "T-----"],
+  ["find . -exec echo {} + -exec gh pr merge 1 \\;", "T-----"],
+  ["find . -name x -exec rm -rf {} +", "P-----"],
+  ["rtk find . -exec bash -c 'git push origin main' \\;", "P-----"],
+  ["find . -name x -exec cat .env \\;", "-S----"],
+  ["find . -exec echo {} \\; -exec cat {}/.env \\;", "-S----"],
+  ["find . -exec sh -c 'cat .env' \\;", "-S----"],
+  // The words after every `-exec` are judged, also when it is a pattern or an argument.
+  ["find . -name '-exec' -exec cat .env \\;", "-S----"],
+  ["find . -name '-name' -exec cat .env \\;", "-S----"],
+  ["find . -exec grep -e -exec .env \\;", "-S----"],
+  ["find . -exec find {} -exec cat .env \\; \\;", "-S----"],
+  ["find . -execdir find . -exec git push origin feat \\; \\;", "P-----"],
+  ["find . -execdir echo {} + -exec git push origin feat \\;", "------"],
+]);
+
+pin("launched commands inside each other are judged four levels deep and refused beyond that", [
+  ["xargs ".repeat(4) + "cat .env", "-S----"],
+  ["xargs -I{} ".repeat(4) + "git push origin main", "P-----"],
+  ["xargs bash -c 'find . -exec bash -c \"xargs cat .env\" \\;'", "-S----"],
+  ["xargs ".repeat(5) + "ls", "T-----"],
+  ["find . -exec ".repeat(5) + "cat .env", "-S----"],
+  ["xargs -I{} ".repeat(5) + "cat .env", "T-----"],
+  ["xargs sh -c 'xargs xargs xargs xargs ls'", "T-----"],
+]);
+
+test("many launched commands inside each other are refused quickly", async () => {
+  const start = performance.now();
+  for (const prefix of ["xargs -i -n2 ", "xargs --new xargs "]) expect(await answers(prefix.repeat(12) + "cat .env")).toBe("T-----");
+  for (const prefix of ["find . -exec ", "-exec "]) expect(await answers("find . " + prefix.repeat(30) + "cat .env")).toBe("-S----");
+  expect(performance.now() - start).toBeLessThan(1_000);
+});
+
+pin("ordinary uses of xargs and find stay free", [
+  ["find . -name '*.ts' -exec grep -n foo {} +", "------"],
+  ["find . -name '*.md' -exec cat {} \\; -print", "------"],
+  ["find . -name x -exec rm {} +", "------"],
+  ["ls | xargs", "------"],
+  ["ls | xargs grep -l x", "------"],
+  ["ls | xargs grep -l 'a; git push origin main'", "------"],
+  ["ls | xargs grep -n \"it's; gh pr merge 1\"", "------"],
+  ["git ls-files | xargs wc -l > .env.example", "------"],
+  ["ls | xargs -0 -n1 echo", "------"],
+  ["ls | xargs --unknown 5 grep x", "------"],
+  ["ls | xargs --max-a=5 echo git push origin main", "------"],
+  ["ls | xargs --rep=B echo git push origin main", "------"],
+  ["ls | xargs --verb echo git push origin main", "------"],
+  ["find . -exec grep -n soma {} +", "------"],
+  ["find . -exec sh -c 'grep -n soma {}' \\;", "------"],
+  ["find . -exec grep -F 'xargs xargs xargs xargs ls' {} +", "------"],
+  ["ls | xargs grep 'find find find find pattern'", "------"],
+  ["ls | xargs grep -e xargs -e find -e xargs -e find -e xargs", "------"],
+  ["ls | xargs grep -n .env", "------"],
+  ["git log --grep xargs -- git push origin main", "------"],
+  ["echo xargs git push origin main", "------"],
+  ["echo find . -exec git push origin main", "------"],
+]);
+
+pin("sudoedit writes the file it names", [
+  ["sudoedit .env", "P-----"],
+  ["sudoedit -u me .env", "P-----"],
+  ["sudoedit notes.txt", "------"],
+  // Refused as an option that does not start the command as written.
+  ["sudo -e .env", "T-----"],
+]);
+
+pin("gap: a file name that arrives as data is not known", [
+  ["echo .env | xargs cat", "------"],
+  ["find . -name .env -exec cat {} \\;", "------"],
+]);
+
 pin("a change to the permissions table is refused", [
   ["soma policy grant send", "T-----"],
   ["bunx soma policy grant send", "T-----"],
@@ -355,6 +476,9 @@ pin("a change to the permissions table is refused", [
   ["bash -c 'soma policy grant send'", "T-----"],
   ['echo "$(soma policy grant send)"', "T-----"],
   ["echo policy grant send | xargs soma", "T-----"],
+  ["find . -exec soma policy grant send \\;", "T-----"],
+  ["find . -exec sh -c 'soma policy grant send' \\;", "T-----"],
+  ["ls | xargs -I{} sh -c 'soma policy grant {}'", "T-----"],
   [`cd ${somaHome}/policy && rm permissions.json`, "T--W--"],
   [`chdir ${somaHome}/policy; echo x > permissions.json`, "T--W--"],
   ["git commit -m 'soma policy grant send'", "------"],
@@ -470,8 +594,8 @@ pin("a command that only reads a private place is allowed", [
   [`echo "$(cat ${P}/a.md)"`, "------"],
 ]);
 
-pin("gap: xargs deletes the private path a pipe hands it", [
-  [`echo ${P} | xargs rm -rf`, "------"],
+pin("gap: only the permissions gate sees that xargs deletes the private path a pipe hands it", [
+  [`echo ${P} | xargs rm -rf`, "P-----"],
 ]);
 
 pin("gap #1509: a nested private read leaves through the redirect around it", [

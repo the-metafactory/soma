@@ -1,4 +1,4 @@
-import { findCommandStart, RTK_SHELL_SUBCOMMAND } from "./command-runners";
+import { findCommandStart, launchedCommands, RTK_SHELL_SUBCOMMAND } from "./command-runners";
 import { FRAGMENT_PLACEHOLDER, skipCommandLeaders, splitShellFragments, type ShellFragment } from "./shell-fragments";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -1132,9 +1132,9 @@ function inspectEgressCommand(command: string, options: RuntimePolicyInspectOpti
   });
   const findings = outboundFindings(shellSegments(tokenizeCommand(command)).map((segment) => ({ ...segment, sources: named(segment.tokens) })), config);
 
-  const inspect = (text: string): NamedSources => {
-    const { segments, nested } = readShellCommand(text, false);
-    const nestedSources = new Map(nested.filter(({ isData }) => !isData).map((inner) => [inner, inspect(inner.text)]));
+  const inspect = (text: string, launches: number): NamedSources => {
+    const { segments, nested } = readShellCommand(text, false, launches);
+    const nestedSources = new Map(nested.filter(({ isData }) => !isData).map((inner) => [inner, inspect(inner.text, inner.launches)]));
     const read = segments.map((segment) => ({
       ...segment,
       sources: anySource([named(segment.tokens), ...segment.nested.flatMap((inner) => nestedSources.get(inner) ?? [])]),
@@ -1142,7 +1142,7 @@ function inspectEgressCommand(command: string, options: RuntimePolicyInspectOpti
     findings.push(...outboundFindings(read, config));
     return anySource(read.map(({ sources }) => sources));
   };
-  inspect(command);
+  inspect(command, 0);
 
   return findings.filter(({ kind }, index) => findings.findIndex((other) => other.kind === kind) === index);
 }
@@ -1300,6 +1300,8 @@ interface NestedCommand {
   text: string;
   /** A heredoc body that only data sinks read. What the shell expands in it is a nested command of its own. */
   isData: boolean;
+  /** How many `xargs` and `find` calls started it, each inside the other. */
+  launches: number;
 }
 
 /**
@@ -1329,23 +1331,24 @@ function nestedBySegment(outer: string, segments: readonly ShellSegment[], fragm
 /**
  * The commands of a shell text, without the reserved words before them, and the
  * texts the shell runs inside it: every `splitShellFragments` fragment,
- * `sh -c "…"`, `rtk run "…"`, `eval …`. A caller reads each of those the same way.
+ * `sh -c "…"`, `rtk run "…"`, `eval …`, and what `xargs` or `find -exec` starts. A caller reads each of those the same way.
  *
  * `keepBodies` reads a quoted heredoc body fed to a data sink too, for a nested
  * command whose output may reach a shell. `arrange` reorders each command's words.
  */
-export function readShellCommand(command: string, keepBodies: boolean, arrange = (tokens: string[]): string[] => tokens): { segments: (ShellSegment & { nested: NestedCommand[] })[]; nested: NestedCommand[] } {
+export function readShellCommand(command: string, keepBodies: boolean, launches: number, arrange = (tokens: string[]): string[] => tokens): { segments: (ShellSegment & { nested: NestedCommand[] })[]; nested: NestedCommand[] } {
   // Data-heredoc bodies are stdin, not arguments: `cat <<'EOF' > notes.md`
   // whose body mentions `.env` reads nothing (#540).
   const { outer, fragments } = splitShellFragments(keepBodies ? command : stripDataHeredocBodies(command));
   const read = shellSegments(secretReadTokens(outer));
-  const inFragments = fragments.map((fragment) => ({ text: fragment.text, isData: bodyIsData(fragment) }));
+  const inFragments = fragments.map((fragment) => ({ text: fragment.text, isData: bodyIsData(fragment), launches }));
   const inWords = nestedBySegment(outer, read, fragments, inFragments);
   const shellStrings: NestedCommand[] = [];
   const segments = read.map((segment, index) => {
     const tokens = arrange(skipCommandLeaders(segment.tokens).tokens);
     const text = shellStringArgument(tokens);
-    const own = text ? [{ text, isData: false }] : [];
+    const own: NestedCommand[] = launchedCommands(tokens, launches).commands.map((launched) => ({ text: launched.text, isData: false, launches: launches + 1 }));
+    if (text) own.push({ text, isData: false, launches });
     shellStrings.push(...own);
     return { ...segment, tokens, nested: [...inWords[index], ...own] };
   });
@@ -1357,8 +1360,8 @@ export function readShellCommand(command: string, keepBodies: boolean, arrange =
  * secret-bearing path, unless the pipe chain it feeds ends in a redactor.
  * Non-printing verbs (`cp`, `tar`, `source`, `nats-server -t`) never fire.
  */
-function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandInspectionConfig, arrange?: (tokens: string[]) => string[], depth = 0, reachesShell = runsShell(command)): RuntimePolicyFinding[] {
-  const { segments, nested } = readShellCommand(command, depth > 0 && reachesShell, arrange);
+function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandInspectionConfig, arrange?: (tokens: string[]) => string[], depth = 0, reachesShell = runsShell(command), launches = 0): RuntimePolicyFinding[] {
+  const { segments, nested } = readShellCommand(command, depth > 0 && reachesShell, launches, arrange);
   const patterns = secretReadPatterns(config);
   const findings: RuntimePolicyFinding[] = [];
 
@@ -1370,9 +1373,12 @@ function inspectSecretReadCommand(command: string, config: RuntimePolicyCommandI
     findings.push(secretReadFinding(normalizePathLikeToken(path), "Command"));
   });
 
-  if (findings.length === 0 && depth < SECRET_READ_MAX_DEPTH) {
-    for (const { text } of nested) {
-      const innerFindings = inspectSecretReadCommand(text, config, arrange, depth + 1, reachesShell);
+  if (findings.length === 0) {
+    for (const inner of nested) {
+      // A launched command is judged like the command alone, so it takes up no level.
+      const innerDepth = inner.launches > launches ? depth : depth + 1;
+      if (innerDepth > SECRET_READ_MAX_DEPTH) continue;
+      const innerFindings = inspectSecretReadCommand(inner.text, config, arrange, innerDepth, reachesShell, inner.launches);
       if (innerFindings.length > 0) return innerFindings;
     }
   }

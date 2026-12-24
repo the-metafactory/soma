@@ -17,7 +17,7 @@ import { invocationCwd } from "../core/index";
 import type { BehaviorPolicy } from "./behavior-policy";
 import type { RuntimePolicyDecision } from "./types";
 import { BACKGROUND_OPERATOR, commandTokens, REDIRECTS, runsShell, SHELL_STRING_RUNNER_SET, shellCommandName, shellSegments, shellStringArgument, skipCommandPrefixes, stripDataHeredocBodies, tokenizeCommand } from "./runtime-policy";
-import { findCommandStart } from "./command-runners";
+import { findCommandStart, launchedCommands } from "./command-runners";
 import { skipCommandLeaders, splitShellFragments } from "./shell-fragments";
 
 export const PERMISSIONS_TABLE_RELATIVE_PATH = "policy/permissions.json";
@@ -617,7 +617,7 @@ interface ShellWriteTarget {
   removes: boolean;
 }
 
-/** The files one segment writes, moves or removes: redirects, `tee`, `cp`, `mv`, `install`, `ln`, `sed -i`, `perl -i`, `rm`, `truncate`. */
+/** The files one segment writes, moves or removes: redirects, `tee`, `cp`, `mv`, `install`, `ln`, `sed -i`, `perl -i`, `rm`, `truncate`, `sudoedit`. */
 function shellWriteTargets(tokens: string[]): ShellWriteTarget[] {
   const targets: ShellWriteTarget[] = [];
   tokens.forEach((token, index) => {
@@ -628,7 +628,7 @@ function shellWriteTargets(tokens: string[]): ShellWriteTarget[] {
   const add = (paths: string[], removes = false): void => {
     targets.push(...paths.map((path) => ({ path, removes })));
   };
-  if (verb === "tee" || verb === "truncate") add(operands);
+  if (verb === "tee" || verb === "truncate" || verb === "sudoedit") add(operands);
   if (verb === "cp" || verb === "install" || verb === "ln") add(operands.slice(-1));
   if ((verb === "sed" || verb === "perl") && args.some((arg) => /^-[a-zA-Z]*i/u.test(arg))) add(operands);
   if (verb === "rm") add(operands, true);
@@ -897,7 +897,7 @@ export function classifyPermissionActions(options: PermissionGateOptions, table?
   if (typeof command !== "string" || command.trim() === "") return matches;
 
   const run: ShellRun = { options, tablePath, table, matches, segments: 0 };
-  classifyShellCommand(run, command, { pathCwd: callCwd, pathCwdWithoutChdir: callCwd, grantCwd: callCwd }, { isShellCode: true, indirect: false, nested: false, runsShell: runsShell(command), ranCommand: false });
+  classifyShellCommand(run, command, { pathCwd: callCwd, pathCwdWithoutChdir: callCwd, grantCwd: callCwd }, { isShellCode: true, indirect: false, nested: false, runsShell: runsShell(command), ranCommand: false, launches: 0 });
   return matches;
 }
 
@@ -922,6 +922,8 @@ interface ShellContext {
   runsShell: boolean;
   /** A command other than a directory change ran before this one: it may have moved HEAD. */
   ranCommand: boolean;
+  /** How many `xargs` and `find` calls started the command around this one, each inside the other. */
+  launches: number;
 }
 
 interface PlacedSegment {
@@ -1003,11 +1005,12 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
   const start = mayMoveShell ? { ...callerState, grantCwd: undefined } : callerState;
   const indirect = context.indirect || commandIsIndirect(commandTokens(source));
   // This check reads words wherever they stand, so it sees the text with its fragments, and without them, where their quotes pair with nothing.
-  for (const { tokens } of [...new Set([code, outer])].flatMap((text) => shellSegments(commandTokens(maskGhRepoWords(text))))) {
+  // It has read the words of a launched command in the call around it, where a found name is no variable after `soma`.
+  for (const { tokens } of (context.launches > 0 ? [] : [...new Set([code, outer])]).flatMap((text) => shellSegments(commandTokens(maskGhRepoWords(text))))) {
     // Also with the targets: `bash <<< '…'` runs the text.
     if ([withoutRedirects(tokens), tokens.filter((token) => !REDIRECTS.has(token))].some((words) => invokesTableWriteVerb(words, indirect))) run.matches.push({ action: "permissions-table-edit", detail: tokens.join(" ") });
   }
-  const nestedContext = { indirect, nested: true, runsShell: context.runsShell };
+  const nestedContext = { indirect, nested: true, runsShell: context.runsShell, launches: context.launches };
   // Shells disagree on `<1-5>`, two redirects or a pattern, on `{a}>` and `12>`, a descriptor or a word, and on `>! file`, where `!` is a file to bash.
   const bash = outer.replace(/<(\d*-\d*)>/gu, "<$1 >");
   const bash3 = bash.replace(/(\{\w+\})(?=[<>])/gu, "$1 ");
@@ -1019,13 +1022,18 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
     for (const segment of placeSegments(commandTokens(reading), start, homeDir).segments) {
       run.segments += 1;
       const { unknownOption } = findCommandStart(segment.command);
-      if (unknownOption !== undefined) run.matches.push({ action: "unknown-runner-option", detail: withoutValue(unknownOption) });
+      if (unknownOption !== undefined) run.matches.push({ action: "unknown-runner-option", detail: `${withoutValue(unknownOption)}, an option or assignment of a program that starts another one` });
+      const { commands, tooMany } = launchedCommands(segment.command, context.launches);
+      if (tooMany !== undefined) run.matches.push({ action: "unknown-runner-option", detail: tooMany });
       if (segment.moves) continue;
       classifySegment(run, segment, ranCommand);
       ranCommand = true;
       // Also with the targets: in `bash 2> -c <<< '…'` the shell runs the here-string.
       const nested = shellStringArgument(segment.command) ?? shellStringArgument(segment.tokens.filter((token) => !REDIRECTS.has(token)));
       if (nested) classifyShellCommand(run, nested, segment.state, { ...nestedContext, isShellCode: false, ranCommand });
+      for (const { text, inFileDirectory } of commands) {
+        classifyShellCommand(run, text, inFileDirectory ? { ...segment.state, grantCwd: undefined } : segment.state, { ...nestedContext, isShellCode: false, ranCommand, launches: context.launches + 1 });
+      }
     }
   }
   for (const { text, before, isBody } of fragments) {
@@ -1075,8 +1083,8 @@ function withoutValue(option: string): string {
   return option.replace(/^(-[^-]|[^=]*=).+$/su, "$1…");
 }
 
-function unknownOptionReason(option: string): string {
-  return `Soma cannot tell which command runs behind ${option}, an option or assignment of a program that starts another one. Run the command without it.`;
+function unknownOptionReason(detail: string): string {
+  return `Soma cannot tell which command runs behind ${detail}. Run the command without it.`;
 }
 
 function rawMergeReason(detail: string): string {
