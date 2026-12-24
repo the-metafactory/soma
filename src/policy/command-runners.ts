@@ -69,10 +69,8 @@ const XARGS = runner({
 const XARGS_OPTIONAL_VALUE = new RegExp(`^-[${XARGS_FLAGS}]*[eil]`, "u");
 /** The options that name the word which the input replaces: `-I %`, `-i`, `--replace=%`. */
 const XARGS_REPLACES = new RegExp(`^(?:-[${XARGS_FLAGS}]*(?:(?<named>[IJ])|i)|--replace(?:=|$))(?<word>.*)$`, "su");
-/** After one of these GNU `xargs` no longer replaces a word but adds the input at the end. */
+/** After one of these GNU `xargs` no longer replaces a word but adds the input at the end. On macOS it still replaces. */
 const XARGS_APPENDS = new RegExp(`^(?:-[${XARGS_FLAGS}]*[nLl]|--max-(?:args|lines))`, "u");
-/** The word after one of these is a pattern, whatever it looks like. */
-const FIND_PATTERN = /^-i?(?:name|path|regex|lname|wholename)$/u;
 const FIND_EXEC = /^-(?:exec|ok)(?<inFileDirectory>dir)?$/u;
 /** Stands for words known only at run time, so the checks read it like any variable. */
 const UNKNOWN_ARGUMENT = "$ARG";
@@ -164,21 +162,24 @@ function xargsCommands(words: readonly string[]): LaunchedCommand[] {
   return (afterUnknown ? [index, index + 1] : [index]).flatMap((start) => {
     const [program, ...args] = words.slice(start);
     if (start >= words.length) return [];
-    return launched([program, ...args.map((word) => (replaced ? word.replaceAll(replaced, UNKNOWN_ARGUMENT) : word)), ...(appends ? [UNKNOWN_ARGUMENT] : [])]);
+    return [
+      ...(appends ? launched([program, ...args, UNKNOWN_ARGUMENT]) : []),
+      ...(replaced ? launched([program, ...args.map((word) => word.replaceAll(replaced, UNKNOWN_ARGUMENT))]) : []),
+    ];
   });
 }
 
+/** The words after every `-exec`, up to its own end. One inside another is judged for itself, so the outer command shows it as an unknown word. */
 function findCommands(words: readonly string[]): LaunchedCommand[] {
-  const commands: LaunchedCommand[] = [];
-  for (let index = 0; index < words.length; index += 1) {
-    const exec = FIND_EXEC.exec(words[index]);
-    if (exec === null || FIND_PATTERN.test(words[index - 1])) continue;
-    const start = index + 1;
-    index = start;
-    while (index < words.length && !(words[index] === "+" && words[index - 1] === "{}")) index += 1;
-    commands.push(...launched(words.slice(start, index).map((word) => word.replaceAll("{}", UNKNOWN_ARGUMENT)), exec.groups?.inFileDirectory !== undefined));
-  }
-  return commands;
+  let inFileDirectory = false;
+  return words.flatMap((word, index) => {
+    const exec = FIND_EXEC.exec(word);
+    if (exec === null) return [];
+    inFileDirectory ||= exec.groups?.inFileDirectory !== undefined;
+    const end = words.findIndex((other, place) => place > index + 1 && other === "+" && words[place - 1] === "{}");
+    const command = words.slice(index + 1, end === -1 ? undefined : end);
+    return launched(command.map((other) => (FIND_EXEC.test(other) ? UNKNOWN_ARGUMENT : other.replaceAll("{}", UNKNOWN_ARGUMENT))), inFileDirectory);
+  });
 }
 
 /**
