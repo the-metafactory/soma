@@ -1259,9 +1259,15 @@ function grepFileArguments(verb: string, args: string[]): string[] | undefined {
   return patternGiven ? positional : positional.slice(1);
 }
 
-/** The text for `withRedirectsLast`: `>|` and zsh's `>!` as `>`, and the text of a `<<<` marked with a NUL, as it names no file. */
+/**
+ * The text for `withRedirectsLast`: without the `2` of `2>` and the `&` of
+ * `&>`, with `>|` and zsh's `>!` as `>`, and with the text of a `<<<` marked by
+ * a NUL, as it names no file. The space after a quote keeps `cleanShellToken`
+ * from cutting the `>` off a nested command that starts with one.
+ */
 function withPlainRedirects(text: string): string {
-  return text.replace(/>[|!]/gu, "> ").replace(/<<<[ \t]*/gu, "< \0");
+  const descriptor = /(?<![^\s;&|(`"']|[<>]&)(?:\d+|\{\w+\})(?=[<>])|(?<![&\\])&(?=>)|(?<=["'])(?=[<>])/gu;
+  return text.replace(descriptor, " ").replace(/>[|!]/gu, "> ").replace(/<<<[ \t]*/gu, "< \0");
 }
 
 /** `2>/dev/null cat x` as `cat x > /dev/null`: the shell takes a redirect in any place. Here-strings are dropped. */
@@ -1269,9 +1275,9 @@ function withRedirectsLast(tokens: string[]): string[] {
   const words: string[] = [];
   const redirects: string[] = [];
   tokens.forEach((token, index) => {
-    const [before, after] = [tokens[index - 1], tokens[index + 1]];
+    const before = tokens[index - 1];
     if (REDIRECTS.has(before)) redirects.push(...(token.startsWith("\0") ? [] : [before, token]));
-    else if (!REDIRECTS.has(token) && !(REDIRECTS.has(after) && /^(?:\d+|&|\{\w+\})$/u.test(token))) words.push(token);
+    else if (!REDIRECTS.has(token)) words.push(token);
   });
   return [...words, ...redirects];
 }
