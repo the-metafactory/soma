@@ -458,13 +458,15 @@ interface SegmentCommand {
   prefix: string[];
   /** Files that a runner before the command writes. */
   runnerWrites: string[];
+  /** Directories the runners move to. */
+  runnerDirectories: string[];
   /** A runner may start the command in another directory, or has an option the guard does not know. */
   mayMove: boolean;
 }
 
 /** What a segment runs, looking through runners (`sudo`, `rtk`) and package runners (`npx`, `pnpm dlx`). More than one when a runner's option leaves the start of the command open. */
 function segmentCommands(tokens: string[]): SegmentCommand[] {
-  const { starts, certain, writes } = findCommand(tokens);
+  const { starts, certain, writes, directories } = findCommand(tokens);
   return starts.map((start) => {
     let index = start;
     const name = shellCommandName(tokens[index]);
@@ -474,7 +476,7 @@ function segmentCommands(tokens: string[]): SegmentCommand[] {
     }
     const verb = shellCommandName(tokens[index]);
     const args = tokens.slice(index + 1);
-    return { verb, args: FORGE_CLIS.has(verb) ? dropForgeRepoFlag(args) : args, prefix: tokens.slice(0, start), runnerWrites: writes, mayMove: certain !== start };
+    return { verb, args: FORGE_CLIS.has(verb) ? dropForgeRepoFlag(args) : args, prefix: tokens.slice(0, start), runnerWrites: writes, runnerDirectories: directories, mayMove: certain !== start };
   });
 }
 
@@ -998,6 +1000,13 @@ function placeSegments(tokens: string[], start: CwdState, homeDir: string | unde
   return { segments, end: state };
 }
 
+/** The directories a command runs in, after the runners before it. */
+function runnerState(state: CwdState, { runnerDirectories, mayMove }: SegmentCommand, homeDir: string | undefined): CwdState {
+  if (!mayMove) return state;
+  const pathCwd = runnerDirectories.reduce((from, directory) => absolutePath(directory, from, homeDir), state.pathCwd);
+  return { pathCwd, pathCwdWithoutChdir: state.pathCwd, grantCwd: undefined };
+}
+
 /** Classify a command and, with the same rules, every command the shell runs inside it. */
 function classifyShellCommand(run: ShellRun, command: string, callerState: CwdState, context: ShellContext): void {
   const { homeDir } = run.options;
@@ -1022,8 +1031,7 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
     ranCommand = true;
     const nested = shellStringArgument(segment.words);
     if (!nested) continue;
-    const state = commands.some(({ mayMove }) => mayMove) ? { ...segment.state, grantCwd: undefined } : segment.state;
-    classifyShellCommand(run, nested, state, { ...nestedContext, isShellCode: false, ranCommand });
+    classifyShellCommand(run, nested, runnerState(segment.state, commands[0], homeDir), { ...nestedContext, isShellCode: false, ranCommand });
   }
   for (const { text, before, isBody } of fragments) {
     classifyShellCommand(run, text, placeSegments(commandTokens(before), start, homeDir).end, { ...nestedContext, isShellCode: context.isShellCode && !isBody, ranCommand: context.ranCommand || /[^\s;&|{]/u.test(before) });
@@ -1032,10 +1040,11 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
 
 /** The writes to the table or an `.env` file. A segment that changes directory can write too: `cd x > .env`. */
 function classifyWrites({ matches, options, tablePath }: ShellRun, { tokens, state }: PlacedSegment, command: SegmentCommand): void {
-  const grantCwd = command.mayMove ? undefined : state.grantCwd;
+  const moved = runnerState(state, command, options.homeDir);
+  const { grantCwd } = moved;
   const found = { detail: tokens.join(" "), ...(grantCwd === undefined ? {} : { cwd: grantCwd }) };
   for (const target of shellWriteTargets(tokens, command)) {
-    if ([state.pathCwd, state.pathCwdWithoutChdir].some((cwd) => touchesTable(target, tablePath, cwd, options.homeDir))) matches.push({ action: "permissions-table-edit", ...found });
+    if ([state.pathCwd, state.pathCwdWithoutChdir, moved.pathCwd].some((cwd) => touchesTable(target, tablePath, cwd, options.homeDir))) matches.push({ action: "permissions-table-edit", ...found });
     if (ENV_FILE.test(target.path)) matches.push({ action: "env-edit", ...found });
   }
 }

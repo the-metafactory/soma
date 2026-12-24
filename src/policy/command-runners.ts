@@ -37,9 +37,9 @@ function runner(options: string, { operands = 0, assignments = false }: Partial<
 const RTK_OPTIONS = "v verbose ultra-compact skip-env";
 
 const RTK = runner(RTK_OPTIONS);
-/** Subcommands of `rtk` that run the command after them. Any other is itself the command: `rtk git push`. */
-const RTK_RUNNER = runner(RTK_OPTIONS);
-const RTK_RUNNING_SUBCOMMANDS = /^(?:proxy|err|test|summary)$/u;
+/** `rtk proxy` runs the command after it, and other subcommands hand their words to a shell. Any other is itself the command: `rtk git push`. */
+const RTK_PROXY = runner(RTK_OPTIONS);
+const RTK_SHELL_SUBCOMMANDS = /^(?:run|err|test|summary)$/u;
 const RTK_SHELL = runner(`${RTK_OPTIONS} c:$ command:$`);
 
 /**
@@ -105,40 +105,49 @@ function envText(text: string, rest: readonly string[]): string {
   return ["env", text, ...rest.map(quoted)].join(" ");
 }
 
+/** The option of a long name, which GNU tools let callers shorten: `--split` for `--split-string`. */
+function longOption(name: string, options: Runner["options"]): RunnerOption | undefined {
+  const exact = options.get(name);
+  if (exact !== undefined || name.length < 2) return exact;
+  const matches = [...options].filter(([known]) => known.startsWith(name));
+  return matches.length === 1 ? matches[0][1] : undefined;
+}
+
 interface OptionReading {
   /** The words that may come after the option: two when it is unknown, as the next word is then its value or not. */
   next: number[];
   /** The runner does no more than start the command, as far as this option says. */
   isPlain: boolean;
-  /** The command, when the option holds it. */
-  text?: string;
-  /** The file the runner writes. */
-  writes?: string;
-  runsNothing?: boolean;
+  /** The option that takes a value, and the value. */
+  option?: RunnerOption;
+  value: string;
+  runsNothing: boolean;
 }
 
 function readOption(words: readonly string[], index: number, { options }: Runner): OptionReading {
   const word = words[index];
-  const unknown = { next: [index + 1, index + 2], isPlain: false };
-  if (NUMBER_OPTION.test(word)) return { next: [index + 1], isPlain: true };
+  const reading = { next: [index + 1], isPlain: true, value: "", runsNothing: false };
+  if (NUMBER_OPTION.test(word)) return reading;
   const isLong = word.startsWith("--");
   const equals = isLong ? word.indexOf("=") : -1;
-  const names = isLong ? [word.slice(2, equals === -1 ? undefined : equals)] : (word.slice(1).match(/./gsu) ?? []);
-  let isPlain = true;
-  for (const [position, name] of names.entries()) {
-    const option = options.get(name);
-    if (option === undefined) return equals === -1 ? unknown : { next: [index + 1], isPlain: false };
-    if (option.runsNothing) return { next: [], isPlain, runsNothing: true };
-    isPlain &&= !option.moves && !option.writes;
-    if (!option.takesValue) continue;
-    const glued = isLong ? (equals === -1 ? "" : word.slice(equals + 1)) : word.slice(position + 2);
-    const next = glued === "" && equals === -1 ? index + 2 : index + 1;
-    const value = next === index + 2 ? (words.at(index + 1) ?? "") : glued;
-    if (!option.holdsCommand) return { next: [next], isPlain, ...(option.writes ? { writes: value } : {}) };
-    return { next: [next], isPlain, text: value };
+  const found = isLong ? [longOption(word.slice(2, equals === -1 ? undefined : equals), options)] : (word.slice(1).match(/./gsu) ?? []).map((name) => options.get(name));
+  let isKnown = true;
+  for (const [position, option] of found.entries()) {
+    // In a cluster the letters after an unknown one still count: it may be a flag.
+    isKnown &&= option !== undefined;
+    reading.isPlain &&= option !== undefined && !option.moves && !option.writes;
+    if (option?.runsNothing) return { ...reading, runsNothing: true };
+    if (!option?.takesValue) continue;
+    const glued = isLong ? word.slice(equals + 1) : word.slice(position + 2);
+    const isGlued = isLong ? equals !== -1 : glued !== "";
+    const next = isGlued ? [index + 1] : isKnown ? [index + 2] : [index + 1, index + 2];
+    return { ...reading, next, option, value: isGlued ? glued : (words.at(index + 1) ?? "") };
   }
-  return { next: [index + 1], isPlain };
+  return isKnown || equals !== -1 ? reading : { ...reading, next: [index + 1, index + 2] };
 }
+
+/** More places to start than this come from no real command, and each is judged on its own. */
+const MAX_STARTS = 16;
 
 export interface CommandPlace {
   /**
@@ -153,10 +162,12 @@ export interface CommandPlace {
    * knows the command.
    */
   certain: number;
-  /** Text that a runner splits or hands to a shell itself: `env -S '…'`, `rtk run '…'`. */
+  /** Text that a runner splits or hands to a shell itself: `env -S '…'`, `rtk run '…'`, `rtk err …`. */
   text: string | undefined;
   /** Files that a runner writes itself: `time -o FILE`. */
   writes: string[];
+  /** Directories that runners move to before they start the command: `env -C DIR`. */
+  directories: string[];
   /** The command is a subcommand of rtk, which can have its own name for it: `rtk read`. */
   isRtkSubcommand: boolean;
 }
@@ -165,6 +176,7 @@ export interface CommandPlace {
 export function findCommand(words: readonly string[]): CommandPlace {
   const starts = new Set<number>();
   const writes = new Set<string>();
+  const directories: string[] = [];
   const seen = new Map<Runner, Set<number>>();
   let doubtful = words.length;
   let isRtkSubcommand = false;
@@ -180,11 +192,12 @@ export function findCommand(words: readonly string[]): CommandPlace {
     while (index < words.length && words[index].startsWith("-") && words[index] !== "--") {
       if (read.has(index)) return;
       read.add(index);
-      const { next, isPlain, text, writes: written, runsNothing = false } = readOption(words, index, current);
+      const { next, isPlain, option, value, runsNothing } = readOption(words, index, current);
       if (!isPlain) doubt(runnerIndex);
-      if (written !== undefined) writes.add(written);
-      if (text !== undefined) shellText = onlyShellText([shellText, current === RTK_SHELL ? text : envText(text, words.slice(next[0]))]);
-      if (text !== undefined || runsNothing) {
+      if (option?.writes) writes.add(value);
+      if (option?.moves) directories.push(value);
+      if (option?.holdsCommand) shellText = onlyShellText([shellText, current === RTK_SHELL ? value : envText(value, words.slice(next[next.length - 1]))]);
+      if (option?.holdsCommand || runsNothing) {
         starts.add(words.length);
         return;
       }
@@ -210,19 +223,26 @@ export function findCommand(words: readonly string[]): CommandPlace {
       return;
     }
     if (behind === RTK) {
-      const inner = word === "run" ? RTK_SHELL : RTK_RUNNING_SUBCOMMANDS.test(word) ? RTK_RUNNER : undefined;
+      const inner = word === "proxy" ? RTK_PROXY : RTK_SHELL_SUBCOMMANDS.test(word) ? RTK_SHELL : undefined;
       if (inner !== undefined) {
         readOptions(index + 1, index, inner);
         return;
       }
     }
+    // `rtk proxy 'git push'` splits a single word.
+    if (behind === RTK_PROXY && /\s/u.test(word)) {
+      shellText = onlyShellText([shellText, [word, ...words.slice(index + 1).map(quoted)].join(" ")]);
+    }
     const next = runnerNamed(word);
     isRtkSubcommand ||= next === undefined && behind === RTK;
-    if (next === undefined) starts.add(index);
+    if (next === undefined) {
+      starts.add(index);
+      if (starts.size > MAX_STARTS) throw new Error("Unknown options leave too many places where the command may start, so it cannot be judged.");
+    }
     else readOptions(index + 1, index, next);
   };
 
   readCommand(0);
   const [first = words.length] = starts;
-  return { starts: [...starts], certain: Math.min(doubtful, first), text: shellText, writes: [...writes], isRtkSubcommand };
+  return { starts: [...starts], certain: Math.min(doubtful, first), text: shellText, writes: [...writes], directories, isRtkSubcommand };
 }

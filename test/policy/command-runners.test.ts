@@ -78,6 +78,14 @@ test("a runner that splits or runs a text is read through it", async () => {
     ["env -S 'sh -c' \"echo 'a b'; git push origin main\"", "permissions"],
     ["rtk run -c 'git push origin main'", "permissions"],
     ["rtk run git push origin main", "permissions"],
+    ["rtk err 'git push origin main'", "permissions"],
+    ["rtk test 'ls; cat .env'", "runtime"],
+    ["rtk summary echo 'a; git push origin main'", "permissions"],
+    ["rtk proxy 'git push origin main'", "permissions"],
+    // GNU tools take any unambiguous start of a long option.
+    ["env --split='git push origin main'", "permissions"],
+    ["env --split 'git push origin main'", "permissions"],
+    ["env -ZS 'git push origin main'", "permissions"],
     ["timeout 5 bash -c 'git push origin main'", "permissions"],
     ["sudo -u me sh -c 'cat .env'", "runtime"],
   ]);
@@ -107,6 +115,7 @@ test("an option the list does not know hides no command, with or without a value
 test("a file that a runner writes is judged like a redirect", async () => {
   await expectVerdicts([
     ["/usr/bin/time -o .env true", "permissions"],
+    ["/usr/bin/time --out=.env true", "permissions"],
     ["/usr/bin/time -o .env cd /tmp", "permissions"],
     ["cd /tmp > .env", "permissions"],
     ["cd /tmp", "allow"],
@@ -123,6 +132,7 @@ test("many unknown options are read in reasonable time", async () => {
   expect(() => parseBashDestructivePaths(`env ${"-Z -S ".repeat(100)}ls`, cwd)).toThrow("cannot be judged");
   expect(() => parseBashDestructivePaths(`sudo ${"-Z eval ".repeat(100)}ls`, cwd)).toThrow("cannot be judged");
   expect(await verdict(`${"sudo -Z ".repeat(1500)}git push origin main`)).toBe("permissions");
+  await expect(verdict(`sudo ${"-Z value ".repeat(1500)}git push origin main`)).rejects.toThrow("cannot be judged");
   expect(performance.now() - started).toBeLessThan(5000);
 });
 
@@ -139,6 +149,20 @@ test("a runner word or a gated command that is only an argument stays allowed", 
     ["nice -n 5 bun test", "allow"],
     ["man timeout", "allow"],
   ]);
+});
+
+test("a relative path is read from the directory a runner moves to", async () => {
+  await expectVerdicts([
+    [`env -C ${somaHome}/policy tee permissions.json`, "permissions"],
+    [`env --chdir=${somaHome} rm policy/permissions.json`, "permissions"],
+    [`env -C ${somaHome} bash -c 'echo x > policy/permissions.json'`, "permissions"],
+    [`env -C ${somaHome} -S 'tee policy/permissions.json'`, "permissions"],
+    ["env -C /tmp tee notes.json", "allow"],
+  ]);
+  const targets = (command: string): string[] => parseBashDestructivePaths(command, cwd).targetPaths;
+  expect(targets("env -C /protected rm -rf child")).toEqual(["/protected/child"]);
+  expect(targets("sudo -D /protected bash -c 'rm -rf child'")).toEqual(["/protected/child"]);
+  expect(targets("env -C /protected cat a > out.txt")).toContain(join(cwd, "out.txt"));
 });
 
 test("a grant for a directory does not cover a command that a runner may start elsewhere", async () => {

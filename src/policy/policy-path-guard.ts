@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize, resolve } from "node:path";
-import { findCommand, onlyShellText } from "./command-runners";
+import { findCommand, onlyShellText, type CommandPlace } from "./command-runners";
 import { isInsidePath } from "../core/index";
 import type { SomaProtectedPath } from "./types";
 
@@ -368,23 +368,25 @@ function pathArguments(tokens: string[], startIndex: number): string[] {
   return args;
 }
 
-/** Where the segment's command may start, the text a runner splits itself and the files it writes. */
-function commandsBehindPrefixes(tokens: string[]): { starts: number[]; text: string | undefined; writes: string[] } {
+/** What `findCommand` finds, also behind script launchers. */
+function commandsBehindPrefixes(tokens: string[]): Pick<CommandPlace, "starts" | "text" | "writes" | "directories"> {
   const starts = new Set<number>();
   let text: string | undefined;
   const writes: string[] = [];
+  const directories: string[] = [];
   // A set grows while it is read, so each position is followed once.
   const positions = new Set([0]);
   for (const position of positions) {
     const found = findCommand(tokens.slice(position));
     text = onlyShellText([text, found.text]);
     writes.push(...found.writes);
+    directories.push(...found.directories);
     for (const start of found.starts.map((index) => position + index)) {
       if (SCRIPT_LAUNCHERS.has(tokens[start])) positions.add(start + 1);
       else starts.add(start);
     }
   }
-  return { starts: [...starts], text, writes };
+  return { starts: [...starts], text, writes, directories };
 }
 
 /** The text that `bash -c` or `eval` at `start` runs. */
@@ -397,13 +399,14 @@ function shellPayload(tokens: string[], start: number): string | undefined {
 
 function parseTokenSegment(tokens: string[], cwd: string, depth: number): SomaBashCommandParseResult {
   if (tokens.length === 0) return { command: "", targetPaths: [] };
-  const { starts, text, writes } = commandsBehindPrefixes(tokens);
+  const { starts, text, writes, directories } = commandsBehindPrefixes(tokens);
+  const commandCwd = directories.reduce((from, directory) => resolvePath(directory, from), cwd);
   const payloads = new Map(starts.map((start) => [start, depth < 4 ? shellPayload(tokens, start) : undefined]));
   const nested = onlyShellText([depth < 4 ? text : undefined, ...payloads.values()]);
   const results = [
-    ...(nested === undefined ? [] : [parseBashDestructivePathsInternal(nested, cwd, depth + 1, basename(tokens[starts[0]] ?? ""))]),
-    ...starts.filter((start) => payloads.get(start) === undefined).map((start) => parseCommandAt(tokens, start, cwd, depth)),
-    { command: "", targetPaths: writes.map((path) => resolvePath(path, cwd)) },
+    ...(nested === undefined ? [] : [parseBashDestructivePathsInternal(nested, commandCwd, depth + 1, basename(tokens[starts[0]] ?? ""))]),
+    ...starts.filter((start) => payloads.get(start) === undefined).map((start) => parseCommandAt(tokens, start, commandCwd, depth)),
+    { command: "", targetPaths: [...redirectTargets(tokens, cwd), ...[cwd, commandCwd].flatMap((from) => writes.map((path) => resolvePath(path, from)))] },
   ];
   return { command: results.find(({ command }) => command !== "")?.command ?? "", targetPaths: [...new Set(results.flatMap(({ targetPaths }) => targetPaths))] };
 }
