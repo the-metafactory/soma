@@ -45,7 +45,7 @@ const RUNNERS: ReadonlyMap<string, Runner> = new Map([
   ["command", COMMAND],
   ["doas", runner({ flags: "n", values: "u" })],
   ["env", runner({ flags: "iv", values: "u", longFlags: "ignore-environment|debug", longValues: "unset", operand: "assignments" })],
-  ["exec", runner({ flags: "cl", values: "a" })],
+  ["exec", runner({ flags: "cl" })],
   ["ionice", runner({ flags: "t", values: "cn", longFlags: "ignore", longValues: "class|classdata" })],
   ["nice", runner({ flags: "0-9", values: "n", longValues: "adjustment" })],
   ["nohup", runner({})],

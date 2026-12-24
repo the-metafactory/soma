@@ -47,7 +47,7 @@ const LISTED = [
   "nice -n 5", "nice -n5", "nice -5", "nice --adjustment=5", "ionice -c 2 -n 7", "ionice -c2 -t",
   "timeout 5", "timeout -k 9 5", "timeout -k9 -s KILL 5", "timeout --signal=KILL 5m", "timeout --preserve-status 5", "gtimeout 5",
   "stdbuf -o L", "stdbuf -oL -eL", "stdbuf --output=L", "time -p", "time -l", "nohup --", "setsid -w", "setsid --fork",
-  "caffeinate -t 5", "caffeinate -di -w 12", "command -p", "exec -a name", "builtin",
+  "caffeinate -t 5", "caffeinate -di -w 12", "command -p", "exec -l", "builtin",
   "rtk proxy", "rtk timeout 5", "rtk proxy timeout 5", "timeout 5 rtk proxy", "sudo -u me nice -n 5 timeout 5", "A=b timeout 5",
 ];
 
@@ -55,11 +55,11 @@ const LISTED = [
 const UNLISTED = [
   "env -S 'git status'", "env -iS 'git status'", "env --split-string='git status'", "env --split='git status'", "env -C /tmp", "env --chdir=/tmp", "env -P /tmp",
   "sudo -D /tmp", "sudo A=b -D /tmp", "sudo -i", "sudo -s", "sudo -R /tmp", "sudo -nZ", "sudo -p git", "sudo --us me", "doas -s", "time -o out.txt", "time -p -o out.txt", "/usr/bin/time --out=out.txt",
-  "timeout --new 5", "nice -Z 5", "caffeinate -Z", "nohup -Z", "rtk -v", "rtk proxy -v", "rtk run -c", "nice -n 5 env -C /tmp", "rtk env -C /tmp",
+  "timeout --new 5", "nice -Z 5", "caffeinate -Z", "nohup -Z", "exec -a cat", "rtk -v", "rtk proxy -v", "rtk run -c", "nice -n 5 env -C /tmp", "rtk env -C /tmp",
   "sudo /tmp/a=b", "sudo -- /tmp/a=b", "env A=b /tmp/a=b", "nice X=dir/file", "timeout 5 A=b", "rtk proxy X=dir/file", "env --help", "sudo --version",
 ];
 
-describe("on every substrate", () => {
+describe("on the substrates whose hooks call the guard", () => {
   for (const call of SHELL_CALLS) {
     test(`${call.substrate} judges the command behind a listed option and refuses any other option`, async () => {
       const wrong: string[] = [];
