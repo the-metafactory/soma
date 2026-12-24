@@ -16,13 +16,7 @@ import { dirname, join } from "node:path";
 const here = dirname(fileURLToPath(import.meta.url));
 const event = process.argv[2];
 
-const refusals = new Set();
-
-function refuse(stdout) {
-  const reply = { stdout };
-  refusals.add(reply);
-  return reply;
-}
+const denials = new Set();
 
 // Codex runs a call whose deny it rejects, and it rejects a reason that is not text,
 // is only white space or holds half a surrogate pair.
@@ -32,12 +26,17 @@ function readable(reason) {
 }
 
 function deny(reason) {
-  return refuse({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: readable(reason) } });
+  const reply = { stdout: { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: readable(reason) } } };
+  denials.add(reply);
+  return reply;
 }
 
-// Codex sends the prompt on when this reply has a key it does not know.
-function blockPrompt(reason) {
-  return refuse({ continue: false, stopReason: readable(reason) });
+// The principal decided on 2026-12-24 that a refused prompt only warns (#544): the rule
+// also flags text about security, such as a review prompt.
+function refusePrompt(reason, goOn) {
+  const { stdout } = goOn();
+  const warning = `Soma's policy flagged this prompt and sent it on: ${readable(reason)}`;
+  return { stdout: { ...stdout, systemMessage: stdout.systemMessage ? `${warning}\n${stdout.systemMessage}` : warning } };
 }
 
 function errorText(error) {
@@ -60,24 +59,24 @@ async function answer() {
     load("codex-hook-entry.mjs", "codexHook", "object"),
     load("soma-feedback-capture.mjs", "runSomaFeedbackCapture", "function"),
   ]);
-  return answerHook({ ...codexHook, deny, blockPrompt, captureFeedback }, join(here, "soma-lifecycle.config.json"), event);
+  return answerHook({ ...codexHook, deny, refusePrompt, captureFeedback }, join(here, "soma-lifecycle.config.json"), event);
 }
 
 function failureReply(error) {
   const detail = errorText(error);
   if (event === "pre-tool-use") return deny(`Soma policy guard failed closed: ${detail}`);
-  if (event === "prompt-submit") return blockPrompt(`Soma runtime policy inspection failed closed: ${detail}`);
+  if (event === "prompt-submit") return { stdout: { continue: true, systemMessage: `Soma could not inspect this prompt and sent it on: ${detail}` } };
   // Codex reads no output from a SessionEnd hook; it reports a failed exit.
   if (event === "session-digest") return { stderr: `Soma hook ${event} failed: ${detail}\n`, exitCode: 1 };
   return { stdout: { continue: true, systemMessage: `Soma hook ${event} failed: ${detail}` } };
 }
 
-// Everything that can throw happens here, so a bad reply still ends in a deny or a block.
+// Everything that can throw happens here, so a bad reply still ends in a deny or a warning.
 function render(reply) {
   const { stdout, stderr = "", exitCode = 0 } = reply;
   const gate = event === "pre-tool-use" || event === "prompt-submit";
   // Codex lets the session go on after a reply it does not know or a failed exit.
-  if (gate && !refusals.has(reply) && (stdout?.continue !== true || exitCode !== 0)) throw new Error("the hook steps returned no usable reply");
+  if (gate && !denials.has(reply) && (stdout?.continue !== true || exitCode !== 0)) throw new Error("the hook steps returned no usable reply");
   return { output: stdout ? JSON.stringify(stdout) : undefined, stderr: String(stderr), exitCode: Number(exitCode) };
 }
 

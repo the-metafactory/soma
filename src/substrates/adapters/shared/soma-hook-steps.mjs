@@ -9,7 +9,7 @@
 //
 // A throw from `answerHook` is the hook's to report. On a tool call it must print
 // a deny, because a substrate may run a call whose hook crashes. On a prompt it
-// must block: nothing inspected the prompt.
+// means that nothing inspected the prompt; the substrate decides what follows.
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -48,7 +48,7 @@ import { isAbsolute, join } from "node:path";
  * @property {(toolName: string, native: unknown) => object} toolInput Throws on an input the guard cannot judge.
  * @property {(warning?: string) => HookReply} allow
  * @property {(reason: string) => HookReply} deny
- * @property {(reason: string) => HookReply} blockPrompt
+ * @property {(reason: string, goOn: () => HookReply) => HookReply} refusePrompt `goOn` classifies the prompt, for a substrate that sends it on.
  * @property {() => string} startupContextPath
  * @property {string} algorithmSkillPath
  * @property {(event: string, input: HookPayload, config: C) => string[]} lifecycleArgs
@@ -169,6 +169,19 @@ function firstSet(input, keys) {
 }
 
 /**
+ * The answer of a policy command. Throws when it gave none.
+ * @param {SomaRun} run
+ */
+function readDecision(run) {
+  if (run.error || run.status !== 0) {
+    throw new Error([run.error?.message, run.stderr, run.stdout].filter(Boolean).join("\n") || runFailure(run));
+  }
+  const answer = JSON.parse(run.stdout);
+  if (!DECISIONS.includes(answer?.decision)) throw new Error(`unexpected answer: ${run.stdout}`);
+  return answer;
+}
+
+/**
  * Every check a tool call must pass runs in this one command (src/policy/tool-policy-guard.ts).
  * @template {HookConfig} C
  * @param {HookAdapter<C>} adapter @param {C} config @param {HookPayload} input
@@ -189,13 +202,7 @@ function askPolicyGuard(adapter, config, input) {
     // Set even when empty, so an inherited SOMA_SESSION_ID never stands in for a missing one.
     SOMA_SESSION_ID: adapter.sessionId(input),
   };
-  const run = runSoma(config, args, env, config.toolGuardTimeoutMs);
-  if (run.error || run.status !== 0) {
-    throw new Error([run.error?.message, run.stderr, run.stdout].filter(Boolean).join("\n") || runFailure(run));
-  }
-  const answer = JSON.parse(run.stdout);
-  if (!DECISIONS.includes(answer?.decision)) throw new Error(`unexpected answer: ${run.stdout}`);
-  return answer;
+  return readDecision(runSoma(config, args, env, config.toolGuardTimeoutMs));
 }
 
 /**
@@ -216,24 +223,15 @@ function answerToolCall(adapter, config, input) {
 }
 
 /**
- * Why the prompt may not go on, or undefined when it may.
+ * Why the policy refuses the prompt, or undefined when it does not.
  * @param {string} substrate @param {HookConfig} config @param {string} prompt
  * @returns {string | undefined}
  */
 function promptDenyReason(substrate, config, prompt) {
   const args = ["policy", "inspect", "--soma-home", config.somaHome, "--substrate", substrate, "--surface", "prompt"];
   args.push("--record", "deny", "--json", "--prompt-env", "SOMA_RUNTIME_POLICY_PROMPT");
-  const run = runSoma(config, args, { SOMA_RUNTIME_POLICY_PROMPT: prompt });
-  if (run.status !== 0) return `Soma runtime policy inspection failed closed: ${run.stdout || run.stderr || "unknown error"}`;
-  let inspection;
-  try {
-    inspection = JSON.parse(run.stdout);
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    return `Soma runtime policy inspection returned invalid JSON: ${run.stdout || "empty output"}`;
-  }
-  if (!DECISIONS.includes(inspection?.decision)) return `Soma runtime policy inspection returned unexpected structure: ${run.stdout}`;
-  return blocks(inspection.decision) ? inspection.reason || `Soma runtime policy ${inspection.decision}.` : undefined;
+  const { decision, reason } = readDecision(runSoma(config, args, { SOMA_RUNTIME_POLICY_PROMPT: prompt }));
+  return blocks(decision) ? reason || `Soma runtime policy ${decision}.` : undefined;
 }
 
 /** @param {string} output @returns {{ mode?: string, effort?: string, source?: string }} */
@@ -268,18 +266,16 @@ function answerPrompt(adapter, config, input) {
   const { prompt } = input;
   if (typeof prompt !== "string") throw new Error("the hook input carries no prompt text");
   const reason = promptDenyReason(adapter.substrate, config, prompt);
-  if (reason !== undefined) return adapter.blockPrompt(reason);
-  try {
-    adapter.captureFeedback(config, prompt);
-    return classifyPrompt(adapter, config, input, prompt);
-  } catch (error) {
-    return promptGoesOn(error);
-  }
-}
-
-/** @param {unknown} error @returns {HookReply} */
-function promptGoesOn(error) {
-  return { stdout: { continue: true, systemMessage: `Soma hook prompt-submit failed: ${errorText(error)}` } };
+  const goOn = () => {
+    try {
+      // What the policy refused does not become a memory candidate.
+      if (reason === undefined) adapter.captureFeedback(config, prompt);
+      return classifyPrompt(adapter, config, input, prompt);
+    } catch (error) {
+      return { stdout: { continue: true, systemMessage: `Soma hook prompt-submit failed: ${errorText(error)}` } };
+    }
+  };
+  return reason === undefined ? goOn() : adapter.refusePrompt(reason, goOn);
 }
 
 /**
@@ -373,14 +369,7 @@ function answerLifecycle(adapter, config, event, input) {
  * @returns {Promise<HookReply>}
  */
 export async function answerHook(adapter, configPath, event) {
-  let loaded;
-  try {
-    loaded = readHookConfig(configPath);
-  } catch (error) {
-    // A config nobody can read reports itself and lets the prompt go on (#1507).
-    if (event === "prompt-submit") return promptGoesOn(error);
-    throw error;
-  }
+  const loaded = readHookConfig(configPath);
   if (event === "pre-tool-use") requireGuardConfig(loaded, configPath);
   const config = /** @type {C} */ (/** @type {unknown} */ (loaded));
   const input = readHookInput();
