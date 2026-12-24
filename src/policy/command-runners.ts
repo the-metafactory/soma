@@ -4,7 +4,7 @@
  * option that changes the text or the directory of the command, or writes a
  * file, stays out: any option not listed here makes the guard refuse the call.
  */
-interface Runner {
+interface RunnerOptions {
   /** Letters of the options without a value, as in a character class. They may be clustered: `-nE`. */
   flags?: string;
   /** Letters of the options with one: `-n 5` or `-n5`. */
@@ -17,28 +17,44 @@ interface Runner {
   operand?: "duration" | "assignments";
 }
 
-const COMMAND: Runner = { flags: "p" };
-const RTK: Runner = {};
-/** The subcommands of `rtk` that run other words than their own name. */
-const RTK_SUBCOMMAND = /^(?:proxy|run|err|test|summary)$/u;
+interface Runner {
+  /** An option that is one word, its value included. */
+  oneWord: RegExp;
+  /** An option whose value is the next word. */
+  twoWords: RegExp;
+  operand: RunnerOptions["operand"];
+}
+
+function runner({ flags = "", values = "", longFlags = "[]", longValues = "[]", operand }: RunnerOptions): Runner {
+  return {
+    oneWord: new RegExp(`^(?:-[${flags}]*|-[${flags}]*[${values}].+|--(?:${longFlags})|--(?:${longValues})=.*)$`, "su"),
+    twoWords: new RegExp(`^(?:-[${flags}]*[${values}]|--(?:${longValues}))$`, "u"),
+    operand,
+  };
+}
+
+const COMMAND = runner({ flags: "p" });
+const RTK = runner({});
+/** The subcommands of `rtk` that hand the words after them to a shell. */
+export const RTK_SHELL_SUBCOMMAND = /^(?:run|err|test|summary)$/u;
 
 /** From the manuals of macOS, GNU coreutils 9, util-linux and OpenBSD (doas), and `help` in bash. */
-const RUNNERS: ReadonlyMap<string, Runner> = new Map<string, Runner>([
-  ["builtin", {}],
-  ["caffeinate", { flags: "dimsu", values: "tw" }],
+const RUNNERS: ReadonlyMap<string, Runner> = new Map([
+  ["builtin", runner({})],
+  ["caffeinate", runner({ flags: "dimsu", values: "tw" })],
   ["command", COMMAND],
-  ["doas", { flags: "n", values: "u" }],
-  ["env", { flags: "iv", values: "u", longFlags: "ignore-environment|debug", longValues: "unset", operand: "assignments" }],
-  ["exec", { flags: "cl", values: "a" }],
-  ["ionice", { flags: "t", values: "cn", longFlags: "ignore", longValues: "class|classdata" }],
-  ["nice", { flags: "0-9", values: "n", longValues: "adjustment" }],
-  ["nohup", {}],
+  ["doas", runner({ flags: "n", values: "u" })],
+  ["env", runner({ flags: "iv", values: "u", longFlags: "ignore-environment|debug", longValues: "unset", operand: "assignments" })],
+  ["exec", runner({ flags: "cl", values: "a" })],
+  ["ionice", runner({ flags: "t", values: "cn", longFlags: "ignore", longValues: "class|classdata" })],
+  ["nice", runner({ flags: "0-9", values: "n", longValues: "adjustment" })],
+  ["nohup", runner({})],
   ["rtk", RTK],
-  ["setsid", { flags: "cfw", longFlags: "ctty|fork|wait" }],
-  ["stdbuf", { values: "ioe", longValues: "input|output|error" }],
-  ["sudo", { flags: "AbBEHknPS", values: "CgpTu", longFlags: "non-interactive|preserve-env(?:=.*)?|set-home|stdin", longValues: "user|group|prompt", operand: "assignments" }],
-  ["time", { flags: "hlpv" }],
-  ["timeout", { flags: "fpv", values: "ks", longFlags: "foreground|preserve-status|verbose", longValues: "kill-after|signal", operand: "duration" }],
+  ["setsid", runner({ flags: "cfw", longFlags: "ctty|fork|wait" })],
+  ["stdbuf", runner({ values: "ioe", longValues: "input|output|error" })],
+  ["sudo", runner({ flags: "AbBEHknPS", values: "CgpTu", longFlags: "non-interactive|preserve-env(?:=.*)?|set-home|stdin", longValues: "user|group|prompt", operand: "assignments" })],
+  ["time", runner({ flags: "hlpv" })],
+  ["timeout", runner({ flags: "fpv", values: "ks", longFlags: "foreground|preserve-status|verbose", longValues: "kill-after|signal", operand: "duration" })],
 ]);
 
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/u;
@@ -49,12 +65,6 @@ const ONLY_DESCRIBES = /^--(?:help|version)$/u;
 function runnerNamed(word: string): Runner | undefined {
   const name = word.slice(word.lastIndexOf("/") + 1).toLowerCase();
   return RUNNERS.get(name) ?? (name.startsWith("g") ? RUNNERS.get(name.slice(1)) : undefined);
-}
-
-/** How many words an option and its value take, or undefined when the list does not have it. */
-function optionLength(word: string, { flags = "", values = "", longFlags = "[]", longValues = "[]" }: Runner): number | undefined {
-  if (new RegExp(`^(?:-[${flags}]*|-[${flags}]*[${values}].+|--(?:${longFlags})|--(?:${longValues})=.*)$`, "su").test(word)) return 1;
-  return new RegExp(`^(?:-[${flags}]*[${values}]|--(?:${longValues}))$`, "u").test(word) ? 2 : undefined;
 }
 
 export interface CommandStart {
@@ -73,24 +83,31 @@ export function findCommandStart(words: readonly string[]): CommandStart {
   for (;;) {
     while (index < words.length && ASSIGNMENT.test(words[index])) index += 1;
     const runnerIndex = index;
-    const runner = runnerNamed(words.at(index) ?? "");
-    if (runner === undefined) return { index, hasOptions };
+    const current = runnerNamed(words.at(index) ?? "");
+    if (current === undefined) return { index, hasOptions };
     index += 1;
-    const subcommand = runner === RTK ? RTK_SUBCOMMAND.exec(words.at(index) ?? "")?.[0] : undefined;
-    if (subcommand !== undefined) index += 1;
-    while (words.at(index)?.startsWith("-") && (words[index] !== "--" || runner === RTK)) {
-      if (ONLY_DESCRIBES.test(words[index]) || (runner === COMMAND && /^-[vV]$/u.test(words[index]))) return { index, hasOptions };
-      const length = optionLength(words[index], runner);
-      if (length === undefined) return { index, unknownOption: words[index], hasOptions };
-      index += length;
+    const isProxy = current === RTK && words.at(index) === "proxy";
+    const isShell = current === RTK && RTK_SHELL_SUBCOMMAND.test(words.at(index) ?? "");
+    if (isProxy || isShell) index += 1;
+    // sudo takes options after an assignment too.
+    const isAssignment = (word: string | undefined): boolean => current.operand === "assignments" && word?.includes("=") === true;
+    while (isAssignment(words.at(index)) || (words.at(index)?.startsWith("-") && (words[index] !== "--" || current === RTK))) {
+      if (!words[index].startsWith("-")) {
+        index += 1;
+        continue;
+      }
+      if (ONLY_DESCRIBES.test(words[index]) || (current === COMMAND && /^-[vV]$/u.test(words[index]))) return { index, hasOptions };
+      const takesTwo = current.twoWords.test(words[index]);
+      if (!takesTwo && !current.oneWord.test(words[index])) return { index, unknownOption: words[index], hasOptions };
+      index += takesTwo ? 2 : 1;
       hasOptions = true;
     }
     if (words[index] === "--") index += 1;
-    if (runner.operand === "assignments") while (words.at(index)?.includes("=")) index += 1;
-    if (runner.operand === "duration") {
+    while (isAssignment(words.at(index))) index += 1;
+    if (current.operand === "duration") {
       index += 1;
       hasOptions = true;
     }
-    if (runner === RTK && subcommand !== "proxy" && (subcommand !== undefined || runnerNamed(words.at(index) ?? "") === undefined)) return { index: runnerIndex, hasOptions };
+    if (current === RTK && !isProxy && (isShell || runnerNamed(words.at(index) ?? "") === undefined)) return { index: runnerIndex, hasOptions };
   }
 }

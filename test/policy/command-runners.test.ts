@@ -27,11 +27,12 @@ const SHELL_CALLS = [
   { substrate: "grok", toolName: "run_terminal_command", key: "command" },
 ] as const;
 
-/** The stage that stops the call, "refused" for an option the list does not have, or "allow". */
+/** The stage that stops the call, with the decision of the permissions gate, "refused" for an option the list does not have, or "allow". */
 async function verdict(command: string, { substrate, toolName, key }: (typeof SHELL_CALLS)[number] = SHELL_CALLS[0], home = somaHome): Promise<string> {
   const { decision, stage, reason } = await evaluateToolCallPolicyGuard({ substrate, toolName, toolInput: { [key]: command }, somaHome: home, homeDir, cwd, record: "none", env: {} });
   if (decision === "allow") return "allow";
-  return reason.includes("Run the command without that option") ? "refused" : stage;
+  if (decision === "deny" && reason.includes("Run the command without that option")) return "refused";
+  return stage === "permissions" ? `${stage}: ${decision}` : stage;
 }
 
 async function expectVerdict(expected: string, commands: readonly string[]): Promise<void> {
@@ -41,7 +42,7 @@ async function expectVerdict(expected: string, commands: readonly string[]): Pro
 
 /** Runners with listed options, in the spellings their manuals allow. */
 const LISTED = [
-  "sudo -u me", "sudo -nu me", "sudo -ume", "sudo --user me", "sudo --user=me", "sudo -u me -g staff --", "sudo -E A=b", "/usr/bin/sudo -u me", "doas -u me",
+  "sudo -u me", "sudo -nu me", "sudo -ume", "sudo --user me", "sudo --user=me", "sudo -u me -g staff --", "sudo -E A=b", "sudo A=b -u me", "/usr/bin/sudo -u me", "doas -u me",
   "env -u X", "env -uX", "env -i A=b", "env --unset=X", "env - A=b", "env A-B=c",
   "nice -n 5", "nice -n5", "nice -5", "nice --adjustment=5", "ionice -c 2 -n 7", "ionice -c2 -t",
   "timeout 5", "timeout -k 9 5", "timeout -k9 -s KILL 5", "timeout --signal=KILL 5m", "timeout --preserve-status 5", "gtimeout 5",
@@ -53,7 +54,7 @@ const LISTED = [
 /** Options that change the command, its directory or a file, and options the list does not know. */
 const UNLISTED = [
   "env -S 'git status'", "env -iS 'git status'", "env --split-string='git status'", "env --split='git status'", "env -C /tmp", "env --chdir=/tmp", "env -P /tmp",
-  "sudo -D /tmp", "sudo -i", "sudo -s", "sudo -R /tmp", "sudo -nZ", "sudo --us me", "doas -s", "time -o out.txt", "time -p -o out.txt", "/usr/bin/time --out=out.txt",
+  "sudo -D /tmp", "sudo A=b -D /tmp", "sudo -i", "sudo -s", "sudo -R /tmp", "sudo -nZ", "sudo --us me", "doas -s", "time -o out.txt", "time -p -o out.txt", "/usr/bin/time --out=out.txt",
   "timeout --new 5", "nice -Z 5", "caffeinate -Z", "nohup -Z", "rtk -v", "rtk proxy -v", "rtk run -c", "nice -n 5 env -C /tmp", "rtk env -C /tmp",
 ];
 
@@ -66,8 +67,8 @@ describe("on every substrate", () => {
         if (actual !== stage) wrong.push(`${command}: ${actual}`);
       };
       for (const prefix of LISTED) {
-        await expectStage(`${prefix} git push origin main`, "permissions");
-        await expectStage(`${prefix} gh pr merge 1`, "permissions");
+        await expectStage(`${prefix} git push origin main`, "permissions: ask");
+        await expectStage(`${prefix} gh pr merge 1`, "permissions: deny");
         await expectStage(`${prefix} cat .env`, "runtime");
         await expectStage(`${prefix} git status`, "allow");
       }
@@ -94,7 +95,7 @@ test("without a permissions table an unlisted option is refused too", async () =
 });
 
 test("words that rtk hands to a shell are read as shell text", async () => {
-  await expectVerdict("permissions", ["rtk run 'git push origin main'", "rtk run git push origin main", "rtk err 'git push origin main'", "rtk test 'ls; git push origin main'", "rtk summary timeout 5 git push origin main"]);
+  await expectVerdict("permissions: ask", ["rtk run 'git push origin main'", "rtk run git push origin main", "rtk err 'git push origin main'", "rtk test 'ls; git push origin main'", "rtk summary timeout 5 git push origin main"]);
 });
 
 test("a runner that is only an argument, or only describes itself, is not a runner", async () => {

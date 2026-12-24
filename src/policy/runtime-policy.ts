@@ -1,4 +1,4 @@
-import { findCommandStart } from "./command-runners";
+import { findCommandStart, RTK_SHELL_SUBCOMMAND } from "./command-runners";
 import { FRAGMENT_PLACEHOLDER, skipCommandLeaders, splitShellFragments, type ShellFragment } from "./shell-fragments";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -741,7 +741,7 @@ export const SHELL_STRING_RUNNER_SET: ReadonlySet<string> = new Set(SHELL_STRING
 export function shellStringArgument(tokens: string[]): string | undefined {
   const [program, ...args] = tokens.slice(skipCommandPrefixes(tokens));
   const name = shellCommandName(program);
-  if (name === "rtk") return /^(?:run|err|test|summary)$/u.test(args[0] ?? "") ? args.slice(1).join(" ") : shellStringArgument(args);
+  if (name === "rtk") return RTK_SHELL_SUBCOMMAND.test(args[0] ?? "") ? args.slice(1).join(" ") : shellStringArgument(args);
   if (name === "eval") return args.join(" ");
   if (!SHELL_STRING_RUNNER_SET.has(name)) return undefined;
   const flag = args.findIndex((arg) => /^-[A-Za-z]*c$/u.test(arg));
