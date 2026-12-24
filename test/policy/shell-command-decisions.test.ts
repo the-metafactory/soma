@@ -357,6 +357,10 @@ pin("a command that xargs starts is judged with the words the pipe adds as unkno
   ["echo main | xargs --replace=B git push origin B", "P-----"],
   ["echo main | xargs -I{} sh -c 'git push origin {}'", "P-----"],
   ["echo x | xargs -I{} git push origin feat", "------"],
+  // GNU xargs drops `-I` for a later `-n` or `-L` and appends the words again.
+  ["echo main | xargs -I{} -n2 git push origin feat", "P-----"],
+  ["echo main | xargs -I{} --max-args=2 git push origin feat", "P-----"],
+  ["echo x | xargs -n2 -I{} git push origin feat", "------"],
   ["echo 1 | xargs gh pr merge", "T-----"],
   ["echo 1 | xargs -n1 -P 4 gh pr merge --squash", "T-----"],
   ["echo 1 | /usr/bin/xargs -0 -r --max-args=1 -- gh pr merge", "T-----"],
@@ -368,6 +372,9 @@ pin("a command that xargs starts is judged with the words the pipe adds as unkno
   ["echo x | xargs tee .env", "P-----"],
   ["ls | xargs cat .env", "-S----"],
   ["ls | xargs -I{} cat {}/.env", "-S----"],
+  // The name of the program is never replaced.
+  ["ls | xargs -I a cat .env", "-S----"],
+  ["ls | xargs -I cat cat .env cat", "-S----"],
   ["ls | xargs sh -c 'cat .env'", "-S----"],
   ["ls | xargs -n 1 -- cat .env 2>/dev/null", "-S----"],
 ]);
@@ -388,6 +395,7 @@ pin("a command that find starts is judged with each found name as unknown", [
   ["find . -name x -exec cat .env \\;", "-S----"],
   ["find . -exec echo {} \\; -exec cat {}/.env \\;", "-S----"],
   ["find . -exec sh -c 'cat .env' \\;", "-S----"],
+  ["find . -name '-exec' -exec cat .env \\;", "-S----"],
 ]);
 
 pin("ordinary uses of xargs and find stay free", [
