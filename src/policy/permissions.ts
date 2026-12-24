@@ -897,7 +897,7 @@ export function classifyPermissionActions(options: PermissionGateOptions, table?
   if (typeof command !== "string" || command.trim() === "") return matches;
 
   const run: ShellRun = { options, tablePath, table, matches, segments: 0 };
-  classifyShellCommand(run, command, { pathCwd: callCwd, pathCwdWithoutChdir: callCwd, grantCwd: callCwd }, { isShellCode: true, indirect: false, nested: false, runsShell: runsShell(command), ranCommand: false });
+  classifyShellCommand(run, command, { pathCwd: callCwd, pathCwdWithoutChdir: callCwd, grantCwd: callCwd }, { isShellCode: true, indirect: false, nested: false, runsShell: runsShell(command), ranCommand: false, launches: 0 });
   return matches;
 }
 
@@ -922,6 +922,8 @@ interface ShellContext {
   runsShell: boolean;
   /** A command other than a directory change ran before this one: it may have moved HEAD. */
   ranCommand: boolean;
+  /** How many `xargs` and `find` calls started the command around this one, each inside the other. */
+  launches: number;
 }
 
 interface PlacedSegment {
@@ -1007,7 +1009,7 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
     // Also with the targets: `bash <<< '…'` runs the text.
     if ([withoutRedirects(tokens), tokens.filter((token) => !REDIRECTS.has(token))].some((words) => invokesTableWriteVerb(words, indirect))) run.matches.push({ action: "permissions-table-edit", detail: tokens.join(" ") });
   }
-  const nestedContext = { indirect, nested: true, runsShell: context.runsShell };
+  const nestedContext = { indirect, nested: true, runsShell: context.runsShell, launches: context.launches };
   // Shells disagree on `<1-5>`, two redirects or a pattern, on `{a}>` and `12>`, a descriptor or a word, and on `>! file`, where `!` is a file to bash.
   const bash = outer.replace(/<(\d*-\d*)>/gu, "<$1 >");
   const bash3 = bash.replace(/(\{\w+\})(?=[<>])/gu, "$1 ");
@@ -1020,7 +1022,7 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
       run.segments += 1;
       const { unknownOption } = findCommandStart(segment.command);
       if (unknownOption !== undefined) run.matches.push({ action: "unknown-runner-option", detail: `${withoutValue(unknownOption)}, an option or assignment of a program that starts another one` });
-      const { commands, tooMany } = launchedCommands(segment.command);
+      const { commands, tooMany } = launchedCommands(segment.command, context.launches);
       if (tooMany !== undefined) run.matches.push({ action: "unknown-runner-option", detail: tooMany });
       if (segment.moves) continue;
       classifySegment(run, segment, ranCommand);
@@ -1029,7 +1031,7 @@ function classifyShellCommand(run: ShellRun, command: string, callerState: CwdSt
       const nested = shellStringArgument(segment.command) ?? shellStringArgument(segment.tokens.filter((token) => !REDIRECTS.has(token)));
       if (nested) classifyShellCommand(run, nested, segment.state, { ...nestedContext, isShellCode: false, ranCommand });
       for (const { text, inFileDirectory } of commands) {
-        classifyShellCommand(run, text, inFileDirectory ? { ...segment.state, grantCwd: undefined } : segment.state, { ...nestedContext, isShellCode: false, ranCommand });
+        classifyShellCommand(run, text, inFileDirectory ? { ...segment.state, grantCwd: undefined } : segment.state, { ...nestedContext, isShellCode: false, ranCommand, launches: context.launches + 1 });
       }
     }
   }

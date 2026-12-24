@@ -67,14 +67,13 @@ const XARGS = runner({
 });
 /** `-e`, `-i` and `-l` take a value only in the same word. */
 const XARGS_OPTIONAL_VALUE = new RegExp(`^-[${XARGS_FLAGS}]*[eil]`, "u");
-/** The options that name the word which the input replaces: `-I %`, `-J %`, `-i`, `--replace=%`. */
-const XARGS_REPLACES = new RegExp(`^(?:-[${XARGS_FLAGS}]*(?:(?<named>[IJ])|i)|--replace(?:=|$))(?<word>.*)$`, "su");
+/** The options that name the word which the input replaces: `-I %`, `-J %`, `-i`, `--replace=%`. GNU takes a shortened long name too, and no other one starts with `r`. */
+const XARGS_REPLACES = new RegExp(`^(?:-[${XARGS_FLAGS}]*(?:(?<named>[IJ])|i)|--r[a-z]*(?:=|$))(?<word>.*)$`, "su");
 const FIND_EXEC = /^-(?:exec|ok)(?<inFileDirectory>dir)?$/u;
 /** Stands for words known only at run time, so the checks read it like any variable. */
 const UNKNOWN_ARGUMENT = "$ARG";
-const LAUNCHER = /(?<![^\s/'"(;|&`])g?(?:find|xargs)(?=\s)/giu;
-/** Each level can double the readings, so beyond this many the command is refused. */
-const MAX_LAUNCHERS = 4;
+/** How deep launched commands are read inside each other. Each level multiplies the readings, so beyond it the command is refused. */
+const MAX_LAUNCHES = 4;
 
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/u;
 /** With these a runner runs nothing. The option then stands where the command would. */
@@ -158,7 +157,7 @@ function xargsCommands(words: readonly string[]): LaunchedCommand[] {
     const replaces = XARGS_REPLACES.exec(option)?.groups;
     if (replaces !== undefined) replaced = replaces.word || (replaces.named ? words.at(index + 1) : "{}");
     const takesTwo = !XARGS_OPTIONAL_VALUE.test(option) && XARGS.twoWords.test(option);
-    afterUnknown = !takesTwo && !XARGS_OPTIONAL_VALUE.test(option) && !XARGS.oneWord.test(option);
+    afterUnknown = !takesTwo && replaces === undefined && !option.includes("=") && !XARGS_OPTIONAL_VALUE.test(option) && !XARGS.oneWord.test(option);
     index += takesTwo ? 2 : 1;
   }
   if (words[index] === "--") index += 1;
@@ -170,14 +169,17 @@ function xargsCommands(words: readonly string[]): LaunchedCommand[] {
   });
 }
 
-/** The words after every `-exec`, up to its own end, also when it is a pattern or an argument. */
+/** The words after every `-exec`, up to its own end. One inside another is judged for itself, so the outer command shows it as an unknown word. */
 function findCommands(words: readonly string[]): LaunchedCommand[] {
+  let inFileDirectory = false;
   return words.flatMap((word, index) => {
+    if (word === "+" && words[index - 1] === "{}") inFileDirectory = false;
     const exec = FIND_EXEC.exec(word);
     if (exec === null) return [];
+    inFileDirectory ||= exec.groups?.inFileDirectory !== undefined;
     const end = words.findIndex((other, place) => place > index + 1 && other === "+" && words[place - 1] === "{}");
     const command = words.slice(index + 1, end === -1 ? undefined : end);
-    return launched(command.map((other) => other.replaceAll("{}", UNKNOWN_ARGUMENT)), exec.groups?.inFileDirectory !== undefined);
+    return launched(command.map((other) => (FIND_EXEC.test(other) ? UNKNOWN_ARGUMENT : other.replaceAll("{}", UNKNOWN_ARGUMENT))), inFileDirectory);
   });
 }
 
@@ -185,16 +187,18 @@ function findCommands(words: readonly string[]): LaunchedCommand[] {
  * The commands that `xargs`, or `-exec` and its like in `find`, start, given
  * the words of one command. The `\;` of an `-exec` ends a command for the
  * callers, so words that go on with an option or a parenthesis belong to the
- * `find` before them. With `tooMany` set nothing is read, and the permissions
- * gate refuses the call.
+ * `find` before them. `launches` is how many of these the command already
+ * stands in. With `tooMany` set nothing is read, and the permissions gate
+ * refuses the call.
  */
-export function launchedCommands(words: readonly string[]): { commands: LaunchedCommand[]; tooMany?: string } {
+export function launchedCommands(words: readonly string[], launches: number): { commands: LaunchedCommand[]; tooMany?: string } {
   const { index } = findCommandStart(words);
   const start = runnerNamed(words.at(index) ?? "") === RTK ? index + 1 : index;
   const program = words.at(start) ?? "";
   const name = program.slice(program.lastIndexOf("/") + 1).toLowerCase();
   const isXargs = name === "xargs" || name === "gxargs";
   if (!isXargs && name !== "find" && name !== "gfind" && !/^[-(),!]/u.test(program)) return { commands: [] };
-  if ((words.join(" ").match(LAUNCHER) ?? []).length > MAX_LAUNCHERS) return { commands: [], tooMany: `more than ${MAX_LAUNCHERS} \`xargs\` or \`find\` calls in one command` };
-  return { commands: isXargs ? xargsCommands(words.slice(start + 1)) : findCommands(words.slice(start)) };
+  const commands = isXargs ? xargsCommands(words.slice(start + 1)) : findCommands(words.slice(start));
+  if (commands.length === 0 || launches < MAX_LAUNCHES) return { commands };
+  return { commands: [], tooMany: `more than ${MAX_LAUNCHES} \`xargs\` or \`find\` calls inside each other` };
 }

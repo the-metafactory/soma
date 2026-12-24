@@ -47,8 +47,8 @@ and once as written with the input at its end, and the stricter answer counts. S
 `… | xargs -I{} git push origin feat/x` asks for `push-trunk` too. After `-execdir` and `-okdir` the directory is
 unknown, so only a grant without `cwd` covers the command. An `xargs` option that
 the guard does not know is not refused: the word after it is read both as its
-value and as the command. A command that holds more than four `xargs` or `find`
-calls, counted from the outermost one and in the text of `sh -c` too, is refused.
+value and as the command. Launched commands are read four
+levels deep, through `sh -c` too. A call that nests them deeper is refused.
 
 The verb check also catches options before either word (`soma --soma-home x
 policy grant`), text a shell runs
