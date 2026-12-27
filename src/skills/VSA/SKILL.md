@@ -2,7 +2,7 @@
 name: VSA
 description: "Use to articulate an ideal state or project spec in an Ideal State Artifact (VSA), derive or audit ISC criteria, scaffold from a request, interview the principal, seed a project from its repository, extract or reconcile a feature VSA, or record decisions and verification."
 effort: medium
-version: 1.2.0
+version: 1.2.1
 pack-id: soma-vsa-v1.0.0
 ---
 

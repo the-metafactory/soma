@@ -132,7 +132,7 @@ describe("bundled skill references", () => {
           invoke: { contract: "contract", target },
         });
         expect(registry.unsupported).not.toContain(name);
-        expect(table.split("\n").find((line) => line.startsWith(`| ${name} |`))).toEndWith("| E1+ |");
+        expect(table.split("\n").find((line) => line.startsWith(`| ${name} |`))).toEndWith("| medium |");
       }
     } finally {
       await rm(homeDir, { recursive: true, force: true });

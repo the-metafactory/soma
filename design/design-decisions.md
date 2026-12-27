@@ -1144,8 +1144,9 @@ selected a placeholder capability only to get past the PLAN gate.
 their own. Every gate about work or evidence stays as it was: criteria and a
 current-state probe for THINK, a plan step for BUILD, a recorded change for
 EXECUTE, finished plan steps for VERIFY, and resolved criteria with probed or
-tested evidence for LEARN. A run therefore still cannot reach COMPLETE with a
-criterion that lacks evidence, because it cannot reach LEARN.
+tested evidence for LEARN. A run therefore still cannot reach COMPLETE with an
+unresolved criterion, or with a passed one that lacks evidence, because it
+cannot reach LEARN. Dropped criteria and deferred probes stay exempt.
 
 **Rejected:**
 

@@ -47,6 +47,18 @@ test("the doctrine carries no tier floors and no mandatory output blocks", () =>
   expect(DOCTRINE).not.toContain("━━━ 📃 SUMMARY");
 });
 
+test("only the explicit-token rule names an effort tier", () => {
+  const naming = walkFiles(SKILL_DIR, { skipHidden: true })
+    .filter((path) => path.endsWith(".md"))
+    .flatMap((path) => readFileSync(path, "utf8").replaceAll("--effort <E1|E2|E3|E4|E5>", "--effort").split(/(?<=[.!?])\s+|\n/u)
+      .filter((sentence) => /\bE[1-5]\b/u.test(sentence))
+      .map((sentence) => `${path.slice(SKILL_DIR.length + 1)}: ${sentence.trim()}`));
+  expect(naming.sort()).toEqual([
+    "references/algorithm.md: A tier (E1 to E5) is a label the principal sets with an explicit `/eN` or `EN` token.",
+    "references/algorithm.md: Only an explicit token yields `algorithm` mode and a tier; `algorithm new` runs the same classifier when `--effort` is omitted and then records E1 with `source: auto`.",
+  ]);
+});
+
 test("mode-detection and capability backups are gone from the skill and nothing cites them", () => {
   const files = walkFiles(SKILL_DIR, { skipHidden: true });
   expect(files.some((path) => path.endsWith("mode-detection.md"))).toBe(false);

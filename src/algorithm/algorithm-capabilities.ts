@@ -500,8 +500,7 @@ function skillSatisfies(skill: AvailableSkill): { names: string[]; invalid?: str
  * Pass 2 of the resolver. A name already in `definitions`/`unsupported` was
  * claimed by the adopter's table and stays theirs. Otherwise one claimant binds
  * the capability to `Skill("<skill>")`, keeping the shipped row's phases and
- * trigger signals (the tier floor lives in the row's cost column and is read by
- * name, so it is unchanged); two claimants fail closed.
+ * trigger signals; two claimants fail closed.
  */
 function registerSatisfiedCapabilities(
   definitions: Map<string, AlgorithmCapabilityDefinition>,
