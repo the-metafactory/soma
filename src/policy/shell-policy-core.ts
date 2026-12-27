@@ -903,13 +903,17 @@ function withRemoteCommandsHidden(command: string): string {
 
 /** Where a `sed` script may act: a line number, the last line, or a pattern. */
 const SED_ADDRESS = String.raw`(?:\d+|\$|\/(?:[^\/\\\n]|\\[^\n])*\/)`;
-const SED_PRINT_COMMAND = new RegExp(`^\\s*(?:${SED_ADDRESS}(?:,${SED_ADDRESS})?)?\\s*[pdq=]\\s*$`, "u");
+/** `s/a/b/` with no flag but `g`, `I`, `p` and a count: the `w` flag writes a file and `e` runs the result. */
+const SED_SUBSTITUTION = String.raw`s([/|#,])(?:(?!\1)[^\\\n]|\\[^\n])*\1(?:(?!\1)[^\\\n]|\\[^\n])*\1[gIip0-9]*`;
+const SED_PRINT_COMMAND = new RegExp(`^\\s*(?:${SED_ADDRESS}(?:,${SED_ADDRESS})?)?\\s*(?:[pdq=]|${SED_SUBSTITUTION})\\s*$`, "u");
 
-/** `sed` limited to printing, deleting or quitting: no `-i`, no script file, and no command that writes or executes. */
+/** `sed` limited to printing, replacing, deleting or quitting: no `-i`, no script file, and no command that writes or executes. */
 function isPrintOnlySed(args: readonly string[]): boolean {
   const scripts: string[] = [];
   let firstOperand: string | undefined;
   for (let i = 0; i < args.length; i += 1) {
+    // BSD `sed` reads no option after the first operand: that operand is the script, and `-e` a file.
+    if (firstOperand !== undefined && args[i].startsWith("-")) return false;
     if (/^-[nErsuz]*e$/u.test(args[i])) {
       scripts.push(args[i + 1] ?? "");
       i += 1;
@@ -921,6 +925,12 @@ function isPrintOnlySed(args: readonly string[]): boolean {
   }
   if (scripts.length === 0) scripts.push(firstOperand ?? "");
   return scripts.every((script) => script.split(";").every((command) => SED_PRINT_COMMAND.test(command)));
+}
+
+/** `uniq` without a second operand, which is the file it writes. BSD `uniq` takes every word after the first operand as one. */
+function isPrintOnlyUniq(args: readonly string[]): boolean {
+  const first = args.findIndex((arg) => arg === "-" || !arg.startsWith("-"));
+  return first === -1 || first === args.length - 1;
 }
 
 /** `awk` with an inline program that has no redirect, pipe, command or network read. */
@@ -959,8 +969,12 @@ function isReadOnlyGit(args: readonly string[]): boolean {
       return options.every((arg) => /^(?:-[arv]+|--all|--list|--show-current)$/u.test(arg));
     case "remote":
       return options.every((arg) => arg === "-v");
+    case "hash-object":
+      return options.every((arg) => !arg.startsWith("-"));
+    case "apply":
+      return options.includes("--check") && options.every((arg) => !arg.startsWith("-") || /^(?:--check|--verbose|-v|--stat|--numstat|--summary|-p\d+)$/u.test(arg));
     default:
-      return GIT_READING_SUBCOMMANDS.has(args[start] ?? "") && !options.some((arg) => /^(?:-O|--ou|--op|--ext-diff)/u.test(arg));
+      return GIT_READING_SUBCOMMANDS.has(args[start] ?? "") && !options.some((arg) => /^(?:-[A-Za-z]*O|--ou|--op|--ext)/u.test(arg));
   }
 }
 
@@ -976,13 +990,13 @@ const CONDITIONAL_READERS: Readonly<Record<string, (args: readonly string[]) => 
   md5: () => true,
   md5sum: () => true,
   nl: () => true,
+  readlink: () => true,
   sha256sum: () => true,
   shasum: () => true,
   tr: () => true,
   git: isReadOnlyGit,
   soma: staysInSomaHome,
-  // A second operand is the file `uniq` writes.
-  uniq: (args) => args.filter((arg) => !arg.startsWith("-")).length <= 1,
+  uniq: isPrintOnlyUniq,
   sed: isPrintOnlySed,
   awk: isPrintOnlyAwk,
   gawk: isPrintOnlyAwk,
@@ -990,6 +1004,93 @@ const CONDITIONAL_READERS: Readonly<Record<string, (args: readonly string[]) => 
   nawk: isPrintOnlyAwk,
   find: isListOnlyFind,
 };
+
+/** Readers with no option that writes a file or starts a program, so they stay readers whatever arguments a pipe or `find` adds. */
+const PLAIN_READERS: ReadonlySet<string> = new Set([
+  "basename", "cat", "cut", "dirname", "du", "egrep", "fgrep", "grep", "head", "ls", "md5", "md5sum", "nl",
+  "readlink", "realpath", "sha256sum", "shasum", "stat", "tail", "wc",
+]);
+
+/** `xargs` handing what it reads to a plain reader. */
+function isReadingXargs(args: readonly string[]): boolean {
+  let index = 0;
+  while (/^-(?:0|r|[nLP]\d*)$/u.test(args[index] ?? "")) index += /^-[nLP]$/u.test(args[index]) ? 2 : 1;
+  return PLAIN_READERS.has(args[index] ?? "");
+}
+
+/** `find` that lists, or hands what it finds to a plain reader with `-exec … {} +`. */
+function isReadingFind(args: readonly string[]): boolean {
+  const kept: string[] = [];
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] !== "-exec") {
+      kept.push(args[i]);
+      continue;
+    }
+    const end = args.findIndex((arg, index) => index > i && arg === "+" && args[index - 1] === "{}");
+    if (end === -1 || !PLAIN_READERS.has(args[i + 1])) return false;
+    i = end;
+  }
+  return isListOnlyFind(kept);
+}
+
+/**
+ * The commands a wholly reading command may hold, by the bare name the shell
+ * looks up. A name is here only if no argument that passes its check writes a
+ * file, starts a program or opens a connection.
+ */
+const PROVEN_READERS: Readonly<Record<string, (args: readonly string[]) => boolean>> = {
+  ...Object.fromEntries([...PLAIN_READERS].map((verb) => [verb, () => true])),
+  cd: (args) => args.length === 1,
+  cmp: () => true,
+  diff: () => true,
+  echo: () => true,
+  jq: () => true,
+  printf: () => true,
+  pwd: () => true,
+  tr: () => true,
+  // `-o` writes a file and `--compress-program` runs one; long options can be shortened.
+  sort: (args) => !args.some((arg) => /^(?:-[^-]*o|--[oc])/u.test(arg)),
+  uniq: isPrintOnlyUniq,
+  git: isReadOnlyGit,
+  sed: isPrintOnlySed,
+  awk: isPrintOnlyAwk,
+  find: isReadingFind,
+  xargs: isReadingXargs,
+};
+
+/** A whole word in quotes, or a form only a wholly reading command may hold: `<` from a file, and `\(` `\)` `{}` of `find`. */
+const READING_FORM = /(?<=^|\s)(?:'[^']*'|"(?:[^"`$\\]|\\[^"`$\\\n])*")(?=$|[\s;|])|(?<=\s)(?:\\[()]|\{\})(?=\s|$)|(?<=\s)<(?=[ \t]*[\p{L}\p{N}_./~$])/gu;
+
+/**
+ * The command without its reading forms, and without a backslash that the shell
+ * keeps in double quotes. One pass, so that a quote pairs as in the shell.
+ */
+function withoutReadingForms(command: string): string {
+  return command.replace(READING_FORM, (form) => (/^['"]/u.test(form) ? form.replaceAll("\\", "") : form === "<" ? " " : "x"));
+}
+
+/**
+ * Whether every command of a text is a proven reader that keeps its output, so
+ * that nothing in it can write or send what it reads. This asks more than
+ * `isReadingSegment`, which judges one command among others: no variable, no
+ * assignment, no runner in front, no path to the program, and no word unread.
+ */
+function onlyReads(command: string): boolean {
+  const joined = withLinesJoined(command);
+  // The shell splits words at three characters, JavaScript's \s at more. In `2 >` the 2 is an argument, which the tokens do not show.
+  if (/[^\S \t\n]|\s[12][ \t]+>/u.test(joined) || !isLiteralShellCommand(withoutReadingForms(joined))) return false;
+  const segments = shellSegments(tokenizeShellCommand(joined, true));
+  return segments.length > 0 && segments.every((segment) => {
+    const args: string[] = [];
+    const words = withoutDiscardedOutput(segment.slice(1));
+    for (let i = 0; i < words.length; i += 1) {
+      if (words[i] === ">" || words[i] === ">>") return false;
+      if (words[i] !== "<") args.push(words[i]);
+      else if (/^\/dev\/(?:tcp|udp)\//u.test(words[(i += 1)] ?? "/dev/tcp/")) return false;
+    }
+    return Object.hasOwn(PROVEN_READERS, segment[0]) && PROVEN_READERS[segment[0]](args);
+  });
+}
 
 function isReaderVerb(segment: readonly string[]): boolean {
   const verb = dialectVerb(segment[skipShellPrefixes(segment)]);
@@ -1547,6 +1648,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
   }
 
   return function extractShellTarget(config: ShellPolicyTargetConfig, { command, cwd }: ShellPolicyCommandContext): SomaPolicyBatchTarget[] {
+    if (onlyReads(command)) return [];
     return commandWithNested(command).flatMap((text) => [
       ...extractCommandTargets(config, { command: text, cwd }),
       ...extractStatementTargets(config, { command: text, cwd }),
