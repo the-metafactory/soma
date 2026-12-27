@@ -58,16 +58,14 @@ Writing the VSA: use the substrate's file tools and the `VSA` skill. On Claude C
 | Into | Refused when |
 |---|---|
 | THINK | the run has no criteria, or no current-state observation with `probed` or `tested` evidence |
-| PLAN | no capability is selected |
 | BUILD | the plan has no step |
 | EXECUTE | no build change is recorded |
 | VERIFY | a plan step is neither done nor blocked |
 | LEARN | a criterion is not passed, dropped or deferred-probe, or a passed one rests on specification only |
-| COMPLETE | a selected capability has no invocation recorded, or the run has no learning entry |
 
 At record time, `algorithm verify` and `algorithm batch` refuse a `passed` status whose evidence kind is `specified` or missing. `algorithm capabilities --id` refuses a name outside the registry, and `algorithm capabilities --list` fails on a table row it cannot parse. `algorithm invoke` refuses a contract capability (`Advisor`, `CrossFamilyCoder`, `CrossFamilyAudit`) that has no local binding, and `--list` marks the contract rows still unbound; `references/capabilities.md` describes the registry's sources, row format and contracts.
 
-What the gates do not check: they take the evidence you hand them as given. `algorithm invoke` records evidence without running the target, so the COMPLETE gate catches a capability you forgot, not one you fabricated. Nothing checks the re-read of the principal's last message or the content of a learning entry.
+What the gates do not check: they take the evidence you hand them as given. Capability selections and learning entries are optional records: no transition waits for them, and `algorithm invoke` records evidence without running the target. Record a learning entry when the run taught something. Nothing checks the re-read of the principal's last message.
 
 Changes to doctrine, hooks, permissions or identity files are proposals for the principal, not edits a run applies. A durable lesson outside the run goes to memory through `soma memory`.
 
