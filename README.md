@@ -1381,8 +1381,9 @@ every substrate:
 One rule, one home. An absent file projects nothing rather than a default.
 
 A third file, `profile/taste/index.md`, says what you like in the things the
-assistant makes: stack, writing, visual work, reports, brands. It loads in every
-session and points at the detail files beside it. `soma init` does not create it.
+assistant makes: stack, writing, visual work, reports, brands. It projects
+into every substrate and points at the detail files beside it. `soma init` does
+not create it.
 
 ### Reference codes
 

@@ -5,7 +5,7 @@ import type { TasteIndex } from "./types";
 
 /**
  * The taste index (`profile/taste/index.md`): what the principal likes and
- * what good looks like, in a few lines that load in every session. The detail
+ * what good looks like, in a few lines that project into every substrate. The detail
  * sits in sibling files the index names, opened when the work touches them.
  *
  * A backticked `taste/<file>` pointer in the index becomes an absolute path
@@ -13,7 +13,7 @@ import type { TasteIndex } from "./types";
  * where the relative path resolves to nothing. Everything else is verbatim.
  */
 export function renderTasteIndex(source: string, tasteDir: string): string {
-  return source.replaceAll("`taste/", `\`${tasteDir}/`);
+  return source.replaceAll("`taste/", () => `\`${tasteDir}/`);
 }
 
 /**

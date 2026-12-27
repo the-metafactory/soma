@@ -45,6 +45,9 @@ export const GROK_RETIRED_HOOK_FILE_MARKERS: Record<string, string> = {
 
 export const GROK_RETIRED_HOOK_FILES: readonly string[] = Object.keys(GROK_RETIRED_HOOK_FILE_MARKERS);
 
+/** The taste index copy. `skills/soma` is not an owned subtree here, so install removes this file by name once the index is gone. */
+export const GROK_TASTE_PATH = "skills/soma/taste.md";
+
 /** Written by the shared lifecycle-projection step, not the bundle. */
 export const GROK_LIFECYCLE_FILES = [GROK_STARTUP_CONTEXT_PATH, GROK_SOMA_REPO_POINTER_PATH] as const;
 
@@ -73,6 +76,7 @@ export const grokInstallFacts: InstallSpecFacts<"grok"> = {
   homeFiles: GROK_HOME_FILES,
   obsoleteHomeFiles: GROK_RETIRED_HOOK_FILES,
   obsoleteHomeFileMarkers: GROK_RETIRED_HOOK_FILE_MARKERS,
+  conditionalFiles: [GROK_TASTE_PATH],
   skillsLoaderDir: skillsLoaderUnder(),
   skillsLoading: "on-demand",
   skillsDiscovery: "catalog",

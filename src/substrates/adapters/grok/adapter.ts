@@ -24,6 +24,7 @@ import { renderAlgorithmRenderingContract } from "../shared/algorithm-rendering-
 import { SELF_HEALING_DOCTRINE_ADVISORY } from "../../../policy/self-healing-doctrine";
 import { withProvenance } from "../shared/provenance";
 import { readGrokHookAsset } from "./hooks/assets";
+import { GROK_TASTE_PATH } from "./spec";
 
 export function isGrokSkillProjectionPath(path: string): boolean {
   return path.startsWith("skills/");
@@ -581,7 +582,7 @@ export function projectGrokHome(input: ProjectionInput, somaHome: string, option
       // Working method (principles + playbooks): omitted when the home has no installed the-algorithm skill.
       ...workingMethodFile(input, "skills/soma/principles.md"),
       // Taste index: omitted when the home has no `profile/taste/index.md`.
-      ...tasteIndexFile(input, "skills/soma/taste.md"),
+      ...tasteIndexFile(input, GROK_TASTE_PATH),
       // JSON cannot carry comments; hooks registration stays unwrapped.
       { path: "hooks/soma-lifecycle.json", content: renderGrokHooksJson(grokHome, bunPath, options.readsFailClosed ?? false) },
       // Shipped verbatim; the install-time facts live in the colocated

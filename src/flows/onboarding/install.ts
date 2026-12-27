@@ -429,6 +429,12 @@ async function reconcileOwnedSubtrees(
   // destination nests under an owned subtree (cursor), exclude it from reconcile.
   // (Named "excluded", not "protected", to avoid the locked protected-root term.)
   const excludedDirs = [resolve(spec.vsaSkillProjection.destinationDir(substrateRoot))];
+  // `--code-only` neither writes nor removes a skill projection.
+  const isSkippedSkillFile = (path: string): boolean => codeOnly && spec.homeProjection.isSkillProjectionPath(path);
+  for (const path of spec.conditionalFiles ?? []) {
+    const abs = resolve(substrateRoot, path);
+    if (!projectedAbs.has(abs) && !isSkippedSkillFile(path)) await rm(abs, { force: true });
+  }
   for (const subtree of spec.ownedSubtrees ?? []) {
     const root = resolve(substrateRoot, subtree);
     const desiredRel = [...projectedAbs]
@@ -445,9 +451,7 @@ async function reconcileOwnedSubtrees(
       .filter((prefix) => prefix !== "");
     await reconcileOwnedDir(root, desiredRel, {
       excludeRelPrefixes,
-      isExcluded: codeOnly
-        ? (_rel, abs) => spec.homeProjection.isSkillProjectionPath(relative(substrateRoot, abs).replaceAll("\\", "/"))
-        : undefined,
+      isExcluded: (_rel, abs) => isSkippedSkillFile(relative(substrateRoot, abs).replaceAll("\\", "/")),
     });
   }
 }
