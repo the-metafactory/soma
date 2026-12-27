@@ -12,10 +12,11 @@
  * under --out. The principal deletes a listed route note by hand.
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, relative, resolve } from "node:path";
+import { basename, extname, join, relative, resolve } from "node:path";
 import { z } from "zod";
+import { isInsidePath } from "../src/core/index";
 import { MODEL_CLAUSE, ROUTE_NOTES_HEADING, frontmatterEnd, headingOf } from "../src/skill-check/index";
 import {
   AblationUsageError,
@@ -69,10 +70,19 @@ export function routeNoteSections(text: string): RouteNoteSection[] {
 /** Sections the skill contract requires or that hold a boundary: a tied score is no reason to delete one. */
 const KEPT_HEADING = /^(?:guards?|ideal result)\b/i;
 
-/** The level-two sections the job may propose to delete. A route note that names a model has its own review. */
+function namesModel(heading: string): boolean {
+  return ROUTE_NOTES_HEADING.test(heading) && MODEL_CLAUSE.test(heading);
+}
+
+/**
+ * The level-two sections the job may propose to delete. A section that is, holds or
+ * sits inside a kept section is left out whole, and so is one with a route note that
+ * names a model, which has its own review.
+ */
 export function reviewableSections(text: string): RouteNoteSection[] {
-  return sectionsWhere(text, (heading) => heading.level === 2 && !KEPT_HEADING.test(heading.text))
-    .filter((section) => section.models.length === 0);
+  const kept = sectionsWhere(text, (heading) => KEPT_HEADING.test(heading.text) || namesModel(heading.text));
+  return sectionsWhere(text, (heading) => heading.level === 2)
+    .filter((section) => !kept.some((other) => other.line < section.endLine && section.line < other.endLine));
 }
 
 /** Sections whose heading `opens` accepts; a section inside an open one belongs to it. */
@@ -239,7 +249,28 @@ function missingFiles(sets: readonly StoredSet[]): string[] {
   return sets.flatMap((set) => [set.tasksPath, set.rubricPath]).filter((file) => !existsSync(file)).map((file) => "no stored ablation file " + file);
 }
 
-async function reviewSkill(skill: SkillDir, options: RouteNoteJobOptions, ablate: Ablate, duplicate: boolean): Promise<SkillVerdict | null> {
+interface PlannedSkill {
+  skill: string;
+  path: string;
+  status: "planned";
+  notes: NoteRef[];
+  sets: StoredSet[];
+  taskCount: number;
+  text: string;
+  /** SKILL.md without the route notes under review. */
+  without: string;
+}
+
+type SkillPlan = PlannedSkill | Extract<SkillVerdict, { status: "could-not-run" | "skipped" }>;
+
+function countTasks(sets: readonly StoredSet[]): number {
+  return sets.reduce((sum, set) => {
+    loadRubric(set.rubricPath);
+    return sum + loadTaskSet(set.tasksPath).taskSet.tasks.length;
+  }, 0);
+}
+
+function planSkill(skill: SkillDir, options: RouteNoteJobOptions, duplicate: boolean): SkillPlan | null {
   const path = join(skill.dir, "SKILL.md");
   const text = readFileSync(path, "utf8");
   const sections = routeNoteSections(text);
@@ -251,17 +282,34 @@ async function reviewSkill(skill: SkillDir, options: RouteNoteJobOptions, ablate
     return { skill: skill.name, path: shown, status: "skipped", notes: refs(sections), reasons };
   }
   const notes = refs(mine);
-  const couldNotRun = (reasons: string[], report: string | null = null): SkillVerdict => ({ skill: skill.name, path: shown, status: "could-not-run", notes, reasons, report });
+  const couldNotRun = (reasons: string[]): SkillPlan => ({ skill: skill.name, path: shown, status: "could-not-run", notes, reasons, report: null });
   if (duplicate) return couldNotRun(["another skill under the root has the same name, so its stored ablation is ambiguous"]);
   const sets = storedSets(options.store, skill.name);
   const missing = missingFiles(sets);
   if (missing.length > 0) return couldNotRun(missing);
-  const stripped = withoutSections(text, mine);
-  if (stripped.trim() === "") return couldNotRun(["SKILL.md holds nothing but these route notes"]);
+  const without = withoutSections(text, mine);
+  if (without.trim() === "") return couldNotRun(["SKILL.md holds nothing but these route notes"]);
+  try {
+    return { skill: skill.name, path: shown, status: "planned", notes, sets, taskCount: countTasks(sets), text, without };
+  } catch (error) {
+    if (!(error instanceof AblationUsageError)) throw error;
+    return couldNotRun([error.message]);
+  }
+}
 
-  const result = await ablatePair(join(options.out, "skills", skill.name), sets, { label: WITH_NOTES, text }, { label: WITHOUT_NOTES, text: stripped }, options, ablate);
-  if ("reasons" in result) return couldNotRun(result.reasons, result.report);
-  return { skill: skill.name, path: shown, status: judgeNotes(result.with, result.without), notes, with: result.with, without: result.without, runs: result.runs, report: result.report };
+/** Every skill with route notes: the comparison a run would make, or why it makes none. */
+export function planSkillReview(skills: readonly SkillDir[], options: RouteNoteJobOptions): SkillPlan[] {
+  const counts = new Map<string, number>();
+  for (const skill of skills) counts.set(skill.name, (counts.get(skill.name) ?? 0) + 1);
+  return skills.map((skill) => planSkill(skill, options, (counts.get(skill.name) ?? 0) > 1)).filter((plan) => plan !== null);
+}
+
+async function reviewSkill(plan: SkillPlan, options: RouteNoteJobOptions, ablate: Ablate): Promise<SkillVerdict> {
+  if (plan.status !== "planned") return plan;
+  const { skill, path, notes } = plan;
+  const result = await ablatePair(join(options.out, "skills", skill), plan.sets, { label: WITH_NOTES, text: plan.text }, { label: WITHOUT_NOTES, text: plan.without }, options, ablate);
+  if ("reasons" in result) return { skill, path, status: "could-not-run", notes, reasons: result.reasons, report: result.report };
+  return { skill, path, status: judgeNotes(result.with, result.without), notes, with: result.with, without: result.without, runs: result.runs, report: result.report };
 }
 
 type Ablated = { with: ScoreSide; without: ScoreSide; runs: number; report: string } | { reasons: string[]; report: string | null };
@@ -355,18 +403,35 @@ function reviewPath(path: string, somaHome: string): string {
   return path.startsWith("~/") ? join(homedir(), path.slice(2)) : resolve(somaHome, path);
 }
 
+/**
+ * The real directories a review may read: the Soma home's instruction directories, each
+ * installed skill (a link in `skills` may lead out of the home), the projected Claude
+ * Code rules, and the store. The text goes to a model, so nothing else is read.
+ */
+function instructionRoots(options: RouteNoteJobOptions): string[] {
+  const skills = join(options.somaHome, "skills");
+  const installed = existsSync(skills) ? readdirSync(skills).map((name) => join(skills, name)).filter((dir) => existsSync(join(dir, "SKILL.md"))) : [];
+  return [skills, ...installed, join(options.somaHome, "policy"), join(options.somaHome, "profile"), join(homedir(), ".claude", "rules", "soma"), options.store]
+    .filter((dir) => existsSync(dir)).map((dir) => realpathSync(dir));
+}
+
+function isInstructionFile(realPath: string, roots: readonly string[]): boolean {
+  return extname(realPath) === ".md" && roots.some((root) => isInsidePath(realPath, root));
+}
+
 function planEntry(entry: string, options: RouteNoteJobOptions): PlannedEntry {
   const blocked = (reasons: string[]): PlannedEntry => ({ entry, sets: [], taskCount: 0, text: "", contextText: null, sections: [], reasons });
   const { files, context } = parseJsonFile(join(options.store, entry, REVIEW_FILE), "review file", ReviewSchema).value;
-  const resolved = [...files, ...context].map((path) => ({ shown: path, path: reviewPath(path, options.somaHome) }));
+  const resolved = [...files, ...context].map((shown) => ({ shown, path: reviewPath(shown, options.somaHome) }));
   const sets = storedSets(options.store, entry);
   const missing = [...missingFiles(sets), ...resolved.filter(({ path }) => !existsSync(path)).map(({ path }) => "no file " + path)];
   if (missing.length > 0) return blocked(missing);
-  const taskCount = sets.reduce((sum, set) => {
-    loadRubric(set.rubricPath);
-    return sum + loadTaskSet(set.tasksPath).taskSet.tasks.length;
-  }, 0);
-  const texts = resolved.map(({ path }) => readFileSync(path, "utf8"));
+  const roots = instructionRoots(options);
+  const real = resolved.map(({ shown, path }) => ({ shown, path: realpathSync(path) }));
+  const outside = real.filter(({ path }) => !isInstructionFile(path, roots));
+  if (outside.length > 0) return blocked(outside.map(({ shown }) => "not a markdown file in an instruction directory: " + shown));
+  const taskCount = countTasks(sets);
+  const texts = real.map(({ path }) => readFileSync(path, "utf8"));
   const sections = files.flatMap((file, index) => reviewableSections(texts[index]).map((section) => ({
     ...section, file, without: texts.map((text, at) => (at === index ? withoutSections(text, [section]) : text)).join("\n"),
   })));
@@ -412,9 +477,21 @@ async function reviewEntry(plan: PlannedEntry, options: RouteNoteJobOptions, abl
 }
 
 /** What a run would review and how many worker runs it needs at most; starts none. */
-export function renderPlan(plans: readonly PlannedEntry[], options: RouteNoteJobOptions): string {
-  const lines = ["# Section review plan for " + options.model, ""];
+export function renderPlan(skills: readonly SkillPlan[], plans: readonly PlannedEntry[], options: RouteNoteJobOptions): string {
+  const lines = ["# Review plan for " + options.model, "", "## Route notes", ""];
   let total = 0;
+  const reviewed = skills.filter((plan) => plan.status !== "skipped");
+  for (const plan of reviewed) {
+    if (plan.status === "could-not-run") {
+      lines.push("- " + plan.skill + ": could not run: " + plan.reasons.join("; "));
+      continue;
+    }
+    const runs = plan.taskCount * options.repeats * 2;
+    total += runs;
+    lines.push("- " + plan.skill + ": " + String(plan.taskCount) + " task(s), " + String(runs) + " worker runs, " + noteList(plan.notes));
+  }
+  if (reviewed.length === 0) lines.push("No skill has route notes for this model.");
+  lines.push("", "## Sections of stored entries", "");
   for (const plan of plans) {
     if (plan.reasons.length > 0) {
       lines.push("- " + plan.entry + ": could not run: " + plan.reasons.join("; "));
@@ -445,13 +522,8 @@ export async function runRouteNoteJob(options: RouteNoteJobOptions, ablate: Abla
   const skills = findSkills(options.skillsRoot);
   const started = now();
   mkdirSync(options.out, { recursive: true });
-  const counts = new Map<string, number>();
-  for (const skill of skills) counts.set(skill.name, (counts.get(skill.name) ?? 0) + 1);
   const verdicts: SkillVerdict[] = [];
-  for (const skill of skills) {
-    const verdict = await reviewSkill(skill, options, ablate, (counts.get(skill.name) ?? 0) > 1);
-    if (verdict !== null) verdicts.push(verdict);
-  }
+  for (const plan of planSkillReview(skills, options)) verdicts.push(await reviewSkill(plan, options, ablate));
   const sections: SectionVerdict[] = [];
   for (const plan of planSectionReview(options)) sections.push(...(await reviewEntry(plan, options, ablate)));
   const proposal: RouteNoteProposal = {
@@ -607,9 +679,10 @@ export async function main(argv: readonly string[], ablate?: Ablate, cwd: string
     const parsed = parseArgs(argv, cwd);
     if (parsed.dryRun) {
       if (!existsSync(parsed.options.store)) throw new AblationUsageError("stored-ablation directory not found: " + parsed.options.store);
-      const plans = planSectionReview(parsed.options);
-      process.stdout.write(renderPlan(plans, parsed.options));
-      return plans.some((plan) => plan.reasons.length > 0) ? 1 : 0;
+      const skills = planSkillReview(findSkills(parsed.options.skillsRoot), parsed.options);
+      const entries = planSectionReview(parsed.options);
+      process.stdout.write(renderPlan(skills, entries, parsed.options));
+      return skills.some((plan) => plan.status === "could-not-run") || entries.some((plan) => plan.reasons.length > 0) ? 1 : 0;
     }
     const runner: Ablate = ablate ?? ((options) => runAblation(options, { worker: claudeWorker(parsed.claudeBin), judge: claudeJudge(parsed.claudeBin) }));
     const proposal = await runRouteNoteJob(parsed.options, runner);

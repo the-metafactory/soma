@@ -186,9 +186,14 @@ section by section. It reviews each entry of the store that has a `review.json`:
 
 - A path starts at the Soma home; `~/` and absolute paths work too. The files
   and the context are joined into one text.
+- That text goes to a model, so each path must lead, with links resolved, to a
+  `.md` file in the Soma home's `skills`, `policy` or `profile`, an installed
+  skill, `~/.claude/rules/soma` or the store. Any other path makes the entry
+  **could not run**.
 - **What can be proposed**: the level-two sections of `files`. A section headed
-  `Guards` or `Ideal result` is never proposed, and neither is a file under
-  `context`. Put a file of boundaries there: a tie on a few tasks is no reason
+  `Guards` or `Ideal result` is never proposed, and neither is a section that
+  holds one or sits inside one, or one that holds route notes naming a model.
+  The same goes for a file under `context`. Put a file of boundaries there: a tie on a few tasks is no reason
   to delete a guard.
 - The tasks are `tasks.json` and `rubric.json` in the entry, or in one
   subdirectory per task set when the tasks need different rubrics. A score is
@@ -201,5 +206,5 @@ section by section. It reviews each entry of the store that has a `review.json`:
   side effects.
 - Sections are cut one at a time. Two that say the same thing can both be
   listed, so delete one and rerun before deleting the other.
-- `--dry-run` prints the entries, their sections and the largest number of
-  worker runs, and starts none.
+- `--dry-run` prints the route-note comparisons, the entries with their
+  sections and the largest number of worker runs for both, and starts none.
