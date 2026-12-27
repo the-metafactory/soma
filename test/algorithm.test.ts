@@ -2,12 +2,12 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { addAlgorithmCapabilities, advanceAlgorithmRun, advanceAlgorithmRunUntil, createAlgorithmRun, recordAlgorithmLearning, recordAlgorithmObservation, applyAlgorithmBatch, setAlgorithmPlan, updateAlgorithmPlanStep, verifyAlgorithmCriterion } from "../src/algorithm/algorithm";
+import { advanceAlgorithmRun, advanceAlgorithmRunUntil, createAlgorithmRun, recordAlgorithmLearning, recordAlgorithmObservation, applyAlgorithmBatch, setAlgorithmPlan, updateAlgorithmPlanStep, verifyAlgorithmCriterion } from "../src/algorithm/algorithm";
 import { ALGORITHM_CLASSIFIER_CONTRACT, classifyAlgorithmPrompt } from "../src/algorithm/algorithm-classifier";
 import { getCriteria } from "../src/vsa/index";
 import { getRunPhase } from "../src/algorithm/algorithm-lifecycle";
 import { recordAlgorithmCapabilityInvocation, registerAlgorithmCapabilityDefinition, registerAlgorithmCapabilityDefinitions, removeAlgorithmCapabilitySelection, selectAlgorithmCapability } from "../src/algorithm/algorithm-capabilities";
-import { writeAlgorithmRun } from "../src/algorithm/algorithm-store";
+import { readAlgorithmRun, writeAlgorithmRun } from "../src/algorithm/algorithm-store";
 import { loadSomaHomeAlgorithmCapabilityRegistry, registerSomaHomeAlgorithmCapabilities } from "../src/algorithm/algorithm-capabilities";
 import { parseAlgorithmArgs, runAlgorithmCli } from "../src/cli/algorithm";
 
@@ -219,8 +219,6 @@ test("enforces Algorithm phase gates", () => {
   run = advanceAlgorithmRun(run, "2026-05-14T10:01:00.000Z");
   expect(getRunPhase(run)).toBe("think");
 
-  expect(() => advanceAlgorithmRun(run)).toThrow("selected capabilities");
-  run = addAlgorithmCapabilities(run, ["sequential-analysis"], "2026-05-14T10:02:00.000Z");
   run = advanceAlgorithmRun(run, "2026-05-14T10:03:00.000Z");
   expect(getRunPhase(run)).toBe("plan");
 
@@ -250,18 +248,34 @@ test("enforces Algorithm phase gates", () => {
   run = advanceAlgorithmRun(run, "2026-05-14T10:11:00.000Z");
   expect(getRunPhase(run)).toBe("learn");
 
-  run = {
-    ...run,
-    learning: [{ timestamp: "2026-05-14T10:12:00.000Z", phase: "learn", text: "Harness gates doctrine." }],
-  };
-  expect(() => advanceAlgorithmRun(run)).toThrow("not invoked or removed");
-  run = recordAlgorithmCapabilityInvocation(
-    run,
-    { name: "sequential-analysis", substrate: "codex", evidence: "Used sequential analysis to reduce the phase gates to necessary state transitions." },
-    "2026-05-14T10:12:30.000Z",
-  );
+  expect(run.capabilities).toEqual([]);
+  expect(run.learning).toEqual([]);
   run = advanceAlgorithmRun(run, "2026-05-14T10:13:00.000Z");
   expect(getRunPhase(run)).toBe("complete");
+});
+
+test("a stored run with an unused selection and learning entries loads and completes", async () => {
+  await withTempHome(async (homeDir) => {
+    let run = createAlgorithmRun({
+      id: "older-run",
+      timestamp: "2026-05-14T10:00:00.000Z",
+      prompt: "Finish an older run",
+      intent: "Older runs hold records the gates used to need.",
+      currentState: "The run waits at LEARN.",
+      goal: "The run completes.",
+      criteria: [{ id: "C1", text: "The change works." }],
+    });
+    run = selectAlgorithmCapability(run, { name: "sequential-analysis", phase: "think" }, "2026-05-14T10:01:00.000Z");
+    run = recordAlgorithmLearning(run, "An older lesson.", "2026-05-14T10:02:00.000Z");
+    run = verifyAlgorithmCriterion(run, "C1", "passed", "The probe printed 42.", { timestamp: "2026-05-14T10:03:00.000Z", evidenceKind: "probed" });
+    run = { ...run, vsa: { ...run.vsa, frontmatter: { ...run.vsa.frontmatter, phase: "learn" } } };
+    const { path } = await writeAlgorithmRun(run, { homeDir });
+
+    const loaded = await readAlgorithmRun(path);
+    expect(loaded.capabilitySelections?.[0]).toMatchObject({ name: "sequential-analysis", status: "selected" });
+    expect(loaded.learning.map((entry) => entry.text)).toEqual(["An older lesson."]);
+    expect(getRunPhase(advanceAlgorithmRun(loaded))).toBe("complete");
+  });
 });
 
 test("advances Algorithm runs only to the requested handoff boundary", () => {

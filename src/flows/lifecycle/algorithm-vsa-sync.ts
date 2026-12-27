@@ -37,7 +37,6 @@ import {
 } from "../../algorithm/algorithm";
 import {
   registerSomaHomeAlgorithmCapabilities,
-  selectAlgorithmCapability,
 } from "../../algorithm/algorithm-capabilities";
 import { readAlgorithmRunById, writeAlgorithmRun } from "../../algorithm/algorithm-store";
 import { datePrefixSlug, defaultSomaHome } from "../../core/index";
@@ -85,9 +84,6 @@ export interface SyncAlgorithmRunFromVsaResult {
 }
 
 const PHASE_ORDER: AlgorithmPhase[] = ["observe", "think", "plan", "build", "execute", "verify", "learn", "complete"];
-
-/** Capability selectable in think/plan; used to satisfy the PLAN gate during sync. */
-const SYNC_CAPABILITY = "sequential-analysis";
 
 function resolveSomaHome(options: Pick<SyncAlgorithmRunFromVsaOptions, "homeDir" | "somaHome">): string {
   return defaultSomaHome(options);
@@ -217,9 +213,8 @@ function reachableTargetPhase(
   // run at VERIFY rather than attempt an advance the gate will reject.
   const { unresolved, hollow } = learnGateViolations(criteria);
   const learnReachable = criteria.length > 0 && unresolved.length === 0 && hollow.length === 0;
-  // `complete` is never a sync target — we stop at `learn`. `complete` requires
-  // a learning entry + invoked capabilities, which the LEARN handling provides;
-  // but leaving the run at `learn` keeps it resumable rather than terminal.
+  // `complete` is never a sync target: stopping at `learn` keeps the run
+  // resumable rather than terminal.
   const capped = target === "complete" ? "learn" : target;
   if (!learnReachable && phaseIndex(capped) > phaseIndex("verify")) {
     return "verify";
@@ -249,16 +244,6 @@ function prepareAndAdvance(run: AlgorithmRun, target: AlgorithmPhase, timestamp:
           { claim: "synced from VSA observe phase", evidence: "reconstructed from VSA declared phase", evidenceKind: "probed" },
           timestamp,
           { substrate },
-        );
-      }
-      break;
-    case "plan":
-      if (next.capabilities.length === 0) {
-        // sequential-analysis is valid in think/plan; current phase is `think`.
-        next = selectAlgorithmCapability(
-          next,
-          { name: SYNC_CAPABILITY, phase: "think", reason: "synced from VSA: ordered phase analysis" },
-          timestamp,
         );
       }
       break;

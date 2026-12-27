@@ -905,8 +905,8 @@ soma algorithm verify --id <run-id> --criterion-id C1 --status passed --evidence
 soma algorithm advance --id <run-id>
 ```
 
-Capabilities are registry-backed commitments. If a run selects a capability,
-it must be invoked with evidence or explicitly removed before completion.
+Capabilities are registry-backed names. A run may record which ones it selected
+and used; no phase gate requires it.
 
 ```bash
 soma algorithm capabilities --id <run-id> --capability sequential-analysis --reason "Order the migration steps"
