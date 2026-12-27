@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { addAlgorithmCapabilities, advanceAlgorithmRun, createAlgorithmRun, recordAlgorithmChange, recordAlgorithmLearning, recordAlgorithmObservation, setAlgorithmPlan, updateAlgorithmPlanStep, verifyAlgorithmCriterion } from "../../src/algorithm/algorithm";
+import { advanceAlgorithmRun, createAlgorithmRun, recordAlgorithmChange, recordAlgorithmObservation, setAlgorithmPlan, updateAlgorithmPlanStep, verifyAlgorithmCriterion } from "../../src/algorithm/algorithm";
 import { getRunPhase } from "../../src/algorithm/algorithm-lifecycle";
 import { ALGORITHM_ACTIONS } from "../../src/cli/algorithm";
 import { walkFiles } from "../../src/core/index";
@@ -89,8 +89,6 @@ test("the Guards table has one row per transition algorithm advance refuses, and
   expectRefusal(run, "THINK", 1);
   run = recordAlgorithmObservation(run, { claim: "state", evidence: "probed it", evidenceKind: "probed" }, at(2));
   run = advanceAlgorithmRun(run, at(3));
-  expectRefusal(run, "PLAN", 4);
-  run = addAlgorithmCapabilities(run, ["sequential-analysis"], at(5));
   run = advanceAlgorithmRun(run, at(6));
   expectRefusal(run, "BUILD", 7);
   run = setAlgorithmPlan(run, [{ id: "P1", text: "Do it.", criteriaIds: ["C1"], status: "open" }], at(8));
@@ -105,8 +103,7 @@ test("the Guards table has one row per transition algorithm advance refuses, and
   run = verifyAlgorithmCriterion(run, "C1", "passed", "probe printed 42", { timestamp: at(17), evidenceKind: "probed" });
   run = advanceAlgorithmRun(run, at(18));
   expect(getRunPhase(run)).toBe("learn");
-  run = recordAlgorithmLearning(run, "A lesson.", at(19));
-  expectRefusal(run, "COMPLETE", 20);
+  expect(getRunPhase(advanceAlgorithmRun(run, at(19)))).toBe("complete");
 
   expect(guardRows()).toEqual(refused);
 });
