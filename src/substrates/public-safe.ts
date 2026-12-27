@@ -354,25 +354,20 @@ function servedGoals(input: ProjectionInput): GoalRecord[] {
     .map((goal) => ({ id: goal.id, status: goal.status, supports: [], wording: WITHHELD_GOAL_WORDING, body: "" }));
 }
 
-const TRIGGER_ROW = /^\| `([^`]+)` \|/;
-
 /**
- * Keep the working method's rules, drop Triggers rows of skills the public-safe
+ * Keep the working method's rules, drop the triggers of skills the public-safe
  * projection does not carry, and replace this machine's paths in every pointer.
  */
 function neutralWorkingMethod(
-  workingMethod: WorkingMethod,
-  somaHome: string,
+  { content, triggers }: WorkingMethod,
   keptSkillDirs: ReadonlySet<string>,
   neutral: PathNeutralizer,
 ): WorkingMethod {
-  const skillsRoot = `${somaHome}/skills/`;
-  const lines = workingMethod.content.split("\n").filter((line) => {
-    const path = TRIGGER_ROW.exec(line)?.[1];
-    if (path?.startsWith(skillsRoot) !== true) return true;
-    return keptSkillDirs.has(path.slice(skillsRoot.length).split("/")[0]);
-  });
-  return { content: neutral(lines.join("\n")) };
+  if (triggers === undefined) return { content: neutral(content) };
+  const routes = triggers.routes
+    .filter(({ name }) => keptSkillDirs.has(name))
+    .map(({ name, route }) => ({ name, route: neutral(route) }));
+  return { content: neutral(content), triggers: { skillsDir: neutral(triggers.skillsDir), routes } };
 }
 
 /**
@@ -386,7 +381,6 @@ function neutralWorkingMethod(
  * except the one the active VSA serves, which keeps only its ID.
  */
 export function scrubProjectionInputForPublicSafe(input: ProjectionInput, context: PublicSafeContext): ProjectionInput {
-  const somaHome = resolve(context.somaHome);
   const neutral = pathNeutralizer(context);
   const skills = input.profile.skills
     .flatMap((skill) => publicSkillVersion(skill, context) ?? [])
@@ -404,7 +398,7 @@ export function scrubProjectionInputForPublicSafe(input: ProjectionInput, contex
       skills,
       // Projected verbatim, as everywhere else; the output guard refuses it if it names private values.
       ...(communication === undefined ? {} : { communication }),
-      ...(workingMethod === undefined ? {} : { workingMethod: neutralWorkingMethod(workingMethod, somaHome, keptSkillDirs, neutral) }),
+      ...(workingMethod === undefined ? {} : { workingMethod: neutralWorkingMethod(workingMethod, keptSkillDirs, neutral) }),
     },
     ...(input.activeVsa === undefined ? {} : { activeVsa: input.activeVsa }),
     ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
