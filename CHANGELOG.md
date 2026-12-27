@@ -40,8 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The private-home guard allows a command when every part of it is a proven
   reader: `find` with `\( \)` or `-exec wc -c {} +`, `xargs` with a plain
   reader, `sed` with `s/a/b/`, `readlink`, `git hash-object --no-filters` and
-  `< file`. Loops, variables, substitutions, heredocs and interpreters stay
-  refused.
+  `< file`. `wc`, `du` and `ls` behind `xargs` need a `--`, as in
+  `xargs wc -c --`. Loops, variables, substitutions, heredocs and interpreters
+  stay refused.
 - On Claude Code too, a prompt that the runtime policy refuses, or that the
   guard could not inspect, goes on with a warning. Before, the guard stopped it.
   The interactive screen shows the warning; `claude -p` prints it only with

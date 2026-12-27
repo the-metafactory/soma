@@ -710,7 +710,7 @@ const ESCAPING_OPTIONS: Readonly<Record<string, RegExp>> = {
   more: PAGER_OPTION,
   rg: /^(?:--pre(?!-glob)|--hostname-bin|--search-zip|-[^-ABCEMTdefgjmrt]*z)/u,
   // `-T` puts copies of the input in a directory. PowerShell's `sort -Property` is harmless.
-  sort: /^(?:-(?![pP]ro)[^-]*[oT]|--[oct])/u,
+  sort: /^(?:-(?![pP]ro)[^-]*[oT]|--(?:[ot]|c(?!h)))/u,
   tree: /^(?:-[^-]*[oR]|--o)/u,
   wc: LIBXO_OPTION,
 };
@@ -1060,11 +1060,24 @@ function isPlainReader([verb = "", ...args]: readonly string[]): boolean {
   return PLAIN_READERS.has(verb) && !hasEscapingOption(verb, args);
 }
 
-/** `xargs` handing what it reads to a plain reader. */
-function isReadingXargs(args: readonly string[]): boolean {
+/** The command that `xargs` runs, after the plain options of `xargs` itself. */
+function xargsRun(args: readonly string[]): readonly string[] {
   let index = 0;
   while (/^-(?:0|r|[nLP]\d*)$/u.test(args[index] ?? "")) index += /^-[nLP]$/u.test(args[index]) ? 2 : 1;
-  return isPlainReader(args.slice(index));
+  return args.slice(index);
+}
+
+function takesOptionsFromInput(run: readonly string[]): boolean {
+  return Object.hasOwn(ESCAPING_OPTIONS, dialectVerb(run[0])) && !run.includes("--");
+}
+
+/**
+ * `xargs` handing what it reads to a plain reader. A word it reads can be an
+ * option, so a reader with one that escapes needs `--` in front of those words.
+ */
+function isReadingXargs(args: readonly string[]): boolean {
+  const run = xargsRun(args);
+  return isPlainReader(run) && !takesOptionsFromInput(run);
 }
 
 /** `find` that lists, or hands what it finds to a plain reader with `-exec … {} +`. */
@@ -1160,6 +1173,10 @@ const ESCAPING_PREFIX = /^(?:(?:(?:DY)?LD_\w+|LESS\w*|\w*PAGER|BAT_\w+|PERL\w+|T
 function escapesReading(segment: readonly string[]): boolean {
   const commandIndex = skipShellPrefixes(segment);
   const verb = dialectVerb(segment[commandIndex]);
+  if (verb === "xargs") {
+    const run = xargsRun(segment.slice(commandIndex + 1));
+    return takesOptionsFromInput(run) || hasEscapingOption(dialectVerb(run[0]), run.slice(1));
+  }
   if (!READ_ONLY_VERBS.has(verb)) return false;
   const named = (token: string): boolean => ESCAPING_PREFIX.test(token) || (token.includes("=") && SELF_READ_NAME.test(token.slice(0, token.indexOf("="))));
   return segment.slice(0, commandIndex).some(named) || hasEscapingOption(verb, segment.slice(commandIndex + 1));

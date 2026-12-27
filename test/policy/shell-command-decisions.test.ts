@@ -538,8 +538,10 @@ pin("a command whose every part is a proven reader is allowed", [
   [`find ${P} -type f \\( -iname '*.pdf' -o -iname '*.svg' \\) -ls`, "------"],
   // The path guard, which only Pi.dev runs, still takes any `-exec` for a delete.
   [`find ${P} -type f -size +0 -exec wc -c {} +`, "----G-"],
-  [`find ${P} -name '*.db' 2>/dev/null | grep -i -E "a|b" | xargs ls -la`, "------"],
-  [`cd ${P}; find . -type f | xargs wc -c | sort -rn | head -80; cat a.md`, "------"],
+  [`find ${P} -name '*.db' 2>/dev/null | grep -i -E "a|b" | xargs ls -la --`, "------"],
+  [`sort --check ${P}/a.md`, "------"],
+  [`cat ${P}/list | xargs wc -c --`, "------"],
+  [`cd ${P}; find . -type f | xargs wc -c -- | sort -rn | head -80; cat a.md`, "------"],
   [`readlink -f ${somaHome}/skills/a`, "------"],
   [`sed -E 's/(name|label).*/\\1: [hidden]/I' ${P}/a.md`, "------"],
   [`sed -E 's/[[:space:]]+[^]a-z]/x/g' ${P}/a.md`, "------"],
@@ -658,6 +660,7 @@ pin("a write or a leak that looks like a proven reader is denied", [
   [`sort -o public.md ${P}/a.md`, "---W--"],
   [`sort -uo public.md ${P}/a.md`, "---W--"],
   [`sort --compress-prog=./send ${P}/a.md`, "---W--"],
+  [`sort --c=./send ${P}/a.md`, "---W--"],
   [`sort < ${P}/a.md -T .`, "---W--"],
   [`sort < ${P}/a.md --temp=.`, "---W--"],
   [`cat ${P}/a.md | sort -o public.md`, "---W--"],
@@ -675,6 +678,12 @@ pin("a write or a leak that looks like a proven reader is denied", [
   [`wc --libxo:encoder=./x ${P}/a.md`, "---W--"],
   [`find ${P} -type f -exec wc --libxo:encoder=./x {} +`, "---WG-"],
   [`find ${P} \\( -name a \\) | xargs du --libxo:encoder=./x`, "---W--"],
+  // A word that xargs reads can be the option, unless `--` stands in front of it.
+  [`cat ${P}/args | xargs wc`, "---W--"],
+  [`cat ${P}/args | xargs -n 1 sort`, "---W--"],
+  [`cat ${P}/args | xargs wc --libxo:encoder=./x --`, "---W--"],
+  [`find ${P} -type f | xargs wc -c`, "---W--"],
+  [`find ${P} -name '*.db' | xargs ls -la`, "---W--"],
   // A variable in front that names a program or a place to write
   [`PATH=. cat ${P}/a.md`, "---W--"],
   [`LESSOPEN=./send less ${P}/a.md`, "---W--"],
