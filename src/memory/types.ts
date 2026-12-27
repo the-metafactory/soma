@@ -781,7 +781,7 @@ export interface SomaMemoryIndexResult {
   path: string;
   /** The rendered INDEX.md content (also what M4 projects verbatim). */
   content: string;
-  /** Notes that earned admission (before the budget was applied). */
+  /** Global notes that earned admission (before the budget was applied). */
   admitted: number;
   /** Index lines actually rendered after the budget. */
   rendered: number;
@@ -789,6 +789,8 @@ export interface SomaMemoryIndexResult {
   shed: number;
   /** Notes present but NOT admitted (quarantined, superseded, or not yet earned). */
   excluded: number;
+  /** Notes that earned a line but carry a project, so they load only there. */
+  scoped: number;
   /** Corpus files that exist but could not be read/parsed — surfaced, never silent. */
   unreadable: string[];
 }

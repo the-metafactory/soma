@@ -127,6 +127,21 @@ const REQUIRED_KEYS = [
 const OPTIONAL_KEYS = ["hook", "review", "support", "support_as_of"] as const;
 const ALLOWED_KEYS = new Set<string>([...REQUIRED_KEYS, ...OPTIONAL_KEYS]);
 
+/** The longest recall trigger an index row shows. */
+export const RECALL_TRIGGER_MAX = 120;
+
+/**
+ * Shorten `text` to at most {@link RECALL_TRIGGER_MAX} characters at the end of
+ * a clause, else of a word, so an index row never stops inside either.
+ */
+export function fitRecallTrigger(text: string): string {
+  if (text.length <= RECALL_TRIGGER_MAX) return text;
+  const head = text.slice(0, RECALL_TRIGGER_MAX + 1);
+  const clause = [...head.matchAll(/[;,.:](?=\s)|\s(?=[—–-]+\s)/g)].at(-1)?.index ?? 0;
+  const end = clause >= RECALL_TRIGGER_MAX / 3 ? clause : head.lastIndexOf(" ");
+  return text.slice(0, end > 0 ? end : RECALL_TRIGGER_MAX).trimEnd();
+}
+
 function assert(condition: unknown, message: string, field?: string): asserts condition {
   if (!condition) throw new MemoryNoteError(message, field);
 }

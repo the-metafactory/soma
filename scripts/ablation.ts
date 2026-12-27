@@ -84,7 +84,7 @@ function readRequired(path: string, what: string): string {
   return text;
 }
 
-function parseJsonFile<T>(path: string, what: string, schema: z.ZodType<T>): { value: T; sha256: string } {
+export function parseJsonFile<T>(path: string, what: string, schema: z.ZodType<T>): { value: T; sha256: string } {
   const text = readRequired(path, what);
   let raw: unknown;
   try {

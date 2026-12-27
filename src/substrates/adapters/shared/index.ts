@@ -2,7 +2,7 @@ import { basename } from "node:path";
 import { activeGoalLines } from "../../../goal-records";
 import type { SkillsDiscoveryMode } from "../../install-spec";
 import { withProvenance as applyProvenance } from "./provenance";
-import type { SomaSkill } from "../../../home/types";
+import type { SomaSkill, WorkingMethod } from "../../../home/types";
 import type { SubstrateId } from "../../../core/types";
 import type { ProjectionInput } from "../../../home/types";
 import { getCriteria, getGoal } from "../../../vsa/index";
@@ -203,14 +203,26 @@ export function communicationContractFile(input: ProjectionInput, path: string):
 /**
  * The working method (principles and playbooks indexes) as a projected file, or
  * `[]` when the home has no installed the-algorithm skill. Same shape as the
- * communication contract: the content is rendered once at load
- * (`src/home/working-method.ts`) and identical on every substrate, and the caller
- * passes the substrate-native path.
+ * communication contract: the indexes are rendered once at load
+ * (`src/home/working-method.ts`), the file is identical on every substrate, and
+ * the caller passes the substrate-native path.
  */
 export function workingMethodFile(input: ProjectionInput, path: string): { path: string; content: string }[] {
-  const content = input.profile.workingMethod?.content;
-  if (content === undefined || content.trim().length === 0) return [];
-  return [{ path, content }];
+  const method = input.profile.workingMethod;
+  if (method === undefined || method.content.trim().length === 0) return [];
+  return [{ path, content: [method.content, ...triggersSection(method.triggers)].join("\n") }];
+}
+
+function triggersSection(triggers: WorkingMethod["triggers"]): string[] {
+  if (triggers === undefined || triggers.routes.length === 0) return [];
+  return [
+    "",
+    "## Triggers",
+    "",
+    `When a condition holds, read \`${triggers.skillsDir}/<name>/SKILL.md\` and follow it.`,
+    "",
+    ...triggers.routes.map(({ name, route }) => `- ${name}: ${route}`),
+  ];
 }
 
 export function renderMemoryLayout(input: ProjectionInput): string {

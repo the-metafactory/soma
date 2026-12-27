@@ -91,8 +91,20 @@ function commandText(input) {
   return "";
 }
 
-export function toolNudgeLines(somaHome, tool, input) {
-  if (typeof somaHome !== "string" || typeof tool !== "string") return [];
+/** Claude Code answers a background Agent call when the subagent starts; its report comes later. */
+function startedOnly(response) {
+  return isRecord(response) && response.status === "async_launched";
+}
+
+/** Whether Claude Code sent this prompt to hand over a background subagent's report. */
+export function isSubagentReport(prompt) {
+  if (typeof prompt !== "string") return false;
+  const head = prompt.split("<result>", 1)[0];
+  return /^\s*<task-notification>/.test(head) && /<summary>Agent /.test(head);
+}
+
+export function toolNudgeLines(somaHome, tool, input, response) {
+  if (typeof somaHome !== "string" || typeof tool !== "string" || startedOnly(response)) return [];
   let rules;
   try {
     rules = JSON.parse(readFileSync(join(somaHome, "runtime/tool-nudges.json"), "utf8"));
@@ -115,8 +127,8 @@ export function toolNudgeLines(somaHome, tool, input) {
   });
 }
 
-export function postToolUseNudgeOutput(somaHome, tool, input) {
-  const lines = toolNudgeLines(somaHome, tool, input);
+export function postToolUseNudgeOutput(somaHome, tool, input, response) {
+  const lines = toolNudgeLines(somaHome, tool, input, response);
   return lines.length === 0 ? "" : JSON.stringify({
     hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: lines.join("\n") },
   });
