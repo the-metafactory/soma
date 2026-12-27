@@ -682,6 +682,11 @@ pin("a write or a leak that looks like a proven reader is denied", [
   [`cat ${P}/args | xargs wc`, "---W--"],
   [`cat ${P}/args | xargs -n 1 sort`, "---W--"],
   [`cat ${P}/args | xargs wc --libxo:encoder=./x --`, "---W--"],
+  // The option in front takes the `--` as its value.
+  [`cat ${P}/args | xargs rg -e --`, "---W--"],
+  [`cat ${P}/args | xargs sort --files0-from --`, "---W--"],
+  [`cat ${P}/args | xargs ls -w --`, "---W--"],
+  [`cat ${P}/args | xargs du -d --`, "---W--"],
   [`find ${P} -type f | xargs wc -c`, "---W--"],
   [`find ${P} -name '*.db' | xargs ls -la`, "---W--"],
   // A variable in front that names a program or a place to write

@@ -1070,13 +1070,24 @@ function xargsRun(args: readonly string[]): readonly string[] {
   return args.slice(index);
 }
 
-function takesOptionsFromInput(run: readonly string[]): boolean {
-  return Object.hasOwn(ESCAPING_OPTIONS, dialectVerb(run[0])) && !run.includes("--");
+/** Flags that take no value in the GNU and the BSD version, so a `--` after them ends the options. */
+const VALUELESS_FLAGS: Readonly<Record<string, RegExp>> = {
+  du: /^-[acHhkLmPsx]+$/u,
+  ls: /^-[1AaCcdFghHiklLnopqRrSstUux]+$/u,
+  wc: /^-[cLlmw]+$/u,
+};
+
+/** Whether a word that `xargs` appends could be read as an option that escapes. */
+function takesOptionsFromInput([name, ...args]: readonly string[]): boolean {
+  const verb = dialectVerb(name);
+  if (!Object.hasOwn(ESCAPING_OPTIONS, verb)) return false;
+  const end = args.indexOf("--");
+  return end === -1 || !Object.hasOwn(VALUELESS_FLAGS, verb) || !args.slice(0, end).every((arg) => VALUELESS_FLAGS[verb].test(arg));
 }
 
 /**
  * `xargs` handing what it reads to a plain reader. A word it reads can be an
- * option, so a reader with one that escapes needs `--` in front of those words.
+ * option, so a reader with one that escapes needs a `--` that ends its options.
  */
 function isReadingXargs(args: readonly string[]): boolean {
   const run = xargsRun(args);
