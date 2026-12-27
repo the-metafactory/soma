@@ -27,6 +27,14 @@ const cases = [
     original: 'parent === dir || statOrNull(join(parent, "SKILL.md")) === null',
     mutant: "parent === dir",
   },
+  {
+    name: "proven reader redirect",
+    test: "test/policy/shell-command-decisions.test.ts",
+    title: "a write or a leak that looks like a proven reader is denied",
+    source: "src/policy/shell-policy-core.ts",
+    original: 'if (words[i] === ">" || words[i] === ">>") return false;',
+    mutant: 'if (words[i] === ">>") return false;',
+  },
 ];
 
 if (import.meta.main) {
