@@ -50,11 +50,10 @@ test("the doctrine carries no tier floors and no mandatory output blocks", () =>
 test("only the explicit-token rule names an effort tier", () => {
   const naming = walkFiles(SKILL_DIR, { skipHidden: true })
     .filter((path) => path.endsWith(".md"))
-    .flatMap((path) => readFileSync(path, "utf8").split(/(?<=[.!?])\s+|\n/u)
+    .flatMap((path) => readFileSync(path, "utf8").replaceAll("--effort <E1|E2|E3|E4|E5>", "--effort").split(/(?<=[.!?])\s+|\n/u)
       .filter((sentence) => /\bE[1-5]\b/u.test(sentence))
       .map((sentence) => `${path.slice(SKILL_DIR.length + 1)}: ${sentence.trim()}`));
   expect(naming.sort()).toEqual([
-    expect.stringMatching(/^Workflows\/RunAlgorithm\.md: \[--effort <E1\|E2\|E3\|E4\|E5>\]/u),
     "references/algorithm.md: A tier (E1 to E5) is a label the principal sets with an explicit `/eN` or `EN` token.",
     "references/algorithm.md: Only an explicit token yields `algorithm` mode and a tier; `algorithm new` runs the same classifier when `--effort` is omitted and then records E1 with `source: auto`.",
   ]);
