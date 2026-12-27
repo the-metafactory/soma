@@ -7,6 +7,7 @@ export const CURSOR_SKILLS_PATH = ".cursor/rules/soma/SKILLS.md";
 export const CURSOR_POLICY_PATH = ".cursor/rules/soma/POLICY.md";
 export const CURSOR_COMMUNICATION_PATH = ".cursor/rules/soma/COMMUNICATION.md";
 export const CURSOR_PRINCIPLES_PATH = ".cursor/rules/soma/PRINCIPLES.md";
+export const CURSOR_TASTE_PATH = ".cursor/rules/soma/TASTE.md";
 export const CURSOR_MCP_PATH = ".cursor/rules/soma/MCP.md";
 
 // Each fact lands in one rules file (soma#1243). CONTEXT.md carries the
@@ -24,6 +25,8 @@ export const CURSOR_HOME_FILE_PATHS = [
   CURSOR_COMMUNICATION_PATH,
   // Conditional: omitted when the home has no installed the-algorithm skill.
   CURSOR_PRINCIPLES_PATH,
+  // Conditional: omitted when the home has no `profile/taste/index.md`.
+  CURSOR_TASTE_PATH,
   CURSOR_MCP_PATH,
 ] as const;
 

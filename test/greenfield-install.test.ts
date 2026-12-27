@@ -330,14 +330,15 @@ function isKnownOnDemandOrCrossSubstrateReference(
  * reconcile know about them) but only PROJECTS when their source exists — so a
  * greenfield install legitimately omits them. Matched by path suffix. Source:
  * src/substrates/adapters/claude-code.ts, where `ConditionalRulesFile` names exactly
- * `rules/soma/ACTIVE_VSA.md` (no active VSA) and `rules/soma/MEMORY.md` (no
- * memory index); both are excluded from the always-on content builders and
- * appended only when their source is present. A declared file absent for any
+ * `rules/soma/ACTIVE_VSA.md` (no active VSA), `rules/soma/MEMORY.md` (no
+ * memory index) and `rules/soma/TASTE.md` (no taste index); all are excluded from
+ * the always-on content builders and appended only when their source is present. A declared file absent for any
  * OTHER reason is a real "planned but never written" regression.
  */
 const GREENFIELD_CONDITIONAL_DECLARED_SUFFIXES = [
   "rules/soma/ACTIVE_VSA.md",
   "rules/soma/MEMORY.md",
+  "rules/soma/TASTE.md",
 ];
 
 for (const substrate of PROJECTION_LIFECYCLE_SUBSTRATES) {
@@ -371,7 +372,7 @@ for (const substrate of PROJECTION_LIFECYCLE_SUBSTRATES) {
       expect(projectedFiles.length).toBeGreaterThan(declared.length - 1); // ≥ declared
 
       // A declared file may be absent ONLY if it is a documented conditional
-      // projection (no active VSA / no memory index on greenfield); any other
+      // projection (no active VSA, memory index or taste index on greenfield); any other
       // missing declared file is a real "planned but never written" bug.
       const missingDeclared = declared.filter(
         (path) =>

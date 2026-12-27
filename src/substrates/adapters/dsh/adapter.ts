@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Projection, SomaAdapter } from "../../types";
 import type { ProjectionInput } from "../../../home/types";
 import { activeVsaBundleFile } from "../../../vsa/index";
-import { communicationContractFile, workingMethodFile, renderAssistantCore, renderMemoryLayout, renderPolicyProjection, renderSkills, renderSubstrateInstructions } from "../shared/index";
+import { communicationContractFile, workingMethodFile, tasteIndexFile, renderAssistantCore, renderMemoryLayout, renderPolicyProjection, renderSkills, renderSubstrateInstructions } from "../shared/index";
 import { SELF_HEALING_DOCTRINE_ADVISORY } from "../../../policy/self-healing-doctrine";
 import { withProvenance } from "../shared/provenance";
 import { behaviorPolicyAdvisory } from "../../../policy/behavior-policy";
@@ -78,6 +78,7 @@ function renderDshEntrySkill(input: ProjectionInput, somaHome: string): string {
     "- Read `~/.dsh/skills/soma/policy.md` for the enforceable/advisory policy projection.",
     "- Read `~/.dsh/skills/soma/communication.md`, when present, for how to communicate: patterns, banned phrases, reference codes, and aliases.",
     "- Read `~/.dsh/skills/soma/principles.md`, when present: the principles and playbooks that apply to every task.",
+    "- Read `~/.dsh/skills/soma/taste.md`, when present: what the principal likes, and the taste file to open before each kind of work.",
     "- When present, read `~/.dsh/skills/soma/memory-index.md` for the durable memory INDEX (Tier-0 orientation). It is a snapshot written whenever the DSH bundle is projected (e.g. `soma install`) from the index at that moment, and only when durable notes exist — so it may be absent (no index yet) or lag the live store between projections.",
     "- Read `~/.dsh/skills/soma/startup-context.md` for lifecycle-generated active work and recent learning context when present.",
     "- Read `~/.dsh/skills/soma/lifecycle.md` for lifecycle refresh commands.",
@@ -168,6 +169,8 @@ export function projectDsh(input: ProjectionInput): Projection {
       ...communicationContractFile(input, ".dsh/soma/communication.md"),
       // Working method (principles + playbooks): omitted when the home has no installed the-algorithm skill.
       ...workingMethodFile(input, ".dsh/soma/principles.md"),
+      // Taste index: omitted when the home has no `profile/taste/index.md`.
+      ...tasteIndexFile(input, ".dsh/soma/taste.md"),
     ],
   };
 }
@@ -205,6 +208,8 @@ export function projectDshHome(input: ProjectionInput, somaHome: string, _homeDi
       ...communicationContractFile(input, "skills/soma/communication.md"),
       // Working method (principles + playbooks): omitted when the home has no installed the-algorithm skill.
       ...workingMethodFile(input, "skills/soma/principles.md"),
+      // Taste index: omitted when the home has no `profile/taste/index.md`.
+      ...tasteIndexFile(input, "skills/soma/taste.md"),
       // Tier-0 durable memory INDEX. OMITTED when no index exists yet.
       ...dshMemoryIndexFile(input),
       // Active-VSA projection (#37). OMITTED when no active VSA — AC-2.

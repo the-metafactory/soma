@@ -157,6 +157,7 @@ test("AC-2: planSomaForClaudeCodeInstall lists every file written", () => {
     "/tmp/test-home/.claude/rules/soma/MEMORY.md",
     "/tmp/test-home/.claude/rules/soma/COMMUNICATION.md",
     "/tmp/test-home/.claude/rules/soma/PRINCIPLES.md",
+    "/tmp/test-home/.claude/rules/soma/TASTE.md",
     "/tmp/test-home/.claude/hooks/soma/soma-claude-code-hook.mjs",
     "/tmp/test-home/.claude/hooks/soma/soma-claude-code-hook.config.json",
     "/tmp/test-home/.claude/settings.json",

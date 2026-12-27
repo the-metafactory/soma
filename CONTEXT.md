@@ -127,6 +127,17 @@ Identity owns "voice, personality", which is exactly what this is. Its sibling i
 
 ---
 
+## taste index
+
+The [[compartment|Identity]] artifact that says **what the principal likes and what good looks like** in the things the assistant makes: stack, writing, visual work, reports, brands. It is `profile/taste/index.md` in the Soma home and projects into every [[substrate]]. The files beside it hold the detail, and a session opens one when the work touches it.
+
+**Not synonyms:**
+- [[communication contract]] — how the assistant talks. Taste is about what it makes.
+- [[behavioral policy]] — what the assistant may do. Taste carries no permission and no guard.
+- `style guide` — an informal gloss.
+
+---
+
 ## behavioral policy
 
 The [[compartment|Policy]] artifact holding cross-substrate rules for **what the assistant may do**: verification, scope discipline, permission boundaries, external-content handling. Lives at `~/.soma/policy/behavior.md`; its `## Heading` sections project as advisory lines into every substrate's policy projection.

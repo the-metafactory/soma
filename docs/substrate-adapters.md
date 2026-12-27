@@ -233,8 +233,8 @@ Current home install behavior:
     goals, principles, commitments), active VSA and operating rules.
   - `MEMORY_LAYOUT.md`: paths into the Soma memory tree.
   - `POLICY.md`: the substrate policy projection.
-  - `MEMORY.md`, `COMMUNICATION.md`, `PRINCIPLES.md` and `ACTIVE_VSA.md`:
-    each omitted when its source is absent.
+  - `MEMORY.md`, `COMMUNICATION.md`, `PRINCIPLES.md`, `TASTE.md` and
+    `ACTIVE_VSA.md`: each omitted when its source is absent.
 
   There is no `PURPOSE.md`, `PROFILE.md` or `README.md`: the first two repeated
   `CONTEXT.md`, and the third was this maintenance note. A reinstall removes
@@ -312,8 +312,8 @@ tools. The first Cursor adapter is intentionally filesystem-first:
     goals, principles, commitments), active VSA and operating rules.
   - `MEMORY_LAYOUT.md`, `SKILLS.md`, `POLICY.md` and `MCP.md`: memory paths,
     the skill catalog, the substrate policy and the MCP notes.
-  - `COMMUNICATION.md`, `PRINCIPLES.md` and `ACTIVE_VSA.md`: each omitted
-    when its source is absent.
+  - `COMMUNICATION.md`, `PRINCIPLES.md`, `TASTE.md` and `ACTIVE_VSA.md`: each
+    omitted when its source is absent.
 
   There is no `PURPOSE.md`, `PROFILE.md` or `README.md`: the first two
   repeated `CONTEXT.md`, and the third was a maintenance note. A reinstall
@@ -598,6 +598,20 @@ skill's absolute SKILL.md path. The agent reads the file by its path, so the
 skill stays out of the catalog. Only installed skills that declare a route are
 listed; a pack such as soma-pstack ships its own rows.
 
+The taste index rides the same rail. `src/home/taste.ts` reads
+`profile/taste/index.md`, turns each backticked `taste/<file>` pointer into an
+absolute path under `<soma-home>/profile/taste/`, and projects the result as
+`TASTE.md` (claude-code home, cursor) or `taste.md` (everywhere else, beside
+`principles.md`). Codex imports it from `AGENTS.md`, and pi-dev puts it in the
+extension system prompt. A home without the file projects nothing. Two limits:
+
+- The Antigravity workspace overlay carries no taste index, because the overlay
+  can be committed.
+- A Claude Cowork session without access to the Soma home can read the index but
+  not the files it names.
+
+See [the taste index](communication-and-behavior.md#the-taste-index).
+
 Tool nudges route on actions in Claude Code, Codex, and pi-dev. Each
 `soma install claude-code`, `soma install codex`, or `soma install pi-dev`
 collects the installed skills' declarations into
@@ -737,9 +751,9 @@ Everything else is replaced or removed before any adapter runs
 
 - The assistant and principal identities become the neutral `soma` and
   `principal`.
-- Missions, principles, commitments and the memory index are removed. Goal
-  records are removed too, except the goal the active VSA `serves`, which keeps
-  only its ID.
+- Missions, principles, commitments, the taste index and the memory index are
+  removed. Goal records are removed too, except the goal the active VSA
+  `serves`, which keeps only its ID.
 - Machine paths become placeholders: the Soma home is `/home/principal/.soma`,
   the home directory `/home/principal`, the Soma checkout `/opt/soma`, and hook
   commands run the `bun` on `PATH`. Hooks in a public-safe bundle therefore only

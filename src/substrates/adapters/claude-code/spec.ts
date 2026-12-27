@@ -42,6 +42,8 @@ export const CLAUDE_CODE_RULES_FILES = [
   // Working method (principles + playbooks). Conditional like COMMUNICATION:
   // omitted when the home has no installed the-algorithm skill.
   "rules/soma/PRINCIPLES.md",
+  // Conditional: omitted when the home has no `profile/taste/index.md`.
+  "rules/soma/TASTE.md",
 ] as const;
 
 /**

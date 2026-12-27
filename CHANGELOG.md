@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A taste index. `profile/taste/index.md` in the Soma home projects into every
+  substrate, next to the communication contract, and says what the principal
+  likes. Backticked `taste/<file>` pointers become absolute paths, so a session
+  can open the detail. `soma init` does not create it, a home without it
+  projects nothing, and `--public-safe` leaves it out.
 - `soma goal sense weekly-output` and the `weekly-output` goal kind check
   that a weekly job wrote its file under the soma home: present after the
   week's due weekday and time is `on-track`, absent is `off-track`, and a

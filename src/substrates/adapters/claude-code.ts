@@ -4,7 +4,7 @@ import type { ProjectionInput } from "../../home/types";
 // install-spec registry does not reach this projection code; this module
 // exports it unchanged so its own consumers keep working.
 import { CLAUDE_CODE_PROJECTED_RULES_FILES, CLAUDE_CODE_RULES_FILES, CLAUDE_CODE_SKILLS_DISCOVERY } from "./claude-code/spec";
-import { buildPortableSkillFiles, communicationContractFile, workingMethodFile, skillCatalogFile, renderAssistantCore, renderMemoryLayout, renderPolicyProjection, renderSkills } from "./shared/index";
+import { buildPortableSkillFiles, communicationContractFile, workingMethodFile, tasteIndexFile, skillCatalogFile, renderAssistantCore, renderMemoryLayout, renderPolicyProjection, renderSkills } from "./shared/index";
 import { SELF_HEALING_DOCTRINE_ADVISORY } from "../../policy/self-healing-doctrine";
 import { withProvenance } from "./shared/provenance";
 import { activeVsaBundleFile } from "../../vsa/index";
@@ -48,6 +48,7 @@ function renderClaudeMd(input: ProjectionInput): string {
     "Read `.claude/soma/context.md`, `.claude/soma/memory-layout.md`, `.claude/soma/skills.md`, and `.claude/soma/policy.md` before acting as the Soma assistant.",
     "Read `.claude/soma/communication.md`, when present, for how to communicate: patterns, banned phrases, reference codes, and aliases.",
     "Read `.claude/soma/principles.md`, when present: the principles and playbooks that apply to every task.",
+    "Read `.claude/soma/taste.md`, when present: what the principal likes, and the taste file to open before each kind of work.",
     "",
     input.prompt ? "## Current Prompt\n\n" + input.prompt : undefined,
   ]
@@ -114,6 +115,8 @@ export function projectClaudeCode(input: ProjectionInput): Projection {
       ...communicationContractFile(input, ".claude/soma/communication.md"),
       // Working method (principles + playbooks): omitted when the home has no installed the-algorithm skill.
       ...workingMethodFile(input, ".claude/soma/principles.md"),
+      // Taste index: omitted when the home has no `profile/taste/index.md`.
+      ...tasteIndexFile(input, ".claude/soma/taste.md"),
     ],
   };
 }
@@ -134,13 +137,14 @@ function renderClaudePolicy(input: ProjectionInput): string {
 
 export { CLAUDE_CODE_PROJECTED_RULES_FILES, CLAUDE_CODE_RULES_FILES, CLAUDE_CODE_SKILLS_DISCOVERY };
 
-// The conditionally-projected rules files (ACTIVE_VSA + MEMORY + COMMUNICATION):
+// The conditionally-projected rules files (ACTIVE_VSA, MEMORY, COMMUNICATION, PRINCIPLES, TASTE):
 // each is omitted when its source is absent, so none has an always-on content builder.
 type ConditionalRulesFile =
   | "rules/soma/ACTIVE_VSA.md"
   | "rules/soma/MEMORY.md"
   | "rules/soma/COMMUNICATION.md"
   | "rules/soma/PRINCIPLES.md"
+  | "rules/soma/TASTE.md"
   // soma#638: the skill catalog is conditional on discovery mode, not on source
   // presence like the three above. Claude Code is a `loader` substrate — its Skill
   // tool already advertises every ~/.claude/skills/*/SKILL.md — so no catalog is
@@ -226,6 +230,8 @@ export function projectClaudeCodeHome(input: ProjectionInput): Projection {
       ...communicationContractFile(input, "rules/soma/COMMUNICATION.md"),
       // Working method (principles + playbooks): omitted when the home has no installed the-algorithm skill.
       ...workingMethodFile(input, "rules/soma/PRINCIPLES.md"),
+      // Taste index: omitted when the home has no `profile/taste/index.md`.
+      ...tasteIndexFile(input, "rules/soma/TASTE.md"),
     ],
   };
 }

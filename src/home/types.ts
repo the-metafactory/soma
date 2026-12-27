@@ -100,6 +100,12 @@ export interface SomaProfile {
    * home has no installed the-algorithm skill.
    */
   workingMethod?: WorkingMethod;
+  /**
+   * `profile/taste/index.md`, with its pointers made absolute
+   * (`src/home/taste.ts`). Identity compartment, like `communication`: what the
+   * principal likes. Omitted when the home has no taste folder.
+   */
+  taste?: TasteIndex;
 }
 
 export interface ProjectionInput {
@@ -139,6 +145,11 @@ export interface ProjectionInput {
    * the principal did not write is worse than projecting none.
    */
   behavior?: BehaviorPolicy;
+}
+
+/** The projected taste index; read by `src/home/taste.ts`. */
+export interface TasteIndex {
+  readonly content: string;
 }
 
 /** The rendered working-method rules file; read by `src/home/working-method.ts`. */

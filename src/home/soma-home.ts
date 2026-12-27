@@ -6,6 +6,7 @@ import { parseBehaviorPolicy, type BehaviorPolicy } from "../policy/behavior-pol
 import type { CommunicationContract } from "./communication-contract";
 import type { SomaSkill } from "./types";
 import type { ProjectionInput } from "./types";
+import { readTasteIndex } from "./taste";
 import { readWorkingMethod } from "./working-method";
 
 export interface LoadSomaProfileOptions {
@@ -265,12 +266,13 @@ export async function loadSomaProfile(
   // to a legacy `telos.md`, so homes created before the rename still load.
   // soma#784 D2/D9: typed goal records live one per file in `profile/goals/`;
   // only their `supports` check needs the missions, so it runs after.
-  const [assistant, principal, communication, purpose, workingMethod, goalFiles] = await Promise.all([
+  const [assistant, principal, communication, purpose, workingMethod, taste, goalFiles] = await Promise.all([
     readFile(paths.resolve("profile", "assistant.md"), "utf8"),
     readFile(paths.resolve("profile", "principal.md"), "utf8"),
     readCommunicationContract(paths),
     readPurposeProfile(paths),
     readWorkingMethod(paths.resolve("skills", "the-algorithm", "references"), paths.resolve("skills")),
+    readTasteIndex(paths.resolve("profile")),
     readGoalRecordFiles(paths.resolve("profile", "goals")),
   ]);
   const missions = purposeMissions(purpose);
@@ -306,6 +308,7 @@ export async function loadSomaProfile(
     },
     ...(communication === undefined ? {} : { communication }),
     ...(workingMethod === undefined ? {} : { workingMethod }),
+    ...(taste === undefined ? {} : { taste }),
   };
 }
 

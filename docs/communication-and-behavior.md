@@ -77,6 +77,37 @@ How it *arrives* differs by substrate, and the difference matters:
 
 ---
 
+## The taste index
+
+`profile/taste/index.md` says what the principal likes and what good looks like:
+stack, writing, visual work, reports, brands. It belongs to the Identity
+compartment, beside the communication contract. The contract governs how the
+assistant talks; taste governs what it makes.
+
+Only the index loads in every session. Keep it to a few lines per kind of work,
+and put rules, examples and brand tokens in sibling files that a session opens
+when it does that work:
+
+```text
+profile/taste/
+├── index.md        # projected into every substrate
+├── writing.md      # opened before writing
+├── visual.md       # opened before visual work
+└── brands/         # one token file per brand
+```
+
+Name a sibling file in the index as a backticked path that starts with
+`taste/`, for example `taste/writing.md`. The projection turns it into an
+absolute path into the Soma home, so a session in any folder can open it. The
+rest of the index projects unchanged. The file names are yours to choose; Soma
+reads only `index.md`.
+
+`soma init` does not create the folder, and a home without it projects nothing.
+After an edit to the index, run `soma reproject <substrate>`. An edit to a
+sibling file needs no reprojection. `--public-safe` leaves taste out.
+
+---
+
 ## The behavioral policy
 
 `policy/behavior.md` holds cross-substrate rules for conduct: verification,

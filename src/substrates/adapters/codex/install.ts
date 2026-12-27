@@ -29,9 +29,13 @@ export const CODEX_AGENTS_CONTRACT_IMPORT = "@./memories/soma/communication.md";
 /** The working method (principles and playbooks) is conditional the same way. */
 export const CODEX_AGENTS_WORKING_METHOD_IMPORT = "@./memories/soma/principles.md";
 
+/** The taste index is conditional the same way. */
+export const CODEX_AGENTS_TASTE_IMPORT = "@./memories/soma/taste.md";
+
 const CODEX_CONDITIONAL_IMPORTS = [
   { line: CODEX_AGENTS_CONTRACT_IMPORT, projectionPath: "memories/soma/communication.md" },
   { line: CODEX_AGENTS_WORKING_METHOD_IMPORT, projectionPath: "memories/soma/principles.md" },
+  { line: CODEX_AGENTS_TASTE_IMPORT, projectionPath: "memories/soma/taste.md" },
 ] as const;
 
 export async function configureCodexAgentsImport(codexHome: string): Promise<string[]> {
