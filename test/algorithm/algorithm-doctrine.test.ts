@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { addAlgorithmCapabilities, advanceAlgorithmRun, createAlgorithmRun, recordAlgorithmChange, recordAlgorithmLearning, recordAlgorithmObservation, setAlgorithmPlan, updateAlgorithmPlanStep, verifyAlgorithmCriterion } from "../../src/algorithm/algorithm";
+import { advanceAlgorithmRun, createAlgorithmRun, recordAlgorithmChange, recordAlgorithmObservation, setAlgorithmPlan, updateAlgorithmPlanStep, verifyAlgorithmCriterion } from "../../src/algorithm/algorithm";
 import { getRunPhase } from "../../src/algorithm/algorithm-lifecycle";
 import { ALGORITHM_ACTIONS } from "../../src/cli/algorithm";
 import { walkFiles } from "../../src/core/index";
@@ -47,6 +47,18 @@ test("the doctrine carries no tier floors and no mandatory output blocks", () =>
   expect(DOCTRINE).not.toContain("━━━ 📃 SUMMARY");
 });
 
+test("only the explicit-token rule names an effort tier", () => {
+  const naming = walkFiles(SKILL_DIR, { skipHidden: true })
+    .filter((path) => path.endsWith(".md"))
+    .flatMap((path) => readFileSync(path, "utf8").replaceAll("--effort <E1|E2|E3|E4|E5>", "--effort").split(/(?<=[.!?])\s+|\n/u)
+      .filter((sentence) => /\bE[1-5]\b/u.test(sentence))
+      .map((sentence) => `${path.slice(SKILL_DIR.length + 1)}: ${sentence.trim()}`));
+  expect(naming.sort()).toEqual([
+    "references/algorithm.md: A tier (E1 to E5) is a label the principal sets with an explicit `/eN` or `EN` token.",
+    "references/algorithm.md: Only an explicit token yields `algorithm` mode and a tier; `algorithm new` runs the same classifier when `--effort` is omitted and then records E1 with `source: auto`.",
+  ]);
+});
+
 test("mode-detection and capability backups are gone from the skill and nothing cites them", () => {
   const files = walkFiles(SKILL_DIR, { skipHidden: true });
   expect(files.some((path) => path.endsWith("mode-detection.md"))).toBe(false);
@@ -89,8 +101,6 @@ test("the Guards table has one row per transition algorithm advance refuses, and
   expectRefusal(run, "THINK", 1);
   run = recordAlgorithmObservation(run, { claim: "state", evidence: "probed it", evidenceKind: "probed" }, at(2));
   run = advanceAlgorithmRun(run, at(3));
-  expectRefusal(run, "PLAN", 4);
-  run = addAlgorithmCapabilities(run, ["sequential-analysis"], at(5));
   run = advanceAlgorithmRun(run, at(6));
   expectRefusal(run, "BUILD", 7);
   run = setAlgorithmPlan(run, [{ id: "P1", text: "Do it.", criteriaIds: ["C1"], status: "open" }], at(8));
@@ -105,8 +115,7 @@ test("the Guards table has one row per transition algorithm advance refuses, and
   run = verifyAlgorithmCriterion(run, "C1", "passed", "probe printed 42", { timestamp: at(17), evidenceKind: "probed" });
   run = advanceAlgorithmRun(run, at(18));
   expect(getRunPhase(run)).toBe("learn");
-  run = recordAlgorithmLearning(run, "A lesson.", at(19));
-  expectRefusal(run, "COMPLETE", 20);
+  expect(getRunPhase(advanceAlgorithmRun(run, at(19)))).toBe("complete");
 
   expect(guardRows()).toEqual(refused);
 });

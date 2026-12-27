@@ -1,6 +1,6 @@
 # Algorithm Capabilities Reference
 
-Loaded by OBSERVE on demand during capability selection.
+Read on demand, when a run needs a capability by name. Selecting one is optional: no phase waits for it.
 
 **This file is parsed, not just read.** `loadSomaHomeAlgorithmCapabilityRegistry`
 reads it out of the soma home and turns each table row into a capability
@@ -17,7 +17,7 @@ Five sources, merged in this order, the first definition of a name winning:
 2. **Skills naming the capability in `algorithmCapability.satisfies`** in their
    manifest. A skill declaring `"satisfies": ["TraceMechanics"]` binds that
    capability to `Skill("<skill>")`, keeping the shipped row's phases, trigger
-   signals and typical tier, so an arc-installed pack can fill a contract row with
+   signals and typical cost, so an arc-installed pack can fill a contract row with
    no write to `capabilities.local.md`. It also replaces an already-bound
    shipped row. Two skills claiming one name leave it unbound and
    `algorithm capabilities --list` names both and the fix (a local row). A name
@@ -44,7 +44,7 @@ Two capabilities are compiled in and need no declaration anywhere: `ReReadCheck`
 underneath all five sources, so a row of the same name retargets them — but an
 *unresolvable* local row does not disable them. Both are `inline`: they name a
 discipline and need no tool, so there is nothing an installation can lack, and
-`ReReadCheck` applies at every tier. A mistyped row must not remove it by
+`ReReadCheck` applies to every run. A mistyped row must not remove it by
 accident. The disables-on-unresolvable rule governs table-declared
 capabilities, whose targets can genuinely be absent.
 
@@ -108,8 +108,9 @@ default. That is rarely what the row meant. Give the phases their own cell.
   | `Bash(…)` or a leading `bun ` | `command` | The whole cell becomes the command. |
   | anything else | — | Dropped as unsupported. |
 
-- **Typical Cost** — not read by the parser. The lowest effort tier at which the
-  capability usually fits the budget. Information, not a restriction.
+- **Typical Cost** — not read by the parser. What using it adds to the run:
+  `none`, `low` (a lookup), `medium` (one independent model call) or `high` (a
+  second piece of work). Information, not a restriction.
 
 A row that cannot be turned into a capability is dropped and its name recorded
 in the registry's `unsupported` list, so it is not selectable. A row whose
@@ -153,35 +154,23 @@ declare the capability by what it must achieve, and let whoever can satisfy it
 bind the mechanism.
 
 ```
-| JudgeOutput | VERIFY | Scoring text output against a rubric rather than a metric — optimize's eval mode, prompt/skill comparison, any "is this good?" that no command answers. The judge must not be the thing that produced the output. | `Contract("a model that scores text output against stated criteria")` | E3+ |
-| CrossFamilyAudit | VERIFY | … | `Contract("audit by a model outside the family that produced the work")` | E4+ |
+| JudgeOutput | VERIFY | Scoring text output against a rubric rather than a metric — optimize's eval mode, prompt/skill comparison, any "is this good?" that no command answers. The judge must not be the thing that produced the output. | `Contract("a model that scores text output against stated criteria")` | medium |
+| CrossFamilyAudit | VERIFY | … | `Contract("audit by a model outside the family that produced the work")` | medium |
 ```
 
 **Binding one.** Add a row of the same name to `capabilities.local.md` with a
 concrete `Agent(…)`, `Skill("…")`, or `Bash(…)` cell. The local table is read
 first, so your binding replaces the declaration.
 
-**Unbound, a contract capability is selectable but not invocable.** Two gates,
-in that order:
+**Unbound, a contract capability is selectable but not invocable.**
+`algorithm invoke` **refuses** a capability whose resolved kind is still
+`contract` — declared, never bound, so nothing on this machine can run it. The
+refusal names the fix and comes before any evidence is read. (A skill manifest
+may separately declare the `adapter` kind; that targets a real skill and stays
+invocable.)
 
-1. `algorithm invoke` **refuses** a capability whose resolved kind is still
-   `contract` — declared, never bound, so nothing on this machine can run it.
-   The refusal names the fix. (A skill manifest may separately declare the
-   `adapter` kind; that targets a real skill and stays invocable.)
-2. `algorithm advance` refuses COMPLETE for any selected capability that was
-   never invoked.
-
-Together: a selected contract you cannot satisfy fails the run rather than
-passing quietly, and it cannot be talked past with *evidence* — the first gate
-rejects the invocation before any evidence is read.
-
-There is one legitimate way out, and it is not a loophole:
-`algorithm remove-capability --reason <text>` withdraws the selection, and
-COMPLETE accepts a `removed` selection. The reason you must supply IS the record
-this doctrine asks for — say the capability was unavailable and why. What the
-machine cannot check is whether that reason is honest, so removing a contract
-you could have satisfied, to dodge the work, defeats the gate exactly as a
-fabricated invocation would.
+`algorithm remove-capability --reason <text>` withdraws a selection. Say there
+that the capability was unavailable and why.
 
 Note the limit. Once you *have* bound a contract, invocation is self-attested
 like every other kind: `algorithm invoke` records the evidence you give it and
@@ -189,9 +178,8 @@ does not execute the declared target. The machine check covers boundness, not
 performance. Binding `CrossFamilyAudit` and then writing "audited" without
 running the audit defeats it — and is exactly the phantom the doctrine forbids.
 
-That matters because the alternative is worse than a broken run. Evidence is
-free text; without the first gate, a run could select `CrossFamilyAudit`,
-perform no audit, write "audited — no findings", and complete. A fabricated
+Evidence is free text; without the refusal, a run could select
+`CrossFamilyAudit`, perform no audit and write "audited — no findings". A fabricated
 second opinion reads exactly like a real one. Contract rows would then be a way
 to record a second opinion nobody gave, which is the phantom capability this
 doctrine exists to prevent.
@@ -211,8 +199,8 @@ that is said. An `Agent(…)` cell in `capabilities.local.md` may name the model
 role beside the sub-agent type:
 
 ```
-| Advisor | PLAN, VERIFY | Commitment-boundary second opinion | `Agent(subagent_type="general-purpose", model="sonnet")` | E2+ |
-| JudgeOutput | VERIFY | Score text against a rubric; must not be the producer | `Agent(subagent_type="general-purpose", model="sonnet")` | E3+ |
+| Advisor | PLAN, VERIFY | Commitment-boundary second opinion | `Agent(subagent_type="general-purpose", model="sonnet")` | medium |
+| JudgeOutput | VERIFY | Score text against a rubric; must not be the producer | `Agent(subagent_type="general-purpose", model="sonnet")` | medium |
 ```
 
 `model` is optional and read only on agent rows. The registry keeps it on the
@@ -236,25 +224,23 @@ ignores would make the record look like an audit that never happened.
 
 | Capability | Phase | Trigger Signal | Invoke | Typical Cost |
 |------------|-------|----------------|--------|--------------|
-| **VSA Skill** | **OBSERVE, PLAN, EXECUTE, VERIFY, LEARN** | **MANDATORY at E2+ for VSA scaffolding (`Skill("VSA", "scaffold from prompt at tier T")`), tier completeness checks (`soma vsa check <slug>`), ephemeral feature extraction at PLAN, Decisions/Changelog/Verification entries at any phase (`soma vsa append`, which refuses a partial Deutsch C/R/L Changelog entry), and `soma vsa reconcile` after ephemeral feature work at LEARN. E1 may inline-write the minimal Goal+Criteria VSA to preserve the <90s budget. The skill owns the canonical twelve-section template.** | `Skill("VSA", "<verb> <args>")`, `soma vsa <check\|append\|reconcile>` | E1+ |
-| RecallPriorWork | OBSERVE | Cold start, "we did this before", a topic with likely prior art. Recall before conjecturing — and prefer the verb over grepping the tree, because recall is note-aware and leaves a trace the retrieval-quality probe can read. | `Skill("Memory")` | E1+ |
-| TraceMechanics | OBSERVE | A how-does-X-work, walkthrough or placement/ownership question. | `Contract("trace the runtime path of a subsystem from entry to effect, fanning out read-only explorers when it spans directories, and return a cited explanation")` | E1+ |
-| TraceIntent | OBSERVE | A why-is-it-this-way, design-rationale or regression-history question. | `Contract("reconstruct the motivation behind code from git lineage, PR reviews, issues and graph nodes, docs, chat and Soma's own record, separating found from inferred and listing every source consulted, null or skipped")` | E1+ |
-| MapTheWork | PLAN | More work than one session can hold, and the route to the destination is unclear — not merely the work. Produces decision nodes on the work graph, resolved one at a time. | `Skill("orienteer")` | E3+ |
-| ReproduceFirst | OBSERVE, VERIFY | A bug report, a regression, "it broke". Reproduce the failure before diagnosing it; a fix for a failure you never saw is a conjecture. | *(inline doctrine — no external tool)* | E1+ |
-| IntentEcho | OBSERVE | Every run, before anything else. Restate the request in one sentence; if you cannot restate it accurately, re-read it rather than proceed. | *(inline doctrine — no external tool)* | E1+ |
-| Advisor | THINK, VERIFY | Commitment boundaries on multi-step work: before committing to an approach, judge a concrete artifact (prototype, type sketch, measurement or failing test) produced through the soma-pstack pack's Prototype card, when installed, subject to the carve-outs in `references/principles/second-opinion-at-commitment-boundaries.md`; when the same problem resists two distinct attempts; and once after a durable deliverable before declaring done. Ask a specific question, not "review this". | `Contract("a second opinion from something that did not produce the work")` | E3+ |
-| CrossFamilyCoder | EXECUTE | Substantial implementation where same-family blind spots compound — E3+ coding routed through one model family only. Family diversity is the point, not a particular vendor. | `Contract("a code-producing capability from a different model family")` | E3+ |
-| JudgeOutput | VERIFY | Scoring text output against a rubric rather than a metric — optimize's eval mode, prompt/skill comparison, any "is this good?" that no command answers. The judge must not be the thing that produced the output. | `Contract("a model that scores text output against stated criteria")` | E3+ |
-| CrossFamilyAudit | VERIFY | Deep and Comprehensive work, before completion: compare the artifacts against the criteria and surface what a same-family reviewer shares with the author. Cannot be satisfied by a reviewer of the same family — that is the blind spot, not the check. | `Contract("an audit by a model outside the family that produced the work")` | E4+ |
+| **VSA Skill** | **OBSERVE, PLAN, EXECUTE, VERIFY, LEARN** | **VSA scaffolding (`Skill("VSA", "scaffold from prompt at tier T")`), completeness checks (`soma vsa check <slug>`), ephemeral feature extraction at PLAN, Decisions/Changelog/Verification entries at any phase (`soma vsa append`, which refuses a partial Deutsch C/R/L Changelog entry), and `soma vsa reconcile` after ephemeral feature work at LEARN. A small run may write the minimal Goal+Criteria VSA itself. The skill owns the canonical twelve-section template.** | `Skill("VSA", "<verb> <args>")`, `soma vsa <check\|append\|reconcile>` | low |
+| RecallPriorWork | OBSERVE | Cold start, "we did this before", a topic with likely prior art. Recall before conjecturing — and prefer the verb over grepping the tree, because recall is note-aware and leaves a trace the retrieval-quality probe can read. | `Skill("Memory")` | low |
+| TraceMechanics | OBSERVE | A how-does-X-work, walkthrough or placement/ownership question. | `Contract("trace the runtime path of a subsystem from entry to effect, fanning out read-only explorers when it spans directories, and return a cited explanation")` | medium |
+| TraceIntent | OBSERVE | A why-is-it-this-way, design-rationale or regression-history question. | `Contract("reconstruct the motivation behind code from git lineage, PR reviews, issues and graph nodes, docs, chat and Soma's own record, separating found from inferred and listing every source consulted, null or skipped")` | medium |
+| MapTheWork | PLAN | More work than one session can hold, and the route to the destination is unclear — not merely the work. Produces decision nodes on the work graph, resolved one at a time. | `Skill("orienteer")` | high |
+| ReproduceFirst | OBSERVE, VERIFY | A bug report, a regression, "it broke". Reproduce the failure before diagnosing it; a fix for a failure you never saw is a conjecture. | *(inline doctrine — no external tool)* | low |
+| IntentEcho | OBSERVE | Every run, before anything else. Restate the request in one sentence; if you cannot restate it accurately, re-read it rather than proceed. | *(inline doctrine — no external tool)* | none |
+| Advisor | THINK, VERIFY | A mistake would be costly to undo or would surface late, and no single check settles the question: before committing to an approach, judge a concrete artifact (prototype, type sketch, measurement or failing test) produced through the soma-pstack pack's Prototype card, when installed, subject to the carve-outs in `references/principles/second-opinion-at-commitment-boundaries.md`; when the same problem resists two distinct attempts; and once after a durable deliverable before declaring done. Ask a specific question, not "review this". | `Contract("a second opinion from something that did not produce the work")` | medium |
+| CrossFamilyCoder | EXECUTE | Substantial implementation where same-family blind spots compound. Family diversity is the point, not a particular vendor. | `Contract("a code-producing capability from a different model family")` | high |
+| JudgeOutput | VERIFY | Scoring text output against a rubric rather than a metric — optimize's eval mode, prompt/skill comparison, any "is this good?" that no command answers. The judge must not be the thing that produced the output. | `Contract("a model that scores text output against stated criteria")` | medium |
+| CrossFamilyAudit | VERIFY | Work whose mistakes could ship unnoticed, before completion: compare the artifacts against the criteria and surface what a same-family reviewer shares with the author. Cannot be satisfied by a reviewer of the same family — that is the blind spot, not the check. | `Contract("an audit by a model outside the family that produced the work")` | medium |
 
-## Binding Commitment
+## Say only what you used
 
-Selecting a capability is a binding commitment to invoke it via tool. Naming one
-and not invoking it is a phantom capability: `algorithm advance` refuses
-COMPLETE until it is invoked or removed, and it is dishonest in the response.
-If you realise mid-execution that a selected capability is unneeded, remove it
-with a reason rather than leaving it listed.
+Naming a capability in a reply without having used it is dishonest. A selection
+you did not use stays in the run as `selected`; `algorithm remove-capability`
+withdraws it with a reason. No gate checks either.
 
 ## Proactive Skill Scan
 

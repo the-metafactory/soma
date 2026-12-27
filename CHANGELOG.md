@@ -17,11 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The private-home guard allows a command when every part of it is a proven
-  reader: `find` with `\( \)` or `-exec wc -c {} +`, `xargs` with a plain
-  reader, `sed` with `s/a/b/`, `readlink`,
-  `git hash-object --no-filters` and `< file`. Loops, variables, substitutions, heredocs
-  and interpreters stay refused.
+- The second-opinion principle says when an independent opinion is worth
+  having instead of requiring one per effort tier, and the VSA scaffold
+  workflow no longer sets a minimum number of criteria per tier.
+- The Algorithm no longer refuses PLAN without a selected capability, or
+  COMPLETE without a learning entry or with a selection that was never
+  invoked. The evidence gates are unchanged, the verbs stay as optional
+  records, and existing runs load as before. (DD-17)
 - The Pi.dev `soma_context` tool cuts every result at 100,000 characters and
   says what to do next. File-backed actions read on with an `offset`; memory
   search and recall cannot be paged. `algorithm_work_index` lists the 20
@@ -31,20 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   inspect, goes on with a warning. The interactive screen shows it; `codex exec`
   prints none. Before, the hook answered with a block that Codex rejected, so
   the prompt went on without a word. Tool calls still fail closed. (#1518, #544)
-- On Claude Code too, a prompt that the runtime policy refuses, or that the
-  guard could not inspect, goes on with a warning. Before, the guard stopped it.
-  The interactive screen shows the warning; `claude -p` prints it only with
-  `--output-format stream-json`. The refusal is still recorded, and tool calls
-  still fail closed. Run `soma install claude-code --apply` to update an
-  installed hook. (#1540, #544)
-- The Grok hook runs the same steps as the Codex hook. When a file that
-  `soma-lifecycle.mjs` loads is missing or does not load, the hook now denies the
-  tool call. Before, it crashed, and Grok ran the call. A file edited to answer
-  `allow` is not detected, on Codex or on Grok. The hook also denies a tool
-  input of `""`, `false` or `0`. A prompt nobody could inspect gets the block
-  reply that a refused prompt gets. Run `soma reproject grok` to update an
-  installed hook. (#1499)
-
+- The private-home guard allows a command when every part of it is a proven
+  reader: `find` with `\( \)` or `-exec wc -c {} +`, `xargs` with a plain
+  reader, `sed` with `s/a/b/`, `readlink`,
+  `git hash-object --no-filters` and `< file`. Loops, variables, substitutions, heredocs
+  and interpreters stay refused.
 ### Fixed
 
 - The guard refuses three readers it trusted by mistake: `git grep -nOcmd`,
@@ -54,6 +47,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `rg -z`, `bat --pager`, `tree -o`, `file -C`, `less -o`, `wc --libxo`,
   `find -rm`, `git log --show-signature` and `git cat-file --filters`. The same
   holds for a variable in front that does so, such as `PATH=` or `LESSOPEN=`.
+
+- On Claude Code too, a prompt that the runtime policy refuses, or that the
+  guard could not inspect, goes on with a warning. Before, the guard stopped it.
+  The interactive screen shows the warning; `claude -p` prints it only with
+  `--output-format stream-json`. The refusal is still recorded, and tool calls
+  still fail closed. Run `soma install claude-code --apply` to update an
+  installed hook. (#1540, #544)
+- On Claude Code the "subagent reported" nudge comes when the report arrives.
+  Before, it came when a background subagent was launched.
+- The Grok hook runs the same steps as the Codex hook. When a file that
+  `soma-lifecycle.mjs` loads is missing or does not load, the hook now denies the
+  tool call. Before, it crashed, and Grok ran the call. A file edited to answer
+  `allow` is not detected, on Codex or on Grok. The hook also denies a tool
+  input of `""`, `false` or `0`. A prompt nobody could inspect gets the block
+  reply that a refused prompt gets. Run `soma reproject grok` to update an
+  installed hook. (#1499)
 
 ## [0.36.0] - 2026-12-20
 
