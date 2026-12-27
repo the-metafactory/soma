@@ -439,18 +439,19 @@ function planEntry(entry: string, options: RouteNoteJobOptions, roots: readonly 
 
 /** The stored entries that name files to review, with the sections a run would cut. An unusable entry carries its reasons. */
 export function planSectionReview(options: RouteNoteJobOptions): PlannedEntry[] {
-  const roots = instructionRoots(options);
-  return readdirSync(options.store, { withFileTypes: true })
+  const entries = readdirSync(options.store, { withFileTypes: true })
     .filter((item) => item.isDirectory() && existsSync(join(options.store, item.name, REVIEW_FILE)))
-    .map((item) => item.name).sort()
-    .map((entry) => {
-      try {
-        return planEntry(entry, options, roots);
-      } catch (error) {
-        if (!(error instanceof AblationUsageError)) throw error;
-        return { entry, sets: [], taskCount: 0, text: "", contextText: null, sections: [], reasons: [error.message] };
-      }
-    });
+    .map((item) => item.name).sort();
+  if (entries.length === 0) return [];
+  const roots = instructionRoots(options);
+  return entries.map((entry) => {
+    try {
+      return planEntry(entry, options, roots);
+    } catch (error) {
+      if (!(error instanceof AblationUsageError)) throw error;
+      return { entry, sets: [], taskCount: 0, text: "", contextText: null, sections: [], reasons: [error.message] };
+    }
+  });
 }
 
 /**
