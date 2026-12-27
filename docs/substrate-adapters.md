@@ -627,7 +627,8 @@ to `Agent` when its input has an `ids` array. Other names pass through. On
 Claude Code a background `Agent` call returns when the subagent starts, with
 `status: "async_launched"`, and prints no nudge. The report arrives later as a
 `<task-notification>` prompt, and the mode classifier hook adds the delegation
-nudge there.
+nudge there. Claude Code 2.1.358 ran `UserPromptSubmit` for that prompt in three
+live runs: a report during a turn, one after the turn, and one from a named agent.
 `command` is optional. When present, it must match at the start of an executable
 shell command, after any `rtk` wrapper and environment assignments. The evaluator
 separates shell commands, keeps quoted arguments together, and excludes heredoc
