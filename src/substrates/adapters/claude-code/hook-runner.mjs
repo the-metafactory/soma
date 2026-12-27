@@ -137,6 +137,7 @@ function projectMemory(config, input) {
     console.error(`Soma project memory unavailable: ${run.error?.message ?? (run.stderr.trim() || `exit status ${run.status ?? run.signal}`)}`);
     return;
   }
+  if (run.stderr.trim().length > 0) console.error(run.stderr.trim());
   const additionalContext = run.stdout.trim();
   if (additionalContext.length > 0) console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext } }));
 }

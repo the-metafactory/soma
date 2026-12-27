@@ -84,6 +84,9 @@ const SECTION_TITLE: Record<SomaMemoryNoteType, string> = {
 const MS_PER_DAY = 86_400_000;
 const ID_MAX = 80;
 
+// Bytes the project names in the footer may take; the projects that do not fit are counted.
+const SCOPED_NAMES_MAX_BYTES = 500;
+
 /**
  * Freshness term — recall's decay curve on frontmatter. Never-resurfaced notes
  * (`resurface_count === 0`) score 0 on this term; a future `last_verified`
@@ -188,12 +191,25 @@ function shedFooter(count: number): string {
   return `_${count} more note(s) earned a line but were shed to fit the index budget._`;
 }
 
-/** The footer that names what the global index leaves out, so a session elsewhere can still look for it. */
+/**
+ * The footer that names what the global index leaves out, so a session elsewhere
+ * can still look for it. The projects with the most notes are named first.
+ */
 function scopedFooter(scoped: readonly SomaMemoryNote[]): string {
   const counts = new Map<string, number>();
   for (const { project } of scoped) if (project !== null) counts.set(project, (counts.get(project) ?? 0) + 1);
-  const names = [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([project, count]) => `${oneLine(project, ID_MAX)} ${count}`);
-  return `_${scoped.length} more note(s) load only in their project (${names.join(", ")}); \`soma memory recall\` finds them anywhere._`;
+  const names = [...counts]
+    .sort(([a, countA], [b, countB]) => countB - countA || a.localeCompare(b))
+    .map(([project, count]) => `${oneLine(project, ID_MAX)} ${count}`);
+  const shown: string[] = [];
+  let usedBytes = 0;
+  for (const name of names) {
+    usedBytes += byteLength(`${name}, `);
+    if (usedBytes > SCOPED_NAMES_MAX_BYTES) break;
+    shown.push(name);
+  }
+  if (shown.length < names.length) shown.push(`and ${names.length - shown.length} more project(s)`);
+  return `_${scoped.length} more note(s) load only in their project (${shown.join(", ")}); \`soma memory recall\` finds them anywhere._`;
 }
 
 export interface RenderedIndex {
@@ -206,7 +222,12 @@ export interface RenderedIndex {
   scoped: number;
 }
 
-const INDEX_HEADER = "# Soma Memory Index";
+/**
+ * Raise the number when a change to what the index holds must reach homes whose
+ * notes did not change: {@link rebuildOutdatedMemoryIndex} replaces an index that
+ * starts otherwise. Format 2 took the project rows out.
+ */
+const INDEX_HEADER = "# Soma Memory Index\n<!-- index format 2 -->";
 
 /**
  * The budgeted two-pass selection. Materializes pointer text on each admission
@@ -360,7 +381,14 @@ export async function loadProjectMemory(options: SomaMemoryIndexOptions & { cwd:
   if (memoryProjectionDisabled()) return undefined;
   const project = await resolveIntentionProject(options.cwd);
   if (project === undefined) return undefined;
-  const { notes } = await collectAllNotes(createPaths(options).root());
+  const { notes, unreadable } = await collectAllNotes(createPaths(options).root());
+  if (unreadable.length > 0) {
+    // The rows that could be read still load; the hooks pass this line on.
+    console.warn(
+      `Soma project memory may be incomplete: ${unreadable.length} note path(s) could not be read, first ` +
+        `${sanitizeNoteText(unreadable[0], { oneLine: true })}. \`soma memory reindex\` lists them all.`,
+    );
+  }
   const own = notes.filter((note) => note.project === project).map((note) => ({ ...note, project: null }));
   const { content, rendered } = renderMemoryIndex(own, options.now ?? new Date(), options.halflifeDays);
   return rendered === 0 ? undefined : content.replace(INDEX_HEADER, `# Soma Project Memory: ${oneLine(project, ID_MAX)}`);
@@ -448,6 +476,18 @@ export async function rebuildMemoryIndex(options: SomaMemoryIndexOptions = {}): 
   return { somaHome, path, content, admitted, rendered, shed, excluded, scoped, unreadable };
 }
 
+/**
+ * Rebuild an index that an older Soma wrote in another format. No note is newer
+ * than such an index, so the mtime check alone would keep it. An absent, blank or
+ * unreadable index is left alone: it projects nothing.
+ */
+export async function rebuildOutdatedMemoryIndex(options: SomaMemoryIndexOptions = {}): Promise<boolean> {
+  const content = await loadMemoryIndexForProjection(options);
+  if (content === undefined || content.startsWith(INDEX_HEADER)) return false;
+  await rebuildMemoryIndex(options);
+  return true;
+}
+
 export interface ReindexMemoryIfStaleResult {
   rebuilt: boolean;
   reason: "disabled" | "up-to-date" | "rebuilt" | "missing-index";
@@ -455,7 +495,7 @@ export interface ReindexMemoryIfStaleResult {
 
 /**
  * SessionStart's "smart" reindex gate (M8). Rebuilds `memory/INDEX.md` ONLY when
- * it is actually stale — missing, or the durable corpus changed since the index
+ * it is actually stale — missing, written in an older format, or the durable corpus changed since the index
  * was last rebuilt: a note added/edited/verified (a note-file mtime newer than
  * the index) OR a note deleted (a durable-dir mtime newer than the index — a
  * removed note bumps its dir but leaves no file to stat).
@@ -490,6 +530,7 @@ export async function reindexMemoryIfStale(options: SomaMemoryIndexOptions = {})
     await rebuildMemoryIndex(options);
     return { rebuilt: true, reason: "missing-index" };
   }
+  if (await rebuildOutdatedMemoryIndex(options)) return { rebuilt: true, reason: "rebuilt" };
 
   // Freshness only needs mtimes, so enumerate note paths WITHOUT reading/parsing
   // them (parse-free walk) — an idle session start must not pay the O(notes)

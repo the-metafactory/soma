@@ -361,6 +361,7 @@ function withProjectMemory(config, input, summary) {
     process.stderr.write(`Soma project memory unavailable: ${isNonBlank(run.stderr) ? run.stderr.trim() : runFailure(run)}\n`);
     return summary;
   }
+  if (isNonBlank(run.stderr)) process.stderr.write(`${run.stderr.trim()}\n`);
   return isNonBlank(run.stdout) ? `${summary}\n\n${run.stdout.trim()}` : summary;
 }
 

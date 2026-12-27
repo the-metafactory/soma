@@ -320,7 +320,7 @@ export const MEMORY_COMMAND_HELP: { usage: string; subcommands: Record<MemoryAct
       "worktree. Prints nothing when there are none. Session-start hooks add the output to the session.",
     reproject:
       `Usage: soma memory reproject ${flagUsage(REPROJECT_FLAGS)}. ` +
-      "The SessionStart-style SMART reproject (M8): rebuild memory/INDEX.md ONLY if a note file is newer than it " +
+      "The SessionStart-style SMART reproject (M8): rebuild memory/INDEX.md ONLY if a note file is newer than it or an older Soma wrote it in another format " +
       "(an idle tree never rebuilds — no age restamp, no churn), then re-project JUST the substrate's memory " +
       "bundle file (e.g. claude-code's rules/soma/MEMORY.md) — CONTEXT.md/PURPOSE.md/SKILLS.md etc. are left " +
       "untouched. --substrate defaults to claude-code; a substrate with no memory-projecting adapter no-ops.",
@@ -1152,7 +1152,7 @@ function formatMemoryReindexResult(result: SomaMemoryIndexResult): string {
 function formatMemoryReprojectResult(result: ReprojectSubstrateMemoryProjectionResult): string {
   return [
     "Soma memory reproject",
-    `reindexed: ${result.reindexed ? "yes (memory/INDEX.md rebuilt — a note was newer)" : "no (already up to date)"}`,
+    `reindexed: ${result.reindexed ? "yes (memory/INDEX.md rebuilt — it was missing, older than a note, or in an older format)" : "no (already up to date)"}`,
     result.projected ? `projected: ${result.projected}` : "projected: (nothing to project — no memory file for this substrate, or the index is empty)",
   ].join("\n");
 }

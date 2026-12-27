@@ -4,15 +4,18 @@
  * session-start hook, which knows the directory.
  */
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, test } from "bun:test";
 import { parseMemoryArgs } from "../src/cli/memory";
-import { loadProjectMemory, memoryNotePath, RECALL_TRIGGER_MAX, renderMemoryIndex, serializeMemoryNote, type SomaMemoryNote } from "../src/memory/index";
+import { loadProjectMemory, memoryIndexPath, memoryNotePath, RECALL_TRIGGER_MAX, renderMemoryIndex, reindexMemoryIfStale, serializeMemoryNote, type SomaMemoryNote } from "../src/memory/index";
+import { installSomaForDsh } from "../src/flows/onboarding/index";
 import { ANTIGRAVITY_DEFAULT_HOME } from "../src/policy/private-roots";
 import { ANTIGRAVITY_HOOK_ENTRY_PATH } from "../src/substrates/adapters/antigravity/projection-constants";
-import { installSomaForAntigravity, installSomaForClaudeCode, installSomaForCodex } from "./fixtures/shared-runtime";
+import { installSomaForAntigravity, installSomaForClaudeCode, installSomaForCodex, sharingStagedRuntime } from "./fixtures/shared-runtime";
+
+const installDsh = sharingStagedRuntime(installSomaForDsh);
 
 const NOW = new Date("2026-07-11T10:00:00.000Z");
 
@@ -59,6 +62,47 @@ test("a note with a project leaves the global index, which counts it in a footer
   expect({ admitted, rendered, scoped }).toEqual({ admitted: 1, rendered: 1, scoped: 2 });
 });
 
+test("the footer stays short however many projects there are, and the global rows keep their place", () => {
+  const scoped = Array.from({ length: 2_000 }, (_, i) => note({ id: `n${i}`, project: `project-${i}-${"ü".repeat(90)}` }));
+  const big = [note({ id: "b1", project: "zebra" }), note({ id: "b2", project: "zebra" })];
+  const { content, rendered } = renderMemoryIndex([note({ id: "everywhere" }), ...scoped, ...big], NOW);
+  const footer = content.split("\n").find((line) => line.includes("load only in their project")) ?? "";
+  expect(rendered).toBe(1);
+  expect(footer).toStartWith("_2002 more note(s) load only in their project (zebra 2, project-0-");
+  const omitted = Number(/and (\d+) more project\(s\)/.exec(footer)?.[1]);
+  expect(omitted + footer.split(", ").length - 1).toBe(2_001);
+  expect(Buffer.byteLength(footer)).toBeLessThan(700);
+});
+
+/** An index as Soma wrote it before project notes left it, newer than every note. */
+async function seedOldIndex(somaHome: string): Promise<void> {
+  await seed(somaHome, note({ id: "in-game", project: "game" }));
+  const path = memoryIndexPath(somaHome);
+  await writeFile(path, "# Soma Memory Index\n\n## Semantic\n- in-game — body · principal, verified 1d ago\n", "utf8");
+  const later = new Date(Date.now() + 86_400_000);
+  await utimes(path, later, later);
+}
+
+test("a session start replaces an index from before this format, though no note is newer, and then leaves it alone", async () => {
+  await withTempDir(async (somaHome) => {
+    await seedOldIndex(somaHome);
+    expect(await reindexMemoryIfStale({ somaHome, now: NOW })).toEqual({ rebuilt: true, reason: "rebuilt" });
+    expect(await readFile(memoryIndexPath(somaHome), "utf8")).not.toContain("- in-game");
+    expect(await reindexMemoryIfStale({ somaHome, now: NOW })).toEqual({ rebuilt: false, reason: "up-to-date" });
+  });
+});
+
+test("an install on a substrate without a session hook does not project the project rows of an old index", async () => {
+  await withTempDir(async (homeDir) => {
+    const { somaHome } = await installDsh({ homeDir });
+    await seedOldIndex(somaHome.somaHome);
+    await installDsh({ homeDir });
+    const projected = await readFile(join(homeDir, ".dsh/skills/soma/memory-index.md"), "utf8");
+    expect(projected).toContain("1 more note(s) load only in their project (game 1)");
+    expect(projected).not.toContain("- in-game");
+  });
+});
+
 test("a project gets the rows of its own admitted notes, from any folder of its repository", async () => {
   await withTempDir(async (root) => {
     const somaHome = join(root, "home");
@@ -98,6 +142,25 @@ for (const { substrate, install, hook, event } of HOOKS) {
 
       expect(start("game")).toContain("- in-game — Before a capture");
       expect(start("shop")).not.toContain("in-game");
+    });
+  });
+}
+
+for (const { substrate, install, hook, event } of HOOKS) {
+  test(`the installed ${substrate} session-start hook names an unreadable note on stderr and still adds the other rows`, async () => {
+    await withTempDir(async (homeDir) => {
+      const { somaHome } = await install({ homeDir });
+      await seed(somaHome.somaHome, note({ id: "in-game", hook: "Before a capture", project: "game" }));
+      await writeFile(memoryNotePath(somaHome.somaHome, "semantic", "broken"), "no frontmatter", "utf8");
+      await mkdir(join(homeDir, "game/.git"), { recursive: true });
+      const { status, stdout, stderr } = spawnSync(process.execPath, [join(homeDir, hook), event], {
+        input: JSON.stringify({ cwd: join(homeDir, "game") }),
+        env: { ...process.env, HOME: homeDir, CLAUDE_CODE_ENTRYPOINT: "sdk-cli" },
+        encoding: "utf8",
+      });
+      expect(status).toBe(0);
+      expect(stdout).toContain("- in-game — Before a capture");
+      expect(stderr).toMatch(/Soma project memory may be incomplete: 1 note path\(s\) could not be read, first .*broken\.md/);
     });
   });
 }
