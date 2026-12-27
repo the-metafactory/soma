@@ -47,6 +47,13 @@ test("the doctrine carries no tier floors and no mandatory output blocks", () =>
   expect(DOCTRINE).not.toContain("━━━ 📃 SUMMARY");
 });
 
+test("only the explicit-token rule names an effort tier", () => {
+  const naming = walkFiles(SKILL_DIR, { skipHidden: true })
+    .filter((path) => path.endsWith(".md") && /\bE[1-5]\b/u.test(readFileSync(path, "utf8")))
+    .map((path) => path.slice(SKILL_DIR.length + 1));
+  expect(naming.sort()).toEqual(["Workflows/RunAlgorithm.md", "references/algorithm.md"]);
+});
+
 test("mode-detection and capability backups are gone from the skill and nothing cites them", () => {
   const files = walkFiles(SKILL_DIR, { skipHidden: true });
   expect(files.some((path) => path.endsWith("mode-detection.md"))).toBe(false);

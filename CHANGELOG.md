@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The second-opinion principle says when an independent opinion is worth
+  having instead of requiring one per effort tier, and the VSA scaffold
+  workflow no longer sets a minimum number of criteria per tier.
 - The Algorithm no longer refuses PLAN without a selected capability, or
   COMPLETE without a learning entry or with a selection that was never
   invoked. The evidence gates are unchanged, the verbs stay as optional
