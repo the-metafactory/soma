@@ -115,7 +115,7 @@ async function seedCanaryHome(homeDir: string): Promise<string> {
   await writeHomeFile(
     somaHome,
     "skills/private-notes/SKILL.md",
-    `---\nname: private-notes\ndescription: ${CANARY.privateSkill}\n---\n\n# Private\n\n${CANARY.privateSkill}\n`,
+    `---\nname: private-notes\ndescription: ${CANARY.privateSkill}\nroute: ${CANARY.privateSkill}\n---\n\n# Private\n\n${CANARY.privateSkill}\n`,
   );
   // A principal-authored skill that only borrows the official prefix.
   await writeHomeFile(

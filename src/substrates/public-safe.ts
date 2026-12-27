@@ -354,7 +354,9 @@ function servedGoals(input: ProjectionInput): GoalRecord[] {
     .map((goal) => ({ id: goal.id, status: goal.status, supports: [], wording: WITHHELD_GOAL_WORDING, body: "" }));
 }
 
-const TRIGGER_ROW = /^\| `([^`]+)` \|/;
+/** The heading and row shape `src/home/working-method.ts` renders; the canary test fails when they drift. */
+const TRIGGERS_HEADING = "## Triggers";
+const TRIGGER_ROW = /^- ([^:]+): /;
 
 /**
  * Keep the working method's rules, drop Triggers rows of skills the public-safe
@@ -362,15 +364,14 @@ const TRIGGER_ROW = /^\| `([^`]+)` \|/;
  */
 function neutralWorkingMethod(
   workingMethod: WorkingMethod,
-  somaHome: string,
   keptSkillDirs: ReadonlySet<string>,
   neutral: PathNeutralizer,
 ): WorkingMethod {
-  const skillsRoot = `${somaHome}/skills/`;
-  const lines = workingMethod.content.split("\n").filter((line) => {
-    const path = TRIGGER_ROW.exec(line)?.[1];
-    if (path?.startsWith(skillsRoot) !== true) return true;
-    return keptSkillDirs.has(path.slice(skillsRoot.length).split("/")[0]);
+  const all = workingMethod.content.split("\n");
+  const triggersAt = all.indexOf(TRIGGERS_HEADING);
+  const lines = all.filter((line, index) => {
+    const skill = triggersAt >= 0 && index > triggersAt ? TRIGGER_ROW.exec(line)?.[1] : undefined;
+    return skill === undefined || keptSkillDirs.has(skill);
   });
   return { content: neutral(lines.join("\n")) };
 }
@@ -386,7 +387,6 @@ function neutralWorkingMethod(
  * except the one the active VSA serves, which keeps only its ID.
  */
 export function scrubProjectionInputForPublicSafe(input: ProjectionInput, context: PublicSafeContext): ProjectionInput {
-  const somaHome = resolve(context.somaHome);
   const neutral = pathNeutralizer(context);
   const skills = input.profile.skills
     .flatMap((skill) => publicSkillVersion(skill, context) ?? [])
@@ -404,7 +404,7 @@ export function scrubProjectionInputForPublicSafe(input: ProjectionInput, contex
       skills,
       // Projected verbatim, as everywhere else; the output guard refuses it if it names private values.
       ...(communication === undefined ? {} : { communication }),
-      ...(workingMethod === undefined ? {} : { workingMethod: neutralWorkingMethod(workingMethod, somaHome, keptSkillDirs, neutral) }),
+      ...(workingMethod === undefined ? {} : { workingMethod: neutralWorkingMethod(workingMethod, keptSkillDirs, neutral) }),
     },
     ...(input.activeVsa === undefined ? {} : { activeVsa: input.activeVsa }),
     ...(input.prompt === undefined ? {} : { prompt: input.prompt }),

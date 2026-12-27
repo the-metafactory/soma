@@ -135,7 +135,7 @@ test("pi-dev appends the working method to the system prompt, and the extension 
   new Bun.Transpiler({ loader: "ts" }).transformSync(extension);
 });
 
-test("the loader renders both indexes with absolute pointers into each installed skill", async () => {
+test("the loader names each index's installed folder once and lists its entries by name", async () => {
   const root = await mkdtemp(join(tmpdir(), "soma-working-method-"));
   try {
     const skillsDir = join(root, "skills");
@@ -151,7 +151,7 @@ test("the loader renders both indexes with absolute pointers into each installed
     const vanilla = (await readWorkingMethod(referencesDir, skillsDir))?.content ?? "";
     expect(vanilla).toContain("## Principles");
     expect(vanilla).not.toContain("## Playbooks");
-    expect(vanilla).not.toContain("matches a playbook card");
+    expect(vanilla).not.toContain("matches a card");
 
     await mkdir(playbooksDir, { recursive: true });
     await writeFile(
@@ -164,9 +164,12 @@ test("the loader renders both indexes with absolute pointers into each installed
     expect(content).toContain("## Principles");
     expect(content).toContain("## Playbooks");
     expect(content).toContain("the card states what the work must satisfy");
-    expect(content).toContain(`\`${referencesDir}/principles/reproduce-first.md\``);
-    expect(content).toContain(`\`${referencesDir}/principles.local.md\``);
-    expect(content).toContain(`\`${join(playbooksDir, "references", "bug-fix.md")}\``);
+    expect(content).toContain("Its guards bind in every mode");
+    expect(content).toContain(`\`${referencesDir}/principles/<name>.md\``);
+    expect(content).toContain(`\`${referencesDir}/principles.md\``);
+    expect(content).toContain("- reproduce-first: a bug report\n");
+    expect(content).toContain(`\`${join(playbooksDir, "references", "<name>.md")}\``);
+    expect(content).toContain("- bug-fix: broken");
     expect(content).not.toContain("`references/");
     expect(content).not.toContain("disable-model-invocation");
     expect(content).not.toMatch(/^# (Principles|Playbooks)$/m);
@@ -175,7 +178,7 @@ test("the loader renders both indexes with absolute pointers into each installed
   }
 });
 
-test("the loader lists only installed skills that declare a route, with absolute SKILL.md paths", async () => {
+test("the loader lists only installed skills that declare a route, by name", async () => {
   const root = await mkdtemp(join(tmpdir(), "soma-working-method-triggers-"));
   try {
     const skillsDir = join(root, "skills");
@@ -193,11 +196,24 @@ test("the loader lists only installed skills that declare a route, with absolute
     await writeFile(join(skillsDir, ".DS_Store"), "");
 
     const content = (await readWorkingMethod(referencesDir, skillsDir))?.content ?? "";
-    const rows = content.slice(content.indexOf("## Triggers")).split("\n").filter((line) => line.startsWith("| `"));
-    expect(rows).toEqual([`| \`${join(skillsDir, "benchmark-checklist", "SKILL.md")}\` | running a benchmark \\| claiming a speedup |`]);
+    const triggers = content.slice(content.indexOf("## Triggers"));
+    expect(triggers).toContain(`\`${join(skillsDir, "<name>", "SKILL.md")}\``);
+    expect(triggers.split("\n").filter((line) => line.startsWith("- "))).toEqual(["- benchmark-checklist: running a benchmark | claiming a speedup"]);
 
     await rm(join(skillsDir, "benchmark-checklist"), { recursive: true });
     expect((await readWorkingMethod(referencesDir, skillsDir))?.content).not.toContain("## Triggers");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("an index without the expected table points at its file instead of listing nothing", async () => {
+  const root = await mkdtemp(join(tmpdir(), "soma-working-method-no-table-"));
+  try {
+    const playbooks = join(root, "playbooks");
+    await mkdir(playbooks, { recursive: true });
+    await writeFile(join(playbooks, "SKILL.md"), "# Playbooks\n\n- [bug fix](references/bug-fix.md)\n");
+    expect((await readWorkingMethod(join(root, "the-algorithm", "references"), root))?.content).toContain(`The entries are listed in \`${join(playbooks, "SKILL.md")}\`.`);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
