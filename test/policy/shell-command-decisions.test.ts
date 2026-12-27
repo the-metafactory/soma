@@ -725,6 +725,8 @@ pin("a private read that a pipe carries to a redirect is denied, unless the targ
   [`cat ${P}/a.md | bash -c 'head > public.md'`, "---W--"],
   [`cat ${P}/a.md | bash -c 'true; cat > public.md'`, "---W--"],
   [`cat ${P}/a.md | bash -c 'tee public.md'`, "---W--"],
+  [`cat ${P}/a.md | bash -c 'cat' > public.md`, "---W--"],
+  [`cat ${P}/a.md | bash -c 'cat' | sort > public.md`, "---W--"],
   [`cat ${P}/a.md | head > ${P}/b.md > public.md`, "---WG-"],
   [`cat ${P}/a.md | head > ${P}/b.md`, "----G-"],
   [`cat ${P}/a.md | bash -c 'head -1'`, "------"],

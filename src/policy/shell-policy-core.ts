@@ -1383,6 +1383,11 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
       const commandIndex = skipShellPrefixes(segment);
       const command = shellCommandName(segment[commandIndex]);
 
+      if (pipedPrivateSource) {
+        const source = pipedPrivateSource;
+        transferTargets.push(...redirectionTargets(segment).map((destination) => transferTarget(config, destination, source, cwd)));
+      }
+
       const nested = depth < MAX_NESTING_DEPTH ? nestedPosixTokens(segment, commandIndex, command) : undefined;
       if (nested) {
         transferTargets.push(...extractPipedPrivateShellTransferTargets(config, nested, cwd, depth + 1, pipedPrivateSource));
@@ -1396,11 +1401,6 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
       if (pipedPrivateSource && (command === "tee" || isPowerShellWriteSink(command))) {
         const destination = lastPathToken(shellPathArguments(segment, commandIndex + 1));
         if (destination) transferTargets.push(transferTarget(config, destination, pipedPrivateSource, cwd));
-      }
-
-      if (pipedPrivateSource) {
-        const source = pipedPrivateSource;
-        transferTargets.push(...redirectionTargets(segment).map((destination) => transferTarget(config, destination, source, cwd)));
       }
 
       // What it writes or starts is not parsed: the working directory stands in as the destination.
