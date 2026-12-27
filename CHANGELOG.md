@@ -19,8 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The private-home guard allows a command when every part of it is a proven
   reader: `find` with `\( \)` or `-exec wc -c {} +`, `xargs` with a plain
-  reader, `sed` with `s/a/b/`, `readlink`, `git hash-object`,
-  `git apply --check` and `< file`. Loops, variables, substitutions, heredocs
+  reader, `sed` with `s/a/b/`, `readlink`,
+  `git hash-object --no-filters` and `< file`. Loops, variables, substitutions, heredocs
   and interpreters stay refused.
 - The Pi.dev `soma_context` tool cuts every result at 100,000 characters and
   says what to do next. File-backed actions read on with an `offset`; memory
@@ -49,6 +49,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The guard refuses three readers it trusted by mistake: `git grep -nOcmd`,
   which runs a program, BSD `sed 'w file' -e p`, and `uniq - file`.
+- The guard refuses a reader of a private path when an option writes a file,
+  starts a program or loads code: `sort -o`, `diff --paginate`, `rg --pre`,
+  `rg -z`, `bat --pager`, `tree -o`, `file -C`, `less -o`, `wc --libxo`,
+  `find -rm`, `git log --show-signature` and `git cat-file --filters`. The same
+  holds for a variable in front that does so, such as `PATH=` or `LESSOPEN=`.
 
 ## [0.36.0] - 2026-12-20
 

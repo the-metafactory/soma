@@ -688,6 +688,37 @@ const DIALECT_READ_ONLY_COMMANDS = [
 
 const READ_ONLY_VERBS: ReadonlySet<string> = new Set(DIALECT_READ_ONLY_COMMANDS);
 
+/** `--libxo:encoder=…` of the BSD tools names a library to load. */
+const LIBXO_OPTION = /^--li/u;
+const PAGER_OPTION = /^(?:-[^-]*[oOktT]|--(?:l[oe]|L[OE]|t)|\+(?!\+?(?:\d*[gGF]?|\/[^\r\n^]*)$))/u;
+
+/**
+ * Per reader, the options of its GNU and BSD versions that write a file, start
+ * a program or load code. Each pattern also takes the option inside a bundle
+ * (`-uo`) and cut short (`--outp`), and refuses some harmless words that look
+ * like one, such as an option's value.
+ */
+const ESCAPING_OPTIONS: Readonly<Record<string, RegExp>> = {
+  bat: /^--(?:pager|lessopen)/u,
+  df: LIBXO_OPTION,
+  // GNU `-l` starts `pr`.
+  diff: /^(?:-[^-]*l|--p)/u,
+  du: LIBXO_OPTION,
+  file: /^(?:-[^-]*[CzZ]|--(?:co|un))/u,
+  less: PAGER_OPTION,
+  ls: LIBXO_OPTION,
+  more: PAGER_OPTION,
+  rg: /^(?:--pre(?!-glob)|--hostname-bin|--search-zip|-[^-ABCEMTdefgjmrt]*z)/u,
+  // `-T` puts copies of the input in a directory. PowerShell's `sort -Property` is harmless.
+  sort: /^(?:-(?![pP]ro)[^-]*[oT]|--[oct])/u,
+  tree: /^(?:-[^-]*[oR]|--o)/u,
+  wc: LIBXO_OPTION,
+};
+
+function hasEscapingOption(verb: string, args: readonly string[]): boolean {
+  return Object.hasOwn(ESCAPING_OPTIONS, verb) && args.some((arg) => ESCAPING_OPTIONS[verb].test(arg));
+}
+
 /** POSIX verbs that delete their path arguments. */
 const DELETE_VERBS: ReadonlySet<string> = new Set([...DESTRUCTIVE_COMMANDS, "unlink"]);
 
@@ -901,10 +932,16 @@ function withRemoteCommandsHidden(command: string): string {
   });
 }
 
+/** A bracket expression without the delimiter: BSD `sed` skips one in there and GNU `sed` ends the pattern at it. */
+function sedBracket(delimiter: string): string {
+  const member = String.raw`(?:\[:[a-z]+:\]|(?!${delimiter})[^\[\]\\\n])`;
+  return String.raw`\[(?:\^|(?!\^))(?:\]|${member})${member}*\]`;
+}
+
 /** Where a `sed` script may act: a line number, the last line, or a pattern. */
-const SED_ADDRESS = String.raw`(?:\d+|\$|\/(?:[^\/\\\n]|\\[^\n])*\/)`;
+const SED_ADDRESS = String.raw`(?:\d+|\$|\/(?:[^\/\\\n\[]|\\[^\n]|${sedBracket("/")})*\/)`;
 /** `s/a/b/` with no flag but `g`, `I`, `p` and a count: the `w` flag writes a file and `e` runs the result. */
-const SED_SUBSTITUTION = String.raw`s([/|#,])(?:(?!\1)[^\\\n]|\\[^\n])*\1(?:(?!\1)[^\\\n]|\\[^\n])*\1[gIip0-9]*`;
+const SED_SUBSTITUTION = String.raw`s([/|#,])(?:(?!\1)[^\\\n\[]|\\[^\n]|${sedBracket(String.raw`\1`)})*\1(?:(?!\1)[^\\\n]|\\[^\n])*\1[gIip0-9]*`;
 const SED_PRINT_COMMAND = new RegExp(`^\\s*(?:${SED_ADDRESS}(?:,${SED_ADDRESS})?)?\\s*(?:[pdq=]|${SED_SUBSTITUTION})\\s*$`, "u");
 
 /** `sed` limited to printing, replacing, deleting or quitting: no `-i`, no script file, and no command that writes or executes. */
@@ -929,8 +966,10 @@ function isPrintOnlySed(args: readonly string[]): boolean {
 
 /** `uniq` without a second operand, which is the file it writes. BSD `uniq` takes every word after the first operand as one. */
 function isPrintOnlyUniq(args: readonly string[]): boolean {
-  const first = args.findIndex((arg) => arg === "-" || !arg.startsWith("-"));
-  return first === -1 || first === args.length - 1;
+  const operand = args.findIndex((arg) => arg === "-" || arg === "--" || !arg.startsWith("-"));
+  // After `--` a word that starts with a dash is an operand too.
+  const first = args[operand] === "--" ? operand + 1 : operand;
+  return operand === -1 || first >= args.length - 1;
 }
 
 /** `awk` with an inline program that has no redirect, pipe, command or network read. */
@@ -940,7 +979,7 @@ function isPrintOnlyAwk(args: readonly string[]): boolean {
 
 /** `find` without an action that runs a command, deletes, or writes a file. */
 function isListOnlyFind(args: readonly string[]): boolean {
-  return !args.some((arg) => /^-(?:exec|ok|delete|fprint|fls)/u.test(arg));
+  return !args.some((arg) => /^-(?:exec|ok|delete|rm|fprint|fls)/u.test(arg));
 }
 
 const GIT_READING_SUBCOMMANDS: ReadonlySet<string> = new Set([
@@ -960,7 +999,11 @@ const GIT_READING_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "status",
 ]);
 
-/** `git` limited to subcommands that only print, without an option that writes a file or opens a pager. */
+/**
+ * `git` limited to subcommands that only print, without an option that writes a
+ * file or starts a program. The configuration can still name one that `diff`,
+ * `log` or `status` starts, so git is no proven reader.
+ */
 function isReadOnlyGit(args: readonly string[]): boolean {
   const start = args[0] === "-C" ? 2 : 0;
   const options = args.slice(start + 1);
@@ -970,11 +1013,12 @@ function isReadOnlyGit(args: readonly string[]): boolean {
     case "remote":
       return options.every((arg) => arg === "-v");
     case "hash-object":
-      return options.every((arg) => !arg.startsWith("-"));
-    case "apply":
-      return options.includes("--check") && options.every((arg) => !arg.startsWith("-") || /^(?:--check|--verbose|-v|--stat|--numstat|--summary|-p\d+)$/u.test(arg));
+      // Without `--no-filters` git hands the file to the clean filter that its configuration names.
+      return options.includes("--no-filters") && options.every((arg) => !arg.startsWith("-") || arg === "--no-filters");
+    case "cat-file":
+      return !options.some((arg) => /^--(?:t|fi)/u.test(arg));
     default:
-      return GIT_READING_SUBCOMMANDS.has(args[start] ?? "") && !options.some((arg) => /^(?:-[A-Za-z]*O|--ou|--op|--ext)/u.test(arg));
+      return GIT_READING_SUBCOMMANDS.has(args[start] ?? "") && !options.some((arg) => /^(?:-[A-Za-z0-9]*O|--ou|--op|--ext|--textc|--show-s(?!u))|%G/u.test(arg));
   }
 }
 
@@ -1005,17 +1049,22 @@ const CONDITIONAL_READERS: Readonly<Record<string, (args: readonly string[]) => 
   find: isListOnlyFind,
 };
 
-/** Readers with no option that writes a file or starts a program, so they stay readers whatever arguments a pipe or `find` adds. */
+/** Readers that stay readers whatever file names a pipe or `find` adds, once their written options pass `isPlainReader`. */
 const PLAIN_READERS: ReadonlySet<string> = new Set([
   "basename", "cat", "cut", "dirname", "du", "egrep", "fgrep", "grep", "head", "ls", "md5", "md5sum", "nl",
   "readlink", "realpath", "sha256sum", "shasum", "stat", "tail", "wc",
 ]);
 
+/** A plain reader, by its bare name, without an option that escapes. */
+function isPlainReader([verb = "", ...args]: readonly string[]): boolean {
+  return PLAIN_READERS.has(verb) && !hasEscapingOption(verb, args);
+}
+
 /** `xargs` handing what it reads to a plain reader. */
 function isReadingXargs(args: readonly string[]): boolean {
   let index = 0;
   while (/^-(?:0|r|[nLP]\d*)$/u.test(args[index] ?? "")) index += /^-[nLP]$/u.test(args[index]) ? 2 : 1;
-  return PLAIN_READERS.has(args[index] ?? "");
+  return isPlainReader(args.slice(index));
 }
 
 /** `find` that lists, or hands what it finds to a plain reader with `-exec … {} +`. */
@@ -1027,16 +1076,30 @@ function isReadingFind(args: readonly string[]): boolean {
       continue;
     }
     const end = args.findIndex((arg, index) => index > i && arg === "+" && args[index - 1] === "{}");
-    if (end === -1 || !PLAIN_READERS.has(args[i + 1])) return false;
+    const run = args.slice(i + 1, end);
+    // Another action or a `;` before the `{} +` would end this command and start the next.
+    if (end === -1 || !isPlainReader(run) || run.some((arg) => /^(?:-(?:exec|ok)|\\?;)/u.test(arg))) return false;
     i = end;
   }
   return isListOnlyFind(kept);
 }
 
 /**
+ * `printf` that only prints. `-v` and `%n` set a variable such as PATH, and zsh
+ * evaluates the argument of a number, with any command inside it. Zsh also reads
+ * `\x25` as a percent sign, so only the plain escapes pass.
+ */
+function isPrintOnlyPrintf(args: readonly string[]): boolean {
+  const [format = "", ...values] = args[0] === "--" ? args.slice(1) : args;
+  if (args[0] !== "--" && format.startsWith("-")) return false;
+  if (values.every((value) => /^\d+(?:\.\d+)?$/u.test(value))) return true;
+  return !/%(?![-+ #\d.]*[sbcq])|\\(?![nrtabfv])/u.test(format.replaceAll("%%", ""));
+}
+
+/**
  * The commands a wholly reading command may hold, by the bare name the shell
- * looks up. A name is here only if no argument that passes its check writes a
- * file, starts a program or opens a connection.
+ * looks up, once `hasEscapingOption` found nothing. A name is here only if no
+ * argument that passes writes a file, starts a program or opens a connection.
  */
 const PROVEN_READERS: Readonly<Record<string, (args: readonly string[]) => boolean>> = {
   ...Object.fromEntries([...PLAIN_READERS].map((verb) => [verb, () => true])),
@@ -1045,13 +1108,11 @@ const PROVEN_READERS: Readonly<Record<string, (args: readonly string[]) => boole
   diff: () => true,
   echo: () => true,
   jq: () => true,
-  printf: () => true,
+  printf: isPrintOnlyPrintf,
   pwd: () => true,
   tr: () => true,
-  // `-o` writes a file and `--compress-program` runs one; long options can be shortened.
-  sort: (args) => !args.some((arg) => /^(?:-[^-]*o|--[oc])/u.test(arg)),
+  sort: () => true,
   uniq: isPrintOnlyUniq,
-  git: isReadOnlyGit,
   sed: isPrintOnlySed,
   awk: isPrintOnlyAwk,
   find: isReadingFind,
@@ -1088,8 +1149,20 @@ function onlyReads(command: string): boolean {
       if (words[i] !== "<") args.push(words[i]);
       else if (/^\/dev\/(?:tcp|udp)\//u.test(words[(i += 1)] ?? "/dev/tcp/")) return false;
     }
-    return Object.hasOwn(PROVEN_READERS, segment[0]) && PROVEN_READERS[segment[0]](args);
+    return Object.hasOwn(PROVEN_READERS, segment[0]) && !hasEscapingOption(segment[0], args) && PROVEN_READERS[segment[0]](args);
   });
+}
+
+/** An assignment in front of a command that names a program, a library or a place to write, and `env -S`, which holds a command. */
+const ESCAPING_PREFIX = /^(?:(?:(?:DY)?LD_\w+|LESS\w*|\w*PAGER|BAT_\w+|PERL\w+|TMPDIR)=|-[^-]*S|--s)/u;
+
+/** Whether a command of the read-only list can write, or start a program, by an option or by what stands in front of it. */
+function escapesReading(segment: readonly string[]): boolean {
+  const commandIndex = skipShellPrefixes(segment);
+  const verb = dialectVerb(segment[commandIndex]);
+  if (!READ_ONLY_VERBS.has(verb)) return false;
+  const named = (token: string): boolean => ESCAPING_PREFIX.test(token) || (token.includes("=") && SELF_READ_NAME.test(token.slice(0, token.indexOf("="))));
+  return segment.slice(0, commandIndex).some(named) || hasEscapingOption(verb, segment.slice(commandIndex + 1));
 }
 
 function isReaderVerb(segment: readonly string[]): boolean {
@@ -1292,6 +1365,9 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
         const destination = lastPathToken(shellPathArguments(segment, commandIndex + 1));
         if (destination) transferTargets.push(transferTarget(config, destination, pipedPrivateSource, cwd));
       }
+
+      // What it writes or starts is not parsed: the working directory stands in as the destination.
+      if (pipedPrivateSource && escapesReading(segment)) transferTargets.push(transferTarget(config, cwd, pipedPrivateSource, cwd));
 
       const privateSource = firstPrivatePathToken(config, segment, cwd);
       if (operatorAfter === "|") {
@@ -1501,7 +1577,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
   function isReadingSegment(config: ShellPolicyTargetConfig, segment: readonly string[], cwd: string, readersTrusted: boolean): boolean {
     const commandIndex = skipShellPrefixes(segment);
     const verb = dialectVerb(segment[commandIndex]);
-    if (READ_ONLY_VERBS.has(verb)) return true;
+    if (READ_ONLY_VERBS.has(verb)) return !escapesReading(segment);
     const args = withoutDiscardedOutput(segment.slice(commandIndex + 1));
     if (!readersTrusted || args.some((arg) => arg === ">" || arg === ">>")) return false;
     if (Object.hasOwn(CONDITIONAL_READERS, verb)) return CONDITIONAL_READERS[verb](args);
