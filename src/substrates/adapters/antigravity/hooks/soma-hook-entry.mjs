@@ -198,7 +198,9 @@ function projectMemory(config, cwd) {
     encoding: "utf8",
     timeout: 5_000,
   });
-  return run.status === 0 ? run.stdout.trim() : "";
+  if (run.status === 0) return run.stdout.trim();
+  process.stderr.write(`Soma project memory unavailable: ${run.error?.message ?? (run.stderr.trim() || `exit status ${run.status ?? run.signal}`)}\n`);
+  return "";
 }
 
 function renderModeContext(classification) {

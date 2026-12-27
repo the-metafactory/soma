@@ -133,7 +133,11 @@ function projectMemory(config, input) {
     encoding: "utf8",
     timeout: PROJECT_MEMORY_TIMEOUT_MS,
   });
-  const additionalContext = run.status === 0 ? run.stdout.trim() : "";
+  if (run.status !== 0) {
+    console.error(`Soma project memory unavailable: ${run.error?.message ?? (run.stderr.trim() || `exit status ${run.status ?? run.signal}`)}`);
+    return;
+  }
+  const additionalContext = run.stdout.trim();
   if (additionalContext.length > 0) console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext } }));
 }
 

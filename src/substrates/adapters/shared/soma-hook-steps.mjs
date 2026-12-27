@@ -357,7 +357,11 @@ export function renderStartupContextSummary(context) {
 function withProjectMemory(config, input, summary) {
   const cwd = isNonBlank(input.cwd) ? input.cwd : process.cwd();
   const run = runSoma(config, ["memory", "project-index", "--cwd", cwd, "--soma-home", config.somaHome], {}, 5_000);
-  return run.status === 0 && isNonBlank(run.stdout) ? `${summary}\n\n${run.stdout.trim()}` : summary;
+  if (run.status !== 0) {
+    process.stderr.write(`Soma project memory unavailable: ${isNonBlank(run.stderr) ? run.stderr.trim() : runFailure(run)}\n`);
+    return summary;
+  }
+  return isNonBlank(run.stdout) ? `${summary}\n\n${run.stdout.trim()}` : summary;
 }
 
 /**

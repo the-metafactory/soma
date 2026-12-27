@@ -4,7 +4,7 @@
  * session-start hook, which knows the directory.
  */
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, test } from "bun:test";
@@ -100,6 +100,30 @@ for (const { substrate, install, hook, event } of HOOKS) {
       expect(start("shop")).not.toContain("in-game");
     });
   });
+}
+
+for (const { substrate, install, hook, event } of HOOKS) {
+  for (const [failure, reaction, reported] of [["fails", "echo boom >&2; exit 3", "boom"], ["hangs", "exec sleep 20", "ETIMEDOUT"]] as const) {
+    test(`the installed ${substrate} session-start hook says on stderr that the project read ${failure}, and starts the session`, async () => {
+      await withTempDir(async (homeDir) => {
+        await install({ homeDir });
+        const hookDir = dirname(join(homeDir, hook));
+        const bun = join(homeDir, "bun.sh");
+        await writeFile(bun, `#!/bin/sh\ncase " $* " in *" project-index "*) ${reaction};; esac\nexec '${process.execPath}' "$@"\n`, { mode: 0o755 });
+        for (const name of (await readdir(hookDir)).filter((file) => file.endsWith(".config.json"))) {
+          const path = join(hookDir, name);
+          await writeFile(path, JSON.stringify({ ...(JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>), bunPath: bun }));
+        }
+        const { status, stderr } = spawnSync(process.execPath, [join(homeDir, hook), event], {
+          input: JSON.stringify({ cwd: homeDir }),
+          env: { ...process.env, HOME: homeDir, CLAUDE_CODE_ENTRYPOINT: "sdk-cli" },
+          encoding: "utf8",
+        });
+        expect(status).toBe(0);
+        expect(stderr).toMatch(new RegExp(`Soma project memory unavailable: .*${reported}`));
+      });
+    });
+  }
 }
 
 test("a trigger that is too long ends after a clause, or after a word when it has no clause", () => {
