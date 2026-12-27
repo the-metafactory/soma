@@ -126,11 +126,9 @@ Adapters can add startup capabilities to the run with
 `registerAlgorithmCapabilityDefinitions(run, definitions)`. Adapter
 definitions are run-scoped so one substrate's startup contracts do not leak to
 other hosts in the same process. Unknown names are rejected so substrates do not
-silently invent capability contracts. Selecting a capability creates a
-commitment: before COMPLETE, every structured selection must be invoked with
-evidence or explicitly removed with a reason. Legacy schema-2 runs that only
-contain the string list still load safely; the completion gate applies to
-structured selections.
+silently invent capability contracts. A selection is an optional record: no
+phase gate reads it (DD-17). Runs that hold selections, and legacy schema-2 runs
+that hold only the string list, still load.
 
 ## Notification Events
 

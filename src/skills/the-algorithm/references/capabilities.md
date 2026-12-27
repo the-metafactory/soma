@@ -1,6 +1,6 @@
 # Algorithm Capabilities Reference
 
-Loaded by OBSERVE on demand during capability selection.
+Read on demand, when a run needs a capability by name. Selecting one is optional: no phase waits for it.
 
 **This file is parsed, not just read.** `loadSomaHomeAlgorithmCapabilityRegistry`
 reads it out of the soma home and turns each table row into a capability
@@ -161,27 +161,15 @@ bind the mechanism.
 concrete `Agent(…)`, `Skill("…")`, or `Bash(…)` cell. The local table is read
 first, so your binding replaces the declaration.
 
-**Unbound, a contract capability is selectable but not invocable.** Two gates,
-in that order:
+**Unbound, a contract capability is selectable but not invocable.**
+`algorithm invoke` **refuses** a capability whose resolved kind is still
+`contract` — declared, never bound, so nothing on this machine can run it. The
+refusal names the fix and comes before any evidence is read. (A skill manifest
+may separately declare the `adapter` kind; that targets a real skill and stays
+invocable.)
 
-1. `algorithm invoke` **refuses** a capability whose resolved kind is still
-   `contract` — declared, never bound, so nothing on this machine can run it.
-   The refusal names the fix. (A skill manifest may separately declare the
-   `adapter` kind; that targets a real skill and stays invocable.)
-2. `algorithm advance` refuses COMPLETE for any selected capability that was
-   never invoked.
-
-Together: a selected contract you cannot satisfy fails the run rather than
-passing quietly, and it cannot be talked past with *evidence* — the first gate
-rejects the invocation before any evidence is read.
-
-There is one legitimate way out, and it is not a loophole:
-`algorithm remove-capability --reason <text>` withdraws the selection, and
-COMPLETE accepts a `removed` selection. The reason you must supply IS the record
-this doctrine asks for — say the capability was unavailable and why. What the
-machine cannot check is whether that reason is honest, so removing a contract
-you could have satisfied, to dodge the work, defeats the gate exactly as a
-fabricated invocation would.
+`algorithm remove-capability --reason <text>` withdraws a selection. Say there
+that the capability was unavailable and why.
 
 Note the limit. Once you *have* bound a contract, invocation is self-attested
 like every other kind: `algorithm invoke` records the evidence you give it and
@@ -189,9 +177,8 @@ does not execute the declared target. The machine check covers boundness, not
 performance. Binding `CrossFamilyAudit` and then writing "audited" without
 running the audit defeats it — and is exactly the phantom the doctrine forbids.
 
-That matters because the alternative is worse than a broken run. Evidence is
-free text; without the first gate, a run could select `CrossFamilyAudit`,
-perform no audit, write "audited — no findings", and complete. A fabricated
+Evidence is free text; without the refusal, a run could select
+`CrossFamilyAudit`, perform no audit and write "audited — no findings". A fabricated
 second opinion reads exactly like a real one. Contract rows would then be a way
 to record a second opinion nobody gave, which is the phantom capability this
 doctrine exists to prevent.
@@ -248,13 +235,11 @@ ignores would make the record look like an audit that never happened.
 | JudgeOutput | VERIFY | Scoring text output against a rubric rather than a metric — optimize's eval mode, prompt/skill comparison, any "is this good?" that no command answers. The judge must not be the thing that produced the output. | `Contract("a model that scores text output against stated criteria")` | E3+ |
 | CrossFamilyAudit | VERIFY | Deep and Comprehensive work, before completion: compare the artifacts against the criteria and surface what a same-family reviewer shares with the author. Cannot be satisfied by a reviewer of the same family — that is the blind spot, not the check. | `Contract("an audit by a model outside the family that produced the work")` | E4+ |
 
-## Binding Commitment
+## Say only what you used
 
-Selecting a capability is a binding commitment to invoke it via tool. Naming one
-and not invoking it is a phantom capability: `algorithm advance` refuses
-COMPLETE until it is invoked or removed, and it is dishonest in the response.
-If you realise mid-execution that a selected capability is unneeded, remove it
-with a reason rather than leaving it listed.
+Naming a capability in a reply without having used it is dishonest. A selection
+you did not use stays in the run as `selected`; `algorithm remove-capability`
+withdraws it with a reason. No gate checks either.
 
 ## Proactive Skill Scan
 
