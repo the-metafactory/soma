@@ -350,6 +350,17 @@ export function renderStartupContextSummary(context) {
 }
 
 /**
+ * The session's summary, then the memory rows of the project it runs in. The
+ * projected memory file is shared by every directory, so it holds no project rows.
+ * @param {HookConfig} config @param {HookPayload} input @param {string} summary
+ */
+function withProjectMemory(config, input, summary) {
+  const cwd = isNonBlank(input.cwd) ? input.cwd : process.cwd();
+  const run = runSoma(config, ["memory", "project-index", "--cwd", cwd, "--soma-home", config.somaHome], {}, 5_000);
+  return run.status === 0 && isNonBlank(run.stdout) ? `${summary}\n\n${run.stdout.trim()}` : summary;
+}
+
+/**
  * @template {HookConfig} C
  * @param {HookAdapter<C>} adapter @param {C} config @param {string} event @param {HookPayload} input
  * @returns {HookReply}
@@ -361,7 +372,8 @@ function answerLifecycle(adapter, config, event, input) {
   if (event === "session-start") {
     const path = adapter.startupContextPath(config);
     if (failure === undefined) {
-      return contextReply("SessionStart", renderStartupContextSummary(writeStartupContext(path, stdout) || readStartupContext(path) || stdout));
+      const summary = renderStartupContextSummary(writeStartupContext(path, stdout) || readStartupContext(path) || stdout);
+      return contextReply("SessionStart", withProjectMemory(config, input, summary));
     }
     const hookSpecificOutput = { hookEventName: "SessionStart", additionalContext: renderStartupContextSummary(readStartupContext(path)) };
     return { stdout: { continue: true, systemMessage: "Soma lifecycle hook fell back to projected startup context.", hookSpecificOutput } };

@@ -121,6 +121,22 @@ function lifecycle(config, event, input) {
   runSomaDetached(config, args);
 }
 
+const PROJECT_MEMORY_TIMEOUT_MS = 5_000;
+
+// The projected memory file is one file for every directory, so it holds global
+// notes only. This hook knows the session's directory and adds the rows of its
+// project. It waits for the call, because the reply is what carries the rows.
+function projectMemory(config, input) {
+  const cwd = typeof input.cwd === "string" && input.cwd.trim().length > 0 ? input.cwd : process.cwd();
+  const run = spawnSync(config.bunPath, ["src/cli.ts", "memory", "project-index", "--cwd", cwd, "--soma-home", config.somaHome], {
+    cwd: config.trustedSomaRepo,
+    encoding: "utf8",
+    timeout: PROJECT_MEMORY_TIMEOUT_MS,
+  });
+  const additionalContext = run.status === 0 ? run.stdout.trim() : "";
+  if (additionalContext.length > 0) console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext } }));
+}
+
 function metadata(input, source) {
   return {
     sessionId: sessionId(input),
@@ -459,7 +475,10 @@ async function main() {
   const input = readHookInput();
   const handler = HOOK_EVENT_HANDLERS[event];
   if (!handler) return;
-  if (handler.kind === "lifecycle") lifecycle(config, handler.lifecycleEvent, input);
+  if (handler.kind === "lifecycle") {
+    lifecycle(config, handler.lifecycleEvent, input);
+    if (handler.lifecycleEvent === "session-start") projectMemory(config, input);
+  }
   else if (handler.kind === "writeback") await writeback(config, input, handler.eventKind, handler.eventSummary, handler.source);
   else if (handler.kind === "nudge") await nudge(config, input);
 }

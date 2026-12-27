@@ -17,6 +17,7 @@ const USAGE: Record<keyof typeof MEMORY_COMMAND_HELP.subcommands, string> = {
   verify: `<id> [--id <id>] [--principal-authority] [--substrate <s>] ${HOMES}. Verifying`,
   used: `<id> [--id <id>] [--substrate <s>] ${HOMES}. #427`,
   reindex: `${HOMES}. Rebuild`,
+  "project-index": `--cwd <dir> ${HOMES}. Print`,
   reproject: `[--substrate <s>] ${HOMES} [--substrate-home <dir>]. The SessionStart-style`,
   digest: `--session <id> --body <text> [--substrate <s>] ${HOMES}. Write`,
   action: `--slug <slug> --planned-action <text> --approval <proposed|approved|rejected|auto> [--outcome <text>] [--session <id>] [--substrate <s>] ${HOMES}. Log`,
@@ -71,6 +72,7 @@ const COMPLETE: { verb: string[]; flags: string[]; options: Record<string, unkno
   { verb: ["verify"], flags: ["--id", "i", "--principal-authority", ...SUBSTRATE_ARGS], options: { id: "i", principalAuthority: true, ...SUBSTRATE_OPTIONS } },
   { verb: ["used"], flags: ["--id", "i", ...SUBSTRATE_ARGS], options: { id: "i", ...SUBSTRATE_OPTIONS } },
   { verb: ["reindex"], flags: HOME_ARGS, options: HOME_OPTIONS },
+  { verb: ["project-index"], flags: ["--cwd", "/d", ...HOME_ARGS], options: { cwd: "/d", ...HOME_OPTIONS } },
   { verb: ["reproject"], flags: ["--substrate-home", "/x", ...SUBSTRATE_ARGS], options: { substrateHome: "/x", ...SUBSTRATE_OPTIONS } },
   { verb: ["digest"], flags: ["--session", "s", "--body", "x", ...SUBSTRATE_ARGS], options: { sessionId: "s", body: "x", ...SUBSTRATE_OPTIONS } },
   {

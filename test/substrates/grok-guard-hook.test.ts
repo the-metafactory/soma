@@ -290,10 +290,11 @@ describe("a hook that cannot ask the guard denies", () => {
 describe("what the other events print", () => {
   const print = (value: unknown) => `console.log(${JSON.stringify(typeof value === "string" ? value : JSON.stringify(value))});`;
   const FAIL = `console.error("boom"); process.exitCode = 3;`;
-  /** One stub body per command: `policy inspect`, `algorithm classify` or `lifecycle`. */
-  const commands = (bodies: { inspect?: string; classify?: string; lifecycle?: string }) => `
+  /** One stub body per command: `policy inspect`, `algorithm classify`, `memory project-index` or `lifecycle`. */
+  const commands = (bodies: { inspect?: string; classify?: string; lifecycle?: string; memory?: string }) => `
     if (args[1] === "inspect") { ${bodies.inspect ?? ALLOW} }
     else if (args[0] === "algorithm") { ${bodies.classify ?? print({ mode: "native" })} }
+    else if (args[0] === "memory") { ${bodies.memory ?? ""} }
     else { ${bodies.lifecycle ?? ""} }
   `;
   const CONTEXT = "# Soma Startup Context\n\nAssistant: Ada\nPrincipal: Sam\n\n## Active Algorithm Runs\n- one\n";
@@ -313,14 +314,15 @@ describe("what the other events print", () => {
   test("session-start gives the summary, writes the context and runs once per session", async () => {
     let caseDir = "";
     const { output, calls } = await printed("session-start", {
-      cli: commands({ lifecycle: print(`noise\n${CONTEXT}`) }),
+      cli: commands({ lifecycle: print(`noise\n${CONTEXT}`), memory: print("# Soma Project Memory: app") }),
       prepare: (dir) => {
         caseDir = dir;
       },
     });
-    expect(output).toEqual({ continue: true, hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: SUMMARY } });
+    expect(output).toEqual({ continue: true, hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: `${SUMMARY}\n\n# Soma Project Memory: app` } });
     expect(await readFile(contextFile(caseDir), "utf8")).toBe(CONTEXT);
-    expect(calls.map(({ args }) => args.slice(0, 2))).toEqual([["lifecycle", "session-start"]]);
+    expect(calls.map(({ args }) => args.slice(0, 2))).toEqual([["lifecycle", "session-start"], ["memory", "project-index"]]);
+    expect(optionValues(calls[1].args, "--cwd")).toEqual([PROMPT.cwd]);
     expect([optionValues(calls[0].args, "--substrate"), optionValues(calls[0].args, "--session-id")]).toEqual([["grok"], [SESSION]]);
 
     const again = await printed("session-start", { config: (config) => ({ ...config, somaHome: join(caseDir, "soma-home") }) });
