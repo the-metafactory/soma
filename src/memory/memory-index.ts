@@ -227,7 +227,8 @@ export interface RenderedIndex {
  * notes did not change: {@link rebuildOutdatedMemoryIndex} replaces an index that
  * starts otherwise. Format 2 took the project rows out.
  */
-const INDEX_HEADER = "# Soma Memory Index\n<!-- index format 2 -->";
+const INDEX_TITLE = "# Soma Memory Index";
+const INDEX_HEADER = `${INDEX_TITLE}\n<!-- index format 2 -->`;
 
 /**
  * The budgeted two-pass selection. Materializes pointer text on each admission
@@ -467,7 +468,9 @@ export async function rebuildMemoryIndex(options: SomaMemoryIndexOptions = {}): 
   const somaHome = createPaths(options).root();
   const now = options.now ?? new Date();
   const { notes, unreadable } = await collectAllNotes(somaHome);
-  const { content, admitted, rendered, shed, excluded, scoped } = renderMemoryIndex(notes, now, options.halflifeDays);
+  const { content: complete, admitted, rendered, shed, excluded, scoped } = renderMemoryIndex(notes, now, options.halflifeDays);
+  // Without the format line the next session start rebuilds: a note that becomes readable again need not get a newer mtime.
+  const content = unreadable.length === 0 ? complete : complete.replace(INDEX_HEADER, INDEX_TITLE);
 
   const path = memoryIndexPath(somaHome);
   await mkdir(dirname(path), { recursive: true });

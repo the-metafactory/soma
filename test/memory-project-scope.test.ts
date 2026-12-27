@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, test } from "bun:test";
 import { parseMemoryArgs } from "../src/cli/memory";
-import { loadProjectMemory, memoryIndexPath, memoryNotePath, RECALL_TRIGGER_MAX, renderMemoryIndex, reindexMemoryIfStale, serializeMemoryNote, type SomaMemoryNote } from "../src/memory/index";
+import { loadProjectMemory, memoryIndexPath, memoryNotePath, rebuildMemoryIndex, RECALL_TRIGGER_MAX, renderMemoryIndex, reindexMemoryIfStale, serializeMemoryNote, type SomaMemoryNote } from "../src/memory/index";
 import { installSomaForDsh } from "../src/flows/onboarding/index";
 import { ANTIGRAVITY_DEFAULT_HOME } from "../src/policy/private-roots";
 import { ANTIGRAVITY_HOOK_ENTRY_PATH } from "../src/substrates/adapters/antigravity/projection-constants";
@@ -121,24 +121,47 @@ test("a project gets the rows of its own admitted notes, from any folder of its 
   });
 });
 
+test("an index built while a note was unreadable is rebuilt until every note can be read", async () => {
+  await withTempDir(async (somaHome) => {
+    await seed(somaHome, note({ id: "good" }));
+    const broken = memoryNotePath(somaHome, "semantic", "later");
+    await writeFile(broken, "no frontmatter", "utf8");
+    expect((await rebuildMemoryIndex({ somaHome, now: NOW })).unreadable).toHaveLength(1);
+    await seed(somaHome, note({ id: "later" }));
+    const old = new Date(0);
+    for (const path of [broken, dirname(broken), memoryNotePath(somaHome, "semantic", "good")]) await utimes(path, old, old);
+
+    expect((await reindexMemoryIfStale({ somaHome, now: NOW })).rebuilt).toBe(true);
+    expect(await readFile(join(somaHome, "memory/INDEX.md"), "utf8")).toContain("- later");
+    expect((await reindexMemoryIfStale({ somaHome, now: NOW })).rebuilt).toBe(false);
+  });
+});
+
 const HOOKS = [
   { substrate: "claude-code", install: installSomaForClaudeCode, hook: ".claude/hooks/soma/soma-claude-code-hook.mjs", event: "session-start" },
   { substrate: "codex", install: installSomaForCodex, hook: ".codex/hooks/soma-lifecycle.mjs", event: "session-start" },
   { substrate: "antigravity", install: installSomaForAntigravity, hook: join(ANTIGRAVITY_DEFAULT_HOME, ANTIGRAVITY_HOOK_ENTRY_PATH), event: "SessionStart" },
 ] as const;
 
-for (const { substrate, install, hook, event } of HOOKS) {
+function startHook(homeDir: string, { hook, event }: (typeof HOOKS)[number], cwd: string): { stdout: string; stderr: string } {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [join(homeDir, hook), event], {
+    input: JSON.stringify({ cwd }),
+    // An SDK session of Claude Code starts no lifecycle process, and still gets its project's rows.
+    env: { ...process.env, HOME: homeDir, CLAUDE_CODE_ENTRYPOINT: "sdk-cli" },
+    encoding: "utf8",
+  });
+  expect(status).toBe(0);
+  return { stdout, stderr };
+}
+
+for (const target of HOOKS) {
+  const { substrate, install } = target;
   test(`the installed ${substrate} session-start hook adds the rows in the project and none elsewhere`, async () => {
     await withTempDir(async (homeDir) => {
       const { somaHome } = await install({ homeDir });
       await seed(somaHome.somaHome, note({ id: "in-game", hook: "Before a capture", project: "game" }));
       for (const dir of ["game/.git", "shop/.git"]) await mkdir(join(homeDir, dir), { recursive: true });
-      const start = (dir: string): string => spawnSync(process.execPath, [join(homeDir, hook), event], {
-        input: JSON.stringify({ cwd: join(homeDir, dir) }),
-        // An SDK session of Claude Code starts no lifecycle process, and still gets its project's rows.
-        env: { ...process.env, HOME: homeDir, CLAUDE_CODE_ENTRYPOINT: "sdk-cli" },
-        encoding: "utf8",
-      }).stdout;
+      const start = (dir: string): string => startHook(homeDir, target, join(homeDir, dir)).stdout;
 
       expect(start("game")).toContain("- in-game — Before a capture");
       expect(start("shop")).not.toContain("in-game");
@@ -146,26 +169,23 @@ for (const { substrate, install, hook, event } of HOOKS) {
   });
 }
 
-for (const { substrate, install, hook, event } of HOOKS) {
+for (const target of HOOKS) {
+  const { substrate, install } = target;
   test(`the installed ${substrate} session-start hook names an unreadable note on stderr and still adds the other rows`, async () => {
     await withTempDir(async (homeDir) => {
       const { somaHome } = await install({ homeDir });
       await seed(somaHome.somaHome, note({ id: "in-game", hook: "Before a capture", project: "game" }));
       await writeFile(memoryNotePath(somaHome.somaHome, "semantic", "broken"), "no frontmatter", "utf8");
       await mkdir(join(homeDir, "game/.git"), { recursive: true });
-      const { status, stdout, stderr } = spawnSync(process.execPath, [join(homeDir, hook), event], {
-        input: JSON.stringify({ cwd: join(homeDir, "game") }),
-        env: { ...process.env, HOME: homeDir, CLAUDE_CODE_ENTRYPOINT: "sdk-cli" },
-        encoding: "utf8",
-      });
-      expect(status).toBe(0);
+      const { stdout, stderr } = startHook(homeDir, target, join(homeDir, "game"));
       expect(stdout).toContain("- in-game — Before a capture");
       expect(stderr).toMatch(/Soma project memory may be incomplete: 1 note path\(s\) could not be read, first .*broken\.md/);
     });
   });
 }
 
-for (const { substrate, install, hook, event } of HOOKS) {
+for (const target of HOOKS) {
+  const { substrate, install, hook } = target;
   for (const [failure, reaction, reported] of [["fails", "echo boom >&2; exit 3", "boom"], ["hangs", "exec sleep 20", "ETIMEDOUT"]] as const) {
     test(`the installed ${substrate} session-start hook says on stderr that the project read ${failure}, and starts the session`, async () => {
       await withTempDir(async (homeDir) => {
@@ -177,12 +197,7 @@ for (const { substrate, install, hook, event } of HOOKS) {
           const path = join(hookDir, name);
           await writeFile(path, JSON.stringify({ ...(JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>), bunPath: bun }));
         }
-        const { status, stderr } = spawnSync(process.execPath, [join(homeDir, hook), event], {
-          input: JSON.stringify({ cwd: homeDir }),
-          env: { ...process.env, HOME: homeDir, CLAUDE_CODE_ENTRYPOINT: "sdk-cli" },
-          encoding: "utf8",
-        });
-        expect(status).toBe(0);
+        const { stderr } = startHook(homeDir, target, homeDir);
         expect(stderr).toMatch(new RegExp(`Soma project memory unavailable: .*${reported}`));
       });
     });
