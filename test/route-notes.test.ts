@@ -1,11 +1,11 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { summary } from "./ablation-summary";
 import { runAblation, type AblationOptions, type AblationReport, type Worker, type Judge } from "../scripts/ablation";
-import { WITHOUT_NOTES, WITH_NOTES, main, routeNoteNamesModel, routeNoteSections, withoutSections, type Ablate, type RouteNoteProposal } from "../scripts/route-notes";
+import { WITHOUT_NOTES, WITH_NOTES, main, reviewableSections, routeNoteNamesModel, routeNoteSections, withoutSections, type Ablate, type RouteNoteProposal } from "../scripts/route-notes";
 
 const MODEL = "acme-small-2";
 
@@ -164,6 +164,177 @@ describe("route-note review job", () => {
     mkdirSync(paths.out);
     expect(await main(args(paths), stubAblate())).toBe(2);
     expect(await main(["--skills", paths.skills, "--store", paths.store], stubAblate())).toBe(2);
+  });
+});
+
+const RULES = "# Rules\n\n## Guards\n\nGUARD: ask before a push.\n\n## Order\n\nLINE-ORDER: read the config first.\n\n## Tone\n\nLINE-TONE: be brief.\n";
+
+/** A store with a rule file reviewed by two task sets, and a skill tree without route notes. */
+function sectionFixture(review: unknown = { files: ["policy/rules.md"], context: ["policy/edges.md"] }): { paths: ReturnType<typeof fixture>; home: string } {
+  const paths = fixture();
+  const home = join(paths.root, "home");
+  mkdirSync(join(home, "policy"), { recursive: true });
+  writeFileSync(join(home, "policy", "rules.md"), RULES);
+  writeFileSync(join(home, "policy", "edges.md"), "## Edges\n\nPOLICY: stay in the project.\n");
+  const entry = join(paths.store, "rules");
+  for (const set of ["one", "two"]) {
+    mkdirSync(join(entry, set), { recursive: true });
+    for (const file of ["tasks.json", "rubric.json"]) writeFileSync(join(entry, set, file), readFileSync(join(paths.store, "plain", file)));
+  }
+  writeFileSync(join(entry, "review.json"), JSON.stringify(review));
+  return { paths: { ...paths, skills: join(paths.skills, "plain") }, home };
+}
+
+/** Scores 1 with LINE-ORDER in the text, 0.5 without it, and `bare` for no instructions or the context alone. */
+function sectionAblate(bare: number): Ablate & { texts: { label: string; text: string }[] } {
+  const texts: { label: string; text: string }[] = [];
+  const ablate = (options: AblationOptions): Promise<AblationReport> => {
+    mkdirSync(options.out, { recursive: true });
+    const variants = options.variants.map((spec) => {
+      if (spec === "none") return summary("none", bare);
+      const text = readFileSync(spec.split("=")[1], "utf8");
+      const label = spec.split("=")[0];
+      texts.push({ label, text });
+      if (label === "context-only") return summary(label, bare);
+      return summary(label, text.includes("LINE-ORDER") ? 1 : 0.5);
+    });
+    return Promise.resolve({ variants } as AblationReport);
+  };
+  return Object.assign(ablate, { texts });
+}
+
+async function reviewSections(ablate: Ablate, setup = sectionFixture()): Promise<{ code: number; proposal: RouteNoteProposal; markdown: string }> {
+  const code = await main([...args(setup.paths), "--soma-home", setup.home], ablate);
+  return { code, proposal: JSON.parse(readFileSync(join(setup.paths.out, "proposal.json"), "utf8")) as RouteNoteProposal, markdown: readFileSync(join(setup.paths.out, "proposal.md"), "utf8") };
+}
+
+describe("section review of stored entries", () => {
+  test("lists the lines of a section that makes no difference and keeps the one that helps", async () => {
+    const { code, proposal, markdown } = await reviewSections(sectionAblate(0.2));
+    expect(code).toBe(0);
+    expect(proposal.sections.map((verdict) => [verdict.heading, verdict.line, verdict.lastLine, verdict.status])).toEqual([["Order", 7, 10, "still-helps"], ["Tone", 11, 13, "deletable"]]);
+    const deletable = markdown.slice(markdown.indexOf("## Lines to delete"), markdown.indexOf("## Lines that still help"));
+    expect(deletable).toContain('rules.md:11-13 "Tone"');
+    expect(deletable).not.toContain("Order");
+  });
+
+  test("runs every task set of an entry", async () => {
+    const { proposal } = await reviewSections(sectionAblate(0.2));
+    expect(proposal.sections.map((verdict) => verdict.runs)).toEqual([6, 6]);
+  });
+
+  test("context loads in every variant, guards in every one but the context alone, and neither is proposed", async () => {
+    const ablate = sectionAblate(0.2);
+    const { proposal } = await reviewSections(ablate);
+    expect([...new Set(ablate.texts.map(({ label }) => label))].sort()).toEqual(["context-only", "whole", "without-section"]);
+    for (const { label, text } of ablate.texts) {
+      expect(text).toContain("POLICY:");
+      expect([label, text.includes("GUARD:")]).toEqual([label, label !== "context-only"]);
+      if (label === "context-only") expect(text).not.toContain("LINE-");
+    }
+    expect(proposal.sections.map((verdict) => verdict.heading)).toEqual(["Order", "Tone"]);
+  });
+
+  test.each([
+    ["its context alone", { files: ["policy/rules.md"], context: ["policy/edges.md"] }],
+    ["no instructions", { files: ["policy/rules.md"] }],
+  ])("an entry that does no better than %s proposes no line", async (_, review) => {
+    const { proposal, markdown } = await reviewSections(sectionAblate(1), sectionFixture(review));
+    expect(proposal.sections.map((verdict) => [verdict.heading, verdict.status])).toEqual([[null, "no-lift"]]);
+    expect(markdown).toContain("| rules | whole text |");
+  });
+
+  test.each([
+    ["a missing file", { files: ["policy/gone.md"] }, "no file"],
+    ["a malformed review file", { file: "policy/rules.md" }, "review file is invalid"],
+  ])("%s is could-not-run, and the job exits 1", async (_, review, reason) => {
+    const { code, proposal } = await reviewSections(sectionAblate(0.2), sectionFixture(review));
+    expect(code).toBe(1);
+    expect(proposal.sections[0].status).toBe("could-not-run");
+    expect(proposal.sections[0].reasons.join()).toContain(reason);
+  });
+
+  test.each([
+    ["a file at the root of the Soma home", "notes.md"],
+    ["a file above the Soma home", "../secret.md"],
+    ["a link that leads out", "policy/link.md"],
+    ["a file that is not markdown", "policy/token.txt"],
+    ["a directory named like markdown", "policy/archive.md"],
+    ["a file in a linked directory without SKILL.md", "skills/loose/secret.md"],
+  ])("%s is refused as context before any run", async (_, path) => {
+    const setup = sectionFixture({ files: ["policy/rules.md"], context: [path] });
+    const outside = join(setup.paths.root, "loose");
+    mkdirSync(outside);
+    mkdirSync(join(setup.home, "skills"));
+    mkdirSync(join(setup.home, "policy", "archive.md"));
+    for (const file of [join(setup.home, "notes.md"), join(setup.paths.root, "secret.md"), join(setup.home, "policy", "token.txt"), join(outside, "secret.md")]) writeFileSync(file, "SECRET\n");
+    symlinkSync(join(setup.paths.root, "secret.md"), join(setup.home, "policy", "link.md"));
+    symlinkSync(outside, join(setup.home, "skills", "loose"));
+    const ablate = sectionAblate(0.2);
+    const { code, proposal } = await reviewSections(ablate, setup);
+    expect(code).toBe(1);
+    expect(proposal.sections.map((verdict) => verdict.reasons)).toEqual([["not a markdown file in an instruction directory: " + path]]);
+    expect(ablate.texts).toEqual([]);
+  });
+
+  test("a skill linked into the Soma home is reviewed", async () => {
+    const setup = sectionFixture({ files: ["skills/linked/SKILL.md"] });
+    const installed = join(setup.paths.root, "installed");
+    mkdirSync(installed);
+    writeFileSync(join(installed, "SKILL.md"), RULES);
+    mkdirSync(join(setup.home, "skills"));
+    symlinkSync(installed, join(setup.home, "skills", "linked"));
+    const { proposal } = await reviewSections(sectionAblate(0.2), setup);
+    expect(proposal.sections.map((verdict) => verdict.heading)).toEqual(["Order", "Tone"]);
+  });
+
+  test("a dry run counts the worker runs of route notes and sections as the job starts them", async () => {
+    const { paths, home } = sectionFixture();
+    const tree = { ...paths, skills: join(paths.root, "skills") };
+    const flags = [...args(tree), "--soma-home", home, "--repeats", "2"];
+    let runs = 0;
+    const count: Ablate = (options) => {
+      runs += options.variants.length * options.repeats;
+      mkdirSync(options.out, { recursive: true });
+      return Promise.resolve({ variants: options.variants.map((spec) => summary(spec.split("=")[0], spec.startsWith("context-only") ? 0.2 : 1)) } as AblationReport);
+    };
+    const write = spyOn(process.stdout, "write").mockImplementation(() => true);
+    let plan: string;
+    try {
+      await main([...flags, "--dry-run"], count);
+      plan = write.mock.calls.map(([chunk]) => String(chunk)).join("");
+    } finally {
+      write.mockRestore();
+    }
+    expect(runs).toBe(0);
+    await main(flags, count);
+    expect(runs).toBeGreaterThan(0);
+    expect(plan).toContain("At most " + String(runs) + " worker runs");
+    expect(plan).toContain('- idle: 1 task(s), 4 worker runs, line 12 "Route notes');
+    expect(plan).toContain("- unstored: could not run");
+  });
+
+  test("a dry run starts no ablation and writes nothing", async () => {
+    const { paths, home } = sectionFixture();
+    const ablate = sectionAblate(0.2);
+    expect(await main([...args(paths), "--soma-home", home, "--dry-run"], ablate)).toBe(0);
+    expect(ablate.texts).toEqual([]);
+    expect(readdirSync(paths.root)).not.toContain("out");
+  });
+
+  test("a route note that names a model is left to its own review; a bare one is a section", () => {
+    expect(reviewableSections("## Route notes (model: x)\n\na\n\n## Route notes\n\nb\n\n## Ideal result\n\nc\n").map((section) => section.heading)).toEqual(["Route notes"]);
+  });
+});
+
+describe("sections kept out of the review", () => {
+  test.each([
+    ["holds a guard", "## Workflow\n\na\n\n### Guards\n\nb\n\n## Tone\n\nc\n"],
+    ["holds a guard two levels down", "## Workflow\n\n### Steps\n\n#### Guard: pushes\n\nb\n\n## Tone\n\nc\n"],
+    ["sits inside a guard", "# Guards\n\n## Pushes\n\nb\n\n# Style\n\n## Tone\n\nc\n"],
+    ["holds a route note that names a model", "## Workflow\n\n### Route notes (model: x)\n\nb\n\n## Tone\n\nc\n"],
+  ])("a section that %s is never proposed; its neighbour is", (_, text) => {
+    expect(reviewableSections(text).map((section) => section.heading)).toEqual(["Tone"]);
   });
 });
 

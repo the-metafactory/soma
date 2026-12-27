@@ -98,5 +98,5 @@ Rotate `DEPLOY_API_TOKEN` end-to-end: provision a new token with the same scope,
 
 <!--
 E2 ops VSA. Required sections: Problem, Goal, Checkpoints, Test Strategy.
-Demonstrates the VSA primitive applied to an ops/runbook task — the same shape as a code task. ISC count of 16 hits the E2 floor exactly. Anti-criteria (ISC-14, 15, 16) cover privacy, scope, and rollback safety — typical ops-task regression-prevention concerns. Note ISC-16 explicitly preserves a safety window — a real-world lesson learned from prior bungled rotations.
+Demonstrates the VSA primitive applied to an ops/runbook task — the same shape as a code task. Anti-criteria (ISC-14, 15, 16) cover privacy, scope, and rollback safety — typical ops-task regression-prevention concerns. Note ISC-16 explicitly preserves a safety window — a real-world lesson learned from prior bungled rotations.
 -->

@@ -1124,3 +1124,44 @@ format; live-probed substrate facts remain beside the owning executor.
 **Extends:** DD-4. DD-4 assigns adapter-owned installation facts and
 installer-owned lifecycle orchestration; this decision assigns optional substrate
 invocation without changing those boundaries.
+
+---
+
+### DD-17: The Algorithm gates on evidence, not on capability or learning records
+
+**Status:** Decided (2026-12-27)
+
+**Context:** Two Algorithm gates checked that a record existed. PLAN was refused
+without a selected capability, and COMPLETE was refused while a selection had no
+invocation or the run had no learning entry. Neither gate read a fact the agent
+could not write itself: `algorithm invoke` stores the evidence text it is given
+and runs nothing, and any sentence is a learning entry. DD-16 had already called
+capability selection "theater" after the 2026-07 event-log mining, and its first
+clause says that a gate reads facts the agent cannot author. `sync-from-isa`
+selected a placeholder capability only to get past the PLAN gate.
+
+**Decision:** Both gates are removed. PLAN and COMPLETE have no condition of
+their own. Every gate about work or evidence stays as it was: criteria and a
+current-state probe for THINK, a plan step for BUILD, a recorded change for
+EXECUTE, finished plan steps for VERIFY, and resolved criteria with probed or
+tested evidence for LEARN. A run therefore still cannot reach COMPLETE with an
+unresolved criterion, or with a passed one that lacks evidence, because it
+cannot reach LEARN. Dropped criteria and deferred probes stay exempt.
+
+**Rejected:**
+
+- Making the gates stricter, for example by checking that a capability ran. Soma
+  does not execute capabilities, so it has no fact to check.
+- Removing the `capabilities`, `invoke`, `remove-capability` and `learn` verbs.
+  They remain as optional records, and existing runs contain their data.
+
+**Implications:**
+
+- `algorithm invoke` still refuses an unbound contract capability, so a run
+  cannot record a second opinion that nothing on the machine can give.
+- Run files with capability selections or learning entries load unchanged. A run
+  that waited at LEARN with a selection never invoked can now complete.
+- `assertAlgorithmCapabilitiesSatisfied` and
+  `unresolvedAlgorithmCapabilitySelections` are removed.
+
+**Extends:** DD-16, clause 1 of its determinism dividing line.

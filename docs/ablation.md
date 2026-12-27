@@ -155,7 +155,8 @@ bun run route-notes --skills ~/.soma/skills --model claude-sonnet-5-5
 ```
 
 - A stored ablation is `<store>/<skill name>/tasks.json` and `rubric.json`,
-  the inputs of an earlier ablation of that skill. `--store` defaults to
+  the inputs of an earlier ablation of that skill, or one such pair per
+  subdirectory. `--store` defaults to
   `$SOMA_HOME/evals/ablation/stored`; `--out` to
   `$SOMA_HOME/evals/route-notes/run-<timestamp>/`. `--judge-model`,
   `--repeats` and the timeouts pass through to the ablation runner.
@@ -171,6 +172,39 @@ bun run route-notes --skills ~/.soma/skills --model claude-sonnet-5-5
   a runner that throws, or two skills with the same name. Such a skill is never
   listed as deletable, and the command exits 1.
 - **Skipped**: the skill's route notes name another model or none.
-- Only `SKILL.md` is ablated, because the runner appends one file. Route
-  notes in a skill's other files are not reviewed. Scheduling the job is out of
-  scope.
+- Route notes in a skill's other files are not reviewed. Scheduling the job is
+  out of scope.
+
+### Section review of stored entries
+
+The same command also reviews rule files and skills that have no route notes,
+section by section. It reviews each entry of the store that has a `review.json`:
+
+```json
+{ "files": ["skills/agents/SKILL.md"], "context": ["skills/agents/Observers.md"] }
+```
+
+- A path starts at the Soma home; `~/` and absolute paths work too. The files
+  and the context are joined into one text.
+- That text goes to a model, so each path must lead, with links resolved, to a
+  `.md` file in the Soma home's `skills`, `policy` or `profile`, an installed
+  skill, `~/.claude/rules/soma` or the store. Any other path makes the entry
+  **could not run**.
+- **What can be proposed**: the level-two sections of `files`. A section headed
+  `Guards` or `Ideal result` is never proposed, and neither is a section that
+  holds one or sits inside one, or one that holds route notes naming a model.
+  The same goes for a file under `context`. Put a file of boundaries there: a tie on a few tasks is no reason
+  to delete a guard.
+- The tasks are `tasks.json` and `rubric.json` in the entry, or in one
+  subdirectory per task set when the tasks need different rubrics. A score is
+  the mean of the set means.
+- The job first compares the whole text with the context alone, or with no
+  instructions when there is no context. Without lift the tasks cannot tell a useful line from an idle one, so the entry is listed under
+  **No lift from the whole text** and no section is run.
+- Otherwise each section is cut in turn. **Lines to delete** lists file and line
+  range where the text without the section scored at least as well with no more
+  side effects.
+- Sections are cut one at a time. Two that say the same thing can both be
+  listed, so delete one and rerun before deleting the other.
+- `--dry-run` prints the route-note comparisons, the entries with their
+  sections and the largest number of worker runs for both, and starts none.

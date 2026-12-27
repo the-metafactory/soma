@@ -2,7 +2,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import type { AlgorithmPhase, SubstrateId } from "../core/types";
-import type { AlgorithmCapabilityContract, AlgorithmCapabilityDefinition, AlgorithmCapabilitySelection, AlgorithmCapabilitySelectionStatus, AlgorithmCapabilityInvocation, AlgorithmCapabilityKind, AlgorithmRun, SomaSkillManifest } from "./types";
+import type { AlgorithmCapabilityContract, AlgorithmCapabilityDefinition, AlgorithmCapabilitySelection, AlgorithmCapabilityInvocation, AlgorithmCapabilityKind, AlgorithmRun, SomaSkillManifest } from "./types";
 import { ALGORITHM_CAPABILITY_KINDS } from "./types";
 import { defaultSomaHome, isEnoent } from "../core/index";
 import { getRunPhase } from "./algorithm-lifecycle";
@@ -89,10 +89,6 @@ function findSelectionIndex(selections: AlgorithmCapabilitySelection[], name: st
   }
 
   return selections.findIndex((selection) => selection.name === name && selection.status === "invoked");
-}
-
-function capabilityStatusText(status: AlgorithmCapabilitySelectionStatus): string {
-  return status === "selected" ? "selected but not invoked" : status;
 }
 
 /**
@@ -351,11 +347,8 @@ function inlineInvocationTarget(value: string): string | undefined {
  *
  * A contract capability is DECLARED in the shipped table and BOUND by whoever
  * can satisfy it — a same-named row in `capabilities.local.md`, which is read
- * first and wins. Unbound, it stays selectable and still counts toward a tier
- * floor, deliberately: `algorithm invoke` refuses it and
- * `assertAlgorithmCapabilitiesSatisfied` refuses COMPLETE for any selected
- * capability never invoked, so it fails the run loudly at the gate instead of
- * quietly padding a floor as a phantom.
+ * first and wins. Unbound, it stays selectable, but `algorithm invoke` refuses
+ * it, so no run can record the use of something nothing here can run.
  */
 function contractInvocationTarget(value: string): string | undefined {
   // `??` cannot stand in for the emptiness check: a whitespace-only contract
@@ -507,8 +500,7 @@ function skillSatisfies(skill: AvailableSkill): { names: string[]; invalid?: str
  * Pass 2 of the resolver. A name already in `definitions`/`unsupported` was
  * claimed by the adopter's table and stays theirs. Otherwise one claimant binds
  * the capability to `Skill("<skill>")`, keeping the shipped row's phases and
- * trigger signals (the tier floor lives in the row's cost column and is read by
- * name, so it is unchanged); two claimants fail closed.
+ * trigger signals; two claimants fail closed.
  */
 function registerSatisfiedCapabilities(
   definitions: Map<string, AlgorithmCapabilityDefinition>,
@@ -1120,19 +1112,4 @@ export function removeAlgorithmCapabilitySelection(
         : selection,
     ),
   };
-}
-
-export function unresolvedAlgorithmCapabilitySelections(run: AlgorithmRun): AlgorithmCapabilitySelection[] {
-  return (run.capabilitySelections ?? []).filter(
-    (selection) => selection.status === "selected" || selection.status === "failed",
-  );
-}
-
-export function assertAlgorithmCapabilitiesSatisfied(run: AlgorithmRun): void {
-  const unresolved = unresolvedAlgorithmCapabilitySelections(run);
-
-  if (unresolved.length > 0) {
-    const summary = unresolved.map((selection) => `${selection.name} (${capabilityStatusText(selection.status)})`).join(", ");
-    throw new Error(`Algorithm cannot COMPLETE with selected capabilities that were not invoked or removed: ${summary}`);
-  }
 }
