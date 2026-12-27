@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `bun run route-notes` also reviews rule files and skills without route notes.
+  A stored ablation with a `review.json` is tested section by section, and the
+  proposal lists the file and line range of each section that makes no
+  difference. `--dry-run` prints the plan and its run count.
 - `soma goal sense weekly-output` and the `weekly-output` goal kind check
   that a weekly job wrote its file under the soma home: present after the
   week's due weekday and time is `on-track`, absent is `off-track`, and a
