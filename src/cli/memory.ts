@@ -1,10 +1,10 @@
 import { cancelMemoryIntention, fireMemoryIntentions, listMemoryIntentions, resolveIntentionProject, writeMemoryIntention, type CancelMemoryIntentionOptions, type ListMemoryIntentionsOptions, type MemoryIntentionOrigin, type WriteMemoryIntentionOptions } from "../memory/index";
 import { computeNoteRetrievalCounts } from "../memory/index";
-import { MemoryNoteError, NOTE_ID_MAX_LEN } from "../memory/memory-note";
+import { MemoryNoteError, NOTE_ID_MAX_LEN, RECALL_TRIGGER_MAX } from "../memory/memory-note";
 import { collectDurableNotes, loadNoteById, resolveMutationGovernance, writeNotesAtomically, type LoadedNote } from "../memory/memory-write";
 import { createPaths } from "../core/index";
 import type { SomaMemoryEvent } from "../events/index";
-import { auditMemory, consolidateMemory, rebuildMemoryIndex, recallMemory, resurfaceMemoryNote, runMemoryBackfill, searchSomaMemory, verifyMemoryNote, writeMemoryAction, writeMemoryNote, writeMemoryReport, writeSessionDigest } from "../memory/index";
+import { auditMemory, consolidateMemory, loadProjectMemory, rebuildMemoryIndex, recallMemory, resurfaceMemoryNote, runMemoryBackfill, searchSomaMemory, verifyMemoryNote, writeMemoryAction, writeMemoryNote, writeMemoryReport, writeSessionDigest } from "../memory/index";
 import { promoteAlgorithmRunMemory, reprojectSubstrateMemoryProjection, type ReprojectSubstrateMemoryProjectionResult } from "../flows/lifecycle/index";
 import { WRITABLE_NOTE_TYPES, isWritableNoteType, sanitizeNoteText, SOMA_MEMORY_ACTION_APPROVALS } from "../memory/index";
 import { SOMA_MEMORY_PROMOTION_STORES } from "../core/index";
@@ -172,6 +172,7 @@ export type ParsedMemoryArgs =
   | ParsedMemoryVerifyArgs
   | ParsedMemoryUsedArgs
   | ParsedMemoryReindexArgs
+  | { command: "memory"; action: "project-index"; options: { cwd: string; homeDir?: string; somaHome?: string } }
   | ParsedMemoryReprojectArgs
   | ParsedMemoryDigestArgs
   | ParsedMemoryActionArgs
@@ -181,7 +182,7 @@ export type ParsedMemoryArgs =
   | ParsedMemoryBackfillArgs
   | ParsedMemoryQuarantineArgs;
 
-const MEMORY_ACTIONS = ["intend", "intentions", "cancel-intention", "fire-intentions", "search", "recall", "promote", "write", "verify", "used", "reindex", "reproject", "digest", "action", "consolidate", "audit", "report", "backfill", "quarantine"] as const;
+const MEMORY_ACTIONS = ["intend", "intentions", "cancel-intention", "fire-intentions", "search", "recall", "promote", "write", "verify", "used", "reindex", "project-index", "reproject", "digest", "action", "consolidate", "audit", "report", "backfill", "quarantine"] as const;
 type MemoryAction = (typeof MEMORY_ACTIONS)[number];
 
 const SUBSTRATE_FLAGS = flagTable({ "--substrate": { value: "<s>", parse: parseSubstrate }, ...HOME_FLAGS });
@@ -227,13 +228,14 @@ const NOTE_FIELD_FLAGS = flagTable({
   "--project": { value: "<key>" },
   "--source-of-truth": { value: "<ref>" },
   "--links": { value: "a,b", parse: noteLinks },
-  "--recall-trigger": { value: "<text>" },
+  "--recall-trigger": { value: "<text>", parse: recallTriggerText },
   "--review": { value: "<text>" },
   "--provenance": { value: "<import|tool:name>" },
   ...SUBSTRATE_FLAGS,
 });
 const USED_FLAGS = flagTable({ "--id": { value: "<id>" }, ...SUBSTRATE_FLAGS });
 const VERIFY_FLAGS = flagTable({ "--id": { value: "<id>" }, "--principal-authority": {}, ...SUBSTRATE_FLAGS });
+const PROJECT_INDEX_FLAGS = flagTable({ "--cwd": { value: "<dir>", required: true }, ...HOME_FLAGS });
 const REPROJECT_FLAGS = flagTable({ ...SUBSTRATE_FLAGS, "--substrate-home": { value: "<dir>" } });
 const DIGEST_FLAGS = flagTable({
   "--session": { value: "<id>", required: "by-caller" },
@@ -310,10 +312,15 @@ export const MEMORY_COMMAND_HELP: { usage: string; subcommands: Record<MemoryAct
     reindex:
       `Usage: soma memory reindex ${flagUsage(HOME_FLAGS)}. ` +
       "Rebuild memory/INDEX.md from note frontmatter (earned-inclusion ladder, retention-score budget); " +
-      "ages are computed against the current date, so 'verified Nd ago' advances day to day. Quarantined notes never appear.",
+      "ages are computed against the current date, so 'verified Nd ago' advances day to day. Quarantined notes never appear. " +
+      "Notes with a --project are counted in a footer and load only in that project.",
+    "project-index":
+      `Usage: soma memory project-index ${flagUsage(PROJECT_INDEX_FLAGS)}. ` +
+      "Print the index rows of the project the directory belongs to: the name of its Git repository's folder, also from a linked " +
+      "worktree. Prints nothing when there are none. Session-start hooks add the output to the session.",
     reproject:
       `Usage: soma memory reproject ${flagUsage(REPROJECT_FLAGS)}. ` +
-      "The SessionStart-style SMART reproject (M8): rebuild memory/INDEX.md ONLY if a note file is newer than it " +
+      "The SessionStart-style SMART reproject (M8): rebuild memory/INDEX.md ONLY if a note file is newer than it or an older Soma wrote it in another format " +
       "(an idle tree never rebuilds — no age restamp, no churn), then re-project JUST the substrate's memory " +
       "bundle file (e.g. claude-code's rules/soma/MEMORY.md) — CONTEXT.md/PURPOSE.md/SKILLS.md etc. are left " +
       "untouched. --substrate defaults to claude-code; a substrate with no memory-projecting adapter no-ops.",
@@ -392,6 +399,8 @@ export function parseMemoryArgs(args: string[]): ParsedMemoryArgs {
       return { command, action, options: parseMemoryUsedArgs(rest) };
     case "reindex":
       return { command, action, options: parseFlags(HOME_FLAGS, rest, flagError, refuseUnknown) };
+    case "project-index":
+      return { command, action, options: parseFlags(PROJECT_INDEX_FLAGS, rest, flagError, refuseUnknown) };
     case "reproject":
       return { command, action, options: parseFlags(REPROJECT_FLAGS, rest, flagError, refuseUnknown) };
     case "digest":
@@ -439,6 +448,13 @@ function writeTrigger(value: string): SomaMemoryWriteTrigger {
     return value;
   }
   throw new FlagFault("invalid", "--trigger must be principal-correction or import (consolidation is SDK-only)");
+}
+
+function recallTriggerText(value: string): string {
+  if (value.length > RECALL_TRIGGER_MAX) {
+    throw new FlagFault("invalid", `--recall-trigger is ${value.length} characters; an index row shows ${RECALL_TRIGGER_MAX}. Name the situation more briefly`);
+  }
+  return value;
 }
 
 function writeType(value: string): SomaMemoryNoteType {
@@ -674,6 +690,8 @@ export async function runMemoryCli(parsed: ParsedMemoryArgs): Promise<string> {
       return formatMemoryRecallResult(await recallMemory(parsed.options));
     case "reindex":
       return formatMemoryReindexResult(await rebuildMemoryIndex(parsed.options));
+    case "project-index":
+      return await loadProjectMemory(parsed.options) ?? "";
     case "reproject":
       return formatMemoryReprojectResult(
         await reprojectSubstrateMemoryProjection({
@@ -1120,6 +1138,7 @@ function formatMemoryReindexResult(result: SomaMemoryIndexResult): string {
     `path: ${result.path}`,
     `rendered: ${result.rendered} line(s)`,
     `admitted: ${result.admitted} (earned a line)`,
+    `project notes: ${result.scoped} (load only in their project)`,
     `shed: ${result.shed} (over budget)`,
     `excluded: ${result.excluded} (quarantined / superseded / not yet earned)`,
   ];
@@ -1133,7 +1152,7 @@ function formatMemoryReindexResult(result: SomaMemoryIndexResult): string {
 function formatMemoryReprojectResult(result: ReprojectSubstrateMemoryProjectionResult): string {
   return [
     "Soma memory reproject",
-    `reindexed: ${result.reindexed ? "yes (memory/INDEX.md rebuilt — a note was newer)" : "no (already up to date)"}`,
+    `reindexed: ${result.reindexed ? "yes (memory/INDEX.md rebuilt — it was missing, older than a note, or in an older format)" : "no (already up to date)"}`,
     result.projected ? `projected: ${result.projected}` : "projected: (nothing to project — no memory file for this substrate, or the index is empty)",
   ].join("\n");
 }

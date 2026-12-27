@@ -1,7 +1,7 @@
 {
   "core": 1500,
   "events": 3000,
-  "memory": 10500,
+  "memory": 11000,
   "purpose": 1000,
   "vsa": 5500,
   "tools": 3500,

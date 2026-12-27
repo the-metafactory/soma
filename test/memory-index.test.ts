@@ -139,6 +139,7 @@ test("renderMemoryIndex golden output for a fixed tree and now", () => {
 
   const expected = [
     "# Soma Memory Index",
+    "<!-- index format 2 -->",
     "",
     "## Procedural",
     "- restart-gateway — how to restart the gateway · principal, verified 10d ago",

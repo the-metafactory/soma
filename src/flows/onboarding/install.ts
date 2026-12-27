@@ -10,7 +10,7 @@ import { bootstrapSomaHome } from "./home-bootstrap";
 import { loadSomaHome } from "../../home/index";
 import { createPaths } from "../../core/index";
 import { loadActiveVsaForBundle } from "../../vsa/index";
-import { loadMemoryIndexForProjection } from "../../memory/memory-index";
+import { loadMemoryIndexForProjection, rebuildOutdatedMemoryIndex } from "../../memory/memory-index";
 import { isEnoent } from "../../core/index";
 import type { SubstrateId } from "../../core/types";
 import type { SomaInstallPlan } from "./types";
@@ -257,6 +257,8 @@ export async function installSoma(
   // memory-aware substrates project their always-loaded memory file. Both are
   // soft: absent source → the file is simply omitted.
   const contextWithActiveVsa: ProjectionInput = await execution.run("build-projection-input", async () => {
+    // An upgrade must not project rows that the current format leaves out; some substrates have no session hook that would.
+    await rebuildOutdatedMemoryIndex({ somaHome: somaHome.somaHome });
     const memoryIndexContent = await loadMemoryIndexForProjection({ somaHome: somaHome.somaHome });
     return {
       ...projectionContext,
