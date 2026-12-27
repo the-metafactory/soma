@@ -410,10 +410,13 @@ function withoutDiscardedOutput(tokens: readonly string[]): string[] {
   return kept;
 }
 
-function redirectionTarget(tokens: readonly string[]): string | undefined {
+function redirectionTargets(tokens: readonly string[]): string[] {
   const operands = withoutDiscardedOutput(tokens);
-  const redirectIndex = operands.findIndex((token) => token === ">" || token === ">>");
-  return redirectIndex === -1 ? undefined : operands[redirectIndex + 1];
+  return operands.filter((_, index) => operands[index - 1] === ">" || operands[index - 1] === ">>");
+}
+
+function redirectionTarget(tokens: readonly string[]): string | undefined {
+  return redirectionTargets(tokens)[0];
 }
 
 function isShellOperator(token: string): boolean {
@@ -1371,18 +1374,24 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
     return transferTargets;
   }
 
-  function extractPipedPrivateShellTransferTargets(config: ShellPolicyTargetConfig, tokens: readonly string[], cwd: string, depth = 0): SomaPolicyBatchTarget[] {
+  /** `inherited` is the private source piped into the command that holds `tokens`; every command in there can read it. */
+  function extractPipedPrivateShellTransferTargets(config: ShellPolicyTargetConfig, tokens: readonly string[], cwd: string, depth = 0, inherited?: string): SomaPolicyBatchTarget[] {
     const transferTargets: SomaPolicyBatchTarget[] = [];
-    let pipedPrivateSource: string | undefined;
+    let pipedPrivateSource = inherited;
 
     for (const { tokens: segment, operatorAfter } of shellSegmentsWithOperators(tokens)) {
       const commandIndex = skipShellPrefixes(segment);
       const command = shellCommandName(segment[commandIndex]);
 
+      if (pipedPrivateSource) {
+        const source = pipedPrivateSource;
+        transferTargets.push(...redirectionTargets(segment).map((destination) => transferTarget(config, destination, source, cwd)));
+      }
+
       const nested = depth < MAX_NESTING_DEPTH ? nestedPosixTokens(segment, commandIndex, command) : undefined;
       if (nested) {
-        transferTargets.push(...extractPipedPrivateShellTransferTargets(config, nested, cwd, depth + 1));
-        pipedPrivateSource = operatorAfter === "|" ? pipedPrivateSource : undefined;
+        transferTargets.push(...extractPipedPrivateShellTransferTargets(config, nested, cwd, depth + 1, pipedPrivateSource));
+        pipedPrivateSource = operatorAfter === "|" ? pipedPrivateSource : inherited;
         continue;
       }
 
@@ -1401,7 +1410,7 @@ export function createShellPolicyExtractor(descriptor: ShellPolicyPathDescriptor
       if (operatorAfter === "|") {
         pipedPrivateSource = privateSource ?? pipedPrivateSource;
       } else {
-        pipedPrivateSource = undefined;
+        pipedPrivateSource = inherited;
       }
     }
 

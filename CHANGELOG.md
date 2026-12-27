@@ -63,6 +63,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The guard refuses three readers it trusted by mistake: `git grep -nOcmd`,
   which runs a program, BSD `sed 'w file' -e p`, and `uniq - file`.
+- The guard refuses a private read that a pipe carries into a public file:
+  `cat private | head > public` and `cat private | bash -c 'cat > public'`.
 - The guard refuses a reader of a private path when an option writes a file,
   starts a program or loads code: `sort -o`, `diff --paginate`, `rg --pre`,
   `rg -z`, `bat --pager`, `tree -o`, `file -C`, `less -o`, `wc --libxo`,

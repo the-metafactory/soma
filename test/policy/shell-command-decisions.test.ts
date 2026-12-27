@@ -713,8 +713,28 @@ pin("a write or a leak that looks like a proven reader is denied", [
 ]);
 
 // Found while adding the proven readers, and older than them: a pipe into a reader hides the redirect after it.
-pin("gap: a private read leaves through a redirect after a pipe", [
-  [`cat ${P}/a.md | head > public.md`, "------"],
+pin("a private read that a pipe carries to a redirect is denied, unless the target is private or discards it", [
+  [`cat ${P}/a.md | head > public.md`, "---W--"],
+  [`cat ${P}/a.md | head >> public.md`, "---W--"],
+  [`cat ${P}/a.md | head>public.md`, "---W--"],
+  [`cat ${P}/a.md | > public.md head`, "---W--"],
+  [`cat ${P}/a.md | grep x | sort -u > /tmp/public.md`, "---W--"],
+  [`cat ${P}/a.md | python3 -c 'print(1)' > public.md`, "---W--"],
+  [`cat ${P}/a.md | head &> public.md`, "---W--"],
+  [`cat ${P}/a.md | head 2>/dev/null > public.md`, "---W--"],
+  [`cat ${P}/a.md | bash -c 'head > public.md'`, "---W--"],
+  [`cat ${P}/a.md | bash -c 'true; cat > public.md'`, "---W--"],
+  [`cat ${P}/a.md | bash -c 'tee public.md'`, "---W--"],
+  [`cat ${P}/a.md | bash -c 'cat' > public.md`, "---W--"],
+  [`cat ${P}/a.md | bash -c 'cat' | sort > public.md`, "---W--"],
+  [`cat ${P}/a.md | head > ${P}/b.md > public.md`, "---WG-"],
+  [`cat ${P}/a.md | head > ${P}/b.md`, "----G-"],
+  [`cat ${P}/a.md | bash -c 'head -1'`, "------"],
+  [`cat ${P}/a.md | head > /dev/null`, "------"],
+  [`cat ${P}/a.md | head 2>/dev/null`, "------"],
+  [`cat ${P}/a.md | head 2>&1`, "------"],
+  [`cat ${P}/a.md | head; echo x > public.md`, "------"],
+  [`echo x | head > public.md`, "------"],
 ]);
 
 pin("gap: xargs deletes the private path a pipe hands it", [
