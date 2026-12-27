@@ -259,12 +259,14 @@ describe("section review of stored entries", () => {
     ["a file above the Soma home", "../secret.md"],
     ["a link that leads out", "policy/link.md"],
     ["a file that is not markdown", "policy/token.txt"],
+    ["a directory named like markdown", "policy/archive.md"],
     ["a file in a linked directory without SKILL.md", "skills/loose/secret.md"],
   ])("%s is refused as context before any run", async (_, path) => {
     const setup = sectionFixture({ files: ["policy/rules.md"], context: [path] });
     const outside = join(setup.paths.root, "loose");
     mkdirSync(outside);
     mkdirSync(join(setup.home, "skills"));
+    mkdirSync(join(setup.home, "policy", "archive.md"));
     for (const file of [join(setup.home, "notes.md"), join(setup.paths.root, "secret.md"), join(setup.home, "policy", "token.txt"), join(outside, "secret.md")]) writeFileSync(file, "SECRET\n");
     symlinkSync(join(setup.paths.root, "secret.md"), join(setup.home, "policy", "link.md"));
     symlinkSync(outside, join(setup.home, "skills", "loose"));

@@ -416,17 +416,16 @@ function instructionRoots(options: RouteNoteJobOptions): string[] {
 }
 
 function isInstructionFile(realPath: string, roots: readonly string[]): boolean {
-  return extname(realPath) === ".md" && roots.some((root) => isInsidePath(realPath, root));
+  return extname(realPath) === ".md" && statSync(realPath).isFile() && roots.some((root) => isInsidePath(realPath, root));
 }
 
-function planEntry(entry: string, options: RouteNoteJobOptions): PlannedEntry {
+function planEntry(entry: string, options: RouteNoteJobOptions, roots: readonly string[]): PlannedEntry {
   const blocked = (reasons: string[]): PlannedEntry => ({ entry, sets: [], taskCount: 0, text: "", contextText: null, sections: [], reasons });
   const { files, context } = parseJsonFile(join(options.store, entry, REVIEW_FILE), "review file", ReviewSchema).value;
   const resolved = [...files, ...context].map((shown) => ({ shown, path: reviewPath(shown, options.somaHome) }));
   const sets = storedSets(options.store, entry);
   const missing = [...missingFiles(sets), ...resolved.filter(({ path }) => !existsSync(path)).map(({ path }) => "no file " + path)];
   if (missing.length > 0) return blocked(missing);
-  const roots = instructionRoots(options);
   const real = resolved.map(({ shown, path }) => ({ shown, path: realpathSync(path) }));
   const outside = real.filter(({ path }) => !isInstructionFile(path, roots));
   if (outside.length > 0) return blocked(outside.map(({ shown }) => "not a markdown file in an instruction directory: " + shown));
@@ -440,12 +439,13 @@ function planEntry(entry: string, options: RouteNoteJobOptions): PlannedEntry {
 
 /** The stored entries that name files to review, with the sections a run would cut. An unusable entry carries its reasons. */
 export function planSectionReview(options: RouteNoteJobOptions): PlannedEntry[] {
+  const roots = instructionRoots(options);
   return readdirSync(options.store, { withFileTypes: true })
     .filter((item) => item.isDirectory() && existsSync(join(options.store, item.name, REVIEW_FILE)))
     .map((item) => item.name).sort()
     .map((entry) => {
       try {
-        return planEntry(entry, options);
+        return planEntry(entry, options, roots);
       } catch (error) {
         if (!(error instanceof AblationUsageError)) throw error;
         return { entry, sets: [], taskCount: 0, text: "", contextText: null, sections: [], reasons: [error.message] };
