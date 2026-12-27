@@ -1,7 +1,7 @@
 import type { AlgorithmPhase, EvidenceKind } from "../core/types";
 import type { AlgorithmGatesFired, AlgorithmBatchOperation, AlgorithmMetaReflection, AlgorithmObservation, AlgorithmPlanStep, AlgorithmReference, AlgorithmReferenceVerdict, AlgorithmRun, AlgorithmRunInput } from "./types";
 import type { AlgorithmLogEntry, VerificationStateArtifact, Checkpoint } from "../vsa/index";
-import { assertAlgorithmCapabilitiesSatisfied, recordAlgorithmCapabilityInvocation, removeAlgorithmCapabilitySelection, selectAlgorithmCapability } from "./algorithm-capabilities";
+import { recordAlgorithmCapabilityInvocation, removeAlgorithmCapabilitySelection, selectAlgorithmCapability } from "./algorithm-capabilities";
 // The narrow report type the graph publishes for §2.7 — declared THERE, so the
 // graph owns the shape it publishes and this module names a contract rather than
 // a `NodeState`. Type-only: no runtime dependency on the graph from this pure module.
@@ -641,9 +641,8 @@ function assertGate(run: AlgorithmRun, target: AlgorithmPhase): void {
       break;
     }
     case "plan":
-      if (run.capabilities.length === 0) {
-        throw new Error("Algorithm cannot enter PLAN without selected capabilities.");
-      }
+    case "complete":
+      // DD-17: capability selections and learning entries are records, not gates.
       break;
     case "build":
       if (run.planSteps.length === 0) {
@@ -677,12 +676,6 @@ function assertGate(run: AlgorithmRun, target: AlgorithmPhase): void {
       }
       break;
     }
-    case "complete":
-      assertAlgorithmCapabilitiesSatisfied(run);
-      if (run.learning.length === 0) {
-        throw new Error("Algorithm cannot COMPLETE without a learning entry.");
-      }
-      break;
     case "observe":
       throw new Error("Algorithm cannot transition back to OBSERVE.");
     case "abandoned":

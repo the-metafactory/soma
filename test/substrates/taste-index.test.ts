@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bootstrapSomaHome } from "../../src/flows/onboarding/index";
+import { bootstrapSomaHome, installSomaForAnthropicCowork, installSomaForClaudeCode, installSomaForCodex, installSomaForCursor, installSomaForDsh, installSomaForPiDev } from "../../src/flows/onboarding/index";
 import { loadSomaHome, readTasteIndex } from "../../src/home/index";
 import type { ProjectionInput } from "../../src/home/types";
 import { projectAnthropicCoworkHome } from "../../src/substrates/adapters/anthropic-cowork";
@@ -15,8 +16,12 @@ import { projectDsh, projectDshHome } from "../../src/substrates/adapters/dsh/ad
 import { projectGrok, projectGrokHome } from "../../src/substrates/adapters/grok/adapter";
 import { projectPiDev, projectPiDevHome } from "../../src/substrates/adapters/pi-dev/adapter";
 import { allInstallSpecs } from "../../src/substrates/index";
-import type { Projection } from "../../src/substrates/types";
+import type { InstallSubstrate } from "../../src/policy/types";
+import type { Projection, SomaInstallOptions, SomaInstallResult } from "../../src/substrates/types";
 import { portableProjectionInput } from "../fixtures";
+import { recordingBun, runPiExtension } from "../fixtures/fake-pi";
+import { installSomaForAntigravity, installSomaForGrok } from "../fixtures/shared-runtime";
+import { STUB_RUNTIME_SOURCE } from "../fixtures/stub-runtime";
 
 const TASTE = "# Taste\n\n## Writing: `/home/profile/taste/writing.md`\n\nShort sentences.\n";
 
@@ -49,6 +54,25 @@ const SURFACES: Surface[] = [
   { name: "antigravity", project: (input) => projectAntigravityHome(input, "/tmp/soma-home"), path: "plugins/soma/skills/soma/taste.md", reader: "plugins/soma/rules/AGENTS.md" },
 ];
 
+type Installer = (options: SomaInstallOptions) => Promise<SomaInstallResult>;
+
+const onStub = (install: Installer): Installer => (options) => install({ ...options, runtimeSourceRoot: STUB_RUNTIME_SOURCE });
+
+const INSTALLERS: [InstallSubstrate, Installer][] = [
+  ["claude-code", onStub(installSomaForClaudeCode)],
+  ["codex", onStub(installSomaForCodex)],
+  ["pi-dev", onStub(installSomaForPiDev)],
+  ["cursor", onStub(installSomaForCursor)],
+  ["grok", installSomaForGrok],
+  ["dsh", onStub(installSomaForDsh)],
+  ["antigravity", installSomaForAntigravity],
+  ["anthropic-cowork", onStub(installSomaForAnthropicCowork)],
+];
+
+test("the installers below cover every substrate that installs", () => {
+  expect(INSTALLERS.map(([substrate]) => substrate).sort()).toEqual(allInstallSpecs().map((spec) => spec.substrate).sort());
+});
+
 function content(projection: Projection, path: string): string | undefined {
   return projection.files.find((file) => file.path === path)?.content;
 }
@@ -77,16 +101,6 @@ test("the Antigravity workspace overlay, which can be committed, carries no tast
   expect(files.filter((file) => /taste/i.test(file.path) || /taste\.md|Short sentences/i.test(file.content))).toEqual([]);
 });
 
-test("pi-dev puts the index in the system prompt, read once per session", () => {
-  const extension = content(projectPiDevHome(withTaste, "/tmp/soma-home"), "agent/extensions/soma.ts") ?? "";
-  expect(extension).toContain("${taste}");
-  expect(extension).toContain("cachedTaste = undefined;");
-  const messagePath = extension.slice(extension.indexOf('pi.on("before_agent_start"'), extension.indexOf("const somaPrompt"));
-  expect(messagePath).toContain("const taste = tasteIndex();");
-  expect(messagePath).not.toContain("/taste.md");
-  new Bun.Transpiler({ loader: "ts" }).transformSync(extension);
-});
-
 describe("on disk", () => {
   let root: string;
   beforeEach(async () => { root = await mkdtemp(join(tmpdir(), "soma-taste-")); });
@@ -113,6 +127,61 @@ describe("on disk", () => {
     expect(await readFile(pointers[0], "utf8")).toBe("writing detail");
     expect(await readFile(pointers[1], "utf8")).toBe("{}");
     expect(projected).toContain("Plain taste/writing.md stays.");
+  });
+
+  test.each(INSTALLERS)("an install on %s removes the copy of a deleted index, except with --code-only", async (substrate, install) => {
+    const surface = SURFACES.find((entry) => entry.name === substrate);
+    if (surface === undefined) throw new Error(`No home surface for ${substrate}`);
+    const options = { homeDir: root };
+    const index = join(root, ".soma", "profile", "taste", "index.md");
+    await bootstrapSomaHome({ somaHome: join(root, ".soma") });
+    await mkdir(join(index, ".."), { recursive: true });
+    await writeFile(index, TASTE);
+
+    const { substrateHome } = await install(options);
+    const copy = join(substrateHome.rootDir, surface.path);
+    const neighbour = join(copy, "..", "principal-note.md");
+    expect(await readFile(copy, "utf8")).toBe(TASTE);
+    await writeFile(neighbour, "kept unless the folder is Soma's");
+
+    await install({ ...options, codeOnly: true });
+    expect(await readFile(copy, "utf8")).toBe(TASTE);
+
+    await rm(index);
+    await install(options);
+    expect(existsSync(copy)).toBe(false);
+    if (substrate === "grok" || substrate === "anthropic-cowork") expect(existsSync(neighbour)).toBe(true);
+  }, 60_000);
+
+  test("pi-dev puts the index in the system prompt and reads it once per session", async () => {
+    const copy = join(root, ".pi/agent/soma/taste.md");
+    await mkdir(join(copy, ".."), { recursive: true });
+    await writeFile(copy, "first taste");
+    const extension = content(projectPiDevHome(withTaste, join(root, ".soma")), "agent/extensions/soma.ts") ?? "";
+    await writeFile(join(root, "soma.ts"), extension);
+    const extensionPath = join(root, "with-put-taste.ts");
+    await writeFile(extensionPath, `import { writeFileSync } from "node:fs";
+import soma from "./soma.ts";
+export default (pi) => {
+  soma(pi);
+  pi.registerTool({ name: "put_taste", execute: (_id, { text }) => writeFileSync(${JSON.stringify(copy)}, text) });
+};
+`);
+
+    const prompt = { event: "before_agent_start", payload: { prompt: "hello", systemPrompt: "" } };
+    const results = runPiExtension({
+      extensionPath, runtimeHome: root, bun: await recordingBun(root), cwd: root,
+      calls: [{ event: "session_start" }, prompt, { tool: "put_taste", params: { text: "second taste" } }, prompt, { event: "session_start" }, prompt],
+    });
+    const seen = [results[1], results[3], results[5]].map((result) => /(first|second) taste/.exec(JSON.stringify(result))?.[0]);
+    expect(seen).toEqual(["first taste", "first taste", "second taste"]);
+  }, 60_000);
+
+  test("a home path that holds replacement patterns is inserted as it is", async () => {
+    const profile = join(root, "$& $$");
+    await mkdir(join(profile, "taste"), { recursive: true });
+    await writeFile(join(profile, "taste", "index.md"), "Open `taste/writing.md`.");
+    expect((await readTasteIndex(profile))?.content).toBe(`Open \`${join(profile, "taste", "writing.md")}\`.`);
   });
 
   test("an index that exists but cannot be read fails loudly", async () => {

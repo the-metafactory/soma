@@ -3,6 +3,8 @@ import { dirname } from "node:path";
 import { createPaths, isFsUtilsEnoent as isEnoent, runBoundedConcurrent } from "../core/index";
 import { collectDurableNotes, listDurableNotePaths } from "./memory-write";
 import { noteDateMs, ageDays, sanitizeNoteText } from "./memory-corpus";
+import { resolveIntentionProject } from "./memory-intentions";
+import { fitRecallTrigger } from "./memory-note";
 
 // Cap on concurrent freshness stats so a huge corpus can't fire thousands of
 // `stat` calls at once (fd/scheduler pressure) on an idle SessionStart.
@@ -14,6 +16,10 @@ import type { SomaMemoryIndexResult, SomaMemoryNote, SomaMemoryNoteType, SomaMem
  * pointer artifact (`memory/INDEX.md`) that makes session N+1 better-informed
  * than N. Rebuilt deterministically from note frontmatter (never on the request
  * path; no LLM), and projected verbatim to the substrate by M4.
+ *
+ * A note with a `project` never reaches this file: every substrate loads it in
+ * every session, wherever the session runs. Those rows are rendered per project
+ * by {@link loadProjectMemory}, for hooks that know the session's directory.
  *
  * Two orthogonal decisions per note:
  *
@@ -76,7 +82,10 @@ const SECTION_TITLE: Record<SomaMemoryNoteType, string> = {
 };
 
 const MS_PER_DAY = 86_400_000;
-const DESCRIPTOR_MAX = 80;
+const ID_MAX = 80;
+
+// Bytes the project names in the footer may take; the projects that do not fit are counted.
+const SCOPED_NAMES_MAX_BYTES = 500;
 
 /**
  * Freshness term — recall's decay curve on frontmatter. Never-resurfaced notes
@@ -129,10 +138,10 @@ function oneLine(text: string, max: number): string {
   return collapsed.length > max ? `${collapsed.slice(0, max - 1)}…` : collapsed;
 }
 
-/** The one-line pointer descriptor: the recall-trigger hook, else the first body line. */
+/** The one-line pointer descriptor: the recall-trigger hook, else the start of the body. */
 function descriptorFor(note: SomaMemoryNote): string {
   const source = note.hook && note.hook.trim().length > 0 ? note.hook : note.body;
-  return oneLine(source, DESCRIPTOR_MAX);
+  return fitRecallTrigger(sanitizeNoteText(source, { oneLine: true }));
 }
 
 interface ScoredLine {
@@ -169,7 +178,7 @@ function pointerLine(note: SomaMemoryNote, now: Date): string {
   // verified resurfacing); sanitization only keeps admitted text from spoofing
   // the terminal it's rendered to. trust is an enum and the age a number, so
   // both are safe as-is.
-  const id = oneLine(note.id, DESCRIPTOR_MAX);
+  const id = oneLine(note.id, ID_MAX);
   return `- ${id} — ${descriptorFor(note)} · ${note.trust}, verified ${ageDays(note.last_verified, now)}d ago`;
 }
 
@@ -182,15 +191,44 @@ function shedFooter(count: number): string {
   return `_${count} more note(s) earned a line but were shed to fit the index budget._`;
 }
 
+/**
+ * The footer that names what the global index leaves out, so a session elsewhere
+ * can still look for it. The projects with the most notes are named first.
+ */
+function scopedFooter(scoped: readonly SomaMemoryNote[]): string {
+  const counts = new Map<string, number>();
+  for (const { project } of scoped) if (project !== null) counts.set(project, (counts.get(project) ?? 0) + 1);
+  const names = [...counts]
+    .sort(([a, countA], [b, countB]) => countB - countA || a.localeCompare(b))
+    .map(([project, count]) => `${oneLine(project, ID_MAX)} ${count}`);
+  const shown: string[] = [];
+  let usedBytes = 0;
+  for (const name of names) {
+    usedBytes += byteLength(`${name}, `);
+    if (usedBytes > SCOPED_NAMES_MAX_BYTES) break;
+    shown.push(name);
+  }
+  if (shown.length < names.length) shown.push(`and ${names.length - shown.length} more project(s)`);
+  return `_${scoped.length} more note(s) load only in their project (${shown.join(", ")}); \`soma memory recall\` finds them anywhere._`;
+}
+
 export interface RenderedIndex {
   content: string;
   admitted: number;
   rendered: number;
   shed: number;
   excluded: number;
+  /** Earned a line, but load only in their project. */
+  scoped: number;
 }
 
-const INDEX_HEADER = "# Soma Memory Index";
+/**
+ * Raise the number when a change to what the index holds must reach homes whose
+ * notes did not change: {@link rebuildOutdatedMemoryIndex} replaces an index that
+ * starts otherwise. Format 2 took the project rows out.
+ */
+const INDEX_TITLE = "# Soma Memory Index";
+const INDEX_HEADER = `${INDEX_TITLE}\n<!-- index format 2 -->`;
 
 /**
  * The budgeted two-pass selection. Materializes pointer text on each admission
@@ -263,8 +301,10 @@ export function renderMemoryIndex(
   now: Date,
   halflifeDays = DEFAULT_HALFLIFE_DAYS,
 ): RenderedIndex {
-  const admittedNotes = notes.filter((note) => isAdmitted(note));
-  const excluded = notes.length - admittedNotes.length;
+  const earned = notes.filter((note) => isAdmitted(note));
+  const excluded = notes.length - earned.length;
+  const admittedNotes = earned.filter((note) => note.project === null);
+  const scoped = earned.filter((note) => note.project !== null);
 
   const scored: ScoredLine[] = admittedNotes.map((note) => ({
     type: note.type,
@@ -286,7 +326,8 @@ export function renderMemoryIndex(
   // Includes the document's trailing newline (content is always `${join}\n`), so a
   // budget-filling render + footer still can't push one byte past the ceiling.
   const footerReserve = byteLength(`\n\n${shedFooter(scored.length)}\n`);
-  const byteCeiling = MAX_INDEX_BYTES - footerReserve;
+  const scopedLines = scoped.length === 0 ? [] : ["", scopedFooter(scoped)];
+  const byteCeiling = MAX_INDEX_BYTES - footerReserve - byteLength(scopedLines.join("\n") + "\n");
 
   const selected = selectIndexLines(scored, bySection, now, byteCeiling);
   const rendered = selected.size;
@@ -320,6 +361,7 @@ export function renderMemoryIndex(
     // already states the shed situation in its placeholder.
     if (shed > 0) parts.push("", shedFooter(shed));
   }
+  parts.push(...scopedLines);
 
   return {
     content: `${parts.join("\n")}\n`,
@@ -327,7 +369,30 @@ export function renderMemoryIndex(
     rendered,
     shed,
     excluded,
+    scoped: scoped.length,
   };
+}
+
+/**
+ * The index rows of the project that `cwd` belongs to, or `undefined` when the
+ * directory is in no repository or its project has no note that earned a line.
+ * The project is the repository's folder name, as for project intentions.
+ */
+export async function loadProjectMemory(options: SomaMemoryIndexOptions & { cwd: string }): Promise<string | undefined> {
+  if (memoryProjectionDisabled()) return undefined;
+  const project = await resolveIntentionProject(options.cwd);
+  if (project === undefined) return undefined;
+  const { notes, unreadable } = await collectAllNotes(createPaths(options).root());
+  if (unreadable.length > 0) {
+    // The rows that could be read still load; the hooks pass this line on.
+    console.warn(
+      `Soma project memory may be incomplete: ${unreadable.length} note path(s) could not be read, first ` +
+        `${sanitizeNoteText(unreadable[0], { oneLine: true })}. \`soma memory reindex\` lists them all.`,
+    );
+  }
+  const own = notes.filter((note) => note.project === project).map((note) => ({ ...note, project: null }));
+  const { content, rendered } = renderMemoryIndex(own, options.now ?? new Date(), options.halflifeDays);
+  return rendered === 0 ? undefined : content.replace(INDEX_HEADER, `# Soma Project Memory: ${oneLine(project, ID_MAX)}`);
 }
 
 /** On-disk path of the rendered index. */
@@ -403,13 +468,27 @@ export async function rebuildMemoryIndex(options: SomaMemoryIndexOptions = {}): 
   const somaHome = createPaths(options).root();
   const now = options.now ?? new Date();
   const { notes, unreadable } = await collectAllNotes(somaHome);
-  const { content, admitted, rendered, shed, excluded } = renderMemoryIndex(notes, now, options.halflifeDays);
+  const { content: complete, admitted, rendered, shed, excluded, scoped } = renderMemoryIndex(notes, now, options.halflifeDays);
+  // Without the format line the next session start rebuilds: a note that becomes readable again need not get a newer mtime.
+  const content = unreadable.length === 0 ? complete : complete.replace(INDEX_HEADER, INDEX_TITLE);
 
   const path = memoryIndexPath(somaHome);
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, content, "utf8");
 
-  return { somaHome, path, content, admitted, rendered, shed, excluded, unreadable };
+  return { somaHome, path, content, admitted, rendered, shed, excluded, scoped, unreadable };
+}
+
+/**
+ * Rebuild an index that an older Soma wrote in another format. No note is newer
+ * than such an index, so the mtime check alone would keep it. An absent, blank or
+ * unreadable index is left alone: it projects nothing.
+ */
+export async function rebuildOutdatedMemoryIndex(options: SomaMemoryIndexOptions = {}): Promise<boolean> {
+  const content = await loadMemoryIndexForProjection(options);
+  if (content === undefined || content.startsWith(INDEX_HEADER)) return false;
+  await rebuildMemoryIndex(options);
+  return true;
 }
 
 export interface ReindexMemoryIfStaleResult {
@@ -419,7 +498,7 @@ export interface ReindexMemoryIfStaleResult {
 
 /**
  * SessionStart's "smart" reindex gate (M8). Rebuilds `memory/INDEX.md` ONLY when
- * it is actually stale — missing, or the durable corpus changed since the index
+ * it is actually stale — missing, written in an older format, or the durable corpus changed since the index
  * was last rebuilt: a note added/edited/verified (a note-file mtime newer than
  * the index) OR a note deleted (a durable-dir mtime newer than the index — a
  * removed note bumps its dir but leaves no file to stat).
@@ -454,6 +533,7 @@ export async function reindexMemoryIfStale(options: SomaMemoryIndexOptions = {})
     await rebuildMemoryIndex(options);
     return { rebuilt: true, reason: "missing-index" };
   }
+  if (await rebuildOutdatedMemoryIndex(options)) return { rebuilt: true, reason: "rebuilt" };
 
   // Freshness only needs mtimes, so enumerate note paths WITHOUT reading/parsing
   // them (parse-free walk) — an idle session start must not pay the O(notes)

@@ -51,7 +51,7 @@ async function tempSomaHome(): Promise<string> {
 
 /**
  * A run parked at `phase`, built through the real gates. At `learn` it is ready
- * to complete unless `withLearning` is false.
+ * to complete, with a learning entry unless `withLearning` is false.
  */
 function fixtureRun(phase: AlgorithmPhase, options: { withLearning?: boolean } = {}): AlgorithmRun {
   let run = createAlgorithmRun({
@@ -294,7 +294,7 @@ test("a verb acting on a run already complete publishes nothing", async () => {
 });
 
 test("a refused update publishes nothing and keeps its error", async () => {
-  const run = fixtureRun("learn", { withLearning: false });
+  const run = fixtureRun("verify");
   const ledger = await homeWith(run);
   const plain = await homeWith(run);
   const { events, deps } = capture({ SOMA_PRINCIPAL: "jc" });

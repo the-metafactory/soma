@@ -579,10 +579,11 @@ turn, not fetched on demand.
 
 The working method rides the same rail. `src/home/working-method.ts` reads the
 installed the-algorithm skill's `references/principles.md` and, when the
-soma-pstack pack is installed, its `playbooks` skill's `SKILL.md`. It rewrites
-each index's `references/...` pointers to absolute paths into that skill's
-`references/` directory under `<soma-home>/skills/`, and projects the
-result as `PRINCIPLES.md` (claude-code home, cursor) or `principles.md`
+soma-pstack pack is installed, its `playbooks` skill's `SKILL.md`. From each it
+takes the index table, states the absolute folder of its files once, and lists
+one `name: condition` line per file. When a table row does not parse, the section
+also points at the index file. The prose around the tables stays in the
+skills. It projects the result as `PRINCIPLES.md` (claude-code home, cursor) or `principles.md`
 (everywhere else, beside `communication.md`). So the one-line indexes are in
 context in every mode, and a principle or card file is read when its trigger
 fires. This is pstack's poteto-mode shape, except that it is always on. Codex
@@ -593,8 +594,8 @@ with neither the-algorithm nor the pack projects nothing.
 The index also carries poteto-mode's trigger list. A skill kept out of the
 skill catalog (`disable-model-invocation: true`) declares a `route:` line in its
 SKILL.md frontmatter. The loader scans `<soma-home>/skills/*/SKILL.md` and
-renders each declared route as a row of a `## Triggers` section, with the
-skill's absolute SKILL.md path. The agent reads the file by its path, so the
+renders each declared route as a line of a `## Triggers` section, below the
+absolute path pattern of the SKILL.md files. The agent reads the file by its path, so the
 skill stays out of the catalog. Only installed skills that declare a route are
 listed; a pack such as soma-pstack ships its own rows.
 
@@ -637,7 +638,12 @@ nudge:
 (`Bash`, `bash`, `shell`, `shell_command`, and `exec_command`, including namespaced
 Codex names) normalize to `Bash`. Delegation-result tools (`Agent`, `Task`,
 `subagent`, and `wait_agent`) normalize to `Agent`. Codex `wait` normalizes
-to `Agent` when its input has an `ids` array. Other names pass through.
+to `Agent` when its input has an `ids` array. Other names pass through. On
+Claude Code a background `Agent` call returns when the subagent starts, with
+`status: "async_launched"`, and prints no nudge. The report arrives later as a
+`<task-notification>` prompt, and the mode classifier hook adds the delegation
+nudge there. Claude Code 2.1.358 ran `UserPromptSubmit` for that prompt in three
+live runs: a report during a turn, one after the turn, and one from a named agent.
 `command` is optional. When present, it must match at the start of an executable
 shell command, after any `rtk` wrapper and environment assignments. The evaluator
 separates shell commands, keeps quoted arguments together, and excludes heredoc

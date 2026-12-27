@@ -152,9 +152,16 @@ export interface TasteIndex {
   readonly content: string;
 }
 
-/** The rendered working-method rules file; read by `src/home/working-method.ts`. */
+/** A skill's directory name and the condition its `route:` line declares. */
+export interface SkillRoute {
+  readonly name: string;
+  readonly route: string;
+}
+
+/** The working-method rules, read by `src/home/working-method.ts`; `workingMethodFile` renders `triggers` below `content`. */
 export interface WorkingMethod {
   readonly content: string;
+  readonly triggers?: { readonly skillsDir: string; readonly routes: readonly SkillRoute[] };
 }
 
 export interface SomaSkill {

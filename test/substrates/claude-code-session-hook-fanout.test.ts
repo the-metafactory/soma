@@ -71,7 +71,8 @@ async function pointHookAtRecorder(homeDir: string): Promise<{ hookPath: string;
   const recordPath = join(homeDir, "recorded-args.txt");
   const recorder = join(homeDir, "recorder.sh");
   // Publish the complete argument list: a detached printf can be read between writes.
-  await writeFile(recorder, `#!/bin/sh\nprintf '%s\\n' "$@" > '${recordPath}.tmp'\nmv '${recordPath}.tmp' '${recordPath}'\n`, "utf8");
+  // The project-memory read is the hook's one blocking call; it takes no lock and is not what these tests count.
+  await writeFile(recorder, `#!/bin/sh\n[ "$3" = project-index ] && exit 0\nprintf '%s\\n' "$@" > '${recordPath}.tmp'\nmv '${recordPath}.tmp' '${recordPath}'\n`, "utf8");
   await chmod(recorder, 0o755);
   const config = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
   await writeFile(configPath, `${JSON.stringify({ ...config, bunPath: recorder }, null, 2)}\n`, "utf8");

@@ -22,21 +22,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The second-opinion principle says when an independent opinion is worth
+  having instead of requiring one per effort tier, and the VSA scaffold
+  workflow no longer sets a minimum number of criteria per tier.
+- The Algorithm no longer refuses PLAN without a selected capability, or
+  COMPLETE without a learning entry or with a selection that was never
+  invoked. The evidence gates are unchanged, the verbs stay as optional
+  records, and existing runs load as before. (DD-17)
 - The Pi.dev `soma_context` tool cuts every result at 100,000 characters and
   says what to do next. File-backed actions read on with an `offset`; memory
   search and recall cannot be paged. `algorithm_work_index` lists the 20
   most recently updated open runs with the counts instead of the raw index
   file; `limit` raises the number and `phases: all` adds finished runs. (#1072)
+- `bun run route-notes` also reviews rule files and skills without route notes.
+  A stored ablation with a `review.json` is tested section by section, and the
+  proposal lists the file and line range of each section that makes no
+  difference. `--dry-run` prints the plan and its run count.
 - On Codex a prompt that the runtime policy refuses, or that the hook could not
   inspect, goes on with a warning. The interactive screen shows it; `codex exec`
   prints none. Before, the hook answered with a block that Codex rejected, so
   the prompt went on without a word. Tool calls still fail closed. (#1518, #544)
+- The private-home guard allows a command when every part of it is a proven
+  reader: `find` with `\( \)` or `-exec wc -c {} +`, `xargs` with a plain
+  reader, `sed` with `s/a/b/`, `readlink`, `git hash-object --no-filters` and
+  `< file`. `wc`, `du` and `ls` behind `xargs` need a `--`, as in
+  `xargs wc -c --`. A loop, a variable, a substitution, a heredoc or an
+  interpreter gains nothing from this rule and is judged as before.
 - On Claude Code too, a prompt that the runtime policy refuses, or that the
   guard could not inspect, goes on with a warning. Before, the guard stopped it.
   The interactive screen shows the warning; `claude -p` prints it only with
   `--output-format stream-json`. The refusal is still recorded, and tool calls
   still fail closed. Run `soma install claude-code --apply` to update an
   installed hook. (#1540, #544)
+- On Claude Code the "subagent reported" nudge comes when the report arrives.
+  Before, it came when a background subagent was launched.
 - The Grok hook runs the same steps as the Codex hook. When a file that
   `soma-lifecycle.mjs` loads is missing or does not load, the hook now denies the
   tool call. Before, it crashed, and Grok ran the call. A file edited to answer
@@ -44,6 +63,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   input of `""`, `false` or `0`. A prompt nobody could inspect gets the block
   reply that a refused prompt gets. Run `soma reproject grok` to update an
   installed hook. (#1499)
+
+### Fixed
+
+- The guard refuses three readers it trusted by mistake: `git grep -nOcmd`,
+  which runs a program, BSD `sed 'w file' -e p`, and `uniq - file`.
+- The guard refuses a private read that a pipe carries into a public file:
+  `cat private | head > public` and `cat private | bash -c 'cat > public'`.
+- The guard refuses a reader of a private path when an option writes a file,
+  starts a program or loads code: `sort -o`, `diff --paginate`, `rg --pre`,
+  `rg -z`, `bat --pager`, `tree -o`, `file -C`, `less -o`, `wc --libxo`,
+  `find -rm`, `git log --show-signature` and `git cat-file --filters`. The same
+  holds for a variable in front that does so, such as `PATH=` or `LESSOPEN=`.
 
 ## [0.36.0] - 2026-12-20
 

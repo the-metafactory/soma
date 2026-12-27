@@ -326,7 +326,9 @@ function hookRuntimeEnv(runtimeHome: string) {
 }
 
 async function assertRecordedLifecycle(recordPath: string, event: string, substrate: string, somaHome: string, homeDir: string) {
-  const records = (await readFile(recordPath, "utf8")).trim().split("\n").map((line) => JSON.parse(line) as string[]);
+  const records = (await readFile(recordPath, "utf8")).trim().split("\n").map((line) => JSON.parse(line) as string[])
+    // A session start also reads the project's memory rows, which is not a lifecycle run.
+    .filter((args) => args.includes("lifecycle"));
   expect(records).toHaveLength(1);
   const args = records[0];
   expect(args[args.indexOf("lifecycle") + 1]).toBe(event);

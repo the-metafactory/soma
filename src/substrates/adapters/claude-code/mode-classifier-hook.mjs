@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 function hookDir() {
   return dirname(fileURLToPath(import.meta.url));
@@ -162,6 +162,21 @@ function renderCardHint(config, classification) {
   return `Playbook hint: ${card}. If the task fits, read ${path}; it states what the work must satisfy.`;
 }
 
+// A background subagent's report arrives as a prompt, long after the Agent call
+// returned, so the delegation nudge for it belongs here. A missing or broken
+// nudge runtime must not cost the prompt its classification.
+async function renderReportNudge(config, prompt) {
+  if (!prompt.trimStart().startsWith("<task-notification>")) return "";
+  if (typeof config.somaHome !== "string" || config.somaHome.length === 0) return "";
+  try {
+    const { isSubagentReport, toolNudgeLines } = await import(pathToFileURL(join(config.somaHome, "runtime/tool-nudges.mjs")).href);
+    return isSubagentReport(prompt) ? toolNudgeLines(config.somaHome, "Agent", {}).join("\n") : "";
+  } catch (error) {
+    console.error(`Soma subagent nudge failed: ${error instanceof Error ? error.message : String(error)}`);
+    return "";
+  }
+}
+
 function emitAndExit(payload) {
   console.log(JSON.stringify(payload));
   process.exit(0);
@@ -201,7 +216,7 @@ async function main() {
   }
   // Feed the per-session statusline state (best-effort; never blocks output).
   writeStatuslineModeState(config, sessionId, classification);
-  const additionalContext = [renderModeContext(classification), renderCardHint(config, classification)].filter(Boolean).join("\n");
+  const additionalContext = [renderModeContext(classification), renderCardHint(config, classification), await renderReportNudge(config, prompt)].filter(Boolean).join("\n");
   if (!additionalContext) emitAndExit({ continue: true });
   emitAndExit({
     continue: true,

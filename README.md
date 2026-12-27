@@ -905,8 +905,8 @@ soma algorithm verify --id <run-id> --criterion-id C1 --status passed --evidence
 soma algorithm advance --id <run-id>
 ```
 
-Capabilities are registry-backed commitments. If a run selects a capability,
-it must be invoked with evidence or explicitly removed before completion.
+Capabilities are registry-backed names. A run may record which ones it selected
+and used; no phase gate requires it.
 
 ```bash
 soma algorithm capabilities --id <run-id> --capability sequential-analysis --reason "Order the migration steps"
@@ -1200,6 +1200,15 @@ from the shared `~/.soma` store at the start of each session, so a note written
 via one of them surfaces in a later session of another without a full
 `soma install` reproject — and, because the reprojection is mtime-gated, an
 idle session touches no disk.
+
+A note written with `--project <key>` leaves that shared index, which only counts
+it. Its row loads when a session starts in the Git repository whose folder has
+that name (linked worktrees count as the main repository): the session-start hook
+of Claude Code, Codex, Grok, Antigravity and Pi.dev adds the output of
+`soma memory project-index --cwd <dir>`. The project is fixed when the session
+starts, and a substrate without such a hook shows only the count;
+`soma memory recall` finds the note anywhere. A recall trigger holds at most 120
+characters, so that no index row is cut in the middle.
 
 ```bash
 # Save a durable fact (trust derived from the trigger, not a flag)
