@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { WorkingMethod } from "./types";
+import type { SkillRoute, WorkingMethod } from "./types";
 
 /**
  * The working method: the Algorithm's principles index, the playbook cards and
@@ -22,7 +22,9 @@ import type { WorkingMethod } from "./types";
  * Triggers is poteto-mode's "Remaining triggers" list. A skill declares a
  * `route:` line in its frontmatter; a skill kept out of the skill catalog
  * (`disable-model-invocation`) is reached only this way. Only installed skills
- * that declare one are listed, so a pack ships its own rows.
+ * that declare one are listed, so a pack ships its own rows. The routes stay
+ * structured here: the public-safe filter drops private ones before
+ * `workingMethodFile` renders the section.
  */
 
 export const WORKING_METHOD_HEADING = "# Working Method";
@@ -36,19 +38,11 @@ export interface SkillIndex {
   readonly entriesDir: string;
 }
 
-export interface SkillRoute {
-  readonly name: string;
-  readonly route: string;
-}
-
-export interface SkillRoutes {
-  readonly skillsDir: string;
-  readonly routes: readonly SkillRoute[];
-}
-
 const FRONTMATTER = /^---\n([\s\S]*?)\n---/;
 /** An index table row: a file below `references/`, then the condition that calls for it. */
-const INDEX_ROW = /^\| `references\/(?:[\w-]+\/)*([\w-]+)\.md` \| (.+?) \|$/gm;
+const INDEX_ROW = /^\| `(references(?:\/[\w-]+)*)\/([\w-]+)\.md` \| (.+?) \|$/;
+/** A table's separator line, then its body: every line up to the first blank one. */
+const TABLE_BODY = /^(?=[^\n]*\|)(?=[^\n]*-)[ \t:|-]+\r?\n((?:[^\n]*\S[^\n]*\n?)*)/gm;
 const ROUTE_KEY = /^route:\s*(.+?)\s*$/m;
 
 /** The `route:` value of a SKILL.md frontmatter block, unquoted; `undefined` when absent. */
@@ -58,9 +52,16 @@ export function skillRoute(content: string): string | undefined {
   return value?.replace(/^"(.*)"$/, "$1");
 }
 
-function entries({ source, path }: SkillIndex): string[] {
-  const rows = [...source.matchAll(INDEX_ROW)].map(([, name, when]) => `- ${name}: ${when}`);
-  return rows.length === 0 ? [`The entries are listed in \`${path}\`.`] : rows;
+/** One line per entry, and a pointer to the index when a table row is not an entry of `entriesDir`. */
+function entries({ source, path, entriesDir }: SkillIndex): string[] {
+  const folder = entriesDir.replaceAll("\\", "/");
+  const tableRows = [...source.matchAll(TABLE_BODY)].flatMap(([, body]) => body.split(/\r?\n/).filter((line) => line !== ""));
+  const rows = tableRows.flatMap((line) => {
+    const match = INDEX_ROW.exec(line);
+    return match !== null && folder.endsWith(`/${match[1]}`) ? [`- ${match[2]}: ${match[3]}`] : [];
+  });
+  const complete = rows.length > 0 && rows.length === tableRows.length;
+  return complete ? rows : [...rows, `The full list is in \`${path}\`.`];
 }
 
 function principlesSection(index: SkillIndex): string[] {
@@ -68,7 +69,7 @@ function principlesSection(index: SkillIndex): string[] {
     "",
     "## Principles",
     "",
-    `When a condition below holds, read \`${index.entriesDir}/<name>.md\` before you apply it. Name a principle only next to the decision it changed. How they combine, and local additions: \`${index.path}\`.`,
+    `When a condition below holds, read \`${index.entriesDir}/<name>.md\` before you apply it. Name only principles whose file you read this session, each next to the decision it changed. How they combine, and local additions: \`${index.path}\`.`,
     "",
     ...entries(index),
   ];
@@ -85,26 +86,14 @@ function playbooksSection(index: SkillIndex): string[] {
   ];
 }
 
-function triggersSection({ skillsDir, routes }: SkillRoutes): string[] {
-  return [
-    "",
-    "## Triggers",
-    "",
-    `When a condition holds, read \`${skillsDir}/<name>/SKILL.md\` and follow it.`,
-    "",
-    ...routes.map(({ name, route }) => `- ${name}: ${route}`),
-  ];
-}
-
 export function renderWorkingMethod(
-  sources: { principles?: SkillIndex; playbooks?: SkillIndex; triggers?: SkillRoutes },
+  sources: { principles?: SkillIndex; playbooks?: SkillIndex },
 ): string {
-  const { principles, playbooks, triggers } = sources;
+  const { principles, playbooks } = sources;
   return [
     WORKING_METHOD_HEADING,
     ...(principles === undefined ? [] : principlesSection(principles)),
     ...(playbooks === undefined ? [] : playbooksSection(playbooks)),
-    ...(triggers === undefined || triggers.routes.length === 0 ? [] : triggersSection(triggers)),
   ].join("\n");
 }
 
@@ -154,6 +143,8 @@ export async function readWorkingMethod(referencesDir: string, skillsDir?: strin
     skillsDir === undefined ? [] : readSkillRoutes(skillsDir),
   ]);
   if (principles === undefined && playbooks === undefined) return undefined;
-  const triggers = skillsDir === undefined ? undefined : { skillsDir, routes };
-  return { content: renderWorkingMethod({ principles, playbooks, triggers }) };
+  return {
+    content: renderWorkingMethod({ principles, playbooks }),
+    ...(skillsDir === undefined ? {} : { triggers: { skillsDir, routes } }),
+  };
 }

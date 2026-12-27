@@ -354,26 +354,20 @@ function servedGoals(input: ProjectionInput): GoalRecord[] {
     .map((goal) => ({ id: goal.id, status: goal.status, supports: [], wording: WITHHELD_GOAL_WORDING, body: "" }));
 }
 
-/** The heading and row shape `src/home/working-method.ts` renders; the canary test fails when they drift. */
-const TRIGGERS_HEADING = "## Triggers";
-const TRIGGER_ROW = /^- ([^:]+): /;
-
 /**
- * Keep the working method's rules, drop Triggers rows of skills the public-safe
+ * Keep the working method's rules, drop the triggers of skills the public-safe
  * projection does not carry, and replace this machine's paths in every pointer.
  */
 function neutralWorkingMethod(
-  workingMethod: WorkingMethod,
+  { content, triggers }: WorkingMethod,
   keptSkillDirs: ReadonlySet<string>,
   neutral: PathNeutralizer,
 ): WorkingMethod {
-  const all = workingMethod.content.split("\n");
-  const triggersAt = all.indexOf(TRIGGERS_HEADING);
-  const lines = all.filter((line, index) => {
-    const skill = triggersAt >= 0 && index > triggersAt ? TRIGGER_ROW.exec(line)?.[1] : undefined;
-    return skill === undefined || keptSkillDirs.has(skill);
-  });
-  return { content: neutral(lines.join("\n")) };
+  if (triggers === undefined) return { content: neutral(content) };
+  const routes = triggers.routes
+    .filter(({ name }) => keptSkillDirs.has(name))
+    .map(({ name, route }) => ({ name, route: neutral(route) }));
+  return { content: neutral(content), triggers: { skillsDir: neutral(triggers.skillsDir), routes } };
 }
 
 /**

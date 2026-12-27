@@ -36,6 +36,7 @@ const CANARY = {
   relationship: "CanaryRelationshipCassowary",
   memoryIndex: "CanaryMemoryIndexPossum",
   privateSkill: "CanaryPrivateSkillTaipan",
+  colonSkill: "CanaryColonSkillBrolga",
   prefixedSkill: "CanaryPrefixedSkillBandicoot",
   localOverlay: "CanaryLocalOverlayGalah",
   multiExtensionOverlay: "CanaryOverlayBackupLyrebird",
@@ -117,6 +118,12 @@ async function seedCanaryHome(homeDir: string): Promise<string> {
     "skills/private-notes/SKILL.md",
     `---\nname: private-notes\ndescription: ${CANARY.privateSkill}\nroute: ${CANARY.privateSkill}\n---\n\n# Private\n\n${CANARY.privateSkill}\n`,
   );
+  // Names that a rendered `- name: route` line cannot tell from the public `shared-tool`.
+  if (process.platform !== "win32") {
+    for (const name of ["private:notes", "shared-tool: private"]) {
+      await writeHomeFile(somaHome, `skills/${name}/SKILL.md`, `---\nname: colon-notes\ndescription: Mine.\nroute: ${CANARY.colonSkill}\n---\n\n# Mine\n`);
+    }
+  }
   // A principal-authored skill that only borrows the official prefix.
   await writeHomeFile(
     somaHome,
@@ -126,7 +133,7 @@ async function seedCanaryHome(homeDir: string): Promise<string> {
   await writeHomeFile(
     somaHome,
     "skills/shared-tool/SKILL.md",
-    `---\nname: shared-tool\ndescription: A shared tool.\nvisibility: public\n---\n\n# Shared\n\n${PUBLIC_SKILL_TEXT}\n`,
+    `---\nname: shared-tool\ndescription: A shared tool.\nroute: a shared task\nvisibility: public\n---\n\n# Shared\n\n${PUBLIC_SKILL_TEXT}\n`,
   );
   // A pack skill reaches the home the way arc installs it: a symlink into the
   // pack checkout. Its manifest looks official, yet the skill stays private (#1443).
@@ -211,6 +218,7 @@ describe("soma export --public-safe", () => {
       expect(all).toContain("# Working Method");
       expect(all).toContain(`${PUBLIC_SAFE_SOMA_HOME}/skills/the-algorithm/references`);
       expect(all).toContain(PUBLIC_SKILL_TEXT);
+      expect(all).toContain("- shared-tool: a shared task");
       expect(paths).toContain("skills/the-algorithm/SKILL.md");
       expect(paths).toContain("skills/shared-tool/SKILL.md");
       expect(paths.filter((path) => path.startsWith("skills/shared-tool/"))).toEqual(["skills/shared-tool/SKILL.md"]);

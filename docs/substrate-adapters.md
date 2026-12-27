@@ -581,7 +581,8 @@ The working method rides the same rail. `src/home/working-method.ts` reads the
 installed the-algorithm skill's `references/principles.md` and, when the
 soma-pstack pack is installed, its `playbooks` skill's `SKILL.md`. From each it
 takes the index table, states the absolute folder of its files once, and lists
-one `name: condition` line per file. The prose around the tables stays in the
+one `name: condition` line per file. When a table row does not parse, the section
+also points at the index file. The prose around the tables stays in the
 skills. It projects the result as `PRINCIPLES.md` (claude-code home, cursor) or `principles.md`
 (everywhere else, beside `communication.md`). So the one-line indexes are in
 context in every mode, and a principle or card file is read when its trigger
