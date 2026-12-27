@@ -39,19 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the prompt went on without a word. Tool calls still fail closed. (#1518, #544)
 - The private-home guard allows a command when every part of it is a proven
   reader: `find` with `\( \)` or `-exec wc -c {} +`, `xargs` with a plain
-  reader, `sed` with `s/a/b/`, `readlink`,
-  `git hash-object --no-filters` and `< file`. Loops, variables, substitutions, heredocs
-  and interpreters stay refused.
-### Fixed
-
-- The guard refuses three readers it trusted by mistake: `git grep -nOcmd`,
-  which runs a program, BSD `sed 'w file' -e p`, and `uniq - file`.
-- The guard refuses a reader of a private path when an option writes a file,
-  starts a program or loads code: `sort -o`, `diff --paginate`, `rg --pre`,
-  `rg -z`, `bat --pager`, `tree -o`, `file -C`, `less -o`, `wc --libxo`,
-  `find -rm`, `git log --show-signature` and `git cat-file --filters`. The same
-  holds for a variable in front that does so, such as `PATH=` or `LESSOPEN=`.
-
+  reader, `sed` with `s/a/b/`, `readlink`, `git hash-object --no-filters` and
+  `< file`. Loops, variables, substitutions, heredocs and interpreters stay
+  refused.
 - On Claude Code too, a prompt that the runtime policy refuses, or that the
   guard could not inspect, goes on with a warning. Before, the guard stopped it.
   The interactive screen shows the warning; `claude -p` prints it only with
@@ -67,6 +57,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   input of `""`, `false` or `0`. A prompt nobody could inspect gets the block
   reply that a refused prompt gets. Run `soma reproject grok` to update an
   installed hook. (#1499)
+
+### Fixed
+
+- The guard refuses three readers it trusted by mistake: `git grep -nOcmd`,
+  which runs a program, BSD `sed 'w file' -e p`, and `uniq - file`.
+- The guard refuses a reader of a private path when an option writes a file,
+  starts a program or loads code: `sort -o`, `diff --paginate`, `rg --pre`,
+  `rg -z`, `bat --pager`, `tree -o`, `file -C`, `less -o`, `wc --libxo`,
+  `find -rm`, `git log --show-signature` and `git cat-file --filters`. The same
+  holds for a variable in front that does so, such as `PATH=` or `LESSOPEN=`.
 
 ## [0.36.0] - 2026-12-20
 
