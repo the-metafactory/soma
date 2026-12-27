@@ -39,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--output-format stream-json`. The refusal is still recorded, and tool calls
   still fail closed. Run `soma install claude-code --apply` to update an
   installed hook. (#1540, #544)
+- On Claude Code the "subagent reported" nudge comes when the report arrives.
+  Before, it came when a background subagent was launched.
 - The Grok hook runs the same steps as the Codex hook. When a file that
   `soma-lifecycle.mjs` loads is missing or does not load, the hook now denies the
   tool call. Before, it crashed, and Grok ran the call. A file edited to answer
