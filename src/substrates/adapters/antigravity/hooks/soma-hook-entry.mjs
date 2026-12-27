@@ -189,6 +189,23 @@ function extractBoundedStartupContext(stdout) {
   return `${context.slice(0, MAX_STARTUP_CONTEXT_CHARS).trimEnd()}\n... (truncated)`;
 }
 
+// The projected memory file is shared by every directory, so it holds no project rows.
+function projectMemory(config, cwd) {
+  if (!isUsablePath(cwd)) return "";
+  const bunBin = isUsablePath(config.bunPath) ? config.bunPath : process.execPath;
+  const run = spawnSync(bunBin, [trustedEntrypoint(config), "memory", "project-index", "--cwd", cwd, "--soma-home", config.somaHome], {
+    cwd: config.trustedSomaRepo,
+    encoding: "utf8",
+    timeout: 5_000,
+  });
+  if (run.status === 0) {
+    if (run.stderr.trim().length > 0) process.stderr.write(`${run.stderr.trim()}\n`);
+    return run.stdout.trim();
+  }
+  process.stderr.write(`Soma project memory unavailable: ${run.error?.message ?? (run.stderr.trim() || `exit status ${run.status ?? run.signal}`)}\n`);
+  return "";
+}
+
 function renderModeContext(classification) {
   if (!isPlainObject(classification) || classification.source !== "explicit" || typeof classification.effort !== "string") {
     return "";
@@ -504,7 +521,7 @@ function handleSessionStart(config, input) {
       if (isUsablePath(input.cwd)) extraArgs.push("--cwd", input.cwd);
       const result = runSomaLifecycle(config, "session-start", extraArgs);
       if (result && result.status === 0) {
-        const context = extractBoundedStartupContext(result.stdout);
+        const context = [extractBoundedStartupContext(result.stdout), projectMemory(config, input.cwd)].filter((part) => part.length > 0).join("\n\n");
         if (context.length > 0) {
           emitAndExit({ injectSteps: [{ systemMessage: { systemMessage: context } }] });
           return;

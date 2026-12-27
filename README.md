@@ -1201,6 +1201,15 @@ via one of them surfaces in a later session of another without a full
 `soma install` reproject — and, because the reprojection is mtime-gated, an
 idle session touches no disk.
 
+A note written with `--project <key>` leaves that shared index, which only counts
+it. Its row loads when a session starts in the Git repository whose folder has
+that name (linked worktrees count as the main repository): the session-start hook
+of Claude Code, Codex, Grok, Antigravity and Pi.dev adds the output of
+`soma memory project-index --cwd <dir>`. The project is fixed when the session
+starts, and a substrate without such a hook shows only the count;
+`soma memory recall` finds the note anywhere. A recall trigger holds at most 120
+characters, so that no index row is cut in the middle.
+
 ```bash
 # Save a durable fact (trust derived from the trigger, not a flag)
 soma memory write --trigger principal-correction --principal-authority \
