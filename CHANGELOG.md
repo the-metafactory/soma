@@ -17,8 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- On Claude Code the "subagent reported" nudge comes when the report arrives.
-  Before, it came when a background subagent was launched.
+- The Algorithm no longer refuses PLAN without a selected capability, or
+  COMPLETE without a learning entry or with a selection that was never
+  invoked. The evidence gates are unchanged, the verbs stay as optional
+  records, and existing runs load as before. (DD-17)
 - The Pi.dev `soma_context` tool cuts every result at 100,000 characters and
   says what to do next. File-backed actions read on with an `offset`; memory
   search and recall cannot be paged. `algorithm_work_index` lists the 20
@@ -34,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--output-format stream-json`. The refusal is still recorded, and tool calls
   still fail closed. Run `soma install claude-code --apply` to update an
   installed hook. (#1540, #544)
+- On Claude Code the "subagent reported" nudge comes when the report arrives.
+  Before, it came when a background subagent was launched.
 - The Grok hook runs the same steps as the Codex hook. When a file that
   `soma-lifecycle.mjs` loads is missing or does not load, the hook now denies the
   tool call. Before, it crashed, and Grok ran the call. A file edited to answer

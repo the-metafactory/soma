@@ -50,13 +50,12 @@ OBSERVE -> THINK -> PLAN -> BUILD -> EXECUTE -> VERIFY -> LEARN -> COMPLETE
 
 Each transition has a gate. For example, THINK requires at least one recorded
 current-state probe (an observation whose evidence kind is `probed` or `tested`,
-not a `specified` spec-restatement), PLAN requires selected capabilities,
-BUILD requires a criterion-mapped plan, VERIFY requires every plan step to be
-done or blocked, LEARN requires every criterion to be passed, dropped, or
+not a `specified` spec-restatement), BUILD requires a criterion-mapped plan, VERIFY requires every plan step to be
+done or blocked, and LEARN requires every criterion to be passed, dropped, or
 deferred-probe and refuses a `passed` criterion whose evidence kind is
 explicitly `specified` (it must claim probed/tested, or be marked deferred-probe;
-legacy criteria with no recorded evidence kind are grandfathered), and COMPLETE
-rejects structured capability selections that were not invoked or removed. This is the part that adds determinism: the LLM can propose content,
+legacy criteria with no recorded evidence kind are grandfathered). Capability
+selections and learning entries are optional records and gate nothing (DD-17). This is the part that adds determinism: the LLM can propose content,
 but Soma decides whether the process is allowed to advance.
 
 The harness is driven through explicit mutations rather than substrate-specific
