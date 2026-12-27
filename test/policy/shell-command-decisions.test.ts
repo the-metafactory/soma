@@ -531,6 +531,19 @@ pin("a command that only reads a private place is allowed", [
   [`echo "$(cat ${P}/a.md)"`, "------"],
 ]);
 
+pin("false positive: a read of a private place in a form the write-target check cannot follow", [
+  [`find ${P} -type f \\( -iname '*.pdf' -o -iname '*.svg' \\) -ls`, "---W--"],
+  [`find ${P} -type f -size +0 -exec wc -c {} +`, "---WG-"],
+  [`find ${P} -name '*.db' 2>/dev/null | grep -i -E "a|b" | xargs ls -la`, "---W--"],
+  [`cd ${P}; find . -type f | xargs wc -c | sort -rn | head -80; cat a.md`, "---W--"],
+  [`readlink -f ${somaHome}/skills/a`, "---W--"],
+  [`sed -E 's/(name|label).*/\\1: [hidden]/I' ${P}/a.md`, "---W--"],
+  [`git hash-object ${P}/a.md ${P}/b.md`, "---W--"],
+  [`git -C ${somaHome} apply --check --verbose ${P}/a.diff`, "---W--"],
+  [`jq -r '"runs: \\(.runs|length)"' ${P}/a.json; wc -c < ${P}/a.json`, "---W--"],
+  [`find ${P} -maxdepth 2 -type l | sort | uniq -c; readlink ${P}/a; cd sub && grep -n "one\\|two" -A5 a.ts | head`, "---W--"],
+]);
+
 pin("gap: xargs deletes the private path a pipe hands it", [
   [`echo ${P} | xargs rm -rf`, "------"],
 ]);
