@@ -445,7 +445,7 @@ async function writeback(config, input, kind, summary, source) {
 
 async function nudge(config, input) {
   const { postToolUseNudgeOutput } = await import(pathToFileURL(join(config.somaHome, "runtime/tool-nudges.mjs")).href);
-  const output = postToolUseNudgeOutput(config.somaHome, input.tool_name, input.tool_input);
+  const output = postToolUseNudgeOutput(config.somaHome, input.tool_name, input.tool_input, input.tool_response);
   if (output) console.log(output);
 }
 

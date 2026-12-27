@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- On Claude Code the "subagent reported" nudge comes when the report arrives.
+  Before, it came when a background subagent was launched.
 - The Pi.dev `soma_context` tool cuts every result at 100,000 characters and
   says what to do next. File-backed actions read on with an `offset`; memory
   search and recall cannot be paged. `algorithm_work_index` lists the 20

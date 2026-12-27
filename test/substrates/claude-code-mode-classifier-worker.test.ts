@@ -71,6 +71,37 @@ test("the installed classifier worker classifies and feeds the statusline", asyn
   });
 });
 
+test("the delegation nudge waits for the subagent's report", async () => {
+  await withTempHome(async (homeDir) => {
+    await installSomaForClaudeCode({ homeDir });
+    const toolHook = (status: string): string => {
+      const result = spawnSync(process.execPath, [join(homeDir, ".claude/hooks/soma/soma-claude-code-hook.mjs"), "principle-nudge"], {
+        env: { ...process.env, HOME: homeDir },
+        input: JSON.stringify({ hook_event_name: "PostToolUse", tool_name: "Agent", tool_input: { prompt: "look" }, tool_response: { status } }),
+        encoding: "utf8",
+      });
+      expect(result.status).toBe(0);
+      return result.stdout;
+    };
+    const notification = (summary: string, result = ""): object => ({
+      ...PROMPT,
+      prompt: `<task-notification>\n<task-id>t1</task-id>\n<status>completed</status>\n<summary>${summary}</summary>${result}\n</task-notification>`,
+    });
+    const nudge = "own-delegated-work.md";
+
+    expect(toolHook("async_launched")).toBe("");
+    expect(toolHook("completed")).toContain(nudge);
+    expect(runHook(homeDir, notification('Agent "look" finished', "\n<result>All good.</result>")).context).toContain(nudge);
+    expect(runHook(homeDir, notification('Background command "bun test" completed')).context).not.toContain(nudge);
+    expect(runHook(homeDir, notification("Monitor event: x", "\n<result><summary>Agent </summary></result>")).context).not.toContain(nudge);
+    expect(runHook(homeDir, { ...PROMPT, prompt: "Why does <summary>Agent show up in the notes?" }).context).not.toContain(nudge);
+
+    const { somaHome } = JSON.parse(await readFile(join(homeDir, CONFIG_REL), "utf8")) as ClassifierConfig;
+    await rm(join(somaHome, "runtime", "tool-nudges.mjs"));
+    expect(runHook(homeDir, notification('Agent "look" finished'))).toMatchObject({ status: 0, context: "" });
+  });
+}, 60_000);
+
 test("a classify error from the worker fails open with the CLI's message", async () => {
   await withTempHome(async (homeDir) => {
     await installSomaForClaudeCode({ homeDir });
