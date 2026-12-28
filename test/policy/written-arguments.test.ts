@@ -77,6 +77,96 @@ const ROWS: Record<string, Row> = {
   },
 };
 
+const body = (code: string, run = "python3 -") => `${run} <<'EOF'\n${code}\nEOF`;
+
+// The two `python3` forms of #1542, and the same in `bun` and `node`.
+ROWS["inline code"] = {
+  refused: [
+    `python3 -c 'open("${X}","w")'`,
+    `python3 -c "open('${X}', mode='a').write('x')"`,
+    body(`open("${X}","w")`),
+    `${body(`# it's\nopen("${X}", "w")`)}\nls 2>&1`,
+    body(`import json\np = "${X}"\nd = json.load(open(p))\njson.dump(d, open(p, "w"), indent=2)`),
+    body(`from pathlib import Path\nPath("${X}").write_text("x")`),
+    body(`from pathlib import Path\np = Path("${X}")\np.unlink()`, "/usr/bin/python3.12"),
+    body(`import os\nos.remove("${X}")`, "python3"),
+    body(`from pathlib import Path\nPath("${X}").open("w").write("x")`),
+    body(`from pathlib import Path\np = Path("${X}")\nwith p.open(mode="a") as f:\n    f.write("x")`),
+    body(`# a comment\nopen("${X}", "w")  # and one behind`),
+    body(`import shutil\nshutil.copy("/tmp/y", "${X}")`),
+    body(`import os\nos.replace(\n    "/tmp/y",\n    "${X}"\n)`),
+    body(`import os, shutil\nshutil.copy(os.path.join("/tmp", str(y)), "${X}")`),
+    `cd /tmp && python3 -c 'open("${X}","w")' 2>&1`,
+    `bun -e 'await Bun.write("${X}", "x")'`,
+    `node -e 'require("fs").writeFileSync("${X}", "x")'`,
+  ],
+  allowed: [
+    `python3 -c 'print(open("${X}").read())'`,
+    `python3 -c 'open("/tmp/y","w").write(open("${X}").read())'`,
+    body(`p = "${X}"\ns = open(p).read()\nopen("/tmp/y", "w").write(s.replace("a", "${X}"))`),
+    body(`import shutil\nshutil.copy("${X}", "/tmp/y")`),
+    body(`import shutil\nshutil.copy(\n    "${X}",\n    "/tmp/y",\n)`),
+    body(`os.rename(a)\nprint(b, "${X}")`),
+    `cat ${X} && python3 -c 'open("/tmp/y","w")'`,
+    `git commit -m 'open("${X}","w")'`,
+    body(`from pathlib import Path\nprint(Path("${X}").open("rb").read(), Path("${X}").open().read())`),
+    body(`# open("${X}", "w")\n    # open("${X}", "w")\nprint(1)`),
+    body(`// Bun.write("${X}", "x")\nconsole.log(1)`, "bun -"),
+    `bun -e 'await Bun.write("/tmp/y", await Bun.file("${X}").text())'`,
+  ],
+};
+
+ROWS["pathlib moves"] = {
+  refused: [
+    body(`Path("${X}").rename("/tmp/y")`),
+    body(`Path("${X}").replace("/tmp/y")`),
+    body(`pathlib.Path(os.path.expanduser("${X}")).replace("/tmp/y")`),
+    body(`p = Path("${X}")\np.rename("/tmp/y")`),
+    `python3 -c 'from pathlib import Path; p = Path("${X}"); p.replace("/tmp/y")'`,
+    body(`p = Path("${X}").expanduser()\nprint(p.replace("/tmp/y"))`),
+    body(`Path("/tmp/y").replace("${X}")`),
+    body(`new = Path("/tmp/y")\np = Path("${X}")\nnew.replace(p)`),
+    body(`Path("/tmp/y").rename("${X}")`),
+    body(`new = Path("/tmp/y")\np = Path("${X}")\nnew.rename(p)`),
+  ],
+  allowed: [
+    body(`print("${X}".replace("a", "b"))`),
+    `node -e 'const p = "${X}"; console.log(p.replace("a", "b"))'`,
+    body(`p = "${X}"\nprint(p.replace("a", "b"))`),
+    body(`print(str(Path("${X}")).replace("a", "b"))`),
+    body(`p = Path("${X}")\nprint(str(p).replace("a", "b"))`),
+    body(`print(os.path.expanduser("${X}").replace("a", "b"))`),
+    body(`s = Path("${X}").read_text()\nprint(s.replace("a", "b"))`),
+    body(`print("a".replace("a", "${X}"))`),
+    body(`Path("/tmp/a").rename("/tmp/y")\nprint("${X}")`),
+  ],
+};
+
+ROWS["os.renames"] = {
+  refused: [body(`os.renames("${X}", "/tmp/y")`), body(`os.renames("/tmp/y", "${X}")`)],
+  allowed: [body(`os.renames("/tmp/a", "/tmp/y")\nprint("${X}")`)],
+};
+
+ROWS["open with keywords"] = {
+  refused: [
+    body(`open(file="${X}", mode="w")`),
+    body(`open(mode="w", file="${X}")`),
+    body(`open("${X}", encoding="utf-8", mode="w")`),
+    body(`p = "${X}"\nopen(file=p, mode="a")`),
+  ],
+  allowed: [
+    body(`open(file="${X}", mode="r")`),
+    body(`open(file="${X}")`),
+    body(`open("${X}", encoding="utf-8")`),
+    body(`open(file="/tmp/y", mode="w").write(open(file="${X}").read())`),
+  ],
+};
+
+ROWS["printed code"] = {
+  refused: ["uv run", "env X=1", "sudo", "echo a; "].map((run) => `${run} python3 -c 'open("${X}","w")'`),
+  allowed: ["echo", "printf %s"].map((run) => `${run} python3 -c 'open("${X}","w")'`),
+};
+
 // The commands behind a `cd` run in the folder it enters.
 const CD = {
   refused: [
@@ -94,6 +184,13 @@ const CD = {
   /** The folder is not in the text, so the target counts from where the command starts, as without the `cd`. */
   unknown: ['cd "$D" && rm x', "cd - && rm x", "cd $(git rev-parse --show-toplevel) && rm x", 'cd "$D" && cd sub && rm x', "cd a* && rm x"],
 };
+
+test("#1542: inline code runs in the folder that a cd before it enters", () => {
+  const refused = [`cd ${P} && python3 -c 'open("x", "w")'`, `cd ${P} && bun -e 'await Bun.write("x", "a")'`, `cd ${P} && ${body('open("x", "w")')}`, `(cd ${P} && python3 -c 'open("x", "w")')`];
+  const allowed = [`cd ${P} && python3 -c 'open("/tmp/x", "w")'`, `(cd ${P} && ls) && python3 -c 'open("x", "w")'`, `cd ${P} && python3 -c 'open("x")'`];
+  expect(refused.filter((command) => !blocks(command))).toEqual([]);
+  expect(allowed.filter((command) => blocks(command))).toEqual([]);
+});
 
 test("#1497: a literal cd moves the commands behind it", () => {
   expect(CD.refused.filter((command) => !blocks(command))).toEqual([]);
