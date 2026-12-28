@@ -101,6 +101,30 @@ test("#1497: a literal cd moves the commands behind it", () => {
   expect(blocks("cd /tmp && rm x", P)).toBe(false);
 });
 
+test("#1497: a cd may fail, so behind anything but && the folder before it counts too", () => {
+  const refused = [
+    "cd /missing || rm -rf cortex", "cd /missing; rm -rf cortex", "cd /missing\nrm -rf cortex", "pushd /missing || rm -rf cortex", "cd /missing || true; rm -rf cortex",
+    "cd /missing && ls || rm -rf cortex", "cd /missing && ls; echo a > cortex/x", "cd /missing; (rm -rf cortex)", "cd /missing; bash -c 'rm -rf cortex'", "cd cortex || exit 1; rm x",
+    "cd /tmp; cd /missing && ls; rm -rf cortex",
+  ];
+  const allowed = ["cd /tmp && rm -rf cortex", "cd /tmp && ls && rm -rf cortex", "cd /tmp; rm -rf other", "(cd /tmp && rm -rf cortex)", "cd /missing && ls | tee cortex/x"];
+  expect(refused.filter((command) => !blocks(command, "/srv/me/.config"))).toEqual([]);
+  expect(allowed.filter((command) => blocks(command, "/srv/me/.config"))).toEqual([]);
+});
+
+test("#1497: a heredoc's text counts in every folder the command enters", () => {
+  const script = (before: string, after: string) => `${before}bash <<'EOF'\nrm x\nEOF\n${after}`;
+  expect(blocks(script(`cd ${P} && `, "cd /tmp"))).toBe(true);
+  expect(blocks(script("", "cd /tmp"), P)).toBe(true);
+  expect(blocks(script("cd /tmp && ", "ls"))).toBe(false);
+});
+
+test("#1497: a command that changes its folder too often to be judged throws", () => {
+  const steps = (count: number) => Array.from({ length: count }, (_, index) => `cd a${index}`).join("\n");
+  expect(blocks(`${steps(4)}\nrm x`)).toBe(false);
+  expect(() => blocks(`${steps(40)}\nrm x`)).toThrow("changes its folder too often");
+});
+
 test("#1497: a cd whose folder is not in the text changes nothing", () => {
   expect(CD.unknown.filter((command) => blocks(command))).toEqual([]);
   expect(CD.unknown.filter((command) => !blocks(command, P))).toEqual([]);
