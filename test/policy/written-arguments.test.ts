@@ -61,8 +61,8 @@ const ROWS: Record<string, Row> = {
     refusedInside: ["curl -O https://example.invalid/a", "curl -o a https://example.invalid"],
   },
   tar: {
-    refused: [`tar xf a -C ${P}`, `tar -xzf a --directory=${P}`, `tar -xzf a --directory ${P}`, `tar xfC a ${P}`, `tar -C /srv/me/.config -xf a -C cortex`, `tar czf ${P}/a.tgz b`, `tar --extract --file=a -C ${P}`],
-    allowed: [`tar cf /tmp/a ${P}`, `tar czf /tmp/a -C ${P} .`, `tar tf ${P}/a.tgz`, `tar xf ${P}/a.tgz -C /tmp`, `tar xOf a -C ${P}`],
+    refused: [`tar xf a -C ${P}`, `tar -xzf a --directory=${P}`, `tar -xzf a --directory ${P}`, `tar xfC a ${P}`, `tar -C /srv/me/.config -xf a -C cortex`, `tar czf ${P}/a.tgz b`, `tar --extract --file=a -C ${P}`, `tar -cf /tmp/a --remove-files -C ${P} cortex.yaml`, `tar cf /tmp/a --remove-files --directory=/srv/me -C .config cortex/cortex.yaml`, `tar cf /tmp/a --remove-files ${X} -C /tmp y`],
+    allowed: [`tar cf /tmp/a ${P}`, `tar czf /tmp/a -C ${P} .`, `tar tf ${P}/a.tgz`, `tar xf ${P}/a.tgz -C /tmp`, `tar xOf a -C ${P}`, `tar cf /tmp/a --remove-files -C /tmp cortex.yaml`],
     refusedInside: ["tar xf /tmp/a"],
   },
   unzip: {
@@ -90,6 +90,8 @@ ROWS["inline code"] = {
     body(`from pathlib import Path\np = Path("${X}")\np.unlink()`, "/usr/bin/python3.12"),
     body(`import os\nos.remove("${X}")`, "python3"),
     body(`import shutil\nshutil.copy("/tmp/y", "${X}")`),
+    body(`import os\nos.replace(\n    "/tmp/y",\n    "${X}"\n)`),
+    body(`import os, shutil\nshutil.copy(os.path.join("/tmp", str(y)), "${X}")`),
     `cd /tmp && python3 -c 'open("${X}","w")' 2>&1`,
     `bun -e 'await Bun.write("${X}", "x")'`,
     `node -e 'require("fs").writeFileSync("${X}", "x")'`,
@@ -99,6 +101,8 @@ ROWS["inline code"] = {
     `python3 -c 'open("/tmp/y","w").write(open("${X}").read())'`,
     body(`p = "${X}"\ns = open(p).read()\nopen("/tmp/y", "w").write(s.replace("a", "${X}"))`),
     body(`import shutil\nshutil.copy("${X}", "/tmp/y")`),
+    body(`import shutil\nshutil.copy(\n    "${X}",\n    "/tmp/y",\n)`),
+    body(`os.rename(a)\nprint(b, "${X}")`),
     `cat ${X} && python3 -c 'open("/tmp/y","w")'`,
     `git commit -m 'open("${X}","w")'`,
     `bun -e 'await Bun.write("/tmp/y", await Bun.file("${X}").text())'`,
