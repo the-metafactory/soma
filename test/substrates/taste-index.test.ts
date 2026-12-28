@@ -83,8 +83,12 @@ function homeSurface(substrate: InstallSubstrate): Surface {
   return surface;
 }
 
-/** Soma does not own the folder here, so an install deletes nothing in it. Each lists every file that names the index. */
-const KEEPS_COPY = new Map<InstallSubstrate, string[]>([
+/** Soma does not own the folder here, so an install deletes nothing in it. */
+const KEEPS_COPY: InstallSubstrate[] = ["grok", "anthropic-cowork"];
+
+/** The files that name the index only while there is one. The other substrates load it by folder or say "when present". */
+const CONDITIONAL_READERS = new Map<InstallSubstrate, string[]>([
+  ["codex", ["AGENTS.md"]],
   ["grok", ["skills/soma/SKILL.md", "agents/soma-explore.md"]],
   ["anthropic-cowork", ["SOMA.md"]],
 ]);
@@ -148,17 +152,17 @@ describe("on disk", () => {
     await writeFile(index, TASTE);
     const { rootDir } = (await install({ homeDir: root })).substrateHome;
     const copy = join(rootDir, surface.path);
-    const readers = (KEEPS_COPY.get(substrate) ?? []).map((path) => join(rootDir, path));
+    const readers = (CONDITIONAL_READERS.get(substrate) ?? []).map((path) => join(rootDir, path));
     expect(await readFile(copy, "utf8")).toBe(TASTE);
     for (const reader of readers) expect(await readFile(reader, "utf8")).toMatch(/taste\.md/i);
 
     await rm(index);
     await install({ homeDir: root });
-    expect(existsSync(copy)).toBe(KEEPS_COPY.has(substrate));
+    expect(existsSync(copy)).toBe(KEEPS_COPY.includes(substrate));
     for (const reader of readers) expect(await readFile(reader, "utf8")).not.toMatch(/taste\.md/i);
   }, 60_000);
 
-  test.each(INSTALLERS.filter(([substrate]) => KEEPS_COPY.has(substrate)))("an install on %s without an index leaves the principal's own taste.md alone", async (substrate, install) => {
+  test.each(INSTALLERS.filter(([substrate]) => KEEPS_COPY.includes(substrate)))("an install on %s without an index leaves the principal's own taste.md alone", async (substrate, install) => {
     const { rootDir } = (await install({ homeDir: root })).substrateHome;
     const own = join(rootDir, homeSurface(substrate).path);
     await writeFile(own, "written by hand");

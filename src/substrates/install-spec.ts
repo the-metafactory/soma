@@ -16,6 +16,8 @@ export interface InstallPostProjectionContext {
   somaHome: string;
   somaRepoPath: string;
   substrateHome: string;
+  /** Absolute paths the home projection wrote. A file it no longer writes can still be on disk: owned subtrees are pruned after these steps. */
+  projectedFiles: readonly string[];
   options?: unknown;
 }
 
