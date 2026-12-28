@@ -23,13 +23,16 @@ const WRAPPED = String.raw`\s*(?:[\w.]*(?:expanduser|Path)\(\s*){0,2}`;
 /** A path given as text or by the name of a variable. */
 const PATH = String.raw`${WRAPPED}(?:${LITERAL}|(?<name>\w+))`;
 
+/** An argument up to its comma. It may run over lines and hold calls of its own. */
+const ARGUMENT = String.raw`(?:[^,()]|\((?:[^()]|\([^()]*\))*\))*,`;
+
 const ASSIGNMENT = new RegExp(String.raw`(?<variable>\w+)\s*=${WRAPPED}${LITERAL}`, "gu");
 const WRITING_CALLS = [
   String.raw`\bopen\(${PATH}[\s)]*,\s*(?:mode\s*=\s*)?["'][rbt]*[wax+]`,
   String.raw`(?<![\w.])${PATH}\)*(?:\.expanduser\(\))?\.(?:write_text|write_bytes|unlink|touch|mkdir|rmdir)\(`,
   String.raw`\b(?:writeFile|appendFile|createWriteStream|rm|rmdir|unlink|mkdir|truncate|chmod|rename)(?:Sync)?\(${PATH}`,
   String.raw`\b(?:Bun\.write|File\.write|os\.(?:remove|makedirs|replace)|shutil\.(?:rmtree|move))\(${PATH}`,
-  String.raw`\b(?:os\.(?:rename|replace)|shutil\.(?:copy\w*|move)|(?:copyFile|rename)(?:Sync)?)\([^,\n]*,${PATH}`,
+  String.raw`\b(?:os\.(?:rename|replace)|shutil\.(?:copy\w*|move)|(?:copyFile|rename)(?:Sync)?)\(${ARGUMENT}${PATH}`,
 ].map((source) => new RegExp(source, "gu"));
 
 export function pathsWrittenByCode(code: string): string[] {

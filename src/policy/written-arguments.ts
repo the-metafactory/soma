@@ -156,12 +156,14 @@ function withDashes([first, ...rest]: readonly Word[]): Word[] {
 function tar(words: readonly Word[]): string[] {
   if (words.length === 0) return [];
   const args = new Arguments(withDashes(words), { short: TAR_VALUES, long: ["file", "directory", "files-from", "exclude-from", "exclude", "strip-components", "transform", "use-compress-program"] });
+  const folders = enteredFolders(args.values("C", "--directory"));
   if (args.has("c", "r", "u", "A", "--create", "--append", "--update", "--catenate", "--concatenate", "--delete")) {
-    return [...args.values("f", "--file"), ...(args.has("--remove-files") ? args.paths() : [])];
+    // `-C` holds for the operands behind it. Their order is not kept here, so each operand counts in every folder.
+    const removed = args.has("--remove-files") ? args.paths() : [];
+    return [...args.values("f", "--file"), ...[".", ...folders].flatMap((folder) => removed.map((path) => under(folder, path)))];
   }
   if (!args.has("x", "--extract", "--get") || args.has("O", "--to-stdout")) return [];
-  const folders = args.values("C", "--directory");
-  return folders.length > 0 ? enteredFolders(folders) : ["."];
+  return folders.length > 0 ? folders : ["."];
 }
 
 function unzip(words: readonly Word[]): string[] {
