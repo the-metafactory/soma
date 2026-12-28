@@ -151,7 +151,7 @@ test("#1497: `cd -P` follows a link before the `..` behind it", () => {
     symlinkSync(join(guarded, "sub"), join(links, "s"));
     const isBlocked = (command: string) => {
       const { targetPaths } = parseBashDestructivePaths(command, links);
-      return evaluatePathGuard({ targetPaths, cwd: links, protectedPaths: [{ path: guarded }], action: "delete" }).blocked;
+      return evaluatePathGuard({ targetPaths, cwd: links, protectedPaths: [{ path: guarded, description: "Cortex config" }], action: "delete" }).blocked;
     };
     const refused = [
       "cd -P c/.. && rm -rf cortex", `cd -P ${links}/c/.. && rm -rf cortex`, "cd -P c/sub && rm ../x", "cd -P s && rm ../x", "cd -P s/.. && rm x", "cd -P -- s && cd .. && rm x",
