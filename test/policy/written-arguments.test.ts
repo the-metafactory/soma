@@ -185,6 +185,13 @@ const CD = {
   unknown: ['cd "$D" && rm x', "cd - && rm x", "cd $(git rev-parse --show-toplevel) && rm x", 'cd "$D" && cd sub && rm x', "cd a* && rm x"],
 };
 
+test("#1542: inline code runs in the folder that a cd before it enters", () => {
+  const refused = [`cd ${P} && python3 -c 'open("x", "w")'`, `cd ${P} && bun -e 'await Bun.write("x", "a")'`, `cd ${P} && ${body('open("x", "w")')}`, `(cd ${P} && python3 -c 'open("x", "w")')`];
+  const allowed = [`cd ${P} && python3 -c 'open("/tmp/x", "w")'`, `(cd ${P} && ls) && python3 -c 'open("x", "w")'`, `cd ${P} && python3 -c 'open("x")'`];
+  expect(refused.filter((command) => !blocks(command))).toEqual([]);
+  expect(allowed.filter((command) => blocks(command))).toEqual([]);
+});
+
 test("#1497: a literal cd moves the commands behind it", () => {
   expect(CD.refused.filter((command) => !blocks(command))).toEqual([]);
   expect(CD.allowed.filter((command) => blocks(command))).toEqual([]);
