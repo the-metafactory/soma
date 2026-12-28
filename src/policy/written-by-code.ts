@@ -56,20 +56,31 @@ const COMMENT_LINE = /^[ \t]*(?:#|\/\/)[ \t].*$/gmu;
 function assignedPaths(code: string, assignments: readonly RegExp[]): Map<string, string[]> {
   const paths = new Map<string, string[]>();
   for (const { groups } of assignments.flatMap((assignment) => [...code.matchAll(assignment)])) {
-    if (groups) paths.set(groups.variable, [...(paths.get(groups.variable) ?? []), groups.literal]);
+    if (!groups) continue;
+    const known = paths.get(groups.variable);
+    if (known) known.push(groups.literal);
+    else paths.set(groups.variable, [groups.literal]);
   }
   return paths;
+}
+
+interface NamedPath {
+  literal?: string;
+  name?: string;
+}
+
+/** The paths given as text, and those of each variable once. */
+function expand(found: readonly NamedPath[], assigned: ReadonlyMap<string, string[]>): string[] {
+  const names = new Set(found.flatMap(({ name }) => name ?? []));
+  return [...found.flatMap(({ literal }) => literal ?? []), ...[...names].flatMap((name) => assigned.get(name) ?? [])];
 }
 
 export function pathsWrittenByCode(text: string): string[] {
   const code = text.replace(COMMENT_LINE, "");
   const assigned = assignedPaths(code, [ASSIGNMENT]);
   const pathObjects = assignedPaths(code, PATH_ASSIGNMENTS);
-  const named = (literal: string | undefined, name: string | undefined, paths = assigned): string[] => (literal === undefined ? paths.get(name ?? "") ?? [] : [literal]);
-  const written = WRITING_CALLS.flatMap((call) => [...code.matchAll(call)]).flatMap(({ groups }) => named(groups?.literal, groups?.name));
-  const moved = REPLACE_CALLS.flatMap((call) => [...code.matchAll(call)]).flatMap(({ groups }) => {
-    const source = named(groups?.literal, groups?.name, pathObjects);
-    return source.length === 0 ? [] : [...source, ...named(groups?.to_literal, groups?.to_name)];
-  });
-  return [...written, ...moved];
+  const calls = (patterns: readonly RegExp[]): Record<string, string | undefined>[] => patterns.flatMap((pattern) => [...code.matchAll(pattern)]).flatMap(({ groups }) => (groups ? [groups] : []));
+  const moves = calls(REPLACE_CALLS).filter(({ literal, name }) => literal !== undefined || pathObjects.has(name ?? ""));
+  const destinations = moves.map(({ to_literal, to_name }) => ({ literal: to_literal, name: to_name }));
+  return [...expand(calls(WRITING_CALLS), assigned), ...expand(moves, pathObjects), ...expand(destinations, assigned)];
 }
