@@ -105,7 +105,7 @@ test("#1497: a cd may fail, so behind anything but && the folder before it count
   const refused = [
     "cd /missing || rm -rf cortex", "cd /missing; rm -rf cortex", "cd /missing\nrm -rf cortex", "pushd /missing || rm -rf cortex", "cd /missing || true; rm -rf cortex",
     "cd /missing && ls || rm -rf cortex", "cd /missing && ls; echo a > cortex/x", "cd /missing; (rm -rf cortex)", "cd /missing; bash -c 'rm -rf cortex'", "cd cortex || exit 1; rm x",
-    "cd /tmp; cd /missing && ls; rm -rf cortex",
+    "cd /tmp; cd /missing && ls; rm -rf cortex", "ls | cd /tmp && rm -rf cortex", "ls | cd cortex && rm x", "cd /srv/me || cd /tmp && rm .config/cortex/x",
   ];
   const allowed = ["cd /tmp && rm -rf cortex", "cd /tmp && ls && rm -rf cortex", "cd /tmp; rm -rf other", "(cd /tmp && rm -rf cortex)", "cd /missing && ls | tee cortex/x"];
   expect(refused.filter((command) => !blocks(command, "/srv/me/.config"))).toEqual([]);
