@@ -141,18 +141,27 @@ test("#1497: a cd into the output of another command keeps the folder before it"
   expect(folders.filter((folder) => blocks(`cd ${folder} && rm -rf dist`, "/srv/me/.config"))).toEqual([]);
 });
 
-test("#1497: `cd -P` follows a link before the `..` behind it", () => {
+/** Links into a protected folder. `c` names the folder, `s` its `sub`, and `config/out` leads away from it. */
+function withLinks(check: (isBlocked: (command: string, cwd?: string) => boolean, places: { guarded: string; links: string; config: string }) => void): void {
   const root = mkdtempSync(join(tmpdir(), "soma-path-guard-"));
   try {
-    const [guarded, links] = [join(root, "config/cortex"), join(root, "links")];
-    mkdirSync(join(guarded, "sub"), { recursive: true });
-    mkdirSync(links);
+    const [config, links] = [join(root, "config"), join(root, "links")];
+    const guarded = join(config, "cortex");
+    for (const folder of [join(guarded, "sub"), join(guarded, "other"), links, join(root, "far/away")]) mkdirSync(folder, { recursive: true });
     symlinkSync(guarded, join(links, "c"));
     symlinkSync(join(guarded, "sub"), join(links, "s"));
-    const isBlocked = (command: string) => {
-      const { targetPaths } = parseBashDestructivePaths(command, links);
-      return evaluatePathGuard({ targetPaths, cwd: links, protectedPaths: [{ path: guarded, description: "Cortex config" }], action: "delete" }).blocked;
-    };
+    symlinkSync(join(root, "far/away"), join(config, "out"));
+    check((command, cwd = links) => {
+      const { targetPaths } = parseBashDestructivePaths(command, cwd);
+      return evaluatePathGuard({ targetPaths, cwd, protectedPaths: [{ path: guarded, description: "Cortex config" }], action: "delete" }).blocked;
+    }, { guarded, links, config });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("#1497: `cd -P` follows a link before the `..` behind it", () => {
+  withLinks((isBlocked, { links }) => {
     const refused = [
       "cd -P c/.. && rm -rf cortex", `cd -P ${links}/c/.. && rm -rf cortex`, "cd -P c/sub && rm ../x", "cd -P s && rm ../x", "cd -P s/.. && rm x", "cd -P -- s && cd .. && rm x",
       "cd s && cd -P .. && rm x", "cd s && cd -P . && rm ../x", "cd -LP s && rm ../x", "cd -L -P s && rm ../x", "cd -P c/../cortex/missing && rm ../x",
@@ -160,15 +169,62 @@ test("#1497: `cd -P` follows a link before the `..` behind it", () => {
     const allowed = ["cd -P c/.. && rm -rf other", "cd -P s/../.. && rm x", "cd c/.. && rm -rf cortex", "cd s && rm ./../../x", "cd -PL s/.. && rm x", "cd -P missing/.. && rm x"];
     expect(refused.filter((command) => !isBlocked(command))).toEqual([]);
     expect(allowed.filter((command) => isBlocked(command))).toEqual([]);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
+});
+
+test("#1497: behind a plain cd through a link, a file counts from the folder the link names", () => {
+  withLinks((isBlocked, { guarded, links, config }) => {
+    const refused = [
+      "cd s && rm ../x", `cd ${links}/s && rm ../x`, "cd s; rm ../x", "cd s || ls; rm ../x", "! cd s || rm ../x", "pushd s && rm ../x", "cd s && echo a > ../x", "cd s && ls 2> ../x", "cd s && chmod 600 ../x",
+      "cd s && tar xf a ../x", "cd s && bash -c 'rm ../x'", "cd s && (rm ../x)", "cd s && rm y/../../x", "cd s/missing && rm ../../x", "cd s && rm x", "cd c && rm x", "cd s && cd . && rm ../x", "cd s && cd ../s && rm ../x",
+    ];
+    // The shell itself keeps the name of the link, so `cd ..` leads back to `links`.
+    const allowed = ["cd s && cd .. && rm x", "cd s && cd .. && rm ../x", "cd s && rm ../../x", "cd s && cd ../../far && rm x", "(cd s) && rm ../x", "cd missing && rm ../x"];
+    expect(refused.filter((command) => !isBlocked(command))).toEqual([]);
+    expect(allowed.filter((command) => isBlocked(command))).toEqual([]);
+    expect(isBlocked(`cd ${links}/s && rm ../x`, join(guarded, "sub"))).toBe(true);
+    // By the names alone this is the protected folder, so it stays refused.
+    expect(isBlocked("cd out && rm -rf ../cortex", config)).toBe(true);
+  });
+});
+
+test("#1497: a cd to a name that exists only behind the link enters it there", () => {
+  withLinks((isBlocked) => {
+    expect(isBlocked("cd s && cd ../other && rm x")).toBe(true);
+    expect(isBlocked("cd s && cd ../nowhere && rm x")).toBe(false);
+  });
 });
 
 test("#1497: `bun` starts its first script, and the ones behind it are arguments", () => {
   const notes = (run: string) => `cat > notes <<'EOF'\nrm ${X}\nEOF\n${run}`;
   expect(blocks(notes("bun run x.sh inspect.ts"))).toBe(true);
   expect(blocks(notes("bun run inspect.ts x.sh"))).toBe(false);
+});
+
+const many = (count: number, item: (index: number) => string, between = " ") => Array.from({ length: count }, (_, index) => item(index)).join(between);
+
+test("#1542: more combinations of folders and names than can be judged throw, and quickly", () => {
+  const folders = (count: number) => many(count, (index) => `-C /tmp/d${index}`);
+  const names = (count: number) => many(count, (index) => `m${index}`);
+  const cds = many(60, (index) => `cd /tmp/d${index}`, "; ");
+  const tooMany = [
+    `tar xf a ${folders(1000)} ${names(1000)}`, `tar cf a --remove-files ${folders(1000)} ${names(1000)}`, `tar xf a ${folders(1000)} ${many(1000, (index) => `--one-top-level=m${index}`)}`,
+    `tar xf a ${many(4000, (index) => `-C d${index}`)}`, `unzip a ${names(1000)} ${many(1000, (index) => `-d /tmp/d${index}`)}`, `ln -s ${many(1000, (index) => `-t /tmp/d${index}`)} ${names(1000)}`,
+    `${cds}; rm ${names(5000)}`, `${cds}; ${many(5000, (index) => `rm m${index}`, "; ")}`, `${cds}; ls ${many(5000, (index) => `> m${index}`)}`, `${cds}; tar xf a ${many(60, (index) => `-C d${index}`)} ${names(60)}`,
+    many(100, () => `tar xf a ${folders(60)} ${names(60)}`, "; "),
+  ];
+  const start = performance.now();
+  for (const command of tooMany) expect(() => blocks(command)).toThrow("too many combinations of folders and names");
+  expect(performance.now() - start).toBeLessThan(10_000);
+});
+
+test("#1542: a long list of names in one folder is judged", () => {
+  const names = many(5000, (index) => `m${index}`);
+  for (const command of [`rm ${names}`, `tar xf a -C /tmp ${names}`, `ln -s ${names} /tmp`, many(5000, (index) => `rm m${index}`, "; "), `cd /tmp && rm ${names}`]) {
+    expect(blocks(command)).toBe(false);
+    expect(blocks(`${command}; rm ${X}`)).toBe(true);
+  }
+  expect(blocks(`tar xf a ${many(20, (index) => `-C /tmp/d${index}`)} ${many(20, (index) => `m${index}`)}`)).toBe(false);
 });
 
 test("#1542: `gunzip` is not `unzip`", () => {
