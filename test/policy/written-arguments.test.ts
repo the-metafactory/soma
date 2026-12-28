@@ -88,7 +88,7 @@ const CD = {
   ],
   allowed: [
     `cd ${P} && ls`, `cd ${P} && ls 2>&1`, `cd ${P} && ls 2>/dev/null | head`, `cd ${P} && git status`, `cd ${P} && grep a x > /tmp/y`, `cd ${P} && cp x /tmp`,
-    `(cd ${P} && ls) && rm x`, `x=$(cd ${P} && ls); rm x`, `bash -c 'cd ${P} && ls'; rm x`, `rm x && cd ${P} && ls`, `cd ${P} && ls && cd /tmp && rm x`,
+    `cd ${P} && tar czf - .`, `(cd ${P} && ls) && rm x`, `x=$(cd ${P} && ls); rm x`, `bash -c 'cd ${P} && ls'; rm x`, `rm x && cd ${P} && ls`, `cd ${P} && ls && cd /tmp && rm x`,
     `cd ${P} | rm x`, `cd ${P} && ls & rm x`, `pushd ${P} && ls && popd && rm x`, `echo cd ${P}; rm x`, "cd && rm x",
   ],
   /** The folder is not in the text, so the target counts from where the command starts, as without the `cd`. */

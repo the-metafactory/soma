@@ -61,9 +61,9 @@ class Arguments {
     return this.options.filter(({ name }) => names.includes(name)).flatMap(({ value }) => value);
   }
 
-  /** The paths of the operands from `start` on. */
-  paths(start = 0): string[] {
-    return this.operands.slice(start).flatMap(({ paths }) => paths);
+  /** The paths of the operands from `start` to before `end`. */
+  paths(start = 0, end?: number): string[] {
+    return this.operands.slice(start, end).flatMap(({ paths }) => paths);
   }
 }
 
@@ -78,11 +78,18 @@ function enteredFolders(folders: readonly string[]): string[] {
   return folders.map((folder) => (current = under(current, folder)));
 }
 
-/** `ln`, `install` and `rsync` write their last operand, or the folder of `-t`. */
+/** Every name in every folder. */
+function inEach(folders: readonly string[], names: readonly string[]): string[] {
+  return folders.flatMap((folder) => names.map((name) => under(folder, name)));
+}
+
+/** `ln` and `install` write their last operand, or the folder of `-t`. If it is a folder, each source gets its name there. */
 function destination(args: Arguments): string[] {
   const folder = args.values("t", "--target-directory");
-  if (folder.length > 0) return folder;
-  return args.operands.length > 1 ? args.paths(-1) : [];
+  if (folder.length > 0) return [...folder, ...inEach(folder, args.paths().map((path) => basename(path)))];
+  if (args.operands.length < 2) return [];
+  const last = args.paths(-1);
+  return [...last, ...inEach(last, args.paths(0, -1).map((path) => basename(path)))];
 }
 
 function sed(words: readonly Word[]): string[] {
@@ -93,17 +100,28 @@ function sed(words: readonly Word[]): string[] {
   return args.paths(args.operands.at(0)?.token.startsWith(".") ? 2 : 1);
 }
 
-/** `perl -pi -e … file`, and `ruby` with the same options. */
-function perl(words: readonly Word[]): string[] {
-  const args = new Arguments(words, { short: "eEIr", attached: "iMmF" });
+/** The files `perl -pi -e … file` or `ruby` changes: all operands with `-e`, and all but the script without it. */
+function editedInPlace(args: Arguments): string[] {
   return args.has("i") ? args.paths(args.has("e", "E") ? 0 : 1) : [];
+}
+
+function perl(words: readonly Word[]): string[] {
+  return editedInPlace(new Arguments(words, { short: "eEIr", attached: "iMmF" }));
+}
+
+/** `-C dir` and `-X dir` work in `dir`. */
+function ruby(words: readonly Word[]): string[] {
+  const args = new Arguments(words, { short: "eEIrCX", attached: "iF" });
+  return inEach([enteredFolders(args.values("C", "X")).at(-1) ?? "."], editedInPlace(args));
 }
 
 function chmod(words: readonly Word[]): string[] {
   // `chmod -w file`: the mode looks like an option.
-  const isMode = ({ token }: Word) => /^-[rwxXst]+$/u.test(token);
-  const args = new Arguments(words.filter((word) => !isMode(word)), {});
-  return args.paths(words.some(isMode) || args.has("--reference") ? 0 : 1);
+  const isMode = ({ token }: Word) => /^-[rwxXstugo0-7][rwxXstugoa0-7,+=-]*$/u.test(token);
+  const args = new Arguments(words.filter((word) => !isMode(word)), { long: ["reference"] });
+  // macOS: `-C` only checks the access list, and `-E`, `-N`, `-i` and `-I` change it without a mode.
+  if (args.has("C")) return [];
+  return args.paths(words.some(isMode) || args.has("--reference", "E", "N", "i", "I") ? 0 : 1);
 }
 
 function ln(words: readonly Word[]): string[] {
@@ -114,40 +132,60 @@ function ln(words: readonly Word[]): string[] {
 }
 
 function install(words: readonly Word[]): string[] {
-  const args = new Arguments(words, { short: "mogStBf", long: ["mode", "owner", "group", "suffix", "target-directory", "strip-program"] });
-  return args.has("d", "--directory") ? args.paths() : destination(args);
+  const args = new Arguments(words, { short: "mogStBfhlM", long: ["mode", "owner", "group", "suffix", "target-directory", "strip-program"] });
+  // macOS: `-M` names a log.
+  return [...(args.has("d", "--directory") ? args.paths() : destination(args)), ...args.values("M")];
 }
 
-const RSYNC_VALUES = ["rsh", "exclude", "include", "exclude-from", "include-from", "files-from", "filter", "backup-dir", "suffix", "temp-dir", "partial-dir", "compare-dest", "copy-dest", "link-dest", "log-file", "out-format", "chmod", "chown", "usermap", "groupmap", "max-size", "min-size", "max-delete", "bwlimit", "timeout", "contimeout", "port", "rsync-path", "info", "debug", "password-file", "modify-window"];
+const RSYNC_VALUES = ["rsh", "exclude", "include", "exclude-from", "include-from", "files-from", "filter", "backup-dir", "suffix", "temp-dir", "partial-dir", "compare-dest", "copy-dest", "link-dest", "log-file", "out-format", "chmod", "chown", "usermap", "groupmap", "max-size", "min-size", "max-delete", "bwlimit", "timeout", "contimeout", "port", "rsync-path", "info", "debug", "password-file", "modify-window", "write-batch", "only-write-batch", "read-batch", "log-file-format", "sockopts", "address", "protocol", "checksum-seed", "checksum-choice", "compress-choice", "compress-level", "skip-compress", "block-size", "remote-option", "iconv", "outbuf", "stop-after", "stop-at", "max-alloc", "copy-as", "early-input", "config"];
+const RSYNC_LOGS = ["--log-file", "--write-batch", "--only-write-batch"];
+
+/** The name `rsync` gives a source in the destination: none for the contents of `a/`, and with `-R` the whole path, or the part behind `/./`. */
+function sentNames(source: string, isRelative: boolean): string[] {
+  const path = source.replace(/^[^/]*:/u, "");
+  if (isRelative) return [path.replace(/^.*\/\.\//u, "").replace(/^[~/]+/u, "")];
+  return path.endsWith("/") ? [] : [basename(path)];
+}
 
 function rsync(words: readonly Word[]): string[] {
-  const args = new Arguments(words, { short: "efTBM", long: RSYNC_VALUES });
-  if (args.has("n", "--dry-run")) return args.values("--log-file");
-  const written = args.has("--remove-source-files") ? args.paths() : destination(args);
+  const args = new Arguments(words, { short: "efTBM@", long: RSYNC_VALUES });
+  const logs = args.values(...RSYNC_LOGS);
+  if (args.has("n", "--dry-run", "--only-write-batch")) return logs;
   // `host:dir` is on another machine.
   const isLocal = (path: string) => !/^[^/]*:/u.test(path);
+  // A single operand is only listed, unless a batch file holds what to write there.
+  const into = args.operands.length > 1 || args.has("--read-batch") ? args.paths(-1).filter(isLocal) : [];
+  const names = args.paths(0, -1).flatMap((source) => sentNames(source, args.has("R", "--relative")));
+  const temporary = args.values("T", "--temp-dir");
   const beside = args.values("--backup-dir", "--partial-dir");
-  const inDestination = destination(args).filter(isLocal).flatMap((folder) => beside.map((path) => under(folder, path)));
-  return [...written.filter(isLocal), ...inDestination, ...args.values("T", "--temp-dir", "--log-file")];
+  const removed = args.has("--remove-source-files") ? args.paths(0, -1).filter(isLocal) : [];
+  return [...into, ...inEach(into, [...names, ...beside, ...temporary]), ...removed, ...temporary, ...logs];
 }
 
-const CURL_FILES = ["dump-header", "cookie-jar", "trace", "trace-ascii", "stderr", "etag-save"];
+const CURL_FILES = ["dump-header", "cookie-jar", "trace", "trace-ascii", "stderr", "etag-save", "hsts", "alt-svc", "libcurl", "ssl-sessions"];
+
+/** The name `-O` gives a download: the last part of the path in its URL. */
+function remoteName(url: string): string {
+  return basename(url.replace(/[?#].*$/su, ""));
+}
 
 function curl(words: readonly Word[]): string[] {
   // Each transfer has its own options.
   const next = words.findIndex(({ token }) => token === "--next" || token === "-:");
   if (next !== -1) return [words.slice(0, next), words.slice(next + 1)].flatMap(curl);
-  const args = new Arguments(words, { short: "AbcCdDeEFHKmoPQrtTuUwxXyYz", long: ["output", "output-dir", ...CURL_FILES] });
+  const args = new Arguments(words, { short: "AbcCdDeEFHKmoPQrtTuUwxXyYz", long: ["output", "output-dir", "url", "write-out", ...CURL_FILES] });
   const folder = args.values("--output-dir").at(-1) ?? ".";
   const named = args.values("o", "--output").filter((path) => path !== "-");
   return [
     ...named.map((path) => under(folder, path)),
-    ...(args.has("O", "--remote-name", "--remote-name-all") ? [folder] : []),
+    ...(args.has("O", "--remote-name", "--remote-name-all") ? [folder, ...inEach([folder], [...args.paths(), ...args.values("--url")].map(remoteName))] : []),
+    // `-w '%output{file}'` writes the rest of its text to the file.
+    ...args.values("w", "--write-out").flatMap((format) => [...format.matchAll(/%output\{(?:>>)?([^}]+)\}/gu)].map(([, file]) => file)),
     ...args.values("D", "c", ...CURL_FILES.map((name) => `--${name}`)).filter((path) => path !== "-"),
   ];
 }
 
-const TAR_VALUES = "fCTXbgI";
+const TAR_VALUES = "fCTXbgIFKNV";
 
 /** `tar xfC a dir`: without a dash, the options take their values from the words behind them in turn. */
 function withDashes([first, ...rest]: readonly Word[]): Word[] {
@@ -162,23 +200,41 @@ function withDashes([first, ...rest]: readonly Word[]): Word[] {
 
 function tar(words: readonly Word[]): string[] {
   if (words.length === 0) return [];
-  const args = new Arguments(withDashes(words), { short: TAR_VALUES, long: ["file", "directory", "files-from", "exclude-from", "exclude", "strip-components", "transform", "use-compress-program"] });
-  const folders = enteredFolders(args.values("C", "--directory"));
+  const args = new Arguments(withDashes(words), { short: TAR_VALUES, long: ["file", "directory", "cd", "files-from", "exclude-from", "exclude", "include", "strip-components", "transform", "use-compress-program", "listed-incremental", "index-file", "volno-file"] });
   // `-C` holds for the operands behind it. Their order is not kept here, so each operand counts in every folder.
-  const operandsIn = (places: readonly string[]) => places.flatMap((folder) => args.paths().map((path) => under(folder, path)));
+  const folders = enteredFolders(args.values("C", "--directory", "--cd"));
+  const notes = args.values("--index-file", "--volno-file");
   if (args.has("c", "r", "u", "A", "--create", "--append", "--update", "--catenate", "--concatenate", "--delete")) {
-    return [...args.values("f", "--file"), ...(args.has("--remove-files") ? operandsIn([".", ...folders]) : [])];
+    const removed = args.has("--remove-files") ? inEach([".", ...folders], args.paths()) : [];
+    return [...args.values("f", "--file", "g", "--listed-incremental").filter((path) => path !== "-"), ...removed, ...notes];
   }
-  if (!args.has("x", "--extract", "--get") || args.has("O", "--to-stdout")) return [];
-  const places = folders.length > 0 ? folders : ["."];
-  return [...places, ...operandsIn(places)];
+  if (!args.has("x", "--extract", "--get") || args.has("O", "--to-stdout")) return notes;
+  const entered = folders.length > 0 ? folders : ["."];
+  const top = args.values("--one-top-level");
+  const places = top.length > 0 ? inEach(entered, top) : entered;
+  const stripped = Number(args.values("--strip-components").at(-1) ?? 0);
+  // macOS: `--include` picks members too.
+  const members = [...args.paths(), ...args.values("--include")].map((path) => (stripped > 0 ? path.split("/").slice(stripped).join("/") : path));
+  return [...places, ...inEach(places, members), ...notes];
+}
+
+/** `unzip a -x b c -d dir`: the names behind `-x`, up to the next option, are not extracted. */
+function withoutExcluded(words: readonly Word[]): Word[] {
+  const start = words.findIndex(({ token }) => token === "-x");
+  if (start === -1) return [...words];
+  const end = words.findIndex(({ token }, index) => index > start && isFlag(token));
+  return [...words.slice(0, start), ...(end === -1 ? [] : words.slice(end))];
 }
 
 function unzip(words: readonly Word[]): string[] {
-  const args = new Arguments(words, { short: "dP" });
+  const args = new Arguments(withoutExcluded(words), { short: "dP", attached: "x" });
+  // `-T` sets the time of the archive itself.
+  if (args.has("T")) return args.paths(0, 1);
   if (args.has("l", "t", "v", "Z", "z", "p", "c") || args.operands.length === 0) return [];
   const folder = args.values("d");
-  return folder.length > 0 ? folder : ["."];
+  const places = folder.length > 0 ? folder : ["."];
+  // `-j` drops the folders of a member.
+  return [...places, ...inEach(places, args.paths(1).map((path) => (args.has("j") ? basename(path) : path)))];
 }
 
 const GIT_VALUES = ["git-dir", "work-tree", "namespace"];
@@ -191,8 +247,10 @@ function git(words: readonly Word[]): string[] {
   const before = new Arguments(words.slice(0, start), { short: "Cc", long: GIT_VALUES });
   const args = new Arguments(words.slice(start + 1), { short: "e", long: ["exclude"] });
   if (args.has("n", "--dry-run")) return [];
-  const folder = enteredFolders(before.values("C", "--work-tree")).at(-1) ?? ".";
-  return args.operands.length > 0 ? args.paths().map((path) => under(folder, path)) : [folder];
+  // `-C` holds first. In a folder inside the work tree git cleans that folder, and anywhere else the whole tree.
+  const entered = before.values("C");
+  const folders = [entered, [...entered, ...before.values("--work-tree").slice(-1)]].map((chain) => enteredFolders(chain).at(-1) ?? ".");
+  return args.operands.length > 0 ? inEach(folders, args.paths()) : folders;
 }
 
 const operandsAfter = (spec: OptionSpec) => (words: readonly Word[]) => new Arguments(words, spec).paths();
@@ -200,7 +258,7 @@ const operandsAfter = (spec: OptionSpec) => (words: readonly Word[]) => new Argu
 const WRITERS: ReadonlyMap<string, (words: readonly Word[]) => string[]> = new Map([
   ["sed", sed],
   ["perl", perl],
-  ["ruby", perl],
+  ["ruby", ruby],
   ["chmod", chmod],
   ["touch", operandsAfter({ short: "dtrA", long: ["date", "reference", "time"] })],
   ["mkdir", operandsAfter({ short: "m", long: ["mode"] })],

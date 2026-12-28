@@ -3,8 +3,8 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import { isInsidePath } from "../core/index";
 import { RTK_SHELL_SUBCOMMAND } from "./command-runners";
-import { FRAGMENT_PLACEHOLDER } from "./shell-fragments";
-import { BACKGROUND_OPERATOR, commandTokens, readShellCommand, REDIRECTS, runsShell, shellStringArgument, skipCommandPrefixes, type NestedCommand } from "./shell-reader";
+import { FRAGMENT_PLACEHOLDER, skipCommandLeaders } from "./shell-fragments";
+import { BACKGROUND_OPERATOR, commandTokens, readShellCommand, REDIRECTS, runsShell, shellSegments, shellStringArgument, skipCommandPrefixes, type NestedCommand } from "./shell-reader";
 import type { SomaProtectedPath } from "./types";
 import { isFlag, writtenArguments, type Word } from "./written-arguments";
 
@@ -357,7 +357,14 @@ function parsePaths(command: string, cwd: string, reachesShell: boolean): { resu
     const place = [...start, text].join("\0");
     if (seen.has(place)) return;
     seen.add(place);
-    const { segments, nested } = readShellCommand(text, { isNested: depth > 0 || reachesShell, reachesShell, tokenize: commandTokens, arrange });
+    // The reader drops the reserved words before each command, and the `!` with them.
+    let isNegated: boolean[] = [];
+    const tokenize = (outer: string): string[] => {
+      const tokens = commandTokens(outer);
+      isNegated = shellSegments(tokens).map(({ tokens: words }) => words.slice(0, words.length - skipCommandLeaders(words).tokens.length).includes("!"));
+      return tokens;
+    };
+    const { segments, nested } = readShellCommand(text, { isNested: depth > 0 || reachesShell, reachesShell, tokenize, arrange });
     const payloads: { text: string; folders: ReadonlySet<Folder> }[] = [];
     const foldersOf = new Map<NestedCommand, ReadonlySet<Folder>>();
     // A `cd` may fail. What `&&` joins to it runs only in the folder it enters, and anything behind that in either.
@@ -382,7 +389,8 @@ function parsePaths(command: string, cwd: string, reachesShell: boolean): { resu
       // Each part of a pipe runs in a subshell, and so does a list that ends in `&`.
       if (segment.operatorAfter === "|") continue;
       // Behind `||` a command may be skipped. The last part of a pipe runs in the shell itself in zsh, and in a subshell in bash.
-      const kept = index > 0 && /^\|\|?$/u.test(segments[index - 1].operatorAfter ?? "") ? folders : [];
+      // Behind `! cd a &&` the `cd` has failed.
+      const kept = isNegated[index] || (index > 0 && /^\|\|?$/u.test(segments[index - 1].operatorAfter ?? "")) ? folders : [];
       if (words.length > 0) folders = new Set([...kept, ...[...folders].map((folder) => folderAfter(words, folder))]);
       possible = new Set([...possible, ...folders]);
       entered = new Set([...entered, ...folders]);
