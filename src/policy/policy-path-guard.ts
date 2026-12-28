@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join, normalize, resolve } from "node:pa
 import { isInsidePath } from "../core/index";
 import { RTK_SHELL_SUBCOMMAND } from "./command-runners";
 import { FRAGMENT_PLACEHOLDER } from "./shell-fragments";
-import { commandTokens, readShellCommand, REDIRECTS, runsShell, shellStringArgument, skipCommandPrefixes, type NestedCommand } from "./shell-reader";
+import { BACKGROUND_OPERATOR, commandTokens, readShellCommand, REDIRECTS, runsShell, shellStringArgument, skipCommandPrefixes, type NestedCommand } from "./shell-reader";
 import type { SomaProtectedPath } from "./types";
 import { isFlag, writtenArguments, type Word } from "./written-arguments";
 import { codeArguments, pathsWrittenByCode, runsInterpreter } from "./written-by-code";
@@ -297,16 +297,32 @@ function argumentTargets([command, ...args]: readonly Word[], cwd: string): stri
   return copied.map((path) => resolvePath(path, cwd));
 }
 
+/** The `&1` of `2>&1`, which names no file. */
+const DESCRIPTOR = /^&(?:\d+-?|-)$/u;
+
+/** The folder the shell stands in after a command, or undefined when the text does not say: `cd "$D"`, `cd -`, `popd`. */
+function folderAfter([command, ...args]: readonly Word[], folder: string | undefined): string | undefined {
+  if (command.token === "popd") return undefined;
+  if (command.token !== "cd" && command.token !== "pushd") return folder;
+  const operands = args.filter(({ token }) => !/^-(?:-|[LP]+)$/u.test(token));
+  if (operands.length === 0 && command.token === "cd") return homedir();
+  if (operands.length !== 1) return undefined;
+  const entered = expandTilde(operands[0].token);
+  if (/^[-+~]|[$`*?[{]/u.test(entered)) return undefined;
+  if (isAbsolute(entered)) return resolve(entered);
+  return folder === undefined ? undefined : resolve(folder, entered);
+}
+
 /** How deep commands may stand inside each other. Deeper throws, so the guard refuses the call. */
 const MAX_NESTED_COMMANDS = 32;
 
 /** The command makes a script: `cat <<'E' > x.sh … chmod +x x.sh`. */
 const WRITES_SCRIPT = /^#!.*sh\b|\bchmod\b/mu;
 
-/** `bun` reads a `.sh` file as shell. */
+/** `bun` reads a `.sh` file as shell. A script behind the first one is an argument. */
 function runsShellWithBun(tokens: readonly string[]): boolean {
   const start = tokens.findIndex((token) => basename(token) === "bun");
-  return start !== -1 && tokens.slice(start).some((token) => token.endsWith(".sh"));
+  return start !== -1 && tokens.slice(start).find((token) => /\.(?:sh|[cm]?[jt]sx?)$/u.test(token))?.endsWith(".sh") === true;
 }
 
 export function parseBashDestructivePaths(command: string, cwd: string): SomaBashCommandParseResult {
@@ -331,36 +347,49 @@ function parsePaths(command: string, cwd: string, reachesShell: boolean): { resu
   const texts: string[] = [];
   const targetPaths = new Set<string>();
   const seen = new Set<string>();
-  const visit = (text: string, depth: number): void => {
+  /** `start` is the folder the text runs in. When that is not known, relative paths count from `cwd`. */
+  const visit = (text: string, start: string | undefined, depth: number): void => {
     if (depth > MAX_NESTED_COMMANDS) throw new Error("The command nests other commands too deeply to be judged.");
-    if (seen.has(text)) return;
-    seen.add(text);
+    const place = `${start ?? ""}\0${text}`;
+    if (seen.has(place)) return;
+    seen.add(place);
     const { segments, nested } = readShellCommand(text, { isNested: depth > 0 || reachesShell, reachesShell, tokenize: commandTokens, arrange });
     texts.push(...nested.map((inner) => inner.text));
-    const payloads: string[] = [];
+    const payloads: { text: string; folder: string | undefined }[] = [];
+    const folders = new Map<NestedCommand, string | undefined>();
+    let folder = start;
+    let beforeList = start;
     for (const segment of segments) {
       const { words, writes } = commandLine(segment.tokens, segment.nested);
+      for (const inner of segment.nested) folders.set(inner, folder);
       const args = words.flatMap(({ paths }) => paths);
       const payload = shellStringArgument(args);
       if (payload !== undefined) {
         // `bash -c 'rm "$1"' _ x` hands `x` to the payload. In `nested` it stands without its arguments.
-        payloads.push(args.includes(payload) ? args.slice(args.indexOf(payload)).join(" ") : payload);
+        payloads.push({ text: args.includes(payload) ? args.slice(args.indexOf(payload)).join(" ") : payload, folder });
       } else if (words.length > 0) {
         names.push(basename(words[0].token));
-        for (const path of argumentTargets(words, cwd)) targetPaths.add(path);
+        for (const path of argumentTargets(words, folder ?? cwd)) targetPaths.add(path);
       }
       // The `&1` of `2>&1` stays a target: the execute-phase check of `soma-algorithm` still counts it (#1537).
-      for (const path of writes) targetPaths.add(resolvePath(path, cwd));
+      for (const path of writes) targetPaths.add(resolvePath(path, DESCRIPTOR.test(path) ? cwd : folder ?? cwd));
+      // Each part of a pipe runs in a subshell, and so does a list that ends in `&`.
+      if (words.length > 0 && segment.operatorAfter !== "|") folder = folderAfter(words, folder);
+      if (segment.operatorAfter === BACKGROUND_OPERATOR) folder = beforeList;
+      if (segment.operatorAfter === ";" || segment.operatorAfter === BACKGROUND_OPERATOR) beforeList = folder;
     }
     for (const [index, inner] of nested.entries()) {
       if (inner.isData && !reachesShell) continue;
       // The commands inside a heredoc's text follow it in `nested`.
       let next = index;
-      payloads.push(inner.text, inner.text.replaceAll(FRAGMENT_PLACEHOLDER, (placeholder) => (nested.at(++next) ? `$(${nested[next].text})` : placeholder)));
+      const filled = inner.text.replaceAll(FRAGMENT_PLACEHOLDER, (placeholder) => (nested.at(++next) ? `$(${nested[next].text})` : placeholder));
+      // A heredoc's text belongs to no segment. It counts from the folder that the command ends in.
+      const runsIn = folders.has(inner) ? folders.get(inner) : folder;
+      payloads.push({ text: inner.text, folder: runsIn }, { text: filled, folder: runsIn });
     }
-    for (const payload of payloads) visit(payload, depth + 1);
+    for (const payload of payloads) visit(payload.text, payload.folder, depth + 1);
   };
-  visit(command, 0);
+  visit(command, cwd, 0);
   // `python3 - <<'E' … E` runs the text of the heredoc.
   const code = commands.some(runsInterpreter) ? [...commands.flatMap(codeArguments), ...texts] : [];
   for (const path of code.flatMap(pathsWrittenByCode)) targetPaths.add(resolvePath(path, cwd));
