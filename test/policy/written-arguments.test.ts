@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { evaluatePathGuard, parseBashDestructivePaths } from "../../src/policy/policy-path-guard";
 
 const P = "/srv/me/.config/cortex";
@@ -53,7 +56,7 @@ const ROWS: Record<string, Row> = {
   },
   rsync: {
     refused: [`rsync a ${X}`, `rsync -av --delete a/ ${P}/`, `rsync -a host:a ${P}`, `rsync -a a ${P} --exclude b`, `rsync --remove-source-files ${X} /tmp`, `rsync -n --log-file=${X} a /tmp`, "rsync -ab --backup-dir=../cortex a/ /srv/me/.config/live/", "rsync -a --partial-dir ../cortex a/ /srv/me/.config/live", `rsync -ab --backup-dir=${P} a/ /tmp/b`, `rsync -rt a/ ${P}/`, `rsync -avzt --delete a/ ${P}/`, `rsync -a a/ ${P}/ --protocol 29`, `rsync -a a/ ${P}/ --sockopts x`, `rsync --write-batch=${X} a /tmp`, `rsync --only-write-batch ${X} a /tmp`, `rsync -a --read-batch=a ${P}/`, "rsync -a /tmp/cortex /srv/me/.config/", "rsync -a host:cortex /srv/me/.config", "rsync -a host:a/cortex /srv/me/.config", "rsync -aR .config/cortex/x /srv/me", "rsync -aR /tmp/./cortex/x /srv/me/.config", "rsync -a -T ../cortex a/ /srv/me/.config/live/"],
-    allowed: [`rsync ${X} /tmp`, `rsync -av ${P}/ host:b`, `rsync ${P}/`, `rsync -a a /tmp --exclude ${X}`, `rsync -avn a/ ${P}/`, `rsync -a --dry-run a/ ${P}/`, "rsync -ab --backup-dir=../old a/ /srv/me/.config/live/", "rsync -ab --backup-dir=../cortex a/ host:.config/live/", `rsync -rt ${P}/ /tmp/b/`, `rsync --read-batch=${X} /tmp/b`, `rsync --only-write-batch=/tmp/a a/ ${P}/`, `rsync -aR ${P} /tmp/b`, "rsync -a /tmp/cortex/ /srv/me/.config/", "rsync -a /tmp/cortex host:.config"],
+    allowed: [`rsync ${X} /tmp`, `rsync -av ${P}/ host:b`, `rsync ${P}/`, `rsync -a a /tmp --exclude ${X}`, `rsync -avn a/ ${P}/`, `rsync -a --list-only a/ ${P}/`, `rsync -a --dry-run a/ ${P}/`, "rsync -ab --backup-dir=../old a/ /srv/me/.config/live/", "rsync -ab --backup-dir=../cortex a/ host:.config/live/", `rsync -rt ${P}/ /tmp/b/`, `rsync --read-batch=${X} /tmp/b`, `rsync --only-write-batch=/tmp/a a/ ${P}/`, `rsync -aR ${P} /tmp/b`, "rsync -a /tmp/cortex/ /srv/me/.config/", "rsync -a /tmp/cortex host:.config"],
   },
   curl: {
     refused: [`curl -o ${X} https://example.invalid`, `curl -fsSLo ${X} https://example.invalid`, `curl --output ${X} https://example.invalid`, `curl --output=${X} https://example.invalid`, `curl https://example.invalid -O --output-dir ${P}`, `curl -D ${X} https://example.invalid`, `curl --output-dir ${P} -o a https://example.invalid --next --output-dir /tmp -o b https://example.invalid`, `curl -o /tmp/a https://example.invalid -: -o ${X} https://example.invalid`, `curl --hsts ${X} https://example.invalid`, `curl --alt-svc ${X} https://example.invalid`, `curl --libcurl ${X} https://example.invalid`, `curl --ssl-sessions=${X} https://example.invalid`, `curl -w '%{http_code}%output{${X}}' https://example.invalid`, `curl -w '%output{>>${X}}a' https://example.invalid`, "curl -O --output-dir /srv/me/.config https://example.invalid/a/cortex?b=/c", "curl --remote-name-all --output-dir /srv/me/.config --url https://example.invalid/cortex"],
@@ -130,6 +133,36 @@ test("#1497: a command that changes its folder too often to be judged throws", (
 test("#1497: a cd whose folder is not in the text changes nothing", () => {
   expect(CD.unknown.filter((command) => blocks(command))).toEqual([]);
   expect(CD.unknown.filter((command) => !blocks(command, P))).toEqual([]);
+});
+
+test("#1497: a cd into the output of another command keeps the folder before it", () => {
+  const folders = ['"$(pwd)"', "`pwd`", '"$(git rev-parse --show-toplevel)"', "$(dirname x)", '"$(pwd)/live"'];
+  expect(folders.filter((folder) => !blocks(`cd ${folder} && rm -rf cortex`, "/srv/me/.config"))).toEqual([]);
+  expect(folders.filter((folder) => blocks(`cd ${folder} && rm -rf dist`, "/srv/me/.config"))).toEqual([]);
+});
+
+test("#1497: `cd -P` follows a link before the `..` behind it", () => {
+  const root = mkdtempSync(join(tmpdir(), "soma-path-guard-"));
+  try {
+    const [guarded, links] = [join(root, "config/cortex"), join(root, "links")];
+    mkdirSync(join(guarded, "sub"), { recursive: true });
+    mkdirSync(links);
+    symlinkSync(guarded, join(links, "c"));
+    symlinkSync(join(guarded, "sub"), join(links, "s"));
+    const isBlocked = (command: string) => {
+      const { targetPaths } = parseBashDestructivePaths(command, links);
+      return evaluatePathGuard({ targetPaths, cwd: links, protectedPaths: [{ path: guarded }], action: "delete" }).blocked;
+    };
+    const refused = [
+      "cd -P c/.. && rm -rf cortex", `cd -P ${links}/c/.. && rm -rf cortex`, "cd -P c/sub && rm ../x", "cd -P s && rm ../x", "cd -P s/.. && rm x", "cd -P -- s && cd .. && rm x",
+      "cd s && cd -P .. && rm x", "cd s && cd -P . && rm ../x", "cd -LP s && rm ../x", "cd -L -P s && rm ../x", "cd -P c/../cortex/missing && rm ../x",
+    ];
+    const allowed = ["cd -P c/.. && rm -rf other", "cd -P s/../.. && rm x", "cd c/.. && rm -rf cortex", "cd s && rm ./../../x", "cd -PL s/.. && rm x", "cd -P missing/.. && rm x"];
+    expect(refused.filter((command) => !isBlocked(command))).toEqual([]);
+    expect(allowed.filter((command) => isBlocked(command))).toEqual([]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("#1497: `bun` starts its first script, and the ones behind it are arguments", () => {
