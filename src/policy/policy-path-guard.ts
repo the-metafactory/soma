@@ -6,7 +6,7 @@ import { RTK_SHELL_SUBCOMMAND } from "./command-runners";
 import { FRAGMENT_PLACEHOLDER, skipCommandLeaders } from "./shell-fragments";
 import { BACKGROUND_OPERATOR, commandTokens, readShellCommand, REDIRECTS, runsShell, shellSegments, shellStringArgument, skipCommandPrefixes, type NestedCommand } from "./shell-reader";
 import type { SomaProtectedPath } from "./types";
-import { isFlag, writtenArguments, type Word } from "./written-arguments";
+import { checkCombinations, isFlag, writtenArguments, type Word } from "./written-arguments";
 
 // ── Default Protected Paths ──
 // Paths that should never be destructively modified or deleted by an LLM tool.
@@ -302,7 +302,7 @@ const DESCRIPTOR = /^&(?:\d+-?|-)$/u;
 /** A folder the shell may stand in, or undefined when the text does not say which. */
 type Folder = string | undefined;
 
-/** Where `cd -P` leads: each link is followed before the `..` behind it. */
+/** The folder the system reads `path` as: each link is followed before the `..` behind it. `cd -P` leads there. */
 function physicalFolder(path: string): string {
   return path.split("/").reduce((at, part) => {
     const next = join(at, part);
@@ -310,20 +310,25 @@ function physicalFolder(path: string): string {
   }, "/");
 }
 
-/** The folder the shell stands in after a command that succeeds, or undefined when the text does not say: `cd "$D"`, `cd -`, `popd`. */
-function folderAfter([command, ...args]: readonly Word[], folder: Folder): Folder {
-  if (command.token === "popd") return undefined;
-  if (command.token !== "cd" && command.token !== "pushd") return folder;
+/** The folders the shell may stand in after a command that succeeds. One is undefined when the text does not say: `cd "$D"`, `cd -`, `popd`. */
+function foldersAfter([command, ...args]: readonly Word[], folder: Folder): Folder[] {
+  if (command.token === "popd") return [undefined];
+  if (command.token !== "cd" && command.token !== "pushd") return [folder];
   const operands = args.filter(({ token }) => !/^-(?:-|[LP]+)$/u.test(token));
-  if (operands.length === 0 && command.token === "cd") return homedir();
-  if (operands.length !== 1) return undefined;
+  if (operands.length === 0 && command.token === "cd") return [homedir()];
+  if (operands.length !== 1) return [undefined];
   const entered = expandTilde(operands[0].token);
-  if (/^[-+~]|[$`*?[{]/u.test(entered)) return undefined;
-  if (folder === undefined && !isAbsolute(entered)) return undefined;
+  if (/^[-+~]|[$`*?[{]/u.test(entered)) return [undefined];
+  if (folder === undefined && !isAbsolute(entered)) return [undefined];
   const path = isAbsolute(entered) ? entered : `${folder}/${entered}`;
   // The last of `-L` and `-P` holds.
   const isPhysical = args.filter((word) => !operands.includes(word)).map(({ token }) => token).join("").replaceAll("-", "").endsWith("P");
-  return isPhysical ? physicalFolder(path) : resolve(path);
+  if (isPhysical) return [physicalFolder(path)];
+  const logical = resolve(path);
+  if (!path.includes("..") || existsSync(logical)) return [logical];
+  // Without a folder of that name, the shell tries the physical one.
+  const physical = physicalFolder(path);
+  return existsSync(physical) ? [logical, physical] : [logical];
 }
 
 /** In how many folders a command may stand. Each `cd a` that may fail can double them. More throws, so the guard refuses the call. */
@@ -361,6 +366,29 @@ function parsePaths(command: string, cwd: string, reachesShell: boolean): { resu
     return withoutRunners(tokens, SCRIPT_RUNNERS);
   };
   const targetPaths = new Set<string>();
+  const realPaths = new Map<string, string>();
+  const physicalFolders = new Map<string, string>();
+  /** The shell keeps the name of a link it entered, but the system reads `../x` from the folder the link names. Both count where they differ. */
+  const targetsIn = (folder: string, targetsFrom: (folder: string) => string[]): string[] => {
+    const named = targetsFrom(folder);
+    if (named.length === 0) return named;
+    const physical = physicalFolders.get(folder) ?? physicalFolder(folder);
+    physicalFolders.set(folder, physical);
+    if (physical === folder) return named;
+    return [...named, ...targetsFrom(physical).filter((path, index) => realScopePath(path, realPaths) !== realScopePath(named[index], realPaths))];
+  };
+  let combinations = 0;
+  /** Counts what `given` arguments write in each folder. A path beyond one for each argument is a combination. */
+  const addTargets = (folders: ReadonlySet<Folder>, given: number, targetsFrom: (folder: string) => string[]): void => {
+    let found = 0;
+    for (const folder of folders) {
+      const targets = targetsIn(folder ?? cwd, targetsFrom);
+      found += targets.length;
+      checkCombinations(combinations + found - given);
+      for (const path of targets) targetPaths.add(path);
+    }
+    combinations += Math.max(0, found - given);
+  };
   const seen = new Set<string>();
   /** `start` holds the folders the text may run in. Where one is not known, relative paths count from `cwd`. */
   const visit = (text: string, start: ReadonlySet<Folder>, depth: number): void => {
@@ -393,16 +421,16 @@ function parsePaths(command: string, cwd: string, reachesShell: boolean): { resu
         payloads.push({ text: args.includes(payload) ? args.slice(args.indexOf(payload)).join(" ") : payload, folders });
       } else if (words.length > 0) {
         names.push(basename(words[0].token));
-        for (const folder of folders) for (const path of argumentTargets(words, folder ?? cwd)) targetPaths.add(path);
+        addTargets(folders, args.length, (folder) => argumentTargets(words, folder));
       }
       // The `&1` of `2>&1` stays a target: the execute-phase check of `soma-algorithm` still counts it (#1537).
-      for (const path of writes) for (const folder of folders) targetPaths.add(resolvePath(path, DESCRIPTOR.test(path) ? cwd : folder ?? cwd));
+      addTargets(folders, writes.length, (folder) => writes.map((path) => resolvePath(path, DESCRIPTOR.test(path) ? cwd : folder)));
       // Each part of a pipe runs in a subshell, and so does a list that ends in `&`.
       if (segment.operatorAfter === "|") continue;
       // Behind `||` a command may be skipped. The last part of a pipe runs in the shell itself in zsh, and in a subshell in bash.
       // Behind `! cd a &&` the `cd` has failed.
       const kept = isNegated[index] || (index > 0 && /^\|\|?$/u.test(segments[index - 1].operatorAfter ?? "")) ? folders : [];
-      if (words.length > 0) folders = new Set([...kept, ...[...folders].map((folder) => folderAfter(words, folder))]);
+      if (words.length > 0) folders = new Set([...kept, ...[...folders].flatMap((folder) => foldersAfter(words, folder))]);
       possible = new Set([...possible, ...folders]);
       entered = new Set([...entered, ...folders]);
       if (entered.size > MAX_FOLDERS) throw new Error("The command changes its folder too often to be judged.");

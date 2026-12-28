@@ -72,14 +72,24 @@ function under(dir: string, path: string): string {
   return /^[/~$]/u.test(path) ? path : `${dir}/${path}`;
 }
 
-/** Every folder a chain of `-C` options enters. */
+/** Every name counts in every folder the command may write in, so a short command can name millions of paths. */
+const MAX_COMBINATIONS = 4096;
+
+/** Throws when a command names more paths than can be judged, so the guard refuses the call. */
+export function checkCombinations(count: number): void {
+  if (count > MAX_COMBINATIONS) throw new Error("The command writes to too many combinations of folders and names to be judged.");
+}
+
+/** Every folder a chain of `-C` options enters. Each may stand in all those before it. */
 function enteredFolders(folders: readonly string[]): string[] {
+  checkCombinations(folders.length ** 2);
   let current = ".";
   return folders.map((folder) => (current = under(current, folder)));
 }
 
 /** Every name in every folder. */
 function inEach(folders: readonly string[], names: readonly string[]): string[] {
+  if (folders.length > 1) checkCombinations(folders.length * names.length);
   return folders.flatMap((folder) => names.map((name) => under(folder, name)));
 }
 
@@ -169,10 +179,17 @@ function remoteName(url: string): string {
   return basename(url.replace(/[?#].*$/su, ""));
 }
 
+/** Each transfer has its own options. */
 function curl(words: readonly Word[]): string[] {
-  // Each transfer has its own options.
-  const next = words.findIndex(({ token }) => token === "--next" || token === "-:");
-  if (next !== -1) return [words.slice(0, next), words.slice(next + 1)].flatMap(curl);
+  const transfers: Word[][] = [[]];
+  for (const word of words) {
+    if (word.token === "--next" || word.token === "-:") transfers.push([]);
+    else transfers[transfers.length - 1].push(word);
+  }
+  return transfers.flatMap(downloads);
+}
+
+function downloads(words: readonly Word[]): string[] {
   const args = new Arguments(words, { short: "AbcCdDeEFHKmoPQrtTuUwxXyYz", long: ["output", "output-dir", "url", "write-out", ...CURL_FILES] });
   const folder = args.values("--output-dir").at(-1) ?? ".";
   const named = args.values("o", "--output").filter((path) => path !== "-");
