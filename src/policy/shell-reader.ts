@@ -422,7 +422,7 @@ export function escapeRegExp(value: string): string {
 }
 
 /** A text the shell runs inside a command. */
-interface NestedCommand {
+export interface NestedCommand {
   text: string;
   /** A heredoc body that only data sinks read. What the shell expands in it is a nested command of its own. */
   isData: boolean;
@@ -455,6 +455,7 @@ function nestedBySegment(outer: string, segments: readonly ShellSegment[], fragm
 interface ShellReadOptions {
   isNested: boolean;
   reachesShell?: boolean;
+  tokenize?: (text: string) => string[];
   arrange?: (tokens: string[]) => string[];
 }
 
@@ -467,11 +468,11 @@ interface ShellReadOptions {
  * may also reach a shell, a quoted heredoc body fed to a data sink is read too.
  * `arrange` reorders each command's words.
  */
-export function readShellCommand(command: string, { isNested, reachesShell = false, arrange = (tokens) => tokens }: ShellReadOptions): { segments: (ShellSegment & { nested: NestedCommand[] })[]; nested: NestedCommand[] } {
+export function readShellCommand(command: string, { isNested, reachesShell = false, tokenize = secretReadTokens, arrange = (tokens) => tokens }: ShellReadOptions): { segments: (ShellSegment & { nested: NestedCommand[] })[]; nested: NestedCommand[] } {
   // Data-heredoc bodies are stdin, not arguments: `cat <<'EOF' > notes.md`
   // whose body mentions `.env` reads nothing (#540).
   const { outer, fragments } = splitShellFragments(isNested && reachesShell ? command : stripDataHeredocBodies(command, isNested));
-  const read = shellSegments(secretReadTokens(outer));
+  const read = shellSegments(tokenize(outer));
   const inFragments = fragments.map((fragment) => ({ text: fragment.text, isData: bodyIsData(fragment) }));
   const inWords = nestedBySegment(outer, read, fragments, inFragments);
   const shellStrings: NestedCommand[] = [];
