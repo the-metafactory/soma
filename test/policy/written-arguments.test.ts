@@ -23,16 +23,16 @@ const ROWS: Record<string, Row> = {
     allowed: [`sed -n p ${X}`, `sed s/a/b/ ${X} > /tmp/y`, `sed -i "s#${X}#b#" /tmp/y`, `sed -i -f ${X} /tmp/y`, `sed -e s/i/j/ ${X}`],
   },
   "perl -pi": {
-    refused: [`perl -pi -e s/a/b/ ${X}`, `perl -i.bak -pe s/a/b/ ${X}`, `perl -0777 -pi -e s/a/b/ ${X}`, `perl -p -i -e s/a/b/ a ${X}`, `ruby -pi -e x ${X}`],
-    allowed: [`perl -ne print ${X}`, `perl -pi -e "s#${X}#b#" /tmp/y`, `perl -Mstrict -ne print ${X}`, `perl -pi ${X} /tmp/y`],
+    refused: [`perl -pi -e s/a/b/ ${X}`, `perl -i.bak -pe s/a/b/ ${X}`, `perl -0777 -pi -e s/a/b/ ${X}`, `perl -p -i -e s/a/b/ a ${X}`, `ruby -pi -e x ${X}`, `ruby -C ${P} -pi -e x cortex.yaml`, `ruby -C /srv/me -X .config -i -pe x cortex/x`],
+    allowed: [`perl -ne print ${X}`, `perl -pi -e "s#${X}#b#" /tmp/y`, `perl -Mstrict -ne print ${X}`, `perl -pi ${X} /tmp/y`, `ruby -C ${P} -ne x cortex.yaml`, `ruby -C /tmp -pi -e x cortex.yaml`],
   },
   truncate: {
     refused: [`truncate -s 0 ${X}`, `truncate --size=0 ${X}`, `truncate -s0 a ${X}`],
     allowed: [`truncate -r ${X} /tmp/y`, `truncate --reference ${X} /tmp/y`],
   },
   chmod: {
-    refused: [`chmod 600 ${X}`, `chmod -R u+w ${P}`, `chmod -w ${X}`, `chmod --reference=/tmp/y ${X}`],
-    allowed: [`chmod --reference=${X} /tmp/y`, `chmod 600 /tmp/y`],
+    refused: [`chmod 600 ${X}`, `chmod -R u+w ${P}`, `chmod -w ${X}`, `chmod --reference=/tmp/y ${X}`, `chmod -N ${X}`, `chmod -RN ${P}`, `chmod -E ${X}`, `chmod -I ${X}`, `chmod -a "a deny write" ${X}`, `chmod -x,g-w ${X}`, `chmod -6000 ${X}`, `chmod --reference /tmp/y ${X}`],
+    allowed: [`chmod --reference=${X} /tmp/y`, `chmod 600 /tmp/y`, `chmod -C ${X}`, `chmod --reference ${X} /tmp/y`],
   },
   touch: {
     refused: [`touch ${X}`, `touch -r /tmp/y ${X}`, `touch -d now ${X}`],
@@ -43,37 +43,37 @@ const ROWS: Record<string, Row> = {
     allowed: ["mkdir -p /tmp/cortex"],
   },
   ln: {
-    refused: [`ln -sf a ${X}`, `ln a ${X}`, `ln -s -t ${P} a`, `ln -s --target-directory=${P} a`],
-    allowed: [`ln -s ${X} /tmp/y`, `ln ${X} /tmp/y`, `ln -s ${X}`, `ln -s ${P}/* -t /tmp`],
+    refused: [`ln -sf a ${X}`, `ln a ${X}`, `ln -s -t ${P} a`, `ln -s --target-directory=${P} a`, "ln -s /tmp/cortex /srv/me/.config", "ln -s /tmp/cortex a /srv/me/.config/", "ln -s -t /srv/me/.config /tmp/cortex"],
+    allowed: [`ln -s ${X} /tmp/y`, `ln ${X} /tmp/y`, `ln -s ${X}`, `ln -s ${P}/* -t /tmp`, "ln -s /tmp/a /srv/me/.config", "ln -sT /tmp/cortex /tmp/y"],
     refusedInside: ["ln -s /tmp/y"],
   },
   install: {
-    refused: [`install a ${X}`, `install -m 644 a b ${P}`, `install -t ${P} a`, `install -d ${P}/a`, `install -dm 755 ${P}/a /tmp/y`],
-    allowed: [`install ${X} /tmp/y`, `install -m 600 -t /tmp ${X}`, `npm install ${P}`],
+    refused: [`install a ${X}`, `install -m 644 a b ${P}`, `install -t ${P} a`, `install -d ${P}/a`, `install -dm 755 ${P}/a /tmp/y`, `install -M ${X} a /tmp/y`, `install -d -M ${X} /tmp/y`, "install /tmp/cortex /srv/me/.config", "install -t /srv/me/.config /tmp/cortex"],
+    allowed: [`install ${X} /tmp/y`, `install -m 600 -t /tmp ${X}`, `npm install ${P}`, `install -l s -h none ${X} /tmp/y`, "install /tmp/a /srv/me/.config"],
   },
   rsync: {
-    refused: [`rsync a ${X}`, `rsync -av --delete a/ ${P}/`, `rsync -a host:a ${P}`, `rsync -a a ${P} --exclude b`, `rsync --remove-source-files ${X} /tmp`, `rsync -n --log-file=${X} a /tmp`, "rsync -ab --backup-dir=../cortex a/ /srv/me/.config/live/", "rsync -a --partial-dir ../cortex a/ /srv/me/.config/live", `rsync -ab --backup-dir=${P} a/ /tmp/b`],
-    allowed: [`rsync ${X} /tmp`, `rsync -av ${P}/ host:b`, `rsync ${P}/`, `rsync -a a /tmp --exclude ${X}`, `rsync -avn a/ ${P}/`, `rsync -a --dry-run a/ ${P}/`, "rsync -ab --backup-dir=../old a/ /srv/me/.config/live/", "rsync -ab --backup-dir=../cortex a/ host:.config/live/"],
+    refused: [`rsync a ${X}`, `rsync -av --delete a/ ${P}/`, `rsync -a host:a ${P}`, `rsync -a a ${P} --exclude b`, `rsync --remove-source-files ${X} /tmp`, `rsync -n --log-file=${X} a /tmp`, "rsync -ab --backup-dir=../cortex a/ /srv/me/.config/live/", "rsync -a --partial-dir ../cortex a/ /srv/me/.config/live", `rsync -ab --backup-dir=${P} a/ /tmp/b`, `rsync -rt a/ ${P}/`, `rsync -avzt --delete a/ ${P}/`, `rsync -a a/ ${P}/ --protocol 29`, `rsync -a a/ ${P}/ --sockopts x`, `rsync --write-batch=${X} a /tmp`, `rsync --only-write-batch ${X} a /tmp`, `rsync -a --read-batch=a ${P}/`, "rsync -a /tmp/cortex /srv/me/.config/", "rsync -a host:cortex /srv/me/.config", "rsync -a host:a/cortex /srv/me/.config", "rsync -aR .config/cortex/x /srv/me", "rsync -aR /tmp/./cortex/x /srv/me/.config", "rsync -a -T ../cortex a/ /srv/me/.config/live/"],
+    allowed: [`rsync ${X} /tmp`, `rsync -av ${P}/ host:b`, `rsync ${P}/`, `rsync -a a /tmp --exclude ${X}`, `rsync -avn a/ ${P}/`, `rsync -a --dry-run a/ ${P}/`, "rsync -ab --backup-dir=../old a/ /srv/me/.config/live/", "rsync -ab --backup-dir=../cortex a/ host:.config/live/", `rsync -rt ${P}/ /tmp/b/`, `rsync --read-batch=${X} /tmp/b`, `rsync --only-write-batch=/tmp/a a/ ${P}/`, `rsync -aR ${P} /tmp/b`, "rsync -a /tmp/cortex/ /srv/me/.config/", "rsync -a /tmp/cortex host:.config"],
   },
   curl: {
-    refused: [`curl -o ${X} https://example.invalid`, `curl -fsSLo ${X} https://example.invalid`, `curl --output ${X} https://example.invalid`, `curl --output=${X} https://example.invalid`, `curl https://example.invalid -O --output-dir ${P}`, `curl -D ${X} https://example.invalid`, `curl --output-dir ${P} -o a https://example.invalid --next --output-dir /tmp -o b https://example.invalid`, `curl -o /tmp/a https://example.invalid -: -o ${X} https://example.invalid`],
-    allowed: ["curl -o /tmp/y https://example.invalid", `curl -o /tmp/y https://example.invalid/${P}`, "curl https://example.invalid"],
+    refused: [`curl -o ${X} https://example.invalid`, `curl -fsSLo ${X} https://example.invalid`, `curl --output ${X} https://example.invalid`, `curl --output=${X} https://example.invalid`, `curl https://example.invalid -O --output-dir ${P}`, `curl -D ${X} https://example.invalid`, `curl --output-dir ${P} -o a https://example.invalid --next --output-dir /tmp -o b https://example.invalid`, `curl -o /tmp/a https://example.invalid -: -o ${X} https://example.invalid`, `curl --hsts ${X} https://example.invalid`, `curl --alt-svc ${X} https://example.invalid`, `curl --libcurl ${X} https://example.invalid`, `curl --ssl-sessions=${X} https://example.invalid`, `curl -w '%{http_code}%output{${X}}' https://example.invalid`, `curl -w '%output{>>${X}}a' https://example.invalid`, "curl -O --output-dir /srv/me/.config https://example.invalid/a/cortex?b=/c", "curl --remote-name-all --output-dir /srv/me/.config --url https://example.invalid/cortex"],
+    allowed: ["curl -o /tmp/y https://example.invalid", `curl -o /tmp/y https://example.invalid/${P}`, "curl https://example.invalid", `curl --etag-compare ${X} https://example.invalid`, `curl -T ${X} https://example.invalid`, `curl -w '%{http_code}' https://example.invalid`, "curl -O --output-dir /srv/me/.config https://example.invalid/cortex/a", "curl --output-dir /srv/me/.config -o a https://example.invalid/cortex"],
     refusedInside: ["curl -O https://example.invalid/a", "curl -o a https://example.invalid"],
   },
   tar: {
-    refused: [`tar xf a -C ${P}`, `tar -xzf a --directory=${P}`, `tar -xzf a --directory ${P}`, `tar xfC a ${P}`, `tar -C /srv/me/.config -xf a -C cortex`, `tar czf ${P}/a.tgz b`, `tar --extract --file=a -C ${P}`, "tar xf a -C /srv/me/.config cortex/x", "tar -C /srv/me -xf a -C .config b cortex/x", `tar -cf /tmp/a --remove-files -C ${P} cortex.yaml`, `tar cf /tmp/a --remove-files --directory=/srv/me -C .config cortex/cortex.yaml`, `tar cf /tmp/a --remove-files ${X} -C /tmp y`],
-    allowed: [`tar cf /tmp/a ${P}`, `tar czf /tmp/a -C ${P} .`, `tar tf ${P}/a.tgz`, `tar xf ${P}/a.tgz -C /tmp`, `tar xOf a -C ${P}`, "tar xf a -C /tmp cortex/x", "tar xf a -C /srv/me/.config live/x", `tar cf /tmp/a --remove-files -C /tmp cortex.yaml`],
+    refused: [`tar xf a -C ${P}`, `tar -xzf a --directory=${P}`, `tar -xzf a --directory ${P}`, `tar xfC a ${P}`, `tar -C /srv/me/.config -xf a -C cortex`, `tar czf ${P}/a.tgz b`, `tar --extract --file=a -C ${P}`, "tar xf a -C /srv/me/.config cortex/x", "tar -C /srv/me -xf a -C .config b cortex/x", `tar -cf /tmp/a --remove-files -C ${P} cortex.yaml`, `tar cf /tmp/a --remove-files --directory=/srv/me -C .config cortex/cortex.yaml`, `tar cf /tmp/a --remove-files ${X} -C /tmp y`, `tar xf a --cd ${P}`, `tar -xf a --cd=${P}`, `tar cf /tmp/a -g ${X} b`, `tar cf /tmp/a --listed-incremental=${X} b`, `tar tvf a --index-file=${X}`, `tar cMf /tmp/a --volno-file ${X} b`, `tar xf a --one-top-level=${P}`, `tar cVf label ${P}/a.tar b`, "tar xf a -C /srv/me/.config --one-top-level=cortex", "tar xf a -C /srv/me/.config --one-top-level=cortex x", "tar xf a -C /srv/me/.config --strip-components=1 a/cortex/x", "tar xf a -C /srv/me/.config --strip-components 2 a/b/cortex/x", "tar xf a -C /srv/me/.config --include 'cortex/*'"],
+    allowed: [`tar cf /tmp/a ${P}`, `tar czf /tmp/a -C ${P} .`, `tar tf ${P}/a.tgz`, `tar xf ${P}/a.tgz -C /tmp`, `tar xOf a -C ${P}`, "tar xf a -C /tmp cortex/x", "tar xf a -C /srv/me/.config live/x", `tar cf /tmp/a --remove-files -C /tmp cortex.yaml`, `tar xf a -g ${X} -C /tmp`, `tar xf a -C /tmp -T ${X}`, `tar xf a -C /tmp -X ${X}`, "tar xf a -C /srv/me/.config --strip-components=1 cortex/x", "tar xf a -C /srv/me/.config --exclude cortex"],
     refusedInside: ["tar xf /tmp/a"],
   },
   unzip: {
-    refused: [`unzip a -d ${P}`, `unzip -o a -d ${P}`, `unzip -qod ${P} a`],
-    allowed: [`unzip -l ${P}/a.zip`, `unzip ${P}/a.zip -d /tmp`, `unzip -p ${P}/a.zip`],
+    refused: [`unzip a -d ${P}`, `unzip -o a -d ${P}`, `unzip -qod ${P} a`, `unzip -d${P} a`, `unzip a -x b c -d ${P}`, `unzip -T ${P}/a.zip`, "unzip -o a.zip cortex/x -d /srv/me/.config", "unzip -d /srv/me/.config -o a.zip b cortex/x", "unzip a.zip 'cortex/*' -x cortex/y -d /srv/me/.config", "cd /srv/me/.config && unzip a.zip cortex/x", "unzip -j a.zip b/cortex -d /srv/me/.config"],
+    allowed: [`unzip -l ${P}/a.zip`, `unzip ${P}/a.zip -d /tmp`, `unzip -p ${P}/a.zip`, "unzip -o a.zip other/x -d /tmp", "unzip -o a.zip cortex/x -d /tmp", "unzip -o a.zip -x cortex/x -d /srv/me/.config", "unzip -o a.zip b -x c cortex/x -d /srv/me/.config", "unzip -j a.zip cortex/x -d /srv/me/.config", "unzip -l a.zip cortex/x -d /srv/me/.config"],
     refusedInside: ["unzip /tmp/a"],
   },
   "git clean": {
-    refused: [`git -C ${P} clean -fd`, `git -C /srv/me/.config -C cortex clean -fdx`, `git --work-tree=${P} clean -f`, `git -C /srv/me clean -fd .config/cortex`, `rtk git -C ${P} clean -fd`],
+    refused: [`git -C ${P} clean -fd`, `git -C /srv/me/.config -C cortex clean -fdx`, `git --work-tree=${P} clean -f`, `git -C /srv/me clean -fd .config/cortex`, `rtk git -C ${P} clean -fd`, "git --work-tree=cortex -C /srv/me/.config clean -fd", "git --work-tree cortex -C /srv/me/.config clean -fd", "git -C /srv/me/.config --work-tree=.. clean -fd cortex"],
     allowed: [`git -C ${P} status`, `git -C ${P} clean -nd`, `git -C ${P} log --grep clean`, `git -C /srv/me clean -fd /tmp/y`],
-    refusedInside: ["git clean -fd"],
+    refusedInside: ["git clean -fd", "git --work-tree=.. clean -fd"],
   },
 };
 
@@ -106,8 +106,10 @@ test("#1497: a cd may fail, so behind anything but && the folder before it count
     "cd /missing || rm -rf cortex", "cd /missing; rm -rf cortex", "cd /missing\nrm -rf cortex", "pushd /missing || rm -rf cortex", "cd /missing || true; rm -rf cortex",
     "cd /missing && ls || rm -rf cortex", "cd /missing && ls; echo a > cortex/x", "cd /missing; (rm -rf cortex)", "cd /missing; bash -c 'rm -rf cortex'", "cd cortex || exit 1; rm x",
     "cd /tmp; cd /missing && ls; rm -rf cortex", "ls | cd /tmp && rm -rf cortex", "ls | cd cortex && rm x", "cd /srv/me || cd /tmp && rm .config/cortex/x",
+    "! cd /missing && rm -rf cortex", "if ! cd /missing && rm -rf cortex; then ls; fi", "if ! cd /missing; then rm -rf cortex; fi", "cd /srv/me; ! cd /missing && rm .config/cortex/x", "! { cd /missing; } && rm -rf cortex",
+    "! command cd /missing && rm -rf cortex", "time ! pushd /missing && rm -rf cortex", "ls && ! cd /missing && echo a > cortex/x", "! cd cortex || rm x",
   ];
-  const allowed = ["cd /tmp && rm -rf cortex", "cd /tmp && ls && rm -rf cortex", "cd /tmp; rm -rf other", "(cd /tmp && rm -rf cortex)", "cd /missing && ls | tee cortex/x"];
+  const allowed = ["cd /tmp && rm -rf cortex", "cd /tmp && ls && rm -rf cortex", "cd /tmp; rm -rf other", "(cd /tmp && rm -rf cortex)", "cd /missing && ls | tee cortex/x", "! ls && cd /tmp && rm -rf cortex", "! cd /missing && ls cortex", "cd /tmp && ! ls && rm -rf cortex"];
   expect(refused.filter((command) => !blocks(command, "/srv/me/.config"))).toEqual([]);
   expect(allowed.filter((command) => blocks(command, "/srv/me/.config"))).toEqual([]);
 });
