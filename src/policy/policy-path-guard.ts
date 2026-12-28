@@ -302,6 +302,14 @@ const DESCRIPTOR = /^&(?:\d+-?|-)$/u;
 /** A folder the shell may stand in, or undefined when the text does not say which. */
 type Folder = string | undefined;
 
+/** Where `cd -P` leads: each link is followed before the `..` behind it. */
+function physicalFolder(path: string): string {
+  return path.split("/").reduce((at, part) => {
+    const next = join(at, part);
+    return existsSync(next) ? realpathSync(next) : next;
+  }, "/");
+}
+
 /** The folder the shell stands in after a command that succeeds, or undefined when the text does not say: `cd "$D"`, `cd -`, `popd`. */
 function folderAfter([command, ...args]: readonly Word[], folder: Folder): Folder {
   if (command.token === "popd") return undefined;
@@ -311,8 +319,11 @@ function folderAfter([command, ...args]: readonly Word[], folder: Folder): Folde
   if (operands.length !== 1) return undefined;
   const entered = expandTilde(operands[0].token);
   if (/^[-+~]|[$`*?[{]/u.test(entered)) return undefined;
-  if (isAbsolute(entered)) return resolve(entered);
-  return folder === undefined ? undefined : resolve(folder, entered);
+  if (folder === undefined && !isAbsolute(entered)) return undefined;
+  const path = isAbsolute(entered) ? entered : `${folder}/${entered}`;
+  // The last of `-L` and `-P` holds.
+  const isPhysical = args.filter((word) => !operands.includes(word)).map(({ token }) => token).join("").replaceAll("-", "").endsWith("P");
+  return isPhysical ? physicalFolder(path) : resolve(path);
 }
 
 /** In how many folders a command may stand. Each `cd a` that may fail can double them. More throws, so the guard refuses the call. */

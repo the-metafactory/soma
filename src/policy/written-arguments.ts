@@ -150,7 +150,7 @@ function sentNames(source: string, isRelative: boolean): string[] {
 function rsync(words: readonly Word[]): string[] {
   const args = new Arguments(words, { short: "efTBM@", long: RSYNC_VALUES });
   const logs = args.values(...RSYNC_LOGS);
-  if (args.has("n", "--dry-run", "--only-write-batch")) return logs;
+  if (args.has("n", "--dry-run", "--list-only", "--only-write-batch")) return logs;
   // `host:dir` is on another machine.
   const isLocal = (path: string) => !/^[^/]*:/u.test(path);
   // A single operand is only listed, unless a batch file holds what to write there.
