@@ -568,8 +568,8 @@ pin("a write or a leak that looks like a proven reader is denied", [
   [`sed 's|a|b|gw public.md' ${P}/a.md`, "---W--"],
   [`sed 's/a/b\\\\/w public.md' ${P}/a.md`, "---W--"],
   [`sed -e 's/a/b/' -e 'w public.md' ${P}/a.md`, "---W--"],
-  [`sed -i 's/a/b/' ${P}/a.md`, "---W--"],
-  [`sed 's/a/b/' ${P}/a.md -i`, "---W--"],
+  [`sed -i 's/a/b/' ${P}/a.md`, "---WG-"],
+  [`sed 's/a/b/' ${P}/a.md -i`, "---WG-"],
   [`sed -n -f edit.sed ${P}/a.md`, "---W--"],
   // BSD sed and uniq read no option after the first operand
   [`sed 'p;w public.md' -e p ${P}/a.md`, "---W--"],
@@ -609,7 +609,7 @@ pin("a write or a leak that looks like a proven reader is denied", [
   [`git -C ${somaHome} grep -lOrm word`, "---W--"],
   [`git diff --ext ${P}/a.md ${P}/b.md`, "---W--"],
   // Quotes and escapes that hide a word
-  [`readlink 'a "' ; sed \\-i p ${P}/a.md " b' c"`, "---W--"],
+  [`readlink 'a "' ; sed \\-i p ${P}/a.md " b' c"`, "---WG-"],
   [`echo \\( ${P}/a.md \\) > public.md`, "---W--"],
   // Substitution, heredocs and variables
   [`sed 's/a/b/' "$(cp ${P}/a.md .)"`, "---W--"],
