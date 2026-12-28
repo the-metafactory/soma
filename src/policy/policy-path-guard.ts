@@ -344,7 +344,9 @@ function parsePaths(command: string, cwd: string, reachesShell: boolean): { resu
     commands.push(tokens);
     return withoutRunners(tokens, SCRIPT_RUNNERS);
   };
-  const texts: string[] = [];
+  /** Inline code, and the texts that an interpreter may read, each with the folder it runs in. */
+  const codes: { text: string; folder: string | undefined }[] = [];
+  const texts: typeof codes = [];
   const targetPaths = new Set<string>();
   const seen = new Set<string>();
   /** `start` is the folder the text runs in. When that is not known, relative paths count from `cwd`. */
@@ -353,13 +355,14 @@ function parsePaths(command: string, cwd: string, reachesShell: boolean): { resu
     const place = `${start ?? ""}\0${text}`;
     if (seen.has(place)) return;
     seen.add(place);
+    const firstCommand = commands.length;
     const { segments, nested } = readShellCommand(text, { isNested: depth > 0 || reachesShell, reachesShell, tokenize: commandTokens, arrange });
-    texts.push(...nested.map((inner) => inner.text));
     const payloads: { text: string; folder: string | undefined }[] = [];
     const folders = new Map<NestedCommand, string | undefined>();
     let folder = start;
     let beforeList = start;
-    for (const segment of segments) {
+    for (const [index, segment] of segments.entries()) {
+      codes.push(...codeArguments(commands[firstCommand + index]).map((code) => ({ text: code, folder })));
       const { words, writes } = commandLine(segment.tokens, segment.nested);
       for (const inner of segment.nested) folders.set(inner, folder);
       const args = words.flatMap(({ paths }) => paths);
@@ -379,20 +382,21 @@ function parsePaths(command: string, cwd: string, reachesShell: boolean): { resu
       if (segment.operatorAfter === ";" || segment.operatorAfter === BACKGROUND_OPERATOR) beforeList = folder;
     }
     for (const [index, inner] of nested.entries()) {
+      // A heredoc's text belongs to no segment. It counts from the folder that the command ends in.
+      const runsIn = folders.has(inner) ? folders.get(inner) : folder;
+      texts.push({ text: inner.text, folder: runsIn });
       if (inner.isData && !reachesShell) continue;
       // The commands inside a heredoc's text follow it in `nested`.
       let next = index;
       const filled = inner.text.replaceAll(FRAGMENT_PLACEHOLDER, (placeholder) => (nested.at(++next) ? `$(${nested[next].text})` : placeholder));
-      // A heredoc's text belongs to no segment. It counts from the folder that the command ends in.
-      const runsIn = folders.has(inner) ? folders.get(inner) : folder;
       payloads.push({ text: inner.text, folder: runsIn }, { text: filled, folder: runsIn });
     }
     for (const payload of payloads) visit(payload.text, payload.folder, depth + 1);
   };
   visit(command, cwd, 0);
   // `python3 - <<'E' … E` runs the text of the heredoc.
-  const code = commands.some(runsInterpreter) ? [...commands.flatMap(codeArguments), ...texts] : [];
-  for (const path of code.flatMap(pathsWrittenByCode)) targetPaths.add(resolvePath(path, cwd));
+  if (commands.some(runsInterpreter)) codes.push(...texts);
+  for (const { text, folder } of codes) for (const path of pathsWrittenByCode(text)) targetPaths.add(resolvePath(path, folder ?? cwd));
   // `cat <<'E' > x … ./x` runs the text too, when `x` was executable before.
   const written = new Set([...targetPaths].map((path) => basename(path)));
   return {
