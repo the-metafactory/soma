@@ -299,8 +299,11 @@ function argumentTargets([command, ...args]: readonly Word[], cwd: string): stri
 /** The `&1` of `2>&1`, which names no file. */
 const DESCRIPTOR = /^&(?:\d+-?|-)$/u;
 
-/** The folder the shell stands in after a command, or undefined when the text does not say: `cd "$D"`, `cd -`, `popd`. */
-function folderAfter([command, ...args]: readonly Word[], folder: string | undefined): string | undefined {
+/** A folder the shell may stand in, or undefined when the text does not say which. */
+type Folder = string | undefined;
+
+/** The folder the shell stands in after a command that succeeds, or undefined when the text does not say: `cd "$D"`, `cd -`, `popd`. */
+function folderAfter([command, ...args]: readonly Word[], folder: Folder): Folder {
   if (command.token === "popd") return undefined;
   if (command.token !== "cd" && command.token !== "pushd") return folder;
   const operands = args.filter(({ token }) => !/^-(?:-|[LP]+)$/u.test(token));
@@ -311,6 +314,9 @@ function folderAfter([command, ...args]: readonly Word[], folder: string | undef
   if (isAbsolute(entered)) return resolve(entered);
   return folder === undefined ? undefined : resolve(folder, entered);
 }
+
+/** In how many folders a command may stand. Each `cd a` that may fail can double them. More throws, so the guard refuses the call. */
+const MAX_FOLDERS = 64;
 
 /** How deep commands may stand inside each other. Deeper throws, so the guard refuses the call. */
 const MAX_NESTED_COMMANDS = 32;
@@ -345,48 +351,59 @@ function parsePaths(command: string, cwd: string, reachesShell: boolean): { resu
   };
   const targetPaths = new Set<string>();
   const seen = new Set<string>();
-  /** `start` is the folder the text runs in. When that is not known, relative paths count from `cwd`. */
-  const visit = (text: string, start: string | undefined, depth: number): void => {
+  /** `start` holds the folders the text may run in. Where one is not known, relative paths count from `cwd`. */
+  const visit = (text: string, start: ReadonlySet<Folder>, depth: number): void => {
     if (depth > MAX_NESTED_COMMANDS) throw new Error("The command nests other commands too deeply to be judged.");
-    const place = `${start ?? ""}\0${text}`;
+    const place = [...start, text].join("\0");
     if (seen.has(place)) return;
     seen.add(place);
     const { segments, nested } = readShellCommand(text, { isNested: depth > 0 || reachesShell, reachesShell, tokenize: commandTokens, arrange });
-    const payloads: { text: string; folder: string | undefined }[] = [];
-    const folders = new Map<NestedCommand, string | undefined>();
-    let folder = start;
+    const payloads: { text: string; folders: ReadonlySet<Folder> }[] = [];
+    const foldersOf = new Map<NestedCommand, ReadonlySet<Folder>>();
+    // A `cd` may fail. What `&&` joins to it runs only in the folder it enters, and anything behind that in either.
+    let folders = start;
+    let possible = start;
     let beforeList = start;
-    for (const segment of segments) {
+    let entered = start;
+    for (const [index, segment] of segments.entries()) {
       const { words, writes } = commandLine(segment.tokens, segment.nested);
-      for (const inner of segment.nested) folders.set(inner, folder);
+      for (const inner of segment.nested) foldersOf.set(inner, folders);
       const args = words.flatMap(({ paths }) => paths);
       const payload = shellStringArgument(args);
       if (payload !== undefined) {
         // `bash -c 'rm "$1"' _ x` hands `x` to the payload. In `nested` it stands without its arguments.
-        payloads.push({ text: args.includes(payload) ? args.slice(args.indexOf(payload)).join(" ") : payload, folder });
+        payloads.push({ text: args.includes(payload) ? args.slice(args.indexOf(payload)).join(" ") : payload, folders });
       } else if (words.length > 0) {
         names.push(basename(words[0].token));
-        for (const path of argumentTargets(words, folder ?? cwd)) targetPaths.add(path);
+        for (const folder of folders) for (const path of argumentTargets(words, folder ?? cwd)) targetPaths.add(path);
       }
       // The `&1` of `2>&1` stays a target: the execute-phase check of `soma-algorithm` still counts it (#1537).
-      for (const path of writes) targetPaths.add(resolvePath(path, DESCRIPTOR.test(path) ? cwd : folder ?? cwd));
+      for (const path of writes) for (const folder of folders) targetPaths.add(resolvePath(path, DESCRIPTOR.test(path) ? cwd : folder ?? cwd));
       // Each part of a pipe runs in a subshell, and so does a list that ends in `&`.
-      if (words.length > 0 && segment.operatorAfter !== "|") folder = folderAfter(words, folder);
-      if (segment.operatorAfter === BACKGROUND_OPERATOR) folder = beforeList;
-      if (segment.operatorAfter === ";" || segment.operatorAfter === BACKGROUND_OPERATOR) beforeList = folder;
+      if (segment.operatorAfter === "|") continue;
+      // Behind `||` a command may be skipped. The last part of a pipe runs in the shell itself in zsh, and in a subshell in bash.
+      const kept = index > 0 && /^\|\|?$/u.test(segments[index - 1].operatorAfter ?? "") ? folders : [];
+      if (words.length > 0) folders = new Set([...kept, ...[...folders].map((folder) => folderAfter(words, folder))]);
+      possible = new Set([...possible, ...folders]);
+      entered = new Set([...entered, ...folders]);
+      if (entered.size > MAX_FOLDERS) throw new Error("The command changes its folder too often to be judged.");
+      if (segment.operatorAfter === "&&") continue;
+      if (segment.operatorAfter === BACKGROUND_OPERATOR) possible = beforeList;
+      if (segment.operatorAfter !== "||") beforeList = possible;
+      folders = possible;
     }
     for (const [index, inner] of nested.entries()) {
       if (inner.isData && !reachesShell) continue;
       // The commands inside a heredoc's text follow it in `nested`.
       let next = index;
       const filled = inner.text.replaceAll(FRAGMENT_PLACEHOLDER, (placeholder) => (nested.at(++next) ? `$(${nested[next].text})` : placeholder));
-      // A heredoc's text belongs to no segment. It counts from the folder that the command ends in.
-      const runsIn = folders.has(inner) ? folders.get(inner) : folder;
-      payloads.push({ text: inner.text, folder: runsIn }, { text: filled, folder: runsIn });
+      // A heredoc's text belongs to no segment, so it counts in every folder the command enters.
+      const runsIn = foldersOf.get(inner) ?? entered;
+      payloads.push({ text: inner.text, folders: runsIn }, { text: filled, folders: runsIn });
     }
-    for (const payload of payloads) visit(payload.text, payload.folder, depth + 1);
+    for (const payload of payloads) visit(payload.text, payload.folders, depth + 1);
   };
-  visit(command, cwd, 0);
+  visit(command, new Set([cwd]), 0);
   // `cat <<'E' > x … ./x` runs the text too, when `x` was executable before.
   const written = new Set([...targetPaths].map((path) => basename(path)));
   return {
