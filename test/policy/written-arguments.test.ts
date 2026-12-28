@@ -52,8 +52,8 @@ const ROWS: Record<string, Row> = {
     allowed: [`install ${X} /tmp/y`, `install -m 600 -t /tmp ${X}`, `npm install ${P}`],
   },
   rsync: {
-    refused: [`rsync a ${X}`, `rsync -av --delete a/ ${P}/`, `rsync -a host:a ${P}`, `rsync -a a ${P} --exclude b`, `rsync --remove-source-files ${X} /tmp`, `rsync -n --log-file=${X} a /tmp`],
-    allowed: [`rsync ${X} /tmp`, `rsync -av ${P}/ host:b`, `rsync ${P}/`, `rsync -a a /tmp --exclude ${X}`, `rsync -avn a/ ${P}/`, `rsync -a --dry-run a/ ${P}/`],
+    refused: [`rsync a ${X}`, `rsync -av --delete a/ ${P}/`, `rsync -a host:a ${P}`, `rsync -a a ${P} --exclude b`, `rsync --remove-source-files ${X} /tmp`, `rsync -n --log-file=${X} a /tmp`, "rsync -ab --backup-dir=../cortex a/ /srv/me/.config/live/", "rsync -a --partial-dir ../cortex a/ /srv/me/.config/live", `rsync -ab --backup-dir=${P} a/ /tmp/b`],
+    allowed: [`rsync ${X} /tmp`, `rsync -av ${P}/ host:b`, `rsync ${P}/`, `rsync -a a /tmp --exclude ${X}`, `rsync -avn a/ ${P}/`, `rsync -a --dry-run a/ ${P}/`, "rsync -ab --backup-dir=../old a/ /srv/me/.config/live/", "rsync -ab --backup-dir=../cortex a/ host:.config/live/"],
   },
   curl: {
     refused: [`curl -o ${X} https://example.invalid`, `curl -fsSLo ${X} https://example.invalid`, `curl --output ${X} https://example.invalid`, `curl --output=${X} https://example.invalid`, `curl https://example.invalid -O --output-dir ${P}`, `curl -D ${X} https://example.invalid`, `curl --output-dir ${P} -o a https://example.invalid --next --output-dir /tmp -o b https://example.invalid`, `curl -o /tmp/a https://example.invalid -: -o ${X} https://example.invalid`],
@@ -61,8 +61,8 @@ const ROWS: Record<string, Row> = {
     refusedInside: ["curl -O https://example.invalid/a", "curl -o a https://example.invalid"],
   },
   tar: {
-    refused: [`tar xf a -C ${P}`, `tar -xzf a --directory=${P}`, `tar -xzf a --directory ${P}`, `tar xfC a ${P}`, `tar -C /srv/me/.config -xf a -C cortex`, `tar czf ${P}/a.tgz b`, `tar --extract --file=a -C ${P}`, `tar -cf /tmp/a --remove-files -C ${P} cortex.yaml`, `tar cf /tmp/a --remove-files --directory=/srv/me -C .config cortex/cortex.yaml`, `tar cf /tmp/a --remove-files ${X} -C /tmp y`],
-    allowed: [`tar cf /tmp/a ${P}`, `tar czf /tmp/a -C ${P} .`, `tar tf ${P}/a.tgz`, `tar xf ${P}/a.tgz -C /tmp`, `tar xOf a -C ${P}`, `tar cf /tmp/a --remove-files -C /tmp cortex.yaml`],
+    refused: [`tar xf a -C ${P}`, `tar -xzf a --directory=${P}`, `tar -xzf a --directory ${P}`, `tar xfC a ${P}`, `tar -C /srv/me/.config -xf a -C cortex`, `tar czf ${P}/a.tgz b`, `tar --extract --file=a -C ${P}`, "tar xf a -C /srv/me/.config cortex/x", "tar -C /srv/me -xf a -C .config b cortex/x", `tar -cf /tmp/a --remove-files -C ${P} cortex.yaml`, `tar cf /tmp/a --remove-files --directory=/srv/me -C .config cortex/cortex.yaml`, `tar cf /tmp/a --remove-files ${X} -C /tmp y`],
+    allowed: [`tar cf /tmp/a ${P}`, `tar czf /tmp/a -C ${P} .`, `tar tf ${P}/a.tgz`, `tar xf ${P}/a.tgz -C /tmp`, `tar xOf a -C ${P}`, "tar xf a -C /tmp cortex/x", "tar xf a -C /srv/me/.config live/x", `tar cf /tmp/a --remove-files -C /tmp cortex.yaml`],
     refusedInside: ["tar xf /tmp/a"],
   },
   unzip: {
@@ -76,6 +76,41 @@ const ROWS: Record<string, Row> = {
     refusedInside: ["git clean -fd"],
   },
 };
+
+// The commands behind a `cd` run in the folder it enters.
+const CD = {
+  refused: [
+    `cd ${P} && rm x`, `cd ${P}; chmod 600 x`, `cd "${P}" && sed -i s/a/b/ x`, `cd ${P} && ls && mkdir d`, `pushd ${P} && rm x`,
+    `cd -P -- ${P} && rm x`, "cd /srv/me/.config && rm -rf cortex", "cd ../.config && cp a cortex/x", "cd ..\ncd .config\ncd cortex\necho a > x",
+    `(cd ${P} && rm x)`, `cd ${P} && (rm x)`, `bash -c 'cd ${P} && rm x'`, `cd ${P} && bash -c 'rm x'`, `cd ${P} && echo "$(rm x)"`, `cd ${P} && bash <<'EOF'\nrm x\nEOF`,
+    `cd ${P} && for f in a; do rm $f; done`, `if cd ${P}; then rm x; fi`, `cd ${P} || exit 1\nrm x`, `cd ${P} && ls | tee x`, `cd "$D" && cd ${P} && rm x`,
+    `cd ${P} && ls & rm ${X}`, `command cd ${P} && rm x`, "cd /srv/me && tar xf a .config/cortex/x", "cd /srv/me && git clean -fd .config/cortex",
+  ],
+  allowed: [
+    `cd ${P} && ls`, `cd ${P} && ls 2>&1`, `cd ${P} && ls 2>/dev/null | head`, `cd ${P} && git status`, `cd ${P} && grep a x > /tmp/y`, `cd ${P} && cp x /tmp`,
+    `(cd ${P} && ls) && rm x`, `x=$(cd ${P} && ls); rm x`, `bash -c 'cd ${P} && ls'; rm x`, `rm x && cd ${P} && ls`, `cd ${P} && ls && cd /tmp && rm x`,
+    `cd ${P} | rm x`, `cd ${P} && ls & rm x`, `pushd ${P} && ls && popd && rm x`, `echo cd ${P}; rm x`, "cd && rm x",
+  ],
+  /** The folder is not in the text, so the target counts from where the command starts, as without the `cd`. */
+  unknown: ['cd "$D" && rm x', "cd - && rm x", "cd $(git rev-parse --show-toplevel) && rm x", 'cd "$D" && cd sub && rm x', "cd a* && rm x"],
+};
+
+test("#1497: a literal cd moves the commands behind it", () => {
+  expect(CD.refused.filter((command) => !blocks(command))).toEqual([]);
+  expect(CD.allowed.filter((command) => blocks(command))).toEqual([]);
+  expect(blocks("cd /tmp && rm x", P)).toBe(false);
+});
+
+test("#1497: a cd whose folder is not in the text changes nothing", () => {
+  expect(CD.unknown.filter((command) => blocks(command))).toEqual([]);
+  expect(CD.unknown.filter((command) => !blocks(command, P))).toEqual([]);
+});
+
+test("#1497: `bun` starts its first script, and the ones behind it are arguments", () => {
+  const notes = (run: string) => `cat > notes <<'EOF'\nrm ${X}\nEOF\n${run}`;
+  expect(blocks(notes("bun run x.sh inspect.ts"))).toBe(true);
+  expect(blocks(notes("bun run inspect.ts x.sh"))).toBe(false);
+});
 
 test("#1542: `gunzip` is not `unzip`", () => {
   expect(blocks("gunzip /tmp/a.gz", P)).toBe(false);
