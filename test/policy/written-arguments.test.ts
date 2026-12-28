@@ -115,6 +115,55 @@ ROWS["inline code"] = {
   ],
 };
 
+ROWS["pathlib moves"] = {
+  refused: [
+    body(`Path("${X}").rename("/tmp/y")`),
+    body(`Path("${X}").replace("/tmp/y")`),
+    body(`pathlib.Path(os.path.expanduser("${X}")).replace("/tmp/y")`),
+    body(`p = Path("${X}")\np.rename("/tmp/y")`),
+    `python3 -c 'from pathlib import Path; p = Path("${X}"); p.replace("/tmp/y")'`,
+    body(`p = Path("${X}").expanduser()\nprint(p.replace("/tmp/y"))`),
+    body(`Path("/tmp/y").replace("${X}")`),
+    body(`new = Path("/tmp/y")\np = Path("${X}")\nnew.replace(p)`),
+  ],
+  allowed: [
+    body(`print("${X}".replace("a", "b"))`),
+    `node -e 'const p = "${X}"; console.log(p.replace("a", "b"))'`,
+    body(`p = "${X}"\nprint(p.replace("a", "b"))`),
+    body(`print(str(Path("${X}")).replace("a", "b"))`),
+    body(`p = Path("${X}")\nprint(str(p).replace("a", "b"))`),
+    body(`print(os.path.expanduser("${X}").replace("a", "b"))`),
+    body(`s = Path("${X}").read_text()\nprint(s.replace("a", "b"))`),
+    body(`print("a".replace("a", "${X}"))`),
+    body(`Path("/tmp/a").rename("/tmp/y")\nprint("${X}")`),
+  ],
+};
+
+ROWS["os.renames"] = {
+  refused: [body(`os.renames("${X}", "/tmp/y")`), body(`os.renames("/tmp/y", "${X}")`)],
+  allowed: [body(`os.renames("/tmp/a", "/tmp/y")\nprint("${X}")`)],
+};
+
+ROWS["open with keywords"] = {
+  refused: [
+    body(`open(file="${X}", mode="w")`),
+    body(`open(mode="w", file="${X}")`),
+    body(`open("${X}", encoding="utf-8", mode="w")`),
+    body(`p = "${X}"\nopen(file=p, mode="a")`),
+  ],
+  allowed: [
+    body(`open(file="${X}", mode="r")`),
+    body(`open(file="${X}")`),
+    body(`open("${X}", encoding="utf-8")`),
+    body(`open(file="/tmp/y", mode="w").write(open(file="${X}").read())`),
+  ],
+};
+
+ROWS["printed code"] = {
+  refused: ["uv run", "env X=1", "sudo", "echo a; "].map((run) => `${run} python3 -c 'open("${X}","w")'`),
+  allowed: ["echo", "printf %s"].map((run) => `${run} python3 -c 'open("${X}","w")'`),
+};
+
 test("#1542: `gunzip` is not `unzip`", () => {
   expect(blocks("gunzip /tmp/a.gz", P)).toBe(false);
 });
