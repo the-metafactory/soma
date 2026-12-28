@@ -65,6 +65,7 @@ Packaging Soma's owned files as an Antigravity plugin under `~/.gemini/config/pl
 │       │       ├── lifecycle.md     # withProvenance("antigravity", ...)
 │       │       ├── communication.md # Verbatim copy of ~/.soma/profile/communication.md (conditional)
 │       │       ├── principles.md    # workingMethodFile (conditional)
+│       │       ├── taste.md         # tasteIndexFile (conditional; home projection only)
 │       │       ├── memory-index.md  # Tier-0 durable memory INDEX (conditional)
 │       │       ├── active-vsa.md    # Active VSA via activeVsaBundleFile (conditional)
 │       │       ├── startup-context.md # Lifecycle-generated startup context

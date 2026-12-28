@@ -27,6 +27,7 @@ substrate installation is bound to that same Soma home (see
 │   ├── principal.md        # who the assistant works for
 │   ├── purpose.md            # mission, goals, principles, commitments
 │   ├── communication.md    # how the assistant talks (voice, reference codes, aliases)
+│   ├── taste/              # what the principal likes; index.md projects into every substrate — NOT created by `soma init`
 │   └── imports/            # provenance of migrated PAI/Claude identity
 ├── skills/                 # portable skill folders (<name>/SKILL.md)
 ├── memory/                 # Soma memory taxonomy (WORK, KNOWLEDGE, LEARNING, …)

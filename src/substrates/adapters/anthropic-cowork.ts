@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import type { Projection, SomaAdapter } from "../types";
 import type { ProjectionInput } from "../../home/types";
 import { activeVsaBundleFile, activeVsaProjectionPath } from "../../vsa/index";
-import { communicationContractFile, workingMethodFile, renderAssistantCore, renderPolicyProjection, renderProfilePointer, renderSkills, SOMA_POLICY_PROJECTION_HEADING, SOMA_SKILLS_HEADING } from "./shared/index";
+import { communicationContractFile, workingMethodFile, tasteIndexFile, tasteIndexPointer, renderAssistantCore, renderPolicyProjection, renderProfilePointer, renderSkills, SOMA_POLICY_PROJECTION_HEADING, SOMA_SKILLS_HEADING } from "./shared/index";
 import { SELF_HEALING_DOCTRINE_ADVISORY } from "../../policy/self-healing-doctrine";
 import { behaviorPolicyAdvisory } from "../../policy/behavior-policy";
 import { activeGoalLines } from "../../goal-records";
@@ -20,6 +20,7 @@ import {
   ANTHROPIC_COWORK_MEMORY_SNAPSHOT_PATH,
   ANTHROPIC_COWORK_POLICY_PATH,
   ANTHROPIC_COWORK_PRINCIPLES_PATH,
+  ANTHROPIC_COWORK_TASTE_PATH,
   ANTHROPIC_COWORK_PROFILE_PATH,
   ANTHROPIC_COWORK_PURPOSE_PATH,
   ANTHROPIC_COWORK_README_PATH,
@@ -37,6 +38,7 @@ export {
   ANTHROPIC_COWORK_MEMORY_SNAPSHOT_PATH,
   ANTHROPIC_COWORK_POLICY_PATH,
   ANTHROPIC_COWORK_PRINCIPLES_PATH,
+  ANTHROPIC_COWORK_TASTE_PATH,
   ANTHROPIC_COWORK_PROFILE_PATH,
   ANTHROPIC_COWORK_PURPOSE_PATH,
   ANTHROPIC_COWORK_README_PATH,
@@ -75,6 +77,7 @@ function renderEntrypoint(input: ProjectionInput): string {
     "Use `soma/skills.md` for available Soma skills and `soma/policy.md` for policy limits.",
     "Read `soma/communication.md`, when present, for how to communicate: patterns, banned phrases, reference codes, and aliases.",
     "Read `soma/principles.md`, when present: the principles and playbooks that apply to every task.",
+    ...tasteIndexPointer(input, "Read `soma/taste.md`"),
     "Write candidate durable observations into `capture/`; do not claim they are saved to Soma memory unless a separately implemented, policy-checked process later admits them.",
     "",
     "`~/.soma` is authoritative. Do not assume it is mounted in the Cowork session; files in this folder are generated snapshots and may be overwritten by the next Soma install.",
@@ -98,6 +101,7 @@ function renderReadme(): string {
     "- `policy.md` - advisory-only policy projection",
     "- `communication.md` - how the assistant talks (omitted when the home has no contract)",
     "- `principles.md` - principles and playbooks that apply to every task (omitted when the-algorithm is not installed)",
+    "- `taste.md` - what the principal likes (omitted when the home has no taste folder)",
     "- `memory-snapshot.md` - projected memory readback snapshot",
     "- `active-vsa.md` - active VSA when one is set",
     "- `<projection-folder>/capture/` - candidate memory and session notes for later review outside Cowork",
@@ -283,6 +287,8 @@ export function projectAnthropicCoworkHome(input: ProjectionInput): Projection {
       ...communicationContractFile(input, ANTHROPIC_COWORK_COMMUNICATION_PATH),
       // Working method (principles + playbooks): omitted when the home has no installed the-algorithm skill.
       ...workingMethodFile(input, ANTHROPIC_COWORK_PRINCIPLES_PATH),
+      // Taste index: omitted when the home has no `profile/taste/index.md`.
+      ...tasteIndexFile(input, ANTHROPIC_COWORK_TASTE_PATH),
     ],
   };
 }

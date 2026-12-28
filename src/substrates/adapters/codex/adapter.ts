@@ -7,7 +7,7 @@ import { defaultSomaRepoPath } from "../../../core/index";
 import { resolveBunExecutable } from "../../../core/index";
 import { readCodexHookAsset } from "./hooks/assets";
 import { renderFeedbackHookModule } from "../shared/feedback-helper";
-import { buildPortableSkillFiles, communicationContractFile, workingMethodFile, renderAssistantCore, renderMemoryLayout, renderPolicyProjection, renderProfilePointer, renderSkills, renderSubstrateInstructions } from "../shared/index";
+import { buildPortableSkillFiles, communicationContractFile, workingMethodFile, tasteIndexFile, renderAssistantCore, renderMemoryLayout, renderPolicyProjection, renderProfilePointer, renderSkills, renderSubstrateInstructions } from "../shared/index";
 import { renderAlgorithmRenderingContract } from "../shared/algorithm-rendering-contract";
 import { SELF_HEALING_DOCTRINE_ADVISORY } from "../../../policy/self-healing-doctrine";
 import { withProvenance } from "../shared/provenance";
@@ -142,6 +142,7 @@ function renderHomeSkill(somaHome: string): string {
     "- Read `~/.codex/memories/soma/memory-layout.md` before using persistent memory.",
     "- Read `~/.codex/memories/soma/communication.md`, when present, for how to communicate: patterns, banned phrases, reference codes, and aliases.",
     "- Read `~/.codex/memories/soma/principles.md`, when present: the principles and playbooks that apply to every task.",
+    "- Read `~/.codex/memories/soma/taste.md`, when present: what the principal likes, and the taste file to open before each kind of work.",
     "- Treat project-local `.codex/soma/` context as an overlay.",
   ].join("\n");
 }
@@ -352,6 +353,8 @@ export function projectCodex(input: ProjectionInput): Projection {
       ...communicationContractFile(input, ".codex/soma/communication.md"),
       // Working method (principles + playbooks): omitted when the home has no installed the-algorithm skill.
       ...workingMethodFile(input, ".codex/soma/principles.md"),
+      // Taste index: omitted when the home has no `profile/taste/index.md`.
+      ...tasteIndexFile(input, ".codex/soma/taste.md"),
     ],
   };
 }
@@ -442,6 +445,8 @@ export function projectCodexHome(input: ProjectionInput, somaHome: string, homeD
       ...communicationContractFile(input, "memories/soma/communication.md"),
       // Working method (principles + playbooks): omitted when the home has no installed the-algorithm skill.
       ...workingMethodFile(input, "memories/soma/principles.md"),
+      // Taste index: omitted when the home has no `profile/taste/index.md`.
+      ...tasteIndexFile(input, "memories/soma/taste.md"),
       // Tier-0 durable memory INDEX (M4 parity). OMITTED when no index exists yet.
       ...codexMemoryIndexFile(input),
       ...portableSkillFiles,

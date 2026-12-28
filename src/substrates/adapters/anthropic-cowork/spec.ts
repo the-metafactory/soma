@@ -11,6 +11,7 @@ export const ANTHROPIC_COWORK_SKILLS_PATH = "soma/skills.md";
 export const ANTHROPIC_COWORK_POLICY_PATH = "soma/policy.md";
 export const ANTHROPIC_COWORK_COMMUNICATION_PATH = "soma/communication.md";
 export const ANTHROPIC_COWORK_PRINCIPLES_PATH = "soma/principles.md";
+export const ANTHROPIC_COWORK_TASTE_PATH = "soma/taste.md";
 export const ANTHROPIC_COWORK_MEMORY_SNAPSHOT_PATH = "soma/memory-snapshot.md";
 export const ANTHROPIC_COWORK_CAPTURE_README_PATH = "capture/README.md";
 export const ANTHROPIC_COWORK_SKILLS_ROOT_PATH = "skills";

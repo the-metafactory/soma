@@ -29,6 +29,7 @@ const CANARY = {
   assistant: "CanaryAssistantNumbat",
   mission: "CanaryMissionPlatypus",
   principle: "CanaryPrincipleBilby",
+  taste: "CanaryTasteQuoll",
   commitment: "CanaryCommitmentDingo",
   goal: "CanaryGoalWording Echidna",
   goalBody: "CanaryGoalBodyKookaburra",
@@ -104,6 +105,7 @@ async function seedCanaryHome(homeDir: string): Promise<string> {
       "",
     ].join("\n"),
   );
+  await writeHomeFile(somaHome, "profile/taste/index.md", `# Taste\n\n${CANARY.taste}\n`);
   await writeHomeFile(
     somaHome,
     "profile/goals/G5.md",
