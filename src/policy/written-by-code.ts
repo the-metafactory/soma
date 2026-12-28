@@ -31,7 +31,7 @@ const PATH = String.raw`${WRAPPED}(?:${LITERAL}|(?<name>\w+))`;
 /** An argument up to its comma. It may run over lines and hold calls of its own. */
 const ARGUMENT = String.raw`(?:[^,()]|\((?:[^()]|\([^()]*\))*\))*,`;
 
-const ASSIGNMENT = new RegExp(String.raw`(?<variable>\w+)\s*=${WRAPPED}${LITERAL}`, "gu");
+const ASSIGNMENT = new RegExp(String.raw`\b(?<variable>\w+)\s*=${WRAPPED}${LITERAL}`, "gu");
 const KEYWORDS = String.raw`(?:\s*\w+\s*=[^,()]*,)*`;
 const WRITING_MODE = String.raw`${KEYWORDS}\s*(?:mode\s*=\s*)?["'][rbt]*[wax+]`;
 const WRITING_CALLS = [
@@ -46,7 +46,7 @@ const WRITING_CALLS = [
 const PATH_METHODS = String.raw`(?:\.(?:expanduser|resolve|absolute)\(\))*`;
 /** A `Path(…)` of Python, closed. Its `replace` moves the file; the one of a string only changes text. */
 const PATH_OBJECTS = [LITERAL, String.raw`[\w.]*expanduser\(\s*${LITERAL}\s*\)`].map((path) => String.raw`(?<![\w.])(?:\w+\.)*Path\(\s*${path}\s*\)${PATH_METHODS}`);
-const PATH_ASSIGNMENTS = PATH_OBJECTS.map((path) => new RegExp(String.raw`(?<variable>\w+)\s*=\s*${path}\s*(?=[;\n#]|$)`, "gu"));
+const PATH_ASSIGNMENTS = PATH_OBJECTS.map((path) => new RegExp(String.raw`\b(?<variable>\w+)\s*=\s*${path}\s*(?=[;\n#]|$)`, "gu"));
 const REPLACE_CALLS = [...PATH_OBJECTS, String.raw`(?<![\w.])(?<name>\w+)${PATH_METHODS}`].map((receiver) => new RegExp(String.raw`${receiver}\.replace\((?=(?:${PATH.replaceAll("?<", "?<to_")})?)`, "gu"));
 
 /** A line that is a comment. The space tells it from a private method in JavaScript, `#save() {`. */
