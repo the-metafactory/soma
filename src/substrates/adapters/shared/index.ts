@@ -235,6 +235,15 @@ export function tasteIndexFile(input: ProjectionInput, path: string): { path: st
   return [{ path, content }];
 }
 
+/**
+ * The line that sends a session to the taste index, or `[]` when there is none.
+ * For Grok and Cowork, where Soma does not own the folder and so leaves the
+ * copy of a deleted index in place: without this line no session is sent to it.
+ */
+export function tasteIndexPointer(input: ProjectionInput, read: string): string[] {
+  return tasteIndexFile(input, "").map(() => `${read}: what the principal likes, and the taste file to open before each kind of work.`);
+}
+
 export function renderMemoryLayout(input: ProjectionInput): string {
   const { memory } = input.profile;
 

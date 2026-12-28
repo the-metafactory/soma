@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import type { Projection, SomaAdapter } from "../types";
 import type { ProjectionInput } from "../../home/types";
 import { activeVsaBundleFile, activeVsaProjectionPath } from "../../vsa/index";
-import { communicationContractFile, workingMethodFile, tasteIndexFile, renderAssistantCore, renderPolicyProjection, renderProfilePointer, renderSkills, SOMA_POLICY_PROJECTION_HEADING, SOMA_SKILLS_HEADING } from "./shared/index";
+import { communicationContractFile, workingMethodFile, tasteIndexFile, tasteIndexPointer, renderAssistantCore, renderPolicyProjection, renderProfilePointer, renderSkills, SOMA_POLICY_PROJECTION_HEADING, SOMA_SKILLS_HEADING } from "./shared/index";
 import { SELF_HEALING_DOCTRINE_ADVISORY } from "../../policy/self-healing-doctrine";
 import { behaviorPolicyAdvisory } from "../../policy/behavior-policy";
 import { activeGoalLines } from "../../goal-records";
@@ -77,7 +77,7 @@ function renderEntrypoint(input: ProjectionInput): string {
     "Use `soma/skills.md` for available Soma skills and `soma/policy.md` for policy limits.",
     "Read `soma/communication.md`, when present, for how to communicate: patterns, banned phrases, reference codes, and aliases.",
     "Read `soma/principles.md`, when present: the principles and playbooks that apply to every task.",
-    "Read `soma/taste.md`, when present: what the principal likes, and the taste file to open before each kind of work.",
+    ...tasteIndexPointer(input, "Read `soma/taste.md`"),
     "Write candidate durable observations into `capture/`; do not claim they are saved to Soma memory unless a separately implemented, policy-checked process later admits them.",
     "",
     "`~/.soma` is authoritative. Do not assume it is mounted in the Cowork session; files in this folder are generated snapshots and may be overwritten by the next Soma install.",

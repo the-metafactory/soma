@@ -203,7 +203,6 @@ export interface PublicSafeTargetFacts {
   readonly homeFiles: readonly string[];
   readonly obsoleteHomeFiles?: readonly string[];
   readonly ownedSubtrees?: readonly string[];
-  readonly conditionalFiles?: readonly string[];
   skillsLoaderDir(substrateHome: string): string;
   readonly vsaSkillProjection: { destinationDir(substrateHome: string): string };
   readonly homeProjection: object;
@@ -224,7 +223,6 @@ function declaredInstallPaths(substrateHome: string, spec: PublicSafeTargetFacts
     ...(spec.optionalHomeFiles?.(EVERY_OPTION_ON) ?? []),
     ...(spec.obsoleteHomeFiles ?? []),
     ...(spec.ownedSubtrees ?? []),
-    ...(spec.conditionalFiles ?? []),
   ];
   return [
     ...relativePaths.map((path) => join(substrateHome, path)),

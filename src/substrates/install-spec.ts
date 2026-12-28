@@ -178,13 +178,6 @@ export interface InstallSpecFacts<S extends InstallSubstrate = InstallSubstrate>
    * are relative to the substrate home, same as `homeFiles`.
    */
   ownedSubtrees?: readonly string[];
-  /**
-   * Files outside every owned subtree that Soma writes only while their source
-   * exists. An install that does not write one removes it, so a deleted source
-   * stops applying. Soma owns these paths: a file of that name is replaced or
-   * removed. Paths are relative to the substrate home, same as `homeFiles`.
-   */
-  conditionalFiles?: readonly string[];
   vsaSkillProjection: VsaSkillProjectionSpec;
   /**
    * The substrate's invocable skill-loader root (parent of where individual

@@ -103,9 +103,11 @@ rest of the index projects unchanged. The file names are yours to choose; Soma
 reads only `index.md`.
 
 `soma init` does not create the folder, and a home without it projects nothing.
-After you edit or delete the index, run `soma reproject <substrate>`; a deleted
-index takes its projected copy with it. An edit to a
-sibling file needs no reprojection. `--public-safe` leaves taste out.
+After you edit or delete the index, run `soma reproject <substrate>`. A deleted
+index takes its projected copy with it, except on Grok and Claude Cowork: Soma
+does not own the folder there, so the old copy stays, but sessions are no longer
+told to read it. An edit to a sibling file needs no reprojection.
+`--public-safe` leaves taste out.
 
 ---
 

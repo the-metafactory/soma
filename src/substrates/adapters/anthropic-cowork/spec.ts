@@ -47,8 +47,6 @@ export const anthropicCoworkInstallFacts: InstallSpecFacts<"anthropic-cowork"> =
   substrate: "anthropic-cowork",
   defaultHome: ANTHROPIC_COWORK_DEFAULT_HOME,
   homeFiles: ANTHROPIC_COWORK_HOME_FILE_PATHS,
-  // `soma/` can sit in a folder the principal chose, so it is not an owned subtree.
-  conditionalFiles: [ANTHROPIC_COWORK_TASTE_PATH],
   skillsLoaderDir: skillsLoaderUnder(ANTHROPIC_COWORK_SKILLS_ROOT_PATH),
   skillsLoading: "on-demand",
   skillsDiscovery: "catalog",

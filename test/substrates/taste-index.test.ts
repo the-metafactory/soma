@@ -77,9 +77,17 @@ function content(projection: Projection, path: string): string | undefined {
   return projection.files.find((file) => file.path === path)?.content;
 }
 
-test("the surfaces below cover every substrate that installs", () => {
-  const covered = new Set(SURFACES.map((surface) => surface.name.split(" ")[0]));
-  for (const spec of allInstallSpecs()) expect(covered.has(spec.substrate), `${spec.substrate} has no taste surface`).toBe(true);
+function homeSurface(substrate: InstallSubstrate): Surface {
+  const surface = SURFACES.find((entry) => entry.name === substrate);
+  if (surface === undefined) throw new Error(`No home surface for ${substrate}`);
+  return surface;
+}
+
+/** Soma does not own the folder here, so an install deletes nothing in it. */
+const KEEPS_COPY: InstallSubstrate[] = ["grok", "anthropic-cowork"];
+
+test("the surfaces above cover every substrate that installs", () => {
+  for (const spec of allInstallSpecs()) expect(homeSurface(spec.substrate).name).toBe(spec.substrate);
 });
 
 describe.each(SURFACES)("$name", ({ project, path, reader }) => {
@@ -129,28 +137,29 @@ describe("on disk", () => {
     expect(projected).toContain("Plain taste/writing.md stays.");
   });
 
-  test.each(INSTALLERS)("an install on %s removes the copy of a deleted index, except with --code-only", async (substrate, install) => {
-    const surface = SURFACES.find((entry) => entry.name === substrate);
-    if (surface === undefined) throw new Error(`No home surface for ${substrate}`);
-    const options = { homeDir: root };
+  test.each(INSTALLERS)("after the index is deleted, no %s session is sent to its copy", async (substrate, install) => {
+    const surface = homeSurface(substrate);
     const index = join(root, ".soma", "profile", "taste", "index.md");
     await bootstrapSomaHome({ somaHome: join(root, ".soma") });
     await mkdir(join(index, ".."), { recursive: true });
     await writeFile(index, TASTE);
-
-    const { substrateHome } = await install(options);
-    const copy = join(substrateHome.rootDir, surface.path);
-    const neighbour = join(copy, "..", "principal-note.md");
-    expect(await readFile(copy, "utf8")).toBe(TASTE);
-    await writeFile(neighbour, "kept unless the folder is Soma's");
-
-    await install({ ...options, codeOnly: true });
+    const { rootDir } = (await install({ homeDir: root })).substrateHome;
+    const copy = join(rootDir, surface.path);
     expect(await readFile(copy, "utf8")).toBe(TASTE);
 
     await rm(index);
-    await install(options);
-    expect(existsSync(copy)).toBe(false);
-    if (substrate === "grok" || substrate === "anthropic-cowork") expect(existsSync(neighbour)).toBe(true);
+    await install({ homeDir: root });
+    const keepsCopy = KEEPS_COPY.includes(substrate);
+    expect(existsSync(copy)).toBe(keepsCopy);
+    if (keepsCopy) expect(await readFile(join(rootDir, surface.reader ?? ""), "utf8")).not.toMatch(/taste\.md/i);
+  }, 60_000);
+
+  test.each(INSTALLERS.filter(([substrate]) => KEEPS_COPY.includes(substrate)))("an install on %s without an index leaves the principal's own taste.md alone", async (substrate, install) => {
+    const { rootDir } = (await install({ homeDir: root })).substrateHome;
+    const own = join(rootDir, homeSurface(substrate).path);
+    await writeFile(own, "written by hand");
+    await install({ homeDir: root });
+    expect(await readFile(own, "utf8")).toBe("written by hand");
   }, 60_000);
 
   test("pi-dev puts the index in the system prompt and reads it once per session", async () => {
