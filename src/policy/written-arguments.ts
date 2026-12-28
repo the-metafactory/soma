@@ -125,7 +125,10 @@ function rsync(words: readonly Word[]): string[] {
   if (args.has("n", "--dry-run")) return args.values("--log-file");
   const written = args.has("--remove-source-files") ? args.paths() : destination(args);
   // `host:dir` is on another machine.
-  return [...written.filter((path) => !/^[^/]*:/u.test(path)), ...args.values("T", "--backup-dir", "--temp-dir", "--partial-dir", "--log-file")];
+  const isLocal = (path: string) => !/^[^/]*:/u.test(path);
+  const beside = args.values("--backup-dir", "--partial-dir");
+  const inDestination = destination(args).filter(isLocal).flatMap((folder) => beside.map((path) => under(folder, path)));
+  return [...written.filter(isLocal), ...inDestination, ...args.values("T", "--temp-dir", "--log-file")];
 }
 
 const CURL_FILES = ["dump-header", "cookie-jar", "trace", "trace-ascii", "stderr", "etag-save"];
@@ -161,13 +164,14 @@ function tar(words: readonly Word[]): string[] {
   if (words.length === 0) return [];
   const args = new Arguments(withDashes(words), { short: TAR_VALUES, long: ["file", "directory", "files-from", "exclude-from", "exclude", "strip-components", "transform", "use-compress-program"] });
   const folders = enteredFolders(args.values("C", "--directory"));
+  // `-C` holds for the operands behind it. Their order is not kept here, so each operand counts in every folder.
+  const operandsIn = (places: readonly string[]) => places.flatMap((folder) => args.paths().map((path) => under(folder, path)));
   if (args.has("c", "r", "u", "A", "--create", "--append", "--update", "--catenate", "--concatenate", "--delete")) {
-    // `-C` holds for the operands behind it. Their order is not kept here, so each operand counts in every folder.
-    const removed = args.has("--remove-files") ? args.paths() : [];
-    return [...args.values("f", "--file"), ...[".", ...folders].flatMap((folder) => removed.map((path) => under(folder, path)))];
+    return [...args.values("f", "--file"), ...(args.has("--remove-files") ? operandsIn([".", ...folders]) : [])];
   }
   if (!args.has("x", "--extract", "--get") || args.has("O", "--to-stdout")) return [];
-  return folders.length > 0 ? folders : ["."];
+  const places = folders.length > 0 ? folders : ["."];
+  return [...places, ...operandsIn(places)];
 }
 
 function unzip(words: readonly Word[]): string[] {

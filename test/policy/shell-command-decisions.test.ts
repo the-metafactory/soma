@@ -415,7 +415,7 @@ pin("a change to the permissions table is refused", [
   ["bash -c 'soma policy grant send'", "T-----"],
   ['echo "$(soma policy grant send)"', "T-----"],
   ["echo policy grant send | xargs soma", "T-----"],
-  [`cd ${somaHome}/policy && rm permissions.json`, "T--W--"],
+  [`cd ${somaHome}/policy && rm permissions.json`, "T--WG-"],
   [`chdir ${somaHome}/policy; echo x > permissions.json`, "T--W--"],
   ["git commit -m 'soma policy grant send'", "------"],
   ["bash check.sh /work/mf/soma /work/x", "------"],
@@ -519,7 +519,7 @@ pin("a delete is found through quotes, variables, directories and find", [
   // The path guard knows no variables and no `cd`.
   [`d=${P}; rm -rf $d`, "P--W--"],
   [`d=${P}\necho "$(rm -rf "$d")"`, "P--W--"],
-  [`cd ${P} && rm -rf notes`, "P--W--"],
+  [`cd ${P} && rm -rf notes`, "P--WG-"],
 ]);
 
 pin("a command that only reads a private place is allowed", [
