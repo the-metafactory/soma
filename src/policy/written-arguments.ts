@@ -122,6 +122,7 @@ const RSYNC_VALUES = ["rsh", "exclude", "include", "exclude-from", "include-from
 
 function rsync(words: readonly Word[]): string[] {
   const args = new Arguments(words, { short: "efTBM", long: RSYNC_VALUES });
+  if (args.has("n", "--dry-run")) return args.values("--log-file");
   const written = args.has("--remove-source-files") ? args.paths() : destination(args);
   // `host:dir` is on another machine.
   return [...written.filter((path) => !/^[^/]*:/u.test(path)), ...args.values("T", "--backup-dir", "--temp-dir", "--partial-dir", "--log-file")];
@@ -130,6 +131,9 @@ function rsync(words: readonly Word[]): string[] {
 const CURL_FILES = ["dump-header", "cookie-jar", "trace", "trace-ascii", "stderr", "etag-save"];
 
 function curl(words: readonly Word[]): string[] {
+  // Each transfer has its own options.
+  const next = words.findIndex(({ token }) => token === "--next" || token === "-:");
+  if (next !== -1) return [words.slice(0, next), words.slice(next + 1)].flatMap(curl);
   const args = new Arguments(words, { short: "AbcCdDeEFHKmoPQrtTuUwxXyYz", long: ["output", "output-dir", ...CURL_FILES] });
   const folder = args.values("--output-dir").at(-1) ?? ".";
   const named = args.values("o", "--output").filter((path) => path !== "-");

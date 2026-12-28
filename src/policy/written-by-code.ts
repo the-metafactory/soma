@@ -27,15 +27,20 @@ const PATH = String.raw`${WRAPPED}(?:${LITERAL}|(?<name>\w+))`;
 const ARGUMENT = String.raw`(?:[^,()]|\((?:[^()]|\([^()]*\))*\))*,`;
 
 const ASSIGNMENT = new RegExp(String.raw`(?<variable>\w+)\s*=${WRAPPED}${LITERAL}`, "gu");
+const WRITING_MODE = String.raw`\s*(?:mode\s*=\s*)?["'][rbt]*[wax+]`;
 const WRITING_CALLS = [
-  String.raw`\bopen\(${PATH}[\s)]*,\s*(?:mode\s*=\s*)?["'][rbt]*[wax+]`,
-  String.raw`(?<![\w.])${PATH}\)*(?:\.expanduser\(\))?\.(?:write_text|write_bytes|unlink|touch|mkdir|rmdir)\(`,
+  String.raw`\bopen\(${PATH}[\s)]*,${WRITING_MODE}`,
+  String.raw`(?<![\w.])${PATH}\)*(?:\.expanduser\(\))?\.(?:(?:write_text|write_bytes|unlink|touch|mkdir|rmdir)\(|open\(${WRITING_MODE})`,
   String.raw`\b(?:writeFile|appendFile|createWriteStream|rm|rmdir|unlink|mkdir|truncate|chmod|rename)(?:Sync)?\(${PATH}`,
   String.raw`\b(?:Bun\.write|File\.write|os\.(?:remove|makedirs|replace)|shutil\.(?:rmtree|move))\(${PATH}`,
   String.raw`\b(?:os\.(?:rename|replace)|shutil\.(?:copy\w*|move)|(?:copyFile|rename)(?:Sync)?)\(${ARGUMENT}${PATH}`,
 ].map((source) => new RegExp(source, "gu"));
 
-export function pathsWrittenByCode(code: string): string[] {
+/** A line that is a comment. The space tells it from a private method in JavaScript, `#save() {`. */
+const COMMENT_LINE = /^[ \t]*(?:#|\/\/)[ \t].*$/gmu;
+
+export function pathsWrittenByCode(text: string): string[] {
+  const code = text.replace(COMMENT_LINE, "");
   const assignments = [...code.matchAll(ASSIGNMENT)];
   return WRITING_CALLS.flatMap((call) => [...code.matchAll(call)]).flatMap(({ groups }) =>
     [groups, ...assignments.filter((assignment) => assignment.groups?.variable === groups?.name).map((assignment) => assignment.groups)].flatMap((found) => found?.literal ?? []));
