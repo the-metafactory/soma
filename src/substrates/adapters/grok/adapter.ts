@@ -19,7 +19,7 @@ import {
 } from "./projection-constants";
 import { defaultSomaRepoPath } from "../../../core/index";
 import { renderFeedbackHookModule } from "../shared/feedback-helper";
-import { buildPortableSkillFiles, communicationContractFile, workingMethodFile, renderAssistantCore, renderMemoryLayout, renderPolicyProjection, renderSkills, renderSubstrateInstructions } from "../shared/index";
+import { buildPortableSkillFiles, communicationContractFile, workingMethodFile, tasteIndexFile, tasteIndexPointer, renderAssistantCore, renderMemoryLayout, renderPolicyProjection, renderSkills, renderSubstrateInstructions } from "../shared/index";
 import { renderAlgorithmRenderingContract } from "../shared/algorithm-rendering-contract";
 import { SELF_HEALING_DOCTRINE_ADVISORY } from "../../../policy/self-healing-doctrine";
 import { withProvenance } from "../shared/provenance";
@@ -368,7 +368,7 @@ function renderGrokAlgorithmRole(): string {
   ].join("\n");
 }
 
-function renderGrokSomaExploreAgent(): string {
+function renderGrokSomaExploreAgent(input: ProjectionInput): string {
   return [
     "---",
     "name: soma-explore",
@@ -391,6 +391,7 @@ function renderGrokSomaExploreAgent(): string {
     "- Read `~/.grok/skills/soma/context.md` for assistant identity, principal, and purpose.",
     "- Read `~/.grok/skills/soma/communication.md` for how to communicate — patterns, banned phrases, reference codes, aliases — when present.",
     "- Read `~/.grok/skills/soma/principles.md`, when present: the principles and playbooks that apply to every task.",
+    ...tasteIndexPointer(input, "- Read `~/.grok/skills/soma/taste.md`"),
     "- Read `~/.grok/skills/soma/active-vsa.md` for the active VSA verification contract when present.",
     "- Use the `the-algorithm` skill when exploration should run under Soma Algorithm mode.",
     "",
@@ -473,6 +474,7 @@ function renderGrokHomeSkill(input: ProjectionInput, somaHome: string): string {
     "- Read `~/.grok/skills/soma/policy.md` for the substrate policy projection.",
     "- Read `~/.grok/skills/soma/communication.md` for how to communicate — patterns, banned phrases, reference codes, aliases — when that file is present.",
     "- Read `~/.grok/skills/soma/principles.md`, when present: the principles and playbooks that apply to every task.",
+    ...tasteIndexPointer(input, "- Read `~/.grok/skills/soma/taste.md`"),
     "- Read `~/.grok/skills/soma/active-vsa.md` for the active VSA verification contract when that file is present.",
     "- Read `~/.grok/skills/soma/startup-context.md` for lifecycle-generated active work and recent learning context when present; the Soma session-start hook refreshes it.",
     "- Use the `the-algorithm` skill when work should run through Soma Algorithm mode.",
@@ -503,6 +505,7 @@ function renderGrokRulesReadme(): string {
     "- `policy.md` — substrate policy projection",
     "- `communication.md` — how the assistant talks (omitted when the home has no contract)",
     "- `principles.md` — principles and playbooks that apply to every task (omitted when the-algorithm is not installed)",
+    "- `taste.md` — what the principal likes (omitted when the home has no taste folder)",
     "",
     "Do not edit these files by hand; rerun `soma install grok --apply` after changing Soma source context.",
   ].join("\n");
@@ -531,6 +534,8 @@ export function projectGrok(input: ProjectionInput): Projection {
       ...communicationContractFile(input, ".grok/rules/soma/communication.md"),
       // Working method (principles + playbooks): omitted when the home has no installed the-algorithm skill.
       ...workingMethodFile(input, ".grok/rules/soma/principles.md"),
+      // Taste index: omitted when the home has no `profile/taste/index.md`.
+      ...tasteIndexFile(input, ".grok/rules/soma/taste.md"),
     ],
   };
 }
@@ -575,6 +580,8 @@ export function projectGrokHome(input: ProjectionInput, somaHome: string, option
       ...communicationContractFile(input, "skills/soma/communication.md"),
       // Working method (principles + playbooks): omitted when the home has no installed the-algorithm skill.
       ...workingMethodFile(input, "skills/soma/principles.md"),
+      // Taste index: omitted when the home has no `profile/taste/index.md`.
+      ...tasteIndexFile(input, "skills/soma/taste.md"),
       // JSON cannot carry comments; hooks registration stays unwrapped.
       { path: "hooks/soma-lifecycle.json", content: renderGrokHooksJson(grokHome, bunPath, options.readsFailClosed ?? false) },
       // Shipped verbatim; the install-time facts live in the colocated
@@ -594,7 +601,7 @@ export function projectGrokHome(input: ProjectionInput, somaHome: string, option
       // colocated skills/soma/ projection, not embedded here.
       { path: "personas/soma.toml", content: renderGrokSomaPersona() },
       { path: "roles/soma-algorithm.toml", content: renderGrokAlgorithmRole() },
-      { path: "agents/soma-explore.md", content: renderGrokSomaExploreAgent() },
+      { path: "agents/soma-explore.md", content: renderGrokSomaExploreAgent(input) },
       ...portableSkillFiles,
       // After the portable skills on purpose: when `the-algorithm` is
       // imported as a portable skill, the static rendering contract

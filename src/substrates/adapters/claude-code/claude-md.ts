@@ -29,6 +29,7 @@ function renderClaudeMdBody(input: ProjectionInput, overlayBody: string | null):
     "- `rules/soma/CONTEXT.md` — identity, principal, purpose, operating rules",
     "- `rules/soma/POLICY.md` — substrate policy",
     "- `rules/soma/COMMUNICATION.md` — how to communicate: patterns, banned phrases, reference codes, aliases (when present)",
+    "- `rules/soma/TASTE.md` — what the principal likes, and where the detail is (when present)",
     "",
     // Regenerating CLAUDE.md needs the opt-in flag (writing is gated on it), so
     // the instruction names it explicitly (sage#378).

@@ -283,6 +283,7 @@ export async function installSoma(
         somaHome: somaHome.somaHome,
         somaRepoPath: projectionOptions.somaRepoPath,
         substrateHome: substrateHome.rootDir,
+        projectedFiles: substrateHome.files,
         options,
       }));
   substrateHome = { ...substrateHome, files: [...substrateHome.files, ...postProjectionFiles] };
@@ -456,7 +457,7 @@ async function reconcileOwnedSubtrees(
 
 async function runPostProjectionSteps(
   spec: SubstrateInstallSpec,
-  context: { homeDir?: string; somaHome: string; somaRepoPath: string; substrateHome: string; options?: unknown },
+  context: { homeDir?: string; somaHome: string; somaRepoPath: string; substrateHome: string; projectedFiles: readonly string[]; options?: unknown },
 ): Promise<string[]> {
   const files: string[] = [];
   for (const step of spec.postProjection ?? []) {

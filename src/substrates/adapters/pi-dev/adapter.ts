@@ -11,7 +11,7 @@ import { renderPathGuardExtension } from "./path-guard";
 import { renderSomaRoutingExtension } from "./extensions/soma-routing";
 import { renderSomaAlgorithmExtension } from "./extensions/soma-algorithm";
 import { buildPiDevPortableSkillFiles } from "./skill-projection";
-import { communicationContractFile, workingMethodFile, projectableSkills, renderAssistantCore, renderMemoryLayout, renderPolicyProjection, renderProfilePointer, renderSkills } from "../shared/index";
+import { communicationContractFile, workingMethodFile, tasteIndexFile, projectableSkills, renderAssistantCore, renderMemoryLayout, renderPolicyProjection, renderProfilePointer, renderSkills } from "../shared/index";
 import { SELF_HEALING_DOCTRINE_ADVISORY } from "../../../policy/self-healing-doctrine";
 import { withProvenance } from "../shared/provenance";
 import { activeVsaBundleFile } from "../../../vsa/index";
@@ -35,6 +35,7 @@ function renderInstructions(input: ProjectionInput): string {
     "## Operating Rules",
     "- Read `communication.md` beside this file, when present, for how to communicate: patterns, banned phrases, reference codes, and aliases. (In the home projection the Soma extension injects the same contract into the system prompt; this workspace overlay has no extension, so read it.)",
     "- Read `principles.md` beside this file, when present: the principles and playbooks that apply to every task. (The home extension injects it into the system prompt like the contract.)",
+    "- Read `taste.md` beside this file, when present: what the principal likes, and the taste file to open before each kind of work. (The home extension injects it into the system prompt like the contract.)",
     "- Use Soma tools for VSA, memory, learning, and policy operations when available.",
     "- Keep model-provider settings outside the Soma core.",
     "- Prefer file-backed memory paths from the bundle over substrate-local hidden state.",
@@ -150,6 +151,14 @@ function renderHomeExtension(somaHome: string, homeDir: string): string {
     "function workingMethod(): string {",
     "\tcachedWorkingMethod ??= readOptional(`${PI_SOMA_HOME}/principles.md`);",
     "\treturn cachedWorkingMethod;",
+    "}",
+    "",
+    "// The taste index follows the same per-session cache.",
+    "let cachedTaste: string | undefined;",
+    "",
+    "function tasteIndex(): string {",
+    "\tcachedTaste ??= readOptional(`${PI_SOMA_HOME}/taste.md`);",
+    "\treturn cachedTaste;",
     "}",
     "",
     `const SOMA_HOME = ${JSON.stringify(somaHome)};`,
@@ -593,6 +602,8 @@ function renderHomeExtension(somaHome: string, homeDir: string): string {
     "\t\tcommunicationContract();",
     "\t\tcachedWorkingMethod = undefined;",
     "\t\tworkingMethod();",
+    "\t\tcachedTaste = undefined;",
+    "\t\ttasteIndex();",
     "\t\tscheduleWorkIndexRefresh();",
     '\t\tctx.ui?.setStatus?.("soma", "Soma ready");',
     "\t});",
@@ -614,6 +625,7 @@ function renderHomeExtension(somaHome: string, homeDir: string): string {
     // cost soma#475 was about.
     "\t\tconst communication = communicationContract();",
     "\t\tconst principles = workingMethod();",
+    "\t\tconst taste = tasteIndex();",
     "\t\t// Local, synchronous, and about THIS prompt.",
     "\t\tconst promptClassification = renderPromptClassificationContext(prompt, ctx ? sessionId(ctx) : undefined);",
     '\t\tconst somaPrompt = `',
@@ -629,6 +641,8 @@ function renderHomeExtension(somaHome: string, homeDir: string): string {
     "${communication}",
     "",
     "${principles}",
+    "",
+    "${taste}",
     "",
     "${startupContext}",
     "",
@@ -793,6 +807,8 @@ export function projectPiDev(input: ProjectionInput): Projection {
       ...communicationContractFile(input, ".pi/extensions/soma-core/communication.md"),
       // Working method (principles + playbooks): omitted when the home has no installed the-algorithm skill.
       ...workingMethodFile(input, ".pi/extensions/soma-core/principles.md"),
+      // Taste index: omitted when the home has no `profile/taste/index.md`.
+      ...tasteIndexFile(input, ".pi/extensions/soma-core/taste.md"),
     ],
   };
 }
@@ -863,6 +879,8 @@ export function projectPiDevHome(
       ...communicationContractFile(input, "agent/soma/communication.md"),
       // Working method (principles + playbooks): omitted when the home has no installed the-algorithm skill.
       ...workingMethodFile(input, "agent/soma/principles.md"),
+      // Taste index: omitted when the home has no `profile/taste/index.md`.
+      ...tasteIndexFile(input, "agent/soma/taste.md"),
       {
         path: "agent/extensions/soma-path-guard.ts",
         content: renderPathGuardExtension(somaHome, somaRepoPath),

@@ -225,6 +225,25 @@ function triggersSection(triggers: WorkingMethod["triggers"]): string[] {
   ];
 }
 
+/**
+ * The taste index as a projected file, or `[]` when the home has no
+ * `profile/taste/index.md`. Rendered once at load (`src/home/taste.ts`).
+ */
+export function tasteIndexFile(input: ProjectionInput, path: string): { path: string; content: string }[] {
+  const content = input.profile.taste?.content;
+  if (content === undefined || content.trim().length === 0) return [];
+  return [{ path, content }];
+}
+
+/**
+ * The line that sends a session to the taste index, or `[]` when there is none.
+ * For Grok and Cowork, where Soma does not own the folder and so leaves the
+ * copy of a deleted index in place: without this line no session is sent to it.
+ */
+export function tasteIndexPointer(input: ProjectionInput, read: string): string[] {
+  return tasteIndexFile(input, "").map(() => `${read}: what the principal likes, and the taste file to open before each kind of work.`);
+}
+
 export function renderMemoryLayout(input: ProjectionInput): string {
   const { memory } = input.profile;
 
@@ -323,6 +342,7 @@ export function renderSubstrateInstructions(
     "- Use the active VSA as the verification contract when present.",
     "- Read `communication.md` beside this file, when present, for how to communicate: patterns, banned phrases, reference codes, and aliases.",
     "- Read `principles.md` beside this file, when present: the principles and playbooks that apply to every task.",
+    "- Read `taste.md` beside this file, when present: what the principal likes, and the taste file to open before each kind of work.",
     "- Read memory from the declared file layout before inventing persistent facts.",
     "- Keep personal context out of public templates unless explicitly requested.",
     "- Report verification performed and any substrate limitation encountered.",

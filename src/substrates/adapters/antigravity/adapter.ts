@@ -14,6 +14,7 @@ import {
   renderPolicyProjection,
   renderSubstrateInstructions,
   workingMethodFile,
+  tasteIndexFile,
 } from "../shared/index";
 import { withProvenance } from "../shared/provenance";
 import { readAntigravityHookAsset } from "./hooks/assets";
@@ -84,6 +85,7 @@ function renderAntigravityEntrySkill(
 
   if (!isWorkspace) {
     lines.push(
+      "- Read `plugins/soma/skills/soma/taste.md`, when present: what the principal likes, and the taste file to open before each kind of work.",
       "- When present, read `plugins/soma/skills/soma/memory-index.md` for the durable memory INDEX (Tier-0 orientation).",
       "- Read `plugins/soma/skills/soma/active-vsa.md` when an active VSA bundle is present.",
       "- Read `plugins/soma/skills/soma/startup-context.md` for lifecycle-generated active work and recent learning context when present.",
@@ -179,6 +181,7 @@ function renderSkillPointersSection(workspace: boolean): string {
   ];
   if (!workspace) {
     lines.push(
+      "- `plugins/soma/skills/soma/taste.md` — what the principal likes, and where the detail is (read when present)",
       "- `plugins/soma/skills/soma/memory-index.md` — Tier-0 durable memory INDEX (when present)",
       "- `plugins/soma/skills/soma/active-vsa.md` — active VSA bundle (when present)",
       "- `plugins/soma/skills/soma/startup-context.md` — lifecycle startup context (when present)",
@@ -427,6 +430,8 @@ export function projectAntigravityHome(
       },
       ...communicationContractFile(input, "plugins/soma/skills/soma/communication.md"),
       ...workingMethodFile(input, "plugins/soma/skills/soma/principles.md"),
+      // Taste index: omitted when the home has no `profile/taste/index.md`.
+      ...tasteIndexFile(input, "plugins/soma/skills/soma/taste.md"),
       ...antigravityMemoryIndexFile(input),
       ...activeVsaBundleFile("antigravity", input.activeVsa),
       {

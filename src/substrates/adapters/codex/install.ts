@@ -29,17 +29,20 @@ export const CODEX_AGENTS_CONTRACT_IMPORT = "@./memories/soma/communication.md";
 /** The working method (principles and playbooks) is conditional the same way. */
 export const CODEX_AGENTS_WORKING_METHOD_IMPORT = "@./memories/soma/principles.md";
 
+/** The taste index is conditional the same way. */
+export const CODEX_AGENTS_TASTE_IMPORT = "@./memories/soma/taste.md";
+
 const CODEX_CONDITIONAL_IMPORTS = [
   { line: CODEX_AGENTS_CONTRACT_IMPORT, projectionPath: "memories/soma/communication.md" },
   { line: CODEX_AGENTS_WORKING_METHOD_IMPORT, projectionPath: "memories/soma/principles.md" },
+  { line: CODEX_AGENTS_TASTE_IMPORT, projectionPath: "memories/soma/taste.md" },
 ] as const;
 
-export async function configureCodexAgentsImport(codexHome: string): Promise<string[]> {
+/** `isProjected` says whether a conditional file belongs to the projection; the default asks the disk. */
+export async function configureCodexAgentsImport(codexHome: string, isProjected: (path: string) => Promise<boolean> = pathExists): Promise<string[]> {
   const path = join(codexHome, "AGENTS.md");
   const existing = await readFile(path, "utf8").catch(() => "");
-  // Runs after the home projection is written, so disk is the authority on
-  // whether each conditional file was projected at all.
-  const present = await Promise.all(CODEX_CONDITIONAL_IMPORTS.map((entry) => pathExists(join(codexHome, entry.projectionPath))));
+  const present = await Promise.all(CODEX_CONDITIONAL_IMPORTS.map((entry) => isProjected(join(codexHome, entry.projectionPath))));
   const projected = CODEX_CONDITIONAL_IMPORTS.filter((_, index) => present[index]).map((entry) => entry.line);
   const stale = new Set<string>(CODEX_CONDITIONAL_IMPORTS.filter((_, index) => !present[index]).map((entry) => entry.line));
   const wanted = [...CODEX_AGENTS_IMPORTS, ...projected];
@@ -74,7 +77,7 @@ export const codexInstallSpec: SubstrateInstallSpec<"codex"> = {
     { name: "tool-nudges", run: installToolNudges },
     {
       name: "codex-agents-import",
-      run: async ({ substrateHome }) => configureCodexAgentsImport(substrateHome),
+      run: async ({ substrateHome, projectedFiles }) => configureCodexAgentsImport(substrateHome, (path) => Promise.resolve(projectedFiles.includes(path))),
     },
     {
       name: "codex-config",
